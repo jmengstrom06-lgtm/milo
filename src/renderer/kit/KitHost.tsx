@@ -551,21 +551,22 @@ const KitHost = forwardRef<KitHandle, {
     const fits = lessons.current.filter((l) => lessonCalled(q.topic, l.title));
     const found = fits.find((l) => l.classId === activeRef.current) ?? fits[0];
     if (!found) return false;
+    showLesson(found.id);
+    return true;
+  };
+  /** The Study page with this lesson's card. Nothing else changes, not the class either: the press on the card does that. */
+  const showLesson = (id: string) => {
     req.current++;
     setLoading(null);
     setError(null);
     setEditClasses(null);
     setLib(null);
+    setPlanOn(null);
     setStudy(null);
     remember(activeRef.current, "study", null);
-    if (found.classId && found.classId !== activeRef.current) {
-      remember(found.classId, "study", null); // (its card, not what that class had open)
-      switchClass(found.classId);
-    }
-    setWanted(found.id);
+    setWanted({ id, on: activeRef.current });
     show("study");
     setItem(null);
-    return true;
   };
   const teachNote = (n: Note, picked?: string) => {
     const k = picked ?? classes.classes.find((c) => noteInClass(n, c))?.id ?? activeRef.current;
@@ -583,8 +584,19 @@ const KitHost = forwardRef<KitHandle, {
   useEffect(lookLessons, [app, lib, study]);
   useEffect(() => window.milo.onSyncNow((changed) => changed.includes("library") && lookLessons()), []);
   /** The lesson he is in right now, and not at its end. */
-  const inLesson = () => (app === "study" && !lib && !editClasses && !loading && study?.course && !isOver(study.course) ? study : null);
-  const [wanted, setWanted] = useState<string | null>(null);
+  const inLesson = () => (app === "study" && !covered && study?.course && !isOver(study.course) ? study : null);
+  /** The lesson a line asked for, on the class page that was on then. */
+  const [wanted, setWanted] = useState<{ id: string; on: string | null } | null>(null);
+  const want = wanted && wanted.on === classes.active ? wanted.id : null;
+  // Something stands over the lesson (the library, the class list, today's plan, a set being made): it is left, at its place.
+  // Else he would begin to teach again when that goes away, and a line can make it go away.
+  const covered = !!(lib || editClasses || loading || error || planOn);
+  useEffect(() => {
+    if (!covered || !study?.course) return;
+    setStudy(null);
+    remember(activeRef.current, "study", null);
+    setItem((it) => (it?.id === study.kept.libId ? null : it));
+  }, [covered, study]);
   // Once a day Milo brings it up himself: a card with Start and Later, and he says the line.
   const appOpen = useRef<KitApp | null>(null);
   appOpen.current = app;
@@ -734,7 +746,8 @@ const KitHost = forwardRef<KitHandle, {
       if (browse.latest) {
         const want = filter === "all" || filter === "notes" ? undefined : filter;
         window.milo.lib.list({ classId: named ? named.id : "all", app: want ?? "all" }).then((xs) => {
-          if (xs[0]) openItem(xs[0]);
+          if (xs[0] && resumeOf([xs[0]], Date.now())) showLesson(xs[0].id); // (a line starts no lesson)
+          else if (xs[0] && !lessonIn(xs[0].data)) openItem(xs[0]);
           else {
             show(a);
             openLibrary(filter, named ? named.id : "all");
@@ -1065,7 +1078,7 @@ const KitHost = forwardRef<KitHandle, {
         {/* what went wrong, over the page where the student can say it another way or add a file */}
         {error && <div className="rp-error" role="status">{error}</div>}
         {planOn && !error && <PlanCard {...planOn} classes={classes.classes} onStart={(id, size) => void today(id, size)} onLater={() => setPlanOn(null)} />}
-        <LessonCard key={`lesson ${classes.active} ${wanted}`} classId={classes.active} want={wanted} onGo={(id, over) => goLesson(id, over)} />
+        <LessonCard key={`lesson ${classes.active} ${want}`} classId={classes.active} want={want} onGo={(id, over) => goLesson(id, over)} />
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} onTeach={(t) => teach(activeClass.id, { kind: "topic", id: t.key, title: t.name })} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />
         <RecentShelf app="study" cls={activeClass} onOpen={openItem} onAll={() => openLibrary("study")} />

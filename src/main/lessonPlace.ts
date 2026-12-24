@@ -33,20 +33,36 @@ export type Resume = { id: string; classId: string | null; title: string; sectio
 
 type Loose = Record<string, unknown>;
 const isObj = (x: unknown): x is Loose => !!x && typeof x === "object" && !Array.isArray(x);
-const goodItem = (x: unknown): boolean => isObj(x) && typeof x.prompt === "string" && typeof x.answer === "string" && Array.isArray(x.steps) && x.steps.every(isObj);
+const written = (s: unknown): boolean => isObj(s) && typeof s.write === "string";
+const fromPage = (x: Loose): boolean => x.src === undefined || x.src === null || (isObj(x.src) && typeof x.src.label === "string" && typeof x.src.quote === "string");
+/** One question as it can be shown; null: nothing to ask or no answer to it. */
+function cleanItem(x: unknown): Loose | null {
+  if (!isObj(x) || typeof x.prompt !== "string" || typeof x.answer !== "string") return null;
+  const whole = Array.isArray(x.steps) && x.steps.every(written) && fromPage(x) && (x.hint === undefined || typeof x.hint === "string");
+  return whole ? x : { ...x, steps: Array.isArray(x.steps) ? x.steps.filter(written) : [], src: fromPage(x) ? x.src : null, hint: typeof x.hint === "string" ? x.hint : "" };
+}
 /** A set as it can be shown, or null. What is whole is given back as it is. */
 function cleanSet(raw: unknown): OpenedSet | null {
   if (!isObj(raw) || !Array.isArray(raw.items)) return null;
-  const items = raw.items.every(goodItem) ? raw.items : raw.items.filter(goodItem);
-  const points = isObj(raw.lesson) ? raw.lesson.points : null;
-  const fine = raw.lesson === null || (Array.isArray(points) && points.every(isObj));
-  return (items === raw.items && fine ? raw : { ...raw, items, lesson: fine ? raw.lesson : null }) as OpenedSet;
+  const read = raw.items.map(cleanItem);
+  const items = read.every((x, k) => x === (raw.items as unknown[])[k]) ? raw.items : read.filter(Boolean);
+  const points = isObj(raw.lesson) && Array.isArray(raw.lesson.points) ? raw.lesson.points : [];
+  const good = points.filter((p) => written(p) && fromPage(p as Loose));
+  const fine = raw.lesson === null || (points.length > 0 && good.length === points.length);
+  return (items === raw.items && fine ? raw : { ...raw, items, lesson: fine ? raw.lesson : good.length ? { points: good } : null }) as OpenedSet;
 }
-function cleanPlace(raw: unknown): StudyProgress | null {
+/** `of`: the set it is a place in, as it was read: an answer stays with its question when one before it is left out. */
+function cleanPlace(raw: unknown, of?: unknown): StudyProgress | null {
   if (!isObj(raw)) return null;
   const good = (r: unknown) => r === null || (isObj(r) && typeof r.correct === "boolean");
   const results = Array.isArray(raw.results) ? raw.results : [];
-  return (results === raw.results && results.every(good) ? raw : { i: 0, lesson: -1, left: null, finished: false, at: 0, ...raw, results: results.map((r) => (good(r) ? r : null)) }) as StudyProgress;
+  const items = isObj(of) && Array.isArray(of.items) ? of.items : [];
+  const left = items.flatMap((x, k) => (cleanItem(x) ? [k] : []));
+  const same = left.length === items.length;
+  if (same && results === raw.results && results.every(good)) return raw as StudyProgress;
+  const kept = same ? results : left.filter((k) => k < results.length).map((k) => results[k]);
+  const at = typeof raw.i === "number" ? raw.i : 0;
+  return { lesson: -1, left: null, finished: false, at: 0, ...raw, i: same ? at : left.filter((k) => k < at).length, results: kept.map((r) => (good(r) ? r : null)) } as StudyProgress;
 }
 /** What a library item holds, when it is a lesson that can be opened: each part of it that is broken is left out. */
 export function lessonIn(data: unknown): LessonData | null {
@@ -57,13 +73,13 @@ export function lessonIn(data: unknown): LessonData | null {
   let whole = set === d!.set;
   const sections = c.sections.map((raw: unknown, k: number): CourseSection => {
     const s = isObj(raw) ? raw : {};
-    const [own, progress] = [s.set == null ? null : cleanSet(s.set), cleanPlace(s.progress)];
+    const [own, progress] = [s.set == null ? null : cleanSet(s.set), cleanPlace(s.progress, s.set)];
     const status = s.status === "done" || s.status === "now" ? s.status : "todo";
     if (typeof s.title === "string" && typeof s.key === "string" && s.status === status && own === s.set && progress === s.progress && typeof s.retaught === "number") return raw as CourseSection;
     whole = false;
     return { title: typeof s.title === "string" && s.title ? s.title : `Part ${k + 1}`, key: typeof s.key === "string" ? s.key : `part ${k + 1}`, status: k === c.i && status === "todo" ? "now" : status, set: own, progress, retaught: typeof s.retaught === "number" ? s.retaught : 0 };
   });
-  const progress = cleanPlace(d!.progress);
+  const progress = cleanPlace(d!.progress, d!.set);
   if (whole && progress === d!.progress) return data as LessonData;
   const from = { kind: c.from.kind === "topic" ? "topic" : "guide", id: typeof c.from.id === "string" ? c.from.id : "", title: c.from.title } as Course["from"];
   return { ...d, set, mode: "learn", progress, course: { v: 1, from, i: c.i as number, sections } };
@@ -86,12 +102,20 @@ export const LOST = 2;
 /** A section whose questions never came (Milo was closed while they were made). */
 export const noQuestions = (s: CourseSection): boolean => !!s.set && !asked(s).length;
 
+/** Where he goes on when questions came after he was through all there were on screen. Null: none did. */
+export function cameLater(s: CourseSection): number | null {
+  const { finished, of, results } = s.progress ?? { finished: false, of: undefined, results: [] };
+  const at = finished && typeof of === "number" && s.set ? s.set.items.findIndex((x, k) => k >= of && !x.worked && !results[k]) : -1;
+  return at < 0 ? null : at;
+}
+
 /** After the section's questions. (pure) */
 export function nextStep(c: Course): LessonStep {
   const s = c.sections[c.i];
   if (!s?.set || !s.progress || noQuestions(s) || (!s.progress.finished && !(asked(s).length && asked(s).every(Boolean)))) return { step: "stay" };
   const lost = wrongs(s) >= LOST;
   if (lost && s.retaught < 1) return { step: "again" };
+  if (cameLater(s) !== null) return { step: "stay" };
   return { step: c.i + 1 < c.sections.length ? "next" : "finished", missed: lost };
 }
 
@@ -137,7 +161,7 @@ export function putBack(course: Course, ids: (string | undefined)[], data: unkno
   if (!set?.items.length) return null;
   const at = set.id ? ids.indexOf(set.id) : -1;
   if (at >= 0 && at !== course.i) return null;
-  return withProgress({ set, mode: "learn", progress: null, course }, cleanPlace((data as Loose).progress));
+  return withProgress({ set, mode: "learn", progress: null, course }, cleanPlace((data as Loose).progress, (data as Loose).set));
 }
 
 // ---------- the size ----------

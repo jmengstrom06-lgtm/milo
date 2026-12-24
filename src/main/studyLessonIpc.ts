@@ -19,7 +19,7 @@ import type { ClassItem, ClassSet } from "./studyItems";
 import { topicStates } from "./studyStore";
 import { bringsBack } from "./studyToday";
 import { topicKey } from "./topicKey";
-import { fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, putBack, resumeOf, sectionsFor, topicFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
+import { cameLater, fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, putBack, resumeOf, sectionsFor, topicFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
 import { budget } from "./usage";
 
 const NOT_YOURS: ApiErr = { ok: false, text: "I don't know that class." };
@@ -114,6 +114,8 @@ function ahead(id: string): void {
 
 // ---------- start ----------
 const starting = new Map<string, Promise<LessonReply>>();
+/** The questions of a first section that opened without them, by lesson: they are waited for, not made a second time. */
+const coming = new Map<string, Promise<unknown>>();
 function start(k: Klass, from: Course["from"], tell: Tell): Promise<LessonReply> {
   const had = resumeOf(listItems({ classId: k.id, app: "study" }).filter((x) => { const f = lessonIn(x.data)?.course.from; return f?.kind === from.kind && f.id === from.id; }), Date.now());
   const there = had && kept(had.id);
@@ -131,7 +133,7 @@ function start(k: Klass, from: Course["from"], tell: Tell): Promise<LessonReply>
       item = saveItem({ app: "study", title: `Lesson: ${from.title}`, classId: k.id, data: fitLesson(d) });
       resolve(item ? { ok: true, item, ...(growing ? { growing: true as const } : {}) } : FAILED);
     };
-    void makeSection(course, 0, { ...depsFor(k, course, 0, tell.step), taught: (set) => open(set, true) })
+    const all = makeSection(course, 0, { ...depsFor(k, course, 0, tell.step), taught: (set) => (open(set, true), item && coming.set(item.id, all)) })
       .catch((): ApiErr => FAILED)
       .then((r) => {
         if (!item) {
@@ -147,6 +149,7 @@ function start(k: Klass, from: Course["from"], tell: Tell): Promise<LessonReply>
         }
         if (item) ahead((item as LibItem).id);
       });
+    void all.finally(() => item && coming.delete(item.id));
   });
 }
 
@@ -168,16 +171,20 @@ const inClass = (it: LibItem, set: ClassSet): LessonData["set"] => ({ ...set, id
 /** `past`: it could not be told another way just now, so he goes on, and it stays a weak topic. */
 async function goOn(id: string, past = false): Promise<LessonReply> {
   let never = false; // no question could be made for it
+  await coming.get(id);
   const k = kept(id);
   if (!k) return GONE;
   const { course, progress } = k.d;
   const at = course.i;
+  /** Started over meanwhile: what was being made for the old place changes nothing. */
+  const moved = (now: Kept) => now.d.set.id !== k.d.set.id;
   // its questions never came (Milo was closed meanwhile): they are made now, and it goes on with them
   if (noQuestions(course.sections[at]) && progress?.finished && course.sections[at].status === "now") {
     const r = await moreQuestions(course, at, 2, depsFor(classOf(k.it), course, at));
     const now = kept(id);
     if (!now) return GONE;
-    if (r.ok && now.d.course.i === at) {
+    if (moved(now)) return { ok: true, item: now.it, step: "stay" };
+    if (r.ok) {
       const set = { ...now.d.set, items: [...now.d.set.items, ...r.data.map((x) => ({ ...x, worked: false }))] };
       const item = write(now.it, withProgress({ ...now.d, set }, { ...progress, i: now.d.set.items.length, finished: false }));
       return item ? { ok: true, item, step: "stay" } : FAILED;
@@ -187,7 +194,12 @@ async function goOn(id: string, past = false): Promise<LessonReply> {
   }
   const told: LessonStep = never ? { step: course.sections[at + 1] ? "next" : "finished", missed: false } : nextStep(course);
   const step: LessonStep = past && told.step === "again" ? { step: course.sections[at + 1] ? "next" : "finished", missed: true } : told;
-  if (step.step === "stay") return { ok: true, item: k.it, step: "stay" };
+  if (step.step === "stay") {
+    // questions that came after he was through what was on screen: he goes on with those
+    const later = cameLater(course.sections[at]);
+    const item = later === null || !progress ? k.it : write(k.it, withProgress(k.d, { ...progress, i: later, finished: false, of: undefined }));
+    return item ? { ok: true, item, step: "stay" } : FAILED;
+  }
   const done = (c: Course): Course => ({ ...c, sections: c.sections.map((s, n) => (n === at ? { ...s, status: "done" } : s)) });
   if (step.step === "finished") {
     const item = write(k.it, { ...k.d, course: done(course) });
@@ -209,7 +221,7 @@ async function goOn(id: string, past = false): Promise<LessonReply> {
   if (!r.ok) return again ? goOn(id, true) : r;
   const now = kept(id);
   if (!now) return GONE;
-  if (now.d.course.i !== at || now.d.course.sections[at].retaught !== course.sections[at].retaught) return { ok: true, item: now.it, step: "stay" };
+  if (moved(now) || now.d.course.i !== at || now.d.course.sections[at].retaught !== course.sections[at].retaught) return { ok: true, item: now.it, step: "stay" };
   making.delete(key);
   const c = again ? now.d.course : done(now.d.course);
   const next: Course = { ...c, i: to, sections: c.sections.map((s, n) => (n === to ? { ...s, status: "now", retaught: again ? s.retaught + 1 : s.retaught } : s)) };
@@ -221,6 +233,7 @@ async function goOn(id: string, past = false): Promise<LessonReply> {
 
 /** From the first section again. What is still there of it is used again: only what was cut off is made new. */
 async function startOver(id: string): Promise<LessonReply> {
+  await coming.get(id);
   const k = kept(id);
   if (!k) return GONE;
   const whole = (s: ClassSet | null) => (s && s.items.length > 1 && s.items.some((x) => x.steps?.length) ? s : null);
@@ -340,7 +353,7 @@ export function registerStudyLesson(): void {
     if (id) {
       if (text(q.another)) return another(id, text(q.another)).catch(() => FAILED);
       if (q.back === true) return comesBack(id);
-      return once(id, () => (q.over === true ? startOver(id) : goOn(id)));
+      return q.over === true ? once(`${id}|over`, () => startOver(id)) : going.get(`${id}|over`) ?? once(id, () => goOn(id));
     }
     const k = ownClass(q.classId);
     if (!k) return NOT_YOURS;

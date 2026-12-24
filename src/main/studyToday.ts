@@ -76,8 +76,8 @@ export function readyFor(k: Klass): { ready: Ready[]; estimate: Estimate } {
 /** Will the day's plan really have this topic again on the day it is due? Only one of an exam that is planned for, and
  *  not over by then. (`sure`: the student said yes to what is on it.) */
 export function bringsBack(k: Klass, key: string, due: number): boolean {
-  const e = ahead(k, Date.now()) as (ExamAhead & { sure?: boolean }) | null;
-  const days = e && e.sure !== false && e.ready.some((r) => r.key === key) ? daysTo(e.date, Math.max(due, Date.now())) : -1;
+  const e = ahead(k, Date.now());
+  const days = e?.sure && e.ready.some((r) => r.key === key) ? daysTo(e.date, Math.max(due, Date.now())) : -1;
   return days >= 0 && days <= 21;
 }
 /** Google is asked once in ten minutes at most, whoever looks: the card, the build, and Milo's own word. */

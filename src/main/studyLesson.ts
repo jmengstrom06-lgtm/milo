@@ -5,7 +5,7 @@ import { LOST, type Course } from "./lessonPlace";
 import { pieceById, type ClassIndex, type Piece } from "./materialIndex";
 import { makeClassSet, pickMaterial, saysSomething, type ClassItem, type ClassSet, type ItemDeps, type SetAsk } from "./studyItems";
 import { topicKey } from "./topicKey";
-export { fitLesson, isOver, lessonIn, mergeLesson, nextStep, noQuestions, putBack, resumeOf, topicFor, withProgress, wrongs, type Course, type CourseSection, type LessonData, type LessonStep, type Resume } from "./lessonPlace";
+export { cameLater, fitLesson, isOver, lessonIn, mergeLesson, nextStep, noQuestions, putBack, resumeOf, topicFor, withProgress, wrongs, type Course, type CourseSection, type LessonData, type LessonStep, type Resume } from "./lessonPlace";
 export { LOST };
 
 /** What a section is made from. Not kept in the lesson: it is found again when it is needed (planFor). */
