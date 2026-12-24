@@ -74,7 +74,9 @@ export function registerStudyMap(): void {
     for (const x of ["exam", "date", "covers"] as const) if (!all[x]) delete all[x];
     if (said.covers !== undefined && !said.ok) delete all.ok; // (that yes was about something else)
     saveSaid(k.id, all);
-    return reply(k, remakeMap(k.id));
+    const map = remakeMap(k.id);
+    if (map?.confirmed) void prebuild(); // (his yes: today's questions can be built on it now)
+    return reply(k, map);
   });
   /** The page behind a receipt, from this Mac. */
   ipcMain.handle("kit:study-piece", (_e, classId: unknown, id: unknown) => {
