@@ -131,6 +131,117 @@ const yearFromReference = (reference: string) => {
   const m = /\((\d{4})[a-z]?\)/.exec(reference);
   return m ? validYear(m[1]) : undefined;
 };
+// ---------- the textbooks printed in the brief, read by code (the AI sometimes leaves them out of the spec) ----------
+// Every repeat below is bounded and runs on text whose blank space is already single spaces, so it stays fast on any brief.
+const BOOK_CUE = /(?<![\p{L}-])(?:(?:required|course|assigned|recommended) (?:textbook|text|book|reading)s?(?!\p{L})|(?:textbook|text)s? ?:)/iu;
+const PARTICLE = "(?:(?:de|del|della|der|den|di|da|du|dos|das|la|le|van|von|ter|ten) ){0,3}";
+const SURNAME = `${PARTICLE}\\p{Lu}[\\p{L}'\u2019-]{1,40}(?: ${PARTICLE}\\p{Lu}[\\p{L}'\u2019-]{1,40}){0,2}`;
+const AUTHOR = `${SURNAME}, \\p{Lu}\\.(?: ?-?\\p{Lu}\\.){0,4}(?:, (?:Jr\\.|Sr\\.|III?|IV))?`;
+/** "Surname, I. I., & Surname, I. (YYYY). ", at one exact place. */
+const REF_START = new RegExp(`(?!(?:And|See|Read|Use|Buy) )${AUTHOR}(?:(?:,? (?:&|and) |, )${AUTHOR}){0,20} \\((\\d{4})[a-z]?\\)\\. `, "uy");
+/** Where a reference can start: after a sentence, a colon, a bullet, or "is", "see" and the like. Never after a name. */
+const REF_PLACE = /(?:[.;:!?)\]*\u2022\u2013\u2014-]| (?:is|are|includes?|see|read|use|buy)) (?:and )?/giu;
+const BULLET = /^ ?(?:(?:[-*\u2022\u00b7\u25aa\u25e6\u2013\u2014]|\(?\d{1,2}[.)]) ?){0,2}/u;
+/** Words that say the reference after them only shows the format. */
+const SAMPLE = /\b(?:for example|examples?:|e\.g\.|sample (?:reference|citation|entry)|like this|this format|formatted)/i;
+const PUBLISHER_WORD = /^(?:\p{Lu}[\p{L}'\u2019&./-]*[,:]?|&|of|and|the|for|in|de|du|la|et|und)$/u;
+const AFTER_PUBLISHER = /^(?:[([\u2013\u2014-]|https?:|www\.|doi\b|ISBN)/i;
+/** "D.", "U.S.", "Vol.": the period does not end the sentence. */
+const SHORT_WORD = /^\(?(?:(?:\p{Lu}\.-?)+|(?:St|Dr|Mr|Mrs|Ms|Vol|No|vs|Univ)\.)$/u;
+const refAt = (s: string, at: number) => {
+  REF_START.lastIndex = at;
+  return REF_START.exec(s);
+};
+/** From the title at `at` to the end of the publisher; `end` 0 = not sure, `next` = where to read on. */
+function endOfBook(s: string, at: number): { end: number; next: number } {
+  const no = (next: number) => ({ end: 0, next });
+  let depth = 0;
+  let p = 0;
+  let word = at;
+  const stop = Math.min(s.length, at + 400);
+  for (let i = at; i < stop && !p; i++) {
+    const c = s[i];
+    if (c === " ") word = i + 1;
+    else if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (!depth && /[.?!]/.test(c) && s[i + 1] === " " && !SHORT_WORD.test(s.slice(Math.max(word, i - 12), i + 1))) p = i + 2;
+  }
+  if (!p) return no(at);
+  p += /^\([^()]{1,60}\)\. /.exec(s.slice(p, p + 70))?.[0].length ?? 0; // "ORGB. (6th ed.). Cengage."
+  let end = 0;
+  for (let n = 0; n < 10 && p < s.length; n++) {
+    const next = refAt(s, p);
+    // no publisher ("ORGB. Hitt, M. A."): the next book is read. No period after it ("Cengage Hitt, M. A."): where one
+    // ends is a guess, so neither is
+    if (next) return no(end || next[0].split(",")[0].includes(" ") ? p + next[0].length : p - 1);
+    const gap = s.indexOf(" ", p);
+    const raw = s.slice(p, gap < 0 ? s.length : gap);
+    if (AFTER_PUBLISHER.test(raw)) return end ? { end, next: end } : no(p);
+    const w = raw.replace(/;$/, "");
+    if (!PUBLISHER_WORD.test(w) || (!end && !/^\p{Lu}/u.test(w))) return no(at);
+    end = p + w.replace(/[,:]$/, "").length;
+    if (w !== raw || gap < 0 || (w.endsWith(".") && !SHORT_WORD.test(w))) return { end, next: end };
+    p = gap + 1;
+  }
+  return end && p >= s.length ? { end, next: end } : no(at);
+}
+/** The books on one line. ok = false: it shows a sample format, so nothing after that counts. */
+function booksOnLine(s: string): { books: Spec["textbooks"]; ok: boolean } {
+  const books: Spec["textbooks"] = [];
+  let from = 0;
+  let at = BULLET.exec(s)?.[0].length ?? 0;
+  for (;;) {
+    const m = refAt(s, at);
+    if (m) {
+      if (SAMPLE.test(s.slice(from, at))) return { books, ok: false };
+      const { end, next } = endOfBook(s, at + m[0].length);
+      const reference = s.slice(at, end);
+      const names = end ? surnamesFromReference(reference) : null;
+      const year = validYear(m[1]);
+      if (names && year) books.push({ reference, names, year });
+      from = next;
+    }
+    REF_PLACE.lastIndex = m ? from - 1 : Math.max(0, at - 1);
+    let place = REF_PLACE.exec(s);
+    // "St. John, K.": the period of a short word is not a place to start
+    while (place && place[0][0] === "." && SHORT_WORD.test(s.slice(Math.max(0, place.index - 12), place.index + 1).split(" ").pop()!)) place = REF_PLACE.exec(s);
+    if (!place) return { books, ok: !SAMPLE.test(s.slice(from)) };
+    at = place.index + place[0].length;
+  }
+}
+/** The course books printed in the brief as APA references after a cue ("Required texts: ..."), word for word. Unsure =
+ *  left out; nothing is completed. (pure) */
+export function textbooksInBrief(brief: string): Spec["textbooks"] {
+  const out: Spec["textbooks"] = [];
+  let list = false; // the lines right after a cue, while they begin with a reference
+  for (const raw of brief.split(/\r?\n/)) {
+    const line = raw.normalize("NFC").replace(/\s+/g, " ").trim();
+    const listed = list && !!refAt(line, BULLET.exec(line)?.[0].length ?? 0);
+    const cue = listed ? null : BOOK_CUE.exec(line);
+    list = false;
+    if (!listed && !cue) continue;
+    const got = booksOnLine(cue ? line.slice(cue.index + cue[0].length) : line);
+    out.push(...got.books);
+    list = got.ok;
+  }
+  return out;
+}
+const sameName = (a = "", b = "") => {
+  const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u2019/g, "'").toLowerCase();
+  return plain(a) === plain(b);
+};
+/** The spec's textbooks plus each one printed in the brief that is not among them, listed ones first, at most 6. (pure) */
+export function withBriefTextbooks(list: Spec["textbooks"], brief: string): Spec["textbooks"] {
+  const out = [...list];
+  for (const b of textbooksInBrief(brief)) {
+    const same = (x: Spec["textbooks"][number]) => sameName(x.names[0], b.names[0]);
+    if (out.some((x) => same(x) && x.year === b.year)) continue;
+    const noYear = out.findIndex((x) => same(x) && !x.year);
+    if (noYear >= 0) out[noYear] = b;
+    else if (out.length < 6) out.push(b);
+  }
+  return out;
+}
 /** The model's source_rule (an object, or JSON text) as a clean rule; anything unreadable is the empty rule. (pure) */
 function readSourceRule(x: unknown): Spec["sourceRule"] {
   const sr = ((typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return {}; } })() : x) || {}) as Record<string, unknown>;

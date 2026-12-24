@@ -14,7 +14,7 @@ import { scholarly } from "./writing";
 import { checkCitations } from "./citeCheck";
 import { repairCitations, whoOf, type Checker } from "./citeRepair";
 import { CHECK_MS, COULDNT, settle, within } from "./verify";
-import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
+import { complianceOf, type Answers, type Spec, type Written, withBriefTextbooks } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
 import { leaveProcessForStudent, madeUpProcess, processChecks, unhighlightProcess } from "./researchProcess";
@@ -543,6 +543,8 @@ export class Stopped extends Error {
 
 export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean; live?: LiveDoc; citeChecker?: Checker | null }) {
   const t0 = Date.now();
+  // the course books printed in the brief count even when the spec AI left them out (a copy: the caller's spec stays as it is)
+  spec = { ...spec, textbooks: withBriefTextbooks(spec.textbooks ?? [], brief) };
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
   const tell = (stage: SpecProgress["stage"], text: string, url?: string, more: { live?: string; say?: string } = {}) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url, ...more });
   const back = opts.resume && opts.resume.plan.parts.length === spec.parts.length ? opts.resume : null;
