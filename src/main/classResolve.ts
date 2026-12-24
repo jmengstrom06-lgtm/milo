@@ -30,19 +30,21 @@ export type ClassResolution<C> = {
   match: MatchKind;
   /** Named by its code or its whole name: enough to switch away from an open draft. */
   strong: boolean;
+  /** A course number that is not one of theirs was named: no class, and nothing in play may stand in for it. */
+  notTheirs?: boolean;
 };
 
 const SURE = 40; // a score this high names a class on its own
 const RIVAL = 15; // two classes within this many points of each other: ask
 /** Only the start of a message is read: a pasted essay must not stall Milo or name a class by accident. */
-const MAX_CHARS = 300;
+export const MAX_CHARS = 300;
 const MAX_WORDS = 60;
 
 // ---------- words ----------
 const STOP = new Set("a an and the of to in on at for as is it its i im me my mine we us our you your he she they them this that these those with from by be am are was were do does did done can could would should will just so or not no yes ok okay pls please u ur rn lol hey hi milo what whats when where which who why how about into up out get got need want help like one ones thing stuff some any all".split(" "));
 /** Words in course names that people also say for other reasons ("fix the introduction", "in my life", "history
  *  paper"): never name a class on their own, only with another word of the same name or "<word> class". */
-const GENERIC_NAME = new Set(
+export const GENERIC_NAME = new Set(
   "understanding general introduction intro principles principle fundamentals foundations topics topic survey analysis writing reading world life modern elementary advanced honors seminar special studies study history art arts music social society behavior behaviour physical health human culture media science sciences computer business law theory design data systems people power nature earth environment energy body mind language public family global contemporary american applied issues methods practice research problems ideas thought".split(" ")
 );
 /** Words in assignment titles that don't say which one (they only break ties). */
@@ -52,15 +54,15 @@ const ITEM_IDENT_TOO = new Set(["reflection", "reflections", "journal"]);
 /** Subjects a student may name that aren't one of their classes: matched exactly, never "fixed" into one that is. */
 const OTHER_SUBJECTS = new Set("biology bio chemistry chem physics history economics econ sociology philosophy physiology anatomy astronomy spanish french german theology religion music art marketing finance accounting nursing nutrition kinesiology government theory state status statement reliable relief".split(" "));
 /** Department codes that are everyday words: only with a course number or "class" right after ("mark 30023"). */
-const CODE_WORDS = new Set("mark art arts film life data play read will game form busy span come".split(" "));
+export const CODE_WORDS = new Set("mark art arts film life data play read will game form busy span come".split(" "));
 /** Short forms students use for a word of a class name ("calc" for calculus). Only these count as the start of a
  *  name word: "mark" is not marketing, "market" is not marketing, "gene" is not general. */
 const ABBREV = new Set("calc precalc trig alg stat stats psych crim geo geol bio chem orgo ochem econ phys physio anat anthro poli philo hist astro micro macro kines acct mktg mgmt comp gov govt lit soc socio org intro".split(" "));
 /** 2 to 4 letter words that are never initials. */
-const NOT_INITIALS = new Set("is it in on at as an am be by do go he if me my no of oh ok or so to up us we hi ya yo im id rn lol pls idk tho the and but for you can".split(" "));
+export const NOT_INITIALS = new Set("is it in on at as an am be by do go he if me my no of oh ok or so to up us we hi ya yo im id rn lol pls idk tho the and but for you can".split(" "));
 /** Department words a student says -> the codes they mean. Exact words only (plus plain typos of the long ones):
  *  never a prefix, so "final" is not FINA, "marked" not MARK, "comments" not COMM, "status" not STAT. */
-const NICK: Record<string, string[]> = {
+export const NICK: Record<string, string[]> = {
   geo: ["GEOL"], geology: ["GEOL"], geol: ["GEOL"],
   psych: ["PSYC", "PSY"], psychology: ["PSYC", "PSY"], psy: ["PSYC", "PSY"],
   english: ["ENGL"], eng: ["ENGL"], engl: ["ENGL"],
@@ -88,7 +90,7 @@ const VOICE: [RegExp, string][] = [
   [/\boh bee\b/g, "ob"],
   [/\binglish\b/g, "english"],
 ];
-const NUM_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+export const NUM_WORD: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
 const DIGIT_WORD: Record<string, string> = { zero: "0", oh: "0", o: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
 const KIND_WORDS = "week|lab|quiz|chapter|ch|essay|homework|hw|module|unit|exam|test|journal|entry|entries|case|analysis|project|reflection|assignment|part";
 const SYN: Record<string, string> = { hw: "homework", ch: "chapter", entry: "entries" };
@@ -154,16 +156,17 @@ export function dist(a: string, b: string, cap = 3): number {
 const singular = (w: string) => (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
 /** A typo or mishearing of `target`? Generic words and short words must be exact; real names allow one slip
  *  (two for long ones like "statistical"). Words that are other subjects or everyday look-alikes never stretch. */
-function near(tok: string, target: string, generic: boolean): boolean {
+export function near(tok: string, target: string, generic: boolean): boolean {
   if (tok === target || singular(tok) === singular(target)) return true;
+  if (/^m[ai]cro/.test(tok) && /^m[ai]cro/.test(target) && tok[1] !== target[1]) return false; // macro is not a slip of micro
   if (generic || OTHER_SUBJECTS.has(tok) || tok.length < 5 || target.length < 6) return false;
   const allow = target.length >= 10 ? 2 : 1;
   return dist(tok, target, allow) <= allow;
 }
 
 // ---------- one class ----------
-type Prepared<C> = { c: C; sig: string[]; subject: string; num: string; isLab: boolean; base: string; initials: string };
-function prepare<C extends ClassLike>(c: C): Prepared<C> {
+export type Prepared<C> = { c: C; sig: string[]; subject: string; num: string; isLab: boolean; base: string; initials: string };
+export function prepare<C extends ClassLike>(c: C): Prepared<C> {
   const label = (c.short || c.name).replace(/\s*\([^)]*\)\s*$/, "");
   const isLab = /\blab\b/i.test(label) || /\blab\b/i.test(c.name);
   const base = words(label.replace(/\blab\b/gi, " ")).join(" ");
@@ -178,6 +181,24 @@ function prepare<C extends ClassLike>(c: C): Prepared<C> {
 /** How a class was named. "code" and "full" are strong enough to switch away from an open draft. */
 export type MatchKind = "code" | "full" | "dept" | "name" | "initials" | "weak" | "none";
 const NUMBER_CUE = new Set(["in", "for", "of", "class", "course", "my", "the"]);
+
+/** Is this word a word for that department ("psych", "geology", "geolgy")? */
+export function meansDept(t: string, subject: string): boolean {
+  const nick = NICK[t] ?? NICK[singular(t)] ?? (t.length >= 6 ? Object.entries(NICK).find(([k]) => k.length >= 7 && near(t, k, false))?.[1] : undefined);
+  return !!subject && !!nick && nick.some((x) => x.toLowerCase() === subject);
+}
+/** "SPAN 19999": a department or class word followed by a 5-digit course number that none of his classes has. The
+ *  classes that word does name (maybe none), else null. "$15000" and "15000 words" are no course numbers. */
+function otherCourse<C extends ClassLike>(prepared: Prepared<C>[], w: string[], said: string): Prepared<C>[] | null {
+  for (let i = 1; i < w.length; i++) {
+    const [t, n] = [w[i - 1], w[i]];
+    if (!/^\d{5}$/.test(n) || prepared.some((p) => p.num === n) || said.includes(`$${n}`) || UNIT.test(w[i + 1] ?? "")) continue;
+    const named = prepared.filter((p) => t === p.subject || meansDept(t, p.subject) || p.sig.some((x) => !GENERIC_NAME.has(x) && (near(t, x, false) || (ABBREV.has(t) && x.startsWith(singular(t))))));
+    if ((named.length || NICK[t] || ABBREV.has(t)) && named.every((p) => p.num) && prepared.some((p) => p.num)) return named;
+  }
+  return null;
+}
+const UNIT = /^(words?|characters?|letters?|dollars?|bucks|steps?|points?|pages?|lines?|people|students|years?|miles?|times|percent)$/;
 
 /** How strongly the words name this class (0 = not at all), and how. */
 function scoreClass<C extends ClassLike>(p: Prepared<C>, w: string[]): { score: number; kind: MatchKind } {
@@ -201,8 +222,7 @@ function scoreClass<C extends ClassLike>(p: Prepared<C>, w: string[]): { score: 
     const t = w[i];
     const next = w[i + 1] ?? "";
     const codeWord = p.subject.length >= 3 && t === p.subject && (!CODE_WORDS.has(t) || /^\d+$/.test(next) || /^(class|course)$/.test(next));
-    const nick = NICK[t] ?? NICK[singular(t)] ?? (t.length >= 6 ? Object.entries(NICK).find(([k]) => k.length >= 7 && near(t, k, false))?.[1] : undefined);
-    if (codeWord || (nick && p.subject && nick.some((x) => x.toLowerCase() === p.subject))) (dept = true), deptAt.add(i);
+    if (codeWord || meansDept(t, p.subject)) (dept = true), deptAt.add(i);
   }
   if (dept) bump(60, "dept");
   // the name: every word ("writing as inquiry"), two or more ("org behavior"), or one word that only this kind of
@@ -332,6 +352,8 @@ export function resolveClass<C extends ClassLike>(said: string, courses: C[], op
     ask: course ? null : askFor(options.slice(0, 3)),
   });
 
+  const other = otherCourse(prepared, w, said);
+  if (other) return { ...result(null, "none", 0, null, other.map((p) => p.c)), notTheirs: true };
   if (top && top.score >= SURE && rivals.length) {
     return result(null, "none", 0, null, [top, ...rivals].map((r) => r.p.c), true);
   }
