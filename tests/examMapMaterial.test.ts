@@ -556,3 +556,140 @@ describe("time is bounded", () => {
     expect(best(() => examMap(i))).toBeLessThan(400);
   }, 120000);
 });
+
+// ---------- "Material by name, the last hole": subtitles, folders, the few words that sell or assign ----------
+/** As the titles above: one file, and exactly the topics it is material for. */
+function titled(syllabus: string, list: Row[], body = BODY2): string[] {
+  const wrong: string[] = [];
+  for (const [title, folder, want] of list) {
+    const got = map(syllabus, [[title, folder, body]]).topics.filter((t) => t.files.length).map((t) => t.name.toLowerCase());
+    const hoped = want ? want.split("|").map((x) => x.toLowerCase()) : [];
+    if (JSON.stringify(got.sort()) !== JSON.stringify(hoped.sort())) wrong.push(`${folder} / ${title}: material for [${got}], wanted [${hoped}]`);
+  }
+  return wrong;
+}
+const BODY2 = "Please read this page. Inventory, receivables, merchandising, cash, supply and demand, elasticity, the cell cycle, mitosis, the french revolution, pricing are named here once. Due Friday.";
+const NAMED = "Exam 2 covers inventory, receivables, merchandising, and cash.";
+const UNITS = "Exam 2 covers Chapters 5-7.";
+const MULTI = "Exam 2 will cover supply and demand, the cell cycle, the French Revolution, and pricing.";
+
+// (where the reviewer left a title open and the rule decides it, the rule is here; where the rule does not, it is left out)
+const REVIEWED: [string, string, Row[]][] = [
+  ["named topics", NAMED, [
+    ...rows("Module 6", "", "Inventory Lecture: Zoom Link", "Inventory Notes Check", "Inventory Review Session Sign Up", "Inventory Study Group", "Inventory Review Game", "Inventory Notes Rubric"),
+    ...rows("Content", "", "Week 6: Inventory, Quiz 3"),
+    ...rows("Module 4", "Cash", "Notes on Cash", "Cash Sheets"),
+    ...rows("Extras", "", "Class Cash Fund"),
+    ...rows("Start Here", "", "Cash Back Offer on Textbook"),
+    ...rows("Module 6", "Inventory", "Inventory Reading", "Inventory Guide", "Inventory Cheat Sheet", "Inventory Worked Examples"),
+    ...rows("Week 6: Inventory", "Inventory", "Study Guide"),
+    ...rows("Inventory Problem Set", "", "Part 1"),
+    ...rows("Inventory Project", "", "Guide"),
+    ...rows("Inventory Essay", "", "Examples"),
+    ...rows("Assignments / Inventory Homework", "", "Notes"),
+    ...rows("Inventory Quiz", "", "Week 6"),
+    ...rows("Activities", "", "Inventory in Class"),
+    ...rows("Module 8", "", "Receivables Notes Outline to fill in", "Receivables Guide to the Homework"),
+    ...rows("Module 5", "", "Merchandising Lecture Recording"),
+    ...rows("Module 4", "", "Cash Reading Response"),
+    ...rows("Exam 2", "Inventory|Cash", "Inventory and Cash Review"),
+    ...rows("Exam 2", "Inventory|Receivables", "Inventory, Receivables Notes"),
+    ...rows("Exam 2", "", "Exam 2 Review: Inventory and Cash"),
+    ...rows("Module 6", "", "Module 6 Review: Inventory Homework", "Inventory for Monday", "Inventory Notes Due Friday"),
+    ...rows("Module 6: Inventory", "Inventory", "Class Notes Oct 12"),
+    ...rows("Start Here: Cash for Books Program", "", "Intro"),
+    ...rows("Inventory Lab", "", "Summary"),
+  ]],
+  ["chapters by number", UNITS, [
+    ...rows("Module 6", "", "Chapter 6 Slides: Inventory", "Chapter 6 Lecture: Zoom Link", "Chapter 6 Notes: Homework Answers", "Chapter 6 Review: Answer Key", "Chapter 6 Reading - Quiz", "Chapter 6 Reading Check", "Chapter 6 Lecture - Recording Link", "Chapter 6 Class", "Chapter 6 for Monday", "Chapter 6 Notes - Extra Credit", "Chapter 6 Review - Kahoot", "Chapter 6 Intro: Survey", "Ch 6 Guide: Group Project", "Chapter 6 Study Guide: Sign Up for Review Session", "Chapter 6 Reading: Discussion Post", "Chapter 6 Examples: Homework 6", "Chapter 6 Summary: Paper Prompt", "Chapter 6 Reading List", "Chapter 6 Notes Template", "Chapter 16 Notes", "Chapter 6 Notes - Zoom Link and Passcode", "Chapter 6 Reading - Due Monday", "Chapter 6 Lecture: Cancelled"),
+    ...rows("Module 6", "Chapter 6", "Chapter 6 Part 2", "Chapter 6 Section 2 Notes"),
+    ...rows("Module 6", "Chapter 5|Chapter 6", "Chapters 5 and 6 Notes"),
+    ...rows("Chapter 6", "", "Class"),
+    ...rows("Chapter 6", "Chapter 7", "Chapter 7 Slides"),
+    ...rows("Later", "", "Chapter 60 Slides"),
+    ...rows("Unit 6", "", "Unit 6 Slides"),
+    ...rows("Chapter 6 Homework", "", "Part 1"),
+    ...rows("Assignments > Chapter 6 Problem Set", "", "Part 2"),
+    ...rows("Chapter 6 Quiz", "", "Formulas"),
+    ...rows("Chapter 6 Discussion", "", "Week 3"),
+  ]],
+  ["named folders that assign", NAMED, [
+    ...rows("Homework 6: Inventory", "", "Part 1"),
+    ...rows("Inventory Case Study", "", "Part 2"),
+    ...rows("Inventory Group Project", "", "Section 2"),
+    ...rows("Inventory Simulation", "", "Reference"),
+  ]],
+  ["several words", MULTI, [
+    ...rows("Start Here", "", "Supply List for Class", "Cell Phone Policy"),
+    ...rows("Week 3", "", "Demand Notes", "Supply and Demand Graphing Assignment"),
+    ...rows("Week 3", "Supply and demand", "Supply and Demand"),
+    ...rows("Unit 2", "", "Cell Notes", "Cycle Notes"),
+    ...rows("Unit 2", "cell cycle", "The Cell Cycle Lecture"),
+    ...rows("Other", "", "French Class Notes"),
+    ...rows("Unit 4", "", "Revolution Notes", "French Revolution Film Guide"),
+    ...rows("Unit 4", "French Revolution", "French Revolution Reading"),
+    ...rows("Bookstore", "", "Pricing Guide"),
+    ...rows("Start Here", "", "Pricing for the Textbook"),
+    ...rows("Week 6", "Pricing", "Pricing Notes"),
+  ]],
+];
+
+// ---- 40 and more of my own
+const ASSIGNS = ["Zoom", "Link", "Answers", "Answer Key", "Credit", "Kahoot", "Survey", "Post", "Prompt", "Due", "Cancelled", "Sign Up", "Game", "Exam", "Test", "Quiz", "Homework", "Project"];
+const MINE: [string, string, Row[]][] = [
+  ["a subtitle that goes on about the topic", NAMED, [
+    ...rows("Content", "Inventory", "Lecture 4: Inventory Turnover", "Slides - Inventory Methods", "Notes, Inventory Errors", "Ch 6 Slides: Inventory Costing"),
+    ...rows("Content", "", "Inventory Notes: Payroll", "Lecture 4: Inventory Homework", "Lecture 4: Payroll"),
+  ]],
+  ["a subtitle that says course work, though it names the topic", NAMED, ASSIGNS.map((w): Row => [`Slides: Inventory ${w}`, "Content", ""])],
+  ["a folder, and every folder above it", NAMED, [
+    ...rows("Course > Inventory", "Inventory", "Slides"),
+    ...rows("Module 6 > Inventory", "Inventory", "Lecture 2"),
+    ...rows("Assignments > Inventory", "", "Slides"),
+    ...rows("Homework > Inventory", "", "Lecture 2"),
+    ...rows("Projects > Module 3 > Inventory", "", "Notes"),
+    ...rows("Quizzes > Inventory", "", "Study Guide"),
+    ...rows("Homework 6: Inventory", "", "Slides"),
+  ]],
+  ["chapters in folders", UNITS, [
+    ...rows("Modules > Chapter 6", "Chapter 6", "Slides"),
+    ...rows("Assignments > Chapter 6", "", "Slides"),
+    ...rows("Labs > Chapter 6", "", "Notes"),
+    ...rows("Chapter 6 Homework", "", "Slides"),
+  ]],
+  ["class, a weekday, and words that sell", NAMED, [
+    ...rows("Content", "", "Inventory Class", "Inventory for Friday", "Inventory in Class", "Class Inventory"),
+    ...rows("Content", "Inventory", "Inventory Study Guide", "Inventory Textbook Chapter 6"),
+    ...rows("Campus Store", "", "Inventory Guide"),
+    ...rows("Book Orders", "", "Inventory Textbook"),
+    ...rows("Admin", "", "Inventory Guide"),
+  ]],
+  ["a chapter the syllabus names", "Exam 2 (Chapters 6-7)\nWeek 5  Chapter 6: Inventory Costing\nWeek 6  Chapter 7: Receivables\nWeek 7  Exam 2 (Chapters 6-7)", [
+    ...rows("Content", "Inventory Costing", "Ch 6 Slides: Costing Methods"),
+    ...rows("Content", "", "Ch 6 Slides: Costing Quiz", "Ch 6 Slides: Costing Homework", "Ch 6 Slides: Payroll"),
+  ]],
+  ["a chapter with no known name: the subtitle is all understood words", UNITS, [
+    ...rows("Content", "Chapter 6", "Ch 6 Slides: Summary", "Ch 6 Slides - Part 2"),
+    ...rows("Content", "", "Ch 6 Slides: Costing Methods", "Ch 6 Slides: Cost Flow Assumptions"),
+  ]],
+];
+
+describe("subtitles and folders: the last hole", () => {
+  for (const [name, syllabus, list] of REVIEWED) it(`reviewed, ${name}: ${list.length} titles`, () => expect(titled(syllabus, list)).toEqual([]));
+  for (const [name, syllabus, list] of MINE) it(`${name}: ${list.length} titles`, () => expect(titled(syllabus, list)).toEqual([]));
+  it("at least 40 of my own", () => expect(MINE.reduce((n, [, , list]) => n + list.length, 0)).toBeGreaterThanOrEqual(40));
+  it("a title or a folder full of 2,000 spaces takes no time", () => {
+    const gap = " ".repeat(2000);
+    const names = [`Inventory${gap}x`, `Inventory -${gap}x`, `Inventory:${gap}`, `${gap}- ${gap}Inventory${gap}-${gap}`, `Inventory ${`-${gap}`.repeat(5)}x`, `Chapter${gap}6${gap}-${gap}`];
+    let best = Infinity;
+    for (let k = 0; k < 3 && best >= 400; k++) {
+      // (new pages each time: nothing kept from the run before)
+      const pages = names.flatMap((n): Page[] => [[n, "Content", "Inventory."], ["Slides", n, "Inventory."]]);
+      const t = performance.now();
+      map(NAMED, pages);
+      map(UNITS, pages);
+      best = Math.min(best, performance.now() - t);
+    }
+    expect(best).toBeLessThan(400);
+  }, 60000);
+});
