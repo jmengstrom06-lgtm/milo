@@ -14,12 +14,13 @@ const within = <T,>(p: Promise<T>, ms: number): Promise<T> => Promise.race([p, n
 type Store = { notes: () => { title: string; body: string }[]; saveNote: GuideDeps["saveNote"]; linkNote: GuideDeps["linkNote"] };
 /** Everything the builder reads and writes, for one class. D2L not reachable (no portal, signed out, no matching
  *  course): `d2l` is false and the builder says so instead of guessing. */
-export async function guideDeps(portal: string, k: TaskClass, store: Store, progress: (t: string) => void): Promise<GuideDeps> {
+export async function guideDeps(portal: string, k: TaskClass, store: Store, progress: (t: string) => void): Promise<GuideDeps & { course: number | null }> {
   let c: Course | null = null;
   if (portal) c = courseForClass(k, await within(courses(portal), 8000).catch(() => [] as Course[]));
   const L = c ? `/d2l/api/le/${D2L_LE}/${c.id}` : "";
   type News = { Title?: string; Body?: { Text?: string; Html?: string } };
   return {
+    course: c?.id ?? null,
     now: () => Date.now(),
     d2l: !!c,
     calendar: async () => (await within(calendarDue(portal, 120), 12000)).filter((e) => e.courseId === c!.id).map((e) => ({ title: e.title, end: e.end, kind: e.kind })),

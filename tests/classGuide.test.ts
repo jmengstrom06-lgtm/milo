@@ -2,7 +2,7 @@
 // Dec 4 2026 (log 18:35:53): "make me a study guide for my next exam in stats" read nothing from the class and
 // was kept only in Milo's notes.
 import { describe, it, expect } from "vitest";
-import { buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, folderName, guideBody, GUIDE_FOLDER, isExam, TEXT_BUDGET, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
+import { aboutProblem, buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, folderName, guideBody, GUIDE_FOLDER, isExam, TEXT_BUDGET, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
 
 const NOW = new Date(2026, 11, 4, 12, 0, 0).getTime(); // Dec 4 2026, the day of the log
 const STAT = { id: "cmwmii5lb1", name: "Statistical Analysis", code: "INSC 20153" };
@@ -333,5 +333,33 @@ describe("the small pieces", () => {
     const at = (s: string) => 1 + d.text.indexOf(s);
     expect(d.requests).toContainEqual({ updateParagraphStyle: { range: { startIndex: at("Head"), endIndex: at("Head") + 5 }, paragraphStyle: { namedStyleType: "HEADING_2" }, fields: "namedStyleType" } });
     expect(d.requests).toContainEqual({ createParagraphBullets: { range: { startIndex: at("one"), endIndex: at("two") + 4 }, bulletPreset: "BULLET_DISC_CIRCLE_SQUARE" } });
+  });
+});
+
+describe("a guide about one problem of the homework (Dec 25: it made one for Exam 2)", () => {
+  const SAID = "Create me a study guide based on problem sixteen in my homework";
+  const focus = { name: "problem 16", asks: ["16a: state the hypotheses", "16b: find the p-value"], title: "CH08TwoGroupsHomework" };
+  it("about that problem and its chapter; no exam, and never somebody's answers", async () => {
+    const seen: unknown[] = [], f = fake({ focus: async () => focus, topics: async () => [...TOPICS, { Title: "CH08 Homework Answers", Url: "/content/a.docx", path: "Unit 3" }] });
+    const write = f.deps.write;
+    f.deps.write = async (q) => (seen.push(q.focus, q.exam, q.covers), write(q));
+    const r = await buildClassGuide(SAID, STAT, f.deps);
+    expect(seen).toEqual([focus, null, "problem 16 (chapter 8)"]);
+    expect(f.read).toEqual(["CH08 Confidence Intervals slides"]);
+    expect(r).toMatchObject({ ok: true, kind: "built", title: "Statistical Analysis: problem 16 study guide", exam: null });
+    expect((r as { say: string }).say).toMatch(/^This one is about problem 16 \(chapter 8\) on your homework\./);
+  });
+  it("the homework is not open, or no such problem: he says so and builds nothing", async () => {
+    for (const [got, says] of [[null, /can't see that Statistical Analysis homework/], [{ ask: "I see problems 1 and 2. Which one do you want?" }, /^I see problems/]] as const) {
+      const f = fake({ focus: async () => got as never }), r = await buildClassGuide(SAID, STAT, f.deps);
+      expect(r).toMatchObject({ kind: "ask", say: expect.stringMatching(says) });
+      expect(f.written).toEqual([]);
+    }
+  });
+  it("an exam guide is as ever", async () => {
+    const f = fake({ focus: async () => { throw new Error("asked"); } });
+    expect(await buildClassGuide(ASK, STAT, f.deps)).toMatchObject({ kind: "built", title: "Statistical Analysis: Exam 2 study guide" });
+    for (const s of ["make a study guide with practice questions", "study guide for exam 2 chapters 6 to 8", "a study guide for my next stats exam", "study guide with 10 questions"]) expect(aboutProblem(s), s).toBe(false);
+    for (const s of [SAID, "make a study guide for question 4", "study guide on number 16 of my homework", "a study guide for the last problem"]) expect(aboutProblem(s), s).toBe(true);
   });
 });

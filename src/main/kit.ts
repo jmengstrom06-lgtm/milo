@@ -561,10 +561,10 @@ export async function writeClassGuide(q: import("./classGuide").Parameters0): Pr
     {
       max_tokens: 6000,
       system: `${persona()}${classCtx}
-Write an exam study guide for a college student, organized by exam topic. ${rule} Formulas in plain text (no LaTeX). Short points a student can study from. Never write a "Sources" section, a date, or anything about the student personally.`,
+${q.focus ? "Write a study guide that teaches a college student everything needed to do the homework problem below, and problems like it: how to see which method it is, the ideas and formulas behind it, the steps, one worked example with other numbers and another story, and the common mistakes. Only what this problem needs, not the whole chapter. Do not give the answer to the problem itself." : "Write an exam study guide for a college student, organized by exam topic."} ${rule} Formulas in plain text (no LaTeX). Short points a student can study from. Never write a "Sources" section, a date, or anything about the student personally.`,
       tools: [GUIDE_TOOL],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: [...docs, { type: "text", text: `Class: ${q.className}\nExam: ${q.exam?.name ?? "the next exam"}\nCovers: ${q.covers}\n\n${parts.join("\n\n").slice(0, 70000) || "(no class material)"}` }] }],
+      messages: [{ role: "user", content: [...docs, { type: "text", text: `Class: ${q.className}\n${q.focus ? `The homework problem (${q.focus.name}), what each part asks:\n${q.focus.asks.join("\n").slice(0, 6000)}` : `Exam: ${q.exam?.name ?? "the next exam"}`}\nCovers: ${q.covers}\n\n${parts.join("\n\n").slice(0, 70000) || "(no class material)"}` }] }],
     },
     GUIDE_TOOL.name
   );

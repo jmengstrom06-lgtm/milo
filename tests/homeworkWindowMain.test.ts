@@ -88,10 +88,12 @@ vi.mock("../src/main/d2l", async (orig) => ({
   ...(await orig<typeof import("../src/main/d2l")>()),
   fileBase64: async (_portal: string, url: string) => (h.got.push(url), h.files[decodeURIComponent(new URL(url).pathname)]?.toString("base64") ?? null),
   contentTopics: async () => CLASS,
+  courses: async () => [{ id: 70707, name: "Statistical Analysis", short: "Statistical Analysis", code: "INSC 20153" }],
+  d2lOptional: async (_o: string, p: string) => (/content\/topics\/9$/.test(p) ? { Title: "CH08 Homework", Url: "/content/enforced/1-X/CH08_Homework.docx" } : null),
 }));
 vi.mock("../src/main/brain", async (orig) => {
   const real = await orig<typeof import("../src/main/brain")>();
-  return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && (name === "homework" || name === "pick") ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
+  return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && ["homework", "pick", "study_guide"].includes(name) ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
 });
 
 import { CLASS, DATA, homeworkDocx, sheet } from "../evals/wholeHomework";
@@ -155,7 +157,7 @@ const questions = () =>
         })
   );
 
-const call = (channel: string, ...args: unknown[]) => h.handlers.get(channel)!({}, ...args);
+const call = (channel: string, ...args: unknown[]) => h.handlers.get(channel)!({ sender: { send() {} } } as any, ...args);
 const fire = (channel: string) => {
   for (const f of h.listeners.get(channel) ?? []) f({});
 };
@@ -601,6 +603,30 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     expect(h.got.join(" ")).not.toMatch(/answers/i);
     // the pages are the same bytes in both calls (they come from the cache), and nothing of them is in the log
     expect(JSON.stringify(bodies[1].messages[0].content.slice(0, -1))).toBe(JSON.stringify(content.slice(0, -1)));
+    expect(logs()).not.toMatch(/SECRET/);
+  }, 30_000);
+
+  it("a study guide about a problem: the class of the homework, that problem, its chapter; not the next exam", async () => {
+    two();
+    chrome();
+    other().app = "Claude";
+    tell();
+    await front(other());
+    file();
+    h.url = TAB.replace("/7/", "/70707/"); // (a real course number: 4 digits or more)
+    h.files[`/d2l/api/le/1.100/70707${FILE}`] = homeworkDocx();
+    ai([q("16", "a"), q("16", "b"), q("17")]);
+    const list = h.tool!, wrote: any[] = [], SAID = "create me a study guide based on problem sixteen in my homework";
+    h.tool = (b) => (b.tools[0].name === "pick" ? { ids: [1, 2], ask: "" } : b.tools[0].name === "study_guide" ? (wrote.push(b), { title: "x", sections: [{ topic: "Two means", points: ["a point"] }] }) : list(b));
+    await call("kit:classes-save", [{ id: "s1", name: "Statistical Analysis", code: "INSC 20153", subject: "stats", color: "#fff" }, { id: "b1", name: "Biology", code: "BIOL 10504", subject: "science", color: "#fff" }], null);
+    const task = await call("kit:task-class", { request: SAID, app: "notes", portal: "https://tcu.brightspace.com" });
+    expect(task).toMatchObject({ classId: "s1", ask: null });
+    const r = await call("kit:guide", SAID, "https://tcu.brightspace.com");
+    expect(r).toMatchObject({ ok: true, kind: "built", title: "Statistical Analysis: problem 16 study guide", exam: null });
+    const said = JSON.stringify(wrote[0].messages);
+    expect(said).toMatch(/16a: SECRETASK 16a.*16b: SECRETASK 16b.*Covers: problem 16 \(chapter 8\)/);
+    expect(said).not.toMatch(/SECRETASK 17|Exam/);
+    expect(h.got.join(" ")).not.toMatch(/answers/i);
     expect(logs()).not.toMatch(/SECRET/);
   }, 30_000);
 

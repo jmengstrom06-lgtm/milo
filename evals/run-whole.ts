@@ -3,6 +3,7 @@
 // once, in the order of the page, and every answer right.
 import fs from "node:fs";
 import path from "node:path";
+import { writeClassGuide } from "../src/main/kit";
 import { answerThem, groups, listQuestions, misquoted, pick, toldAs, toQuestions, type Page, type Question } from "../src/main/homeworkAsk";
 import { dataSummary, docxParts, sheetsFor } from "../src/main/homeworkFile";
 import { answerList } from "../src/main/homeworkRun";
@@ -137,10 +138,28 @@ async function one(c: (typeof CASES)[number]): Promise<boolean> {
   for (const b of bad) console.log(`!! ${c.id}: ${b}`);
   return !bad.length;
 }
+/** "a study guide based on problem sixteen": what that problem needs, not the exam, and not its answers. */
+async function guide(): Promise<boolean> {
+  const t0 = Date.now(), bad: string[] = [], pages = docxParts(groupsDocx())!.flatMap((p) => ("text" in p ? [p] : [])), l = await listQuestions(pages, "");
+  if (!l.ok) return console.log(`FAIL whole-guide: ${l.text}`), false;
+  const p = await pick(l.data, "Create me a study guide based on problem sixteen in my homework");
+  if (!p.ok) return console.log(`FAIL whole-guide: ${p.text}`), false;
+  const some = l.data.filter((q) => p.data.ids.includes(q.id)), name = toldAs(l.data, p.data.ids);
+  if (name !== "problem 16") bad.push(`it is about "${name || p.data.ask}"`);
+  const g = await writeClassGuide({ className: "Statistical Analysis", exam: null, covers: name, fromClass: false, material: { files: [], pdfs: [], syllabus: "", homework: [], notes: [] }, focus: { name, asks: some.map((q) => `${q.label}: ${q.asks}`), title: "" } });
+  if (!g.ok) return console.log(`FAIL whole-guide: ${g.text}`), false;
+  const all = g.sections.map((s) => `${s.topic}\n${s.points.map((x) => `  - ${x}`).join("\n")}`).join("\n");
+  if (!/two|independent|difference/i.test(all) || !/hypothes/i.test(all)) bad.push("it does not teach what problem 16 needs");
+  if (all.length < 1200) bad.push(`only ${all.length} characters`);
+  console.log(`${bad.length ? "FAIL" : "PASS"} whole-guide: ${g.sections.length} sections, ${all.length} characters, ${((Date.now() - t0) / 1000).toFixed(0)} s\n${all.slice(0, 3500)}`);
+  for (const b of bad) console.log(`!! whole-guide: ${b}`);
+  return !bad.length;
+}
 /** true = every one that was run is right */
 export async function runWhole(only: string[], repeat: number): Promise<boolean> {
   let good = true;
   if (!only.length || only.includes("whole-said")) good = await sentences(repeat);
+  if (!only.length || only.includes("whole-guide")) good = (await guide()) && good;
   for (const c of CASES.filter((x) => !only.length || only.includes(x.id))) for (let i = 0; i < repeat; i++) good = (await one(c)) && good;
   return good;
 }
