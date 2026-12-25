@@ -4689,7 +4689,7 @@ export default function App() {
       window.milo.convo.note({ type: "did", what: `Answered ${out.results.length} question${out.results.length === 1 ? "" : "s"} on the worksheet${sweepFill.current && !out.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${out.missed.length ? ` (missed ${out.missed.join(", ")})` : ""}` });
       window.milo.convo.note({ type: "doc", kind: "worksheet", title: "the worksheet on screen" });
     }
-    await say(sweepSummary(out, sweepFill.current && !out.readOnly));
+    await say(sweepSummary(out, sweepFill.current && !out.readOnly, ask));
     setBubble(null);
     await hops;
     over();

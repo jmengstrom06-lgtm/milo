@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COULDNT } from "../src/main/verify";
-import { labelNum, sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { labelNum, sweepCore, namesSome, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 
 // A fake page: questions at y positions, a viewport that scrolls, fills that may fail.
 function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }[], opt: { view?: number; step?: number; failOnce?: string[]; neverSticks?: string[]; blindTo?: string[]; startAt?: number } = {}) {
@@ -310,5 +310,15 @@ describe("the sweep's read-back can't run", () => {
   it("only showing answers (no fill): no read-back, no warning", async () => {
     const o = await sweepCore(withBrokenReadBack(2), { fill: false });
     expect(o.unchecked).toBeUndefined();
+  });
+});
+
+describe("only some, typed in (Dec 25)", () => {
+  const out = (unseen: string[]) => ({ results: [{ label: "2", answer: "5", filled: true }], missed: [], unseen });
+  it("what he was told to leave is not something he never saw", () => {
+    expect(sweepSummary(out(["3"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty.");
+    expect(sweepSummary(out(["3", "4", "5", "6", "7"]), true, "only do 2 and 14")).toBe("Filled 1. I left the others empty.");
+    expect(sweepSummary(out(["3"]), true, "do this worksheet")).toMatch(/I never saw number 3/);
+    expect(["fill in this worksheet", "do my homework please", "complete the assignment"].some(namesSome)).toBe(false);
   });
 });

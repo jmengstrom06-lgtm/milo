@@ -330,8 +330,10 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   return { results, missed, unseen, readOnly, ...(unchecked && opt.fill ? { unchecked: true } : {}) };
 }
 
-/** What Milo says at the end: only what's true. (pure) */
-export function sweepSummary(o: SweepOutcome, fill: boolean): string {
+/** He named some of the questions, or some to leave out ("only 2 and 14", "skip number 3", "part b"). (pure) */
+export const namesSome = (said: string) => /\b(?:only|just|skip(?:ping)?|except|besides|without|leave|leaving|not|don'?t|part [a-h]|(?:number|problem|question)s? \w+ and)\b/i.test(said);
+/** What Milo says at the end: only what's true. `said` = what he was asked: a gap he was told to leave is not "never seen". (pure) */
+export function sweepSummary(o: SweepOutcome, fill: boolean, said = ""): string {
   const n = o.results.length;
   const filled = o.results.filter((r) => r.filled).length;
   if (!n) return "I didn't find any questions I could answer on this page.";
@@ -352,7 +354,7 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   const only = !fill && o.stuck ? " I could only read what is on the screen. The page didn't move when I scrolled, so there may be more." : "";
   if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${only}${above}${notFound}${notRead}`;
   if (!fill) return `${only ? "" : "Done. "}${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${only}${above}${notFound}${notRead}`;
-  const unseen = o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
+  const unseen = o.unseen?.length && namesSome(said) ? (o.unseen.length > 4 ? " I left the others empty." : ` I left ${nums(o.unseen)} empty.`) : o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
   if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
   return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}? The answers are on the card.${unseen}${check}`;
