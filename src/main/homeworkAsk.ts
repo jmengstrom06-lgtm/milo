@@ -2,6 +2,7 @@
 // question, then it answers from that list. Code gives the names, does the sums and counts what is missing, so a question
 // can not get lost, change its name or be called done when it is not. No screen and no network here but the AI's door.
 
+import { createHash } from "node:crypto";
 import { callTool, persona } from "./brain";
 import type { ApiErr, ApiOk } from "./brain";
 import { runMath } from "./mathcheck";
@@ -205,6 +206,20 @@ export function groups(list: Question[], size = 6): Question[][] {
 export async function listQuestions(pages: Page[], said: string, ask: Ask = askAi, signal?: AbortSignal): Promise<ApiOk<Question[]> | ApiErr> {
   const r = await ask(pages, `Give the LIST of this homework: every question and part, top to bottom. No answers.${said ? ` (The student said: "${said}". List them all the same.)` : ""}`, signal);
   return r.ok ? { ok: true, data: toQuestions(Array.isArray(r.data.questions) ? r.data.questions : []) } : r;
+}
+
+/** The list of the homework he is on, kept while its file is the same: "Store_Layouts" is one line now and one line when he
+ *  asks for the rest. In memory only, for one homework, 2 hours. He says something was missed or changed: read again. */
+let kept: { key: string; list: Question[]; at: number } | null = null;
+export const forgetList = () => void (kept = null);
+export async function listOnce(pages: Page[], said = "", ask: Ask = askAi, signal?: AbortSignal): Promise<ReturnType<typeof listQuestions> extends Promise<infer R> ? R & { again?: boolean } : never> {
+  const h = createHash("sha256");
+  for (const p of pages) for (const v of Object.values(p)) h.update(String(v)).update("\0");
+  const key = h.digest("hex");
+  if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
+  const r = await listQuestions(pages, "", ask, signal); // (never his words: the list is the same whatever he asks for)
+  if (r.ok && r.data.length) kept = { key, list: structuredClone(r.data), at: Date.now() };
+  return r;
 }
 
 /** The functions of calc, in the sandbox. */
