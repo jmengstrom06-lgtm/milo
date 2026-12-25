@@ -86,14 +86,15 @@ export function wantedRange(text: string): SweepRange | null {
   return null;
 }
 
-export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null }): Promise<SweepOutcome> {
+export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null; /** typing: the numbers he said to leave (toldToLeave) */ leave?: ((n: number) => boolean) | null }): Promise<SweepOutcome> {
   const opt = { ...optIn };
   const max = opt.maxPages ?? 30;
-  const range = opt.range ?? null;
+  const range = opt.range ?? null, leave = opt.leave ?? null;
   // never change the caller's deps; a picked area is a fixed spot on the screen: scrolling would slide other content into it
   const d: SweepDeps<T> = opt.noScroll ? { ...dIn, scroll: async () => false, up: async () => false, top: async () => {} } : { ...dIn };
   // a range keeps its numbers (and unnumbered fields like Name); numbers outside it are dropped
-  const inRange = (it: T) => !range || isNaN(labelNum(it.label)) || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to);
+  // (and what he said to leave is never filled, whatever the AI lists)
+  const inRange = (it: T) => isNaN(labelNum(it.label)) || ((!range || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to)) && !leave?.(labelNum(it.label)));
   let placed = false; // questions carry their place
   const plan0: typeof dIn.plan = async (skip) => {
     const p = await dIn.plan(skip);
@@ -105,8 +106,8 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   let unchecked = false; // a read-back of the page failed (RC4)
   type Plan = Awaited<ReturnType<typeof dIn.plan>>;
   const ranged = (p: Plan): Plan => {
-    if (!p.ok || !range) return p;
-    if (p.items.some((it) => labelNum(it.label) > range.to)) pastRange = true;
+    if (!p.ok || (!range && !leave)) return p;
+    if (range && p.items.some((it) => labelNum(it.label) > range.to)) pastRange = true;
     return { ...p, items: p.items.filter(inRange) };
   };
   d.plan = async (skip) => ranged(await plan0(skip));
@@ -345,7 +346,10 @@ const numbersIn = (list: string) => {
 /** Which numbers he said to leave: "skip 3 and 5" those, "only 2 and 14" all others. null = he named none. (pure) */
 export function toldToLeave(said: string): ((n: number) => boolean) | null {
   const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'");
+  // ("only 2 decimals", "just one try" name no question: a bare number counts only when the sentence ends or goes on after it)
+  const real = (m: RegExpMatchArray) => /\b(?:problems?|questions?|numbers?|q)\b|#/.test(m[0]) || /^\s*(?:$|[,.;!?]|(?:and|but|or|then|please|for me|today|now|thanks)\b|(?:on|in|of|from) (?:my|the|this)\b)/.test(t.slice(m.index! + m[0].length));
   const skip = [...t.matchAll(new RegExp(`\\b(?:skip(?:ping)?|except(?: for)?|besides|without|leave|leaving|not|don't)\\s+${FEW}`, "g"))], only = [...t.matchAll(new RegExp(`\\b(?:only|just)\\s+${FEW}`, "g"))];
+  for (const l of [skip, only]) l.splice(0, l.length, ...l.filter(real));
   if (!skip.length && !only.length) return null;
   const no = new Set(skip.flatMap((m) => [...numbersIn(m[1])])), yes = new Set(only.flatMap((m) => [...numbersIn(m[1])]));
   return (n) => no.has(n) || (yes.size > 0 && !yes.has(n));

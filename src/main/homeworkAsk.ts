@@ -216,7 +216,7 @@ export async function listOnce(pages: Page[], said = "", ask: Ask = askAi, signa
   const h = createHash("sha256");
   for (const p of pages) for (const v of Object.values(p)) h.update(String(v)).update("\0");
   const key = h.digest("hex");
-  if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
+  if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|(?:you|he|it) (?:skipped|left)|not all|there (?:are|is|should be)|too few|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
   const r = await listQuestions(pages, "", ask, signal); // (never his words: the list is the same whatever he asks for)
   if (r.ok && r.data.length) kept = { key, list: structuredClone(r.data), at: Date.now() };
   return r;

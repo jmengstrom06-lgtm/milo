@@ -7,7 +7,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
 import { findOption, sweepPlan } from "../src/main/brain";
-import { sweepCore, sweepSummary } from "../src/main/sweepCore";
+import { sweepCore, sweepSummary, toldToLeave } from "../src/main/sweepCore";
 import { FREEFORM, SHEETS, renderSheet, type FreeForm } from "./worksheets";
 import type { PlaceMemory } from "../src/main/samePlace";
 import { HARD } from "./hardSheets";
@@ -184,7 +184,7 @@ async function main() {
         },
         stopped: () => false,
       },
-      { fill: true }
+      { fill: true, leave: toldToLeave(s.ask) }
     );
     let g: { right: number; total: number; wrong: string[]; blank: string[] };
     if (expected) {

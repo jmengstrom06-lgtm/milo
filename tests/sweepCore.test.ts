@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COULDNT } from "../src/main/verify";
-import { labelNum, sweepCore, namesSome, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { labelNum, sweepCore, namesSome, sweepSummary, toldToLeave, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 
 // A fake page: questions at y positions, a viewport that scrolls, fills that may fail.
 function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }[], opt: { view?: number; step?: number; failOnce?: string[]; neverSticks?: string[]; blindTo?: string[]; startAt?: number } = {}) {
@@ -329,5 +329,12 @@ describe("only some, typed in (Dec 25)", () => {
     expect(sweepSummary(out(["3", "7"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty. I never saw number 7, so check it's answered.");
     expect(sweepSummary(out(["3", "4"]), true, "only do problems 2 through 4")).toMatch(/^Filled 1. I never saw numbers 3 and 4/);
     expect(sweepSummary(out(["8"]), true, "do it, skip problem five and number eight")).toBe("Filled 1. I left number 8 empty.");
+  });
+  it("what he said to leave is never typed in, also when the AI lists it; a number that names no question changes nothing", async () => {
+    for (const [said, typed] of [["skip number 2", ["1", "3"]], ["only do 1 and 3", ["1", "3"]], ["fill it in", ["1", "2", "3"]], ["round to only 2 decimals", ["1", "2", "3"]], ["just 2 tries each", ["1", "2", "3"]]] as const) {
+      const p = fakePage(sheet(3));
+      await sweepCore(p.deps, { fill: true, leave: toldToLeave(said) });
+      expect([...p.filled].sort(), said).toEqual(typed);
+    }
   });
 });

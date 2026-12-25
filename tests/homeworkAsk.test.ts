@@ -1,6 +1,6 @@
 // The list, the names, the sums and the count of a whole homework. The AI is a fake here.
 import { describe, expect, it } from "vitest";
-import { answerThem, fillIn, groups, listQuestions, misquoted, pick, problemsOf, STATS, toldAs, toQuestions, wantsAll, workOut, type Ask, type AskPick, type Question } from "../src/main/homeworkAsk";
+import { forgetList, listOnce, answerThem, fillIn, groups, listQuestions, misquoted, pick, problemsOf, STATS, toldAs, toQuestions, wantsAll, workOut, type Ask, type AskPick, type Question } from "../src/main/homeworkAsk";
 
 const q = (problem: string, part = "", extra = "", more: { section?: string; files?: string[] } = {}) => ({ section: "", files: [], ...more, problem, part, extra, asks: `what ${problem}${part}${extra} asks` });
 const names = (...raw: ReturnType<typeof q>[]) => toQuestions(raw).map((x) => x.label);
@@ -137,5 +137,29 @@ describe("answers", () => {
   it("an answer for a question nobody asked about changes nothing", async () => {
     const r = await answerThem([], [list[0]] as Question[], "", "", fake([a(9, "x"), a(1, "one")]));
     expect(r).toEqual({ ok: true, data: [{ id: 1, answer: "one", work: "w" }] });
+  });
+});
+
+describe("the list is read once", () => {
+  it("the same homework: the same list, a copy; another file, an error, nothing found or \"you skipped some\": read again", async () => {
+    forgetList();
+    let reads = 0, got: unknown = { questions: [{ section: "", problem: "16", part: "a", extra: "", asks: "x", files: [] }] }, ok = true;
+    const ask = async () => (reads++, ok ? { ok: true as const, data: got as never } : { ok: false as const, kind: "other" as never, text: "no" });
+    const one = [{ text: "homework one" }], two = [{ text: "homework two" }];
+    const a = await listOnce(one, "", ask);
+    if (a.ok) a.data[0].label = "changed by somebody";
+    expect(await listOnce(one, "only do 16", ask)).toMatchObject({ ok: true, again: true, data: [{ label: "16a" }] });
+    expect(reads).toBe(1);
+    for (const s of ["you missed one", "you skipped some", "do all of them, there are ten", "that's not all"]) await listOnce(one, s, ask);
+    expect(reads).toBe(5);
+    await listOnce(two, "", ask);
+    expect(reads).toBe(6);
+    forgetList();
+    ok = false;
+    expect((await listOnce(one, "", ask)).ok).toBe(false);
+    (ok = true), (got = { questions: [] });
+    await listOnce(one, "", ask);
+    await listOnce(one, "", ask);
+    expect(reads).toBe(9);
   });
 });
