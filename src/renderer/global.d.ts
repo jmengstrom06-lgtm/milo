@@ -281,7 +281,7 @@ declare global {
       macSay: (text: string) => Promise<{ ok: true; audio: string } | { ok: false; text: string }>;
       onFlag: (fn: () => void) => () => void;
       setClickable: (clickable: boolean) => void;
-      frogRect: (r: { x: number; y: number; width: number; height: number }) => void;
+      frogRect: (r: { x: number; y: number; width: number; height: number }, /** the card with the answers; null = it is gone */ card?: MiloBox | null) => void;
       ask: (history: { role: "user" | "assistant"; content: string }[]) => Promise<{ ok: boolean; text: string }>;
       route: (
         text: string,
@@ -523,7 +523,7 @@ declare global {
       stopResearch: () => void;
       openUrl: (url: string) => void;
       onResearch: (cb: (ev: ResearchEvent) => void) => () => void;
-      sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean }) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect; /** the number of its picture */ look?: number; /** the window he is working in */ window?: MiloBox } | Err>;
+      sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean; /** all of it at once: its file, or these screens; true = keep sharp pictures */ whole?: "file" | number[] | true }) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect; /** the number of its picture */ look?: number; /** the window he is working in */ window?: MiloBox; /** the whole homework, listed (homeworkRun.ts) */ whole?: import("../main/homeworkRun").Listed } | (Err & { /** no such homework */ none?: boolean })>;
       /** Showing answers (readThrough.ts): move the page and keep a picture, read a kept one, let one go (no number: all). */
       sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<{ ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; home?: boolean; blank?: boolean } | Err>;
       sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean; limit?: boolean; dead?: boolean })>;

@@ -71,12 +71,16 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
-import { chooseWindow, cut, middle, isBubble, questionOwner, scrollSpot, seesTwo, type Win } from "./runWindow";
+import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
+import { PDFDocument } from "pdf-lib";
+import { dataFile, dataSummary, docxParts, topicOf, type Part } from "./homeworkFile";
+import { answerThem, groups, listQuestions, type Page, type Question } from "./homeworkAsk";
+import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { SweepLooks } from "./sweepLooks";
 import { areThere, around, wordsOf, type Words } from "./tagCheck";
-import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
+import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, contentTopics, D2L_LE, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
@@ -107,7 +111,7 @@ import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallba
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
-import { planBlocks } from "./focusRules";
+import { isBrowser, planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
@@ -245,7 +249,7 @@ function createOverlay() {
   overlay.webContents.on("render-process-gone", (_e, details) => {
     pageClickable = false;
     overFrog = false;
-    frogRect = null;
+    frogRect = cardRect = null;
     applyClickable();
     bb("app", "overlay_gone", { reason: details.reason });
     if (Date.now() - overlayReloadAt < 60_000) return;
@@ -441,6 +445,7 @@ const ASKED = { ok: false as const, text: "", asked: true };
 let pageClickable = false;
 let overFrog = false;
 let frogRect: { x: number; y: number; width: number; height: number } | null = null;
+let cardRect: ScreenRect | null = null; // the card with the answers (Dec 24: the wheel over it scrolled the chat behind it until he clicked Milo)
 let handsBusy = 0; // while Milo clicks/types for you, his own window must never catch the click
 let overlayReloadAt = 0; // last reload of a crashed overlay page
 function applyClickable() {
@@ -453,7 +458,8 @@ ipcMain.on("milo:set-clickable", (_e, clickable: boolean) => {
   pageClickable = !!clickable;
   applyClickable();
 });
-ipcMain.on("milo:frog-rect", (_e, r: { x: number; y: number; width: number; height: number }) => {
+ipcMain.on("milo:frog-rect", (_e, r: { x: number; y: number; width: number; height: number }, card?: ScreenRect | null) => {
+  if (card !== undefined) cardRect = card && [card.x, card.y, card.width, card.height].every((n) => Number.isFinite(n)) ? card : null;
   if (r && [r.x, r.y, r.width, r.height].every((n) => Number.isFinite(n))) frogRect = r;
 });
 setInterval(() => {
@@ -462,8 +468,8 @@ setInterval(() => {
   const b = overlay.getBounds();
   const x = p.x - b.x;
   const y = p.y - b.y;
-  const pad = 8;
-  const over = x >= frogRect.x - pad && x <= frogRect.x + frogRect.width + pad && y >= frogRect.y - pad && y <= frogRect.y + frogRect.height + pad;
+  const on = (r: NonNullable<typeof frogRect>, pad: number) => x >= r.x - pad && x <= r.x + r.width + pad && y >= r.y - pad && y <= r.y + r.height + pad;
+  const over = on(frogRect, 8) || (!!cardRect && on(cardRect, 0));
   if (over !== overFrog) {
     overFrog = over;
     applyClickable();
@@ -2653,7 +2659,7 @@ async function doTask(task: string, byAI = false) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null };
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework };
 /** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
  *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
  *  window he works in and there is no list. */
@@ -2733,12 +2739,15 @@ function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, 
   bb("sweep", "sweep_place", { known: placed.length - places.fresh, fresh: places.fresh, ms: Date.now() - t0 });
 }
 
-ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
+ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean; /** the whole homework at once: from its file, from these screens, or (true) keep sharp pictures from now on */ whole?: "file" | number[] | true }) => {
   if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
   if (opts?.run && placeRun?.id !== opts.run) forgetPlaces(), (placeRun = { id: opts.run, found: false, typed: false, over: new AbortController(), win: null });
   const run = opts?.run ? placeRun : null;
   if (run) places.start(run.id);
+  if (run && opts?.whole) run.pics ??= new Map();
   try {
+    if (run && opts?.whole === "file") return await wholeHomework(run, await homeworkSource(), askWords(extra));
+    if (run && Array.isArray(opts?.whole)) return await wholeHomework(run, await screenPages(run, opts.whole), askWords(extra));
     return await sweepLook(run, !!run && !!opts?.show, skip, extra, name);
   } finally {
     keepPlaces();
@@ -2770,7 +2779,126 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   if (!run || run !== placeRun) return seen.reply; // (not after a Stop)
   const gray = onlyWindow(placeGray(shot.full), shot, run);
   placeItems(run, gray, shot.pxPerPt, mask, seen, show);
-  return { ...seen.reply, look: looks.begin({ shot, gray, scale: shot.pxPerPt, mask }), window: windowNow(run) };
+  const look = looks.begin({ shot, gray, scale: shot.pxPerPt, mask });
+  if (seen.reply.next) run.pics = undefined; // (one question on each page: he reads page by page, as before)
+  run.pics?.set(look, Promise.resolve({ jpeg: sharp(shot, run) }));
+  return { ...seen.reply, look, window: windowNow(run) };
+}
+
+// ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
+/** `list` is there once the AI has listed the questions; `data` = what is in the data files, by the name on the page. */
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<Map<string, string>> };
+type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null };
+const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
+/** The homework's window alone, as sharp as the AI can see it. (The whole screen made small left it half blind.) */
+function sharp(shot: Shot, run: PlaceRun | null): string {
+  const all = shot.full.getSize(), { workArea, bounds, pxPerPt } = shot, b = areaPixels(runBox(run) ?? windowBox(run) ?? workArea, bounds, pxPerPt);
+  const x = Math.max(0, Math.round(b.x)), y = Math.max(0, Math.round(b.y)), width = Math.min(all.width - x, Math.round(b.width)), height = Math.min(all.height - y, Math.round(b.height));
+  const img = width > 40 && height > 40 && (width < all.width || height < all.height) ? shot.full.crop({ x, y, width, height }) : shot.full, s = img.getSize();
+  const k = Math.min(1, EDGE / Math.max(s.width, s.height), Math.sqrt((TILES * 784) / (s.width * s.height)) * 0.985);
+  return (k < 1 ? img.resize({ width: Math.round(s.width * k), height: Math.round(s.height * k), quality: "best" }) : img).toJPEG(82).toString("base64");
+}
+/** What the browser window on the screen shows, when the student works in it or only talks beside it. (He works in another
+ *  app: then the homework is there, whatever an old tab behind it shows.) */
+async function homeworkTab(): Promise<string> {
+  const front = workWindow?.app ?? "", list = await listWindows();
+  if (isPaused() || smokeOn() || (front && !isBrowser(front) && !isChat(front))) return "";
+  const shown = list && visibleWindows(list, screen.getPrimaryDisplay().bounds).find(({ win, share }) => isBrowser(win.app) && share > 0.08)?.win.app;
+  const app = isBrowser(front) ? front : shown;
+  return app ? (await activeTab(app).catch(() => ({ url: "" }))).url : "";
+}
+const courseOf = (url: string) => {
+  const t = topicOf(url), u = t ? null : /^https:\/\/[^/]+\.(?:brightspace|d2l|desire2learn)\.com\//i.test(url) ? new URL(url) : null, ou = Number(u && (u.searchParams.get("ou") ?? u.pathname.match(/^\/d2l\/(?:le\/(?:lessons|content)|home)\/(\d+)/i)?.[1]));
+  return t ? { origin: t.origin, course: t.course } : u && ou ? { origin: u.origin, course: ou } : null;
+};
+const FILE_MOST = 12e6, PDF_PAGES = 20; // (a whole textbook is no homework: there he starts where the student is)
+/** The file the open tab shows, as pages for the AI. null = there is none that can be read completely. */
+async function homeworkSource(): Promise<Source | null> {
+  const url = await homeworkTab(), topic = topicOf(url), where = courseOf(url);
+  const get = (at: string) => fileBase64(where!.origin, at, FILE_MOST).catch(() => null);
+  let b64: string | null = null;
+  if (topic) b64 = await get(`${topic.origin}/d2l/api/le/${D2L_LE}/${topic.course}/content/topics/${topic.topic}/file`);
+  else if (/^https:[^?#]+\.pdf(?:[?#]|$)/i.test(url)) b64 = where ? await get(url) : await publicPdf(url);
+  if (!b64) return null;
+  const buf = Buffer.from(b64, "base64"), kind = fileKind(buf);
+  if (kind === "pdf") {
+    const n = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false }).then((d) => d.getPageCount(), () => 0);
+    return n && n <= PDF_PAGES ? { how: "pdf", pages: [{ pdf: b64 }], class: where } : null;
+  }
+  const parts = kind === "docx" ? docxParts(buf) : null, pages = parts && picturesFor(parts);
+  return pages && { how: "word", pages, class: where };
+}
+async function publicPdf(url: string): Promise<string | null> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null), buf = r?.ok ? Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+  return buf && buf.length <= FILE_MOST && buf.subarray(0, 5).toString("latin1") === "%PDF-" ? buf.toString("base64") : null;
+}
+/** The pictures of a Word file, cut as Word shows them. null = one of them cannot be opened. */
+function picturesFor(parts: Part[]): Page[] | null {
+  const many = parts.filter((p) => "picture" in p).length > 20, out: Page[] = [];
+  for (const p of parts) {
+    if ("text" in p) {
+      out.push(p);
+      continue;
+    }
+    const img = nativeImage.createFromBuffer(p.picture), { width, height } = img.getSize();
+    if (img.isEmpty()) {
+      if (p.crop || p.type !== "image/gif") return null;
+      out.push({ b64: p.picture.toString("base64"), type: p.type });
+      continue;
+    }
+    const c = p.crop, cut = c ? img.crop({ x: Math.round(c.left * width), y: Math.round(c.top * height), width: Math.max(1, Math.round((1 - c.left - c.right) * width)), height: Math.max(1, Math.round((1 - c.top - c.bottom) * height)) }) : img;
+    const s = cut.getSize(), k = Math.min(1, (many ? 1900 : EDGE) / Math.max(s.width, s.height));
+    if (!c && k === 1 && p.picture.length < 3e6) out.push({ b64: p.picture.toString("base64"), type: p.type });
+    else out.push({ b64: (k < 1 ? cut.resize({ width: Math.round(s.width * k), height: Math.round(s.height * k), quality: "best" }) : cut).toJPEG(88).toString("base64"), type: "image/jpeg" });
+  }
+  return out;
+}
+/** The screens he went through, top to bottom. */
+async function screenPages(run: PlaceRun, order: number[]): Promise<Source | null> {
+  const got = await Promise.all(order.slice(0, 60).map((n) => run.pics?.get(Number(n)) ?? null)), many = got.length > 20, url = await homeworkTab();
+  const pages = got.flatMap((p): Page[] => {
+    if (!p) return [];
+    const img = many ? nativeImage.createFromBuffer(Buffer.from(p.jpeg, "base64")) : null, s = img?.getSize(), k = s ? Math.min(1, 1900 / Math.max(s.width, s.height)) : 1;
+    return [{ b64: k < 1 ? img!.resize({ width: Math.round(s!.width * k), height: Math.round(s!.height * k), quality: "best" }).toJPEG(80).toString("base64") : p.jpeg, type: "image/jpeg" }];
+  });
+  return pages.length ? { how: "screens", pages, class: courseOf(url) } : null;
+}
+/** The list of the questions of it. `none`: there is no such homework, he goes on another way. */
+async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
+  const t0 = Date.now(), none = { ok: false as const, none: true, text: "" };
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  bb("homework", "source", { how: from?.how ?? "none", texts: from?.pages.filter((p) => "text" in p).length ?? 0, pictures: from?.pages.filter((p) => "b64" in p).length ?? 0 });
+  if (!from) return none;
+  const r = await listQuestions(from.pages, said, undefined, run.over.signal);
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (!r.ok) return { ok: false as const, text: r.text };
+  bb("homework", "list", { n: r.data.length, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
+  if (!r.data.length) return none;
+  run.pics?.clear();
+  run.hw = { pages: from.pages, list: r.data, groups: groups(r.data), data: classData(from.class, [...new Set(r.data.flatMap((q) => q.files))]) };
+  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: r.data.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)) } };
+}
+/** The data files the problems name, from the same class, counted. A name that is not there is not in the map. */
+async function classData(where: Source["class"], names: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!names.length || !where) return out;
+  const files = await contentTopics(where.origin, { id: where.course } as Parameters<typeof contentTopics>[1]).catch(() => []);
+  await Promise.all(names.slice(0, 20).map(async (name) => {
+    const f = dataFile(name, files), b64 = f && (await fileBase64(where.origin, new URL(f.Url, where.origin).href, FILE_MOST).catch(() => null)), told = b64 && dataSummary(name, Buffer.from(b64, "base64"));
+    if (told) out.set(name, told);
+  }));
+  bb("homework", "data", { asked: names.length, found: out.size });
+  return out;
+}
+async function homeworkAnswers(run: PlaceRun, hw: Homework, group: number, said: string) {
+  const some = hw.groups[group], t0 = Date.now();
+  if (!some) return { ok: false as const, text: "Stopped." };
+  const names = [...new Set(some.flatMap((q) => q.files))], data = names.length ? await hw.data : new Map<string, string>();
+  const told = names.map((n) => data.get(n) ?? `DATA FILE ${n}: it is not in the class, so nobody can open it.`).join("\n\n");
+  const r = await answerThem(hw.pages, some, told, said, { signal: run.over.signal });
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  bb("homework", "answers", { group, asked: some.length, ok: r.ok, ...(r.ok ? { answered: r.data.filter((a) => a.answer !== null).length, no_file: r.data.filter((a) => a.file).length } : {}), ms: Date.now() - t0 });
+  return r.ok ? { ok: true as const, answers: r.data } : { ok: false as const, text: r.text };
 }
 /** The window that counts: the one of this homework run, else the one he is working in. null = look at the whole screen. */
 function windowBox(run: PlaceRun | null): ScreenRect | null {
@@ -2900,6 +3028,7 @@ const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height
   },
   shrink: async (shot) => {
     const win = runBox(placeRun); // (as it is in this picture)
+    if (placeRun?.pics) return { jpeg: sharp(shot, placeRun), size: { width: 0, height: 0 }, k: 1, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea }, win };
     const { small } = await focusedJpeg(shot, 1568, "", false, placeRun);
     return { jpeg: small.b64, size: small.size, k: small.k, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea }, win };
   },
@@ -2921,20 +3050,22 @@ ipcMain.handle("milo:sweep-step", async (_e, to: "up" | "down" | "back" | "next"
     stepAt = spot;
     return looks.step(to, at, { box: area, pixels: (p) => areaPixels(area, bounds, p.scale) });
   };
-  const r = await withHands(() => scrollIn(frame, step, (did) => did.ok && did.ended && to !== "next"));
+  const run = placeRun, r = await withHands(() => scrollIn(frame, step, (did) => did.ok && did.ended && to !== "next"));
+  if (run?.pics && run === placeRun && r.ok && r.look > 0 && to !== "back") run.pics.set(r.look, looks.take(r.look));
   bb("sweep", "step", r.ok ? { to, look: r.look, ended: r.ended, by: Math.round(r.travelled), nothing_new: r.nothingNew, ...(r.home === undefined ? {} : { home: r.home }), ms: Date.now() - t0 } : { to, ok: false, ms: Date.now() - t0 });
   return r;
 });
 ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?: string) => {
-  const t0 = Date.now();
+  const t0 = Date.now(), hw = placeRun?.hw;
   keepPlaces();
+  if (placeRun && hw) return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(keepPlaces); // (`look` = the group of questions)
   const r = await looks.read(look, askWords(extra), askName(name)).catch((err: Error) => ({ ok: false as const, text: err.message }));
   keepPlaces();
   bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });
   return r;
 });
 /** This look is not needed. No number: the run is over, and so is everything kept for it. */
-ipcMain.on("milo:sweep-drop", (_e, look?: number) => (typeof look === "number" ? looks.drop(look) : forgetPlaces()));
+ipcMain.on("milo:sweep-drop", (_e, look?: number) => (typeof look === "number" ? (placeRun?.pics?.delete(look), looks.drop(look)) : forgetPlaces()));
 
 ipcMain.handle(
   "milo:sweep-fill",

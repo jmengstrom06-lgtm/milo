@@ -1078,7 +1078,7 @@ body,
 
 .sum-list { display: flex; flex-direction: column; gap: 6px; }
 .sum-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: 13px; }
-.sum-label { font: 700 12px "SF Mono", ui-monospace, monospace; color: #a78bfa; min-width: 22px; }
+.sum-label { white-space: nowrap; font: 700 12px "SF Mono", ui-monospace, monospace; color: #a78bfa; min-width: 22px; }
 .sum-ans { flex: 1; color: #fff; font-weight: 600; }
 .sum-foot { padding: 10px 14px 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
 .hud-stop--end { margin-left: auto; }

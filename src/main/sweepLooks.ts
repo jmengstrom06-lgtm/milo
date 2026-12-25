@@ -250,6 +250,13 @@ export class SweepLooks<S, J, R> {
     limit ? this.finish(L, limit) : this.send();
     return L.told;
   }
+  /** Only its picture is wanted, and nobody reads it alone (the whole homework is read at once: main.ts). What else was
+   *  kept for it goes. null = there is no such look. */
+  take(n: number): Promise<J> | null {
+    const L = this.looks.find((x) => x.n === n), small = L?.small ?? null;
+    if (L) this.finish(L, GONE);
+    return small;
+  }
   /** This look is not needed (any more). */
   drop(n: number): void {
     const L = this.looks.find((x) => x.n === n);
