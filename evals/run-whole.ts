@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { answerThem, groups, listQuestions, misquoted, pick, toldAs, toQuestions, type Page, type Question } from "../src/main/homeworkAsk";
-import { dataFile, dataSummary, docxParts } from "../src/main/homeworkFile";
+import { dataSummary, docxParts, sheetsFor } from "../src/main/homeworkFile";
 import { answerList } from "../src/main/homeworkRun";
 import { sweepSummary } from "../src/main/sweepCore";
 import { CLASS, CLASS2, DATA, DATA2, groupsDocx, holds, homeworkDocx, KEY, KEY2, sheet } from "./wholeHomework";
@@ -56,7 +56,8 @@ const SAID: [typeof TWO, Said[]][] = [
     ["do time wasted and the store layout one", [...TW, ...SL]],
     ["do the first part of eighteen", ["18a"]],
     ["now do the rest", [...P18, ...TW, ...SL], { said: "do problem 16", labels: P16 }],
-    ["okay now do part c too", ["16c"], { said: "do problem 16 but only part b", labels: ["16b"] }],
+    ["okay now do part c too", ["16b", "16c"], { said: "do problem 16 but only part b", labels: ["16b"] }],
+    ["now do part c", ["16c"], { said: "do problem 16 but only part b", labels: ["16b"] }],
     ["show me the answers and keep them short", [...P16, ...P18, ...TW, ...SL]],
     ["do my homework and show your work for every step", [...P16, ...P18, ...TW, ...SL]],
     ["do problem 40", "ask"],
@@ -110,8 +111,8 @@ async function one(c: (typeof CASES)[number]): Promise<boolean> {
   const out = await answerList(
     {
       read: async (i) => {
-        const names = [...new Set(g[i].flatMap((q) => q.files))];
-        const data = names.map((n) => { const f = dataFile(n, [...CLASS, ...CLASS2]); return (f && dataSummary(n, sheet({ ...DATA, ...DATA2 }[f.Title]))) || `DATA FILE ${n}: it is not in the class, so nobody can open it.`; }).join("\n\n");
+        const text = pages.map((p) => ("text" in p ? p.text : "")).join("\n"), { found, gone } = sheetsFor(g[i], r.data, text, [...CLASS, ...CLASS2]);
+        const data = [...found.map((f) => dataSummary(f.Title, sheet({ ...DATA, ...DATA2 }[f.Title]))!), ...gone.map((n) => `DATA FILE ${n}: it is not in the class, so nobody can open it.`)].join("\n\n");
         const a = await answerThem(pages, g[i], data, ask);
         return a.ok ? { ok: true, answers: a.data } : a;
       },

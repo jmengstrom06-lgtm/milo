@@ -152,6 +152,7 @@ const PICK_RULES = `A student speaks to a homework helper. You get the list of a
 - A number is the printed number of a problem. Only when no problem has that printed number, and there are enough problems, does a small number count from the top (problem 2 = the second problem).
 - "16b", "part b of 16", "16 but only b", "just b and c on 16": only those parts. The part the student names stands for every line of that part (16b 95% and 16b 90%), and not for an extra task of the whole problem. "Part b" alone, when only one problem has a part b: that one. "The first part of 18" is 18a.
 - "Only", "just": nothing else. "Skip", "not", "except", "don't do", "leave out", "without", "but not": all others that are asked for. Without anything asked for, that is all of the homework except those. "1 and 3, skip the one in the middle" is 1 and 3. "Every other one", "the odd ones", "from 16 to 18", "between", "the rest", "the ones about airlines", "the ones that need a data file": work it out from the list.
+- "Too", "also", "as well" after something that was done before: that and the new one. "Now do ..." without such a word: only the new one.
 - When the student corrects themselves ("do 16, no wait, 18"), the last word counts.
 - How to do it (show the work, keep it short, explain it, in my own words, fast) chooses nothing.
 - Nothing chosen at all: every id.`;

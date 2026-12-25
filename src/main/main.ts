@@ -73,7 +73,7 @@ import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
 import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PDFDocument } from "pdf-lib";
-import { dataFile, dataSummary, docxParts, topicOf, type Part } from "./homeworkFile";
+import { dataSummary, docxParts, sheetsFor, topicOf, type Part } from "./homeworkFile";
 import { answerThem, groups, listQuestions, pick, toldAs, type Page, type Question } from "./homeworkAsk";
 import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
@@ -2786,8 +2786,8 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 }
 
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
-/** `list` is there once the AI has listed the questions; `data` = what is in the data files, by the name on the page. */
-type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<Map<string, string>>; /** groups that are with the AI */ busy: number };
+/** `list` = the questions he does; `data` = what is in the data files that some of them need. */
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number };
 type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
 let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
@@ -2885,27 +2885,28 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   if (!list.length) return { ok: false as const, ask: true, text: p.data.ask };
   lastPick = { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() };
   run.pics?.clear();
-  run.hw = { busy: 0, pages: from.pages, list, groups: groups(list), data: classData(from.class, [...new Set(list.flatMap((q) => q.files))]) };
+  run.hw = { busy: 0, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
   return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
 }
-/** The data files the problems name, from the same class, counted. A name that is not there is not in the map. */
-async function classData(where: Source["class"], names: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  if (!names.length || !where) return out;
-  const files = await contentTopics(where.origin, { id: where.course } as Parameters<typeof contentTopics>[1]).catch(() => []);
-  await Promise.all(names.slice(0, 20).map(async (name) => {
-    const f = dataFile(name, files), b64 = f && (await fileBase64(where.origin, new URL(f.Url, where.origin).href, FILE_MOST).catch(() => null)), told = b64 && dataSummary(name, Buffer.from(b64, "base64"));
-    if (told) out.set(name, told);
+/** The data files the problems need, from the same class, counted by code: for each group of questions its own. */
+async function classData(where: Source["class"], list: Question[], every: Question[], pages: Page[]): Promise<(some: Question[]) => string> {
+  const all = where && list.length ? await contentTopics(where.origin, { id: where.course } as Parameters<typeof contentTopics>[1]).catch(() => []) : [];
+  const text = pages.map((p) => ("text" in p ? p.text : "")).join("\n"), told = new Map<string, string>(), need = (some: Question[]) => sheetsFor(some, every, text, all);
+  const { found, gone } = need(list);
+  await Promise.all(found.slice(0, 20).map(async (f) => {
+    const b64 = await fileBase64(where!.origin, new URL(f.Url, where!.origin).href, FILE_MOST).catch(() => null), is = b64 && dataSummary(f.Title, Buffer.from(b64, "base64"));
+    if (is) told.set(f.Url, is);
   }));
-  bb("homework", "data", { asked: names.length, found: out.size });
-  return out;
+  if (found.length || gone.length) bb("homework", "data", { asked: found.length + gone.length, found: told.size });
+  return (some) => {
+    const n = need(some);
+    return [...n.found.map((f) => told.get(f.Url) ?? `DATA FILE ${f.Title}: it is in the class, but it could not be read.`), ...n.gone.map((x) => `DATA FILE ${x}: it is not in the class, so nobody can open it.`)].join("\n\n");
+  };
 }
 async function homeworkAnswers(run: PlaceRun, hw: Homework, group: number, said: string) {
   const some = hw.groups[group], t0 = Date.now();
   if (!some) return { ok: false as const, text: "Stopped." };
-  const names = [...new Set(some.flatMap((q) => q.files))], data = names.length ? await hw.data : new Map<string, string>();
-  const told = names.map((n) => data.get(n) ?? `DATA FILE ${n}: it is not in the class, so nobody can open it.`).join("\n\n");
-  const r = await answerThem(hw.pages, some, told, said, { signal: run.over.signal });
+  const r = await answerThem(hw.pages, some, (await hw.data)(some), said, { signal: run.over.signal });
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
   bb("homework", "answers", { group, asked: some.length, ok: r.ok, ...(r.ok ? { answered: r.data.filter((a) => a.answer !== null).length, no_file: r.data.filter((a) => a.file).length } : {}), ms: Date.now() - t0 });
   return r.ok ? { ok: true as const, answers: r.data } : { ok: false as const, text: r.text };

@@ -199,6 +199,20 @@ export function dataFile(name: string, files: ClassFile[]): ClassFile | null {
   const sheets = files.filter((f) => /\.(?:xlsx|csv)$/i.test(f.Url.split(/[?#]/)[0]) && !answersIn(f.Title) && !answersIn(last(f)));
   return sheets.find((f) => plain(f.Title) === want || plain(last(f)) === want) ?? null;
 }
+/** The data files these questions need: the names the AI read, the name of a problem that has no number ("TimeWasted" is a
+ *  file, also when the page does not say so), and what the page names and nobody claimed. `gone` = named, and not there. */
+export function sheetsFor(some: Needs[], all: Needs[], text: string, files: ClassFile[]): { found: ClassFile[]; gone: string[] } {
+  const of = (q: Needs) => [...q.files, ...(q.number ? [] : [q.problem.replace(/^[^|]*\|#?/, "")])], found = new Set<ClassFile>(), gone = new Set<string>();
+  for (const q of some) for (const name of of(q)) {
+    const f = dataFile(name, files);
+    if (f) found.add(f);
+    else if (q.files.includes(name)) gone.add(name);
+  }
+  const claimed = new Set(all.flatMap(of).map((n) => dataFile(n, files)?.Url)), page = plain(text);
+  for (const f of files.filter((f) => !claimed.has(f.Url) && plain(f.Title).length >= 6 && page.includes(plain(f.Title)) && dataFile(f.Title, files) === f).slice(0, 3)) found.add(f);
+  return { found: [...found], gone: [...gone] };
+}
+type Needs = { files: string[]; number: string; problem: string };
 const decodeURIComponentSafe = (s: string) => {
   try {
     return decodeURIComponent(s);
