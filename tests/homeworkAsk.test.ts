@@ -1,6 +1,6 @@
 // The list, the names, the sums and the count of a whole homework. The AI is a fake here.
 import { describe, expect, it } from "vitest";
-import { answerThem, fillIn, groups, listQuestions, misquoted, STATS, toQuestions, workOut, type Ask, type Question } from "../src/main/homeworkAsk";
+import { answerThem, fillIn, groups, listQuestions, misquoted, pick, problemsOf, STATS, toldAs, toQuestions, wantsAll, workOut, type Ask, type AskPick, type Question } from "../src/main/homeworkAsk";
 
 const q = (problem: string, part = "", extra = "", more: { section?: string; files?: string[] } = {}) => ({ section: "", files: [], ...more, problem, part, extra, asks: `what ${problem}${part}${extra} asks` });
 const names = (...raw: ReturnType<typeof q>[]) => toQuestions(raw).map((x) => x.label);
@@ -32,6 +32,44 @@ describe("names", () => {
     expect(g.flat().map((x) => x.id)).toEqual(list.map((x) => x.id));
     expect(g[0].map((x) => x.label)).toEqual(["37a", "37b", "37c", "37d", "37e"]);
     expect(Math.max(...g.map((x) => x.length))).toBeLessThanOrEqual(8);
+  });
+});
+
+describe("which ones he wants (Dec 25: only problem sixteen, and he did all ten)", () => {
+  const list = toQuestions([..."abcd"].map((c) => q("16", c)).concat([..."abc"].map((c) => q("18", c)), [q("TimeWasted"), q("Store_Layouts"), q("Store_Layouts")]));
+  const says = (r: object) => { const sent: string[] = []; const ask: AskPick = async (_s, what) => (sent.push(what), { ok: true, data: r }); return { ask, sent }; };
+  it("nothing chosen: all of them, and the AI is not even asked", async () => {
+    for (const s of ["Show me the answers.", "Milo, do my homework please", "Can you do all of the questions on this page for me?", "do my whole homework", "just show me the answers", ""]) {
+      expect(wantsAll(s), s).toBe(true);
+      expect(await pick(list, s, null, async () => { throw new Error("asked"); })).toEqual({ ok: true, data: { ids: list.map((x) => x.id), ask: "" } });
+    }
+    for (const s of ["only do problem sixteen", "do my homework but skip the last one", "do 16", "do the first two problems", "do part b", "do the rest", "do the problem about airlines", "all but 18"]) expect(wantsAll(s), s).toBe(false);
+  });
+  it("the AI sees problems, not lines: counted from the top, with the printed number", async () => {
+    const f = says({ ids: [1, 2, 3, 4] });
+    expect(await pick(list, "only 16", { said: "do 18", labels: ["18a"] }, f.ask)).toEqual({ ok: true, data: { ids: [1, 2, 3, 4], ask: "" } });
+    expect(f.sent[0]).toMatch(/PROBLEM 1 from the top of 4, printed number 16:/);
+    expect(f.sent[0]).toMatch(/PROBLEM 4 from the top of 4, no printed number \("Store_Layouts"\):\n  id 9: .*\n  id 10: /);
+    expect(f.sent[0]).toMatch(/"do 18" and got: 18a/);
+    expect(problemsOf(list).map((b) => b.length)).toEqual([4, 3, 1, 2]);
+  });
+  it("only ids of the list, in its order; nothing fits: he asks, and does nothing", async () => {
+    expect(await pick(list, "x 5", null, says({ ids: [5, 99, "2"] }).ask)).toMatchObject({ data: { ids: [2, 5] } });
+    expect(await pick(list, "do 40", null, says({ ids: [], ask: "" }).ask)).toEqual({ ok: true, data: { ids: [], ask: "I see problems 16, 18, TimeWasted and Store_Layouts. Which one do you want?" } });
+    expect(await pick(list, "do 40", null, async () => ({ ok: false, text: "busy" }))).toEqual({ ok: false, text: "busy" });
+  });
+  it("said back the way a student says it", () => {
+    expect([[1, 2, 3, 4], [2], [1, 2, 3, 4, 5, 6, 7], [2, 7], [8], [1, 2, 3, 4, 8]].map((ids) => toldAs(list, ids))).toEqual(["problem 16", "16b", "problems 16 and 18", "16b and 18c", "TimeWasted", "problems 16 and TimeWasted"]);
+  });
+  it("a second sentence of a question is no question of its own; its words are kept", () => {
+    const [one, ...rest] = toQuestions([q("8.A1"), { ...q("8.A1", "", "narrower interval"), asks: "how to narrow it" }]);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ label: "8.A1", asks: "what 8.A1 asks; also: how to narrow it" });
+  });
+  it("an answer that says it was skipped is no answer", async () => {
+    let n = 0;
+    const r = await answerThem([], [list[0]], "", "", { ask: async () => ({ ok: true, data: { answers: [{ id: 1, calc: [], work: "", missing: "", answer: n++ ? "yes" : "Skipped, as you asked." }] } }) });
+    expect(r).toMatchObject({ data: [{ answer: "yes" }] });
   });
 });
 

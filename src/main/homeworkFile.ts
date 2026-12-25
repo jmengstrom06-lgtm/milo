@@ -295,8 +295,23 @@ export function dataSummary(name: string, buf: Buffer): string | null {
         const xx = pairs.reduce((a, p) => a + (p[0] - mx) ** 2, 0), yy = pairs.reduce((a, p) => a + (p[1] - my) ** 2, 0), xy = pairs.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0);
         if (n > 2 && xx > 0 && yy > 0) lines.push(`- ${numbers[i].title} with ${numbers[j].title}: ${n} pairs, correlation ${short(xy / Math.sqrt(xx * yy))}, Sxx ${short(xx)}, Syy ${short(yy)}, Sxy ${short(xy)}`);
       }
+    // most class files are long lists: a column says which group, another holds the number (Dec 25: 400 rows, "Successful?"
+    // and the hours, and only the mean of all was told). So: every number column for each group, and groups against groups.
+    const groups = Array.from({ length: wide }, (_, k) => {
+      const all = body.map((r) => r[k] ?? null), some = all.filter((c): c is string | number => c !== null), kinds = [...new Set(some)];
+      const title = `"${(head < 0 ? null : rows[head][k]) ?? `column ${k + 1}`}"`, most = some.every((c) => typeof c === "string") ? 12 : 6;
+      return kinds.length >= 2 && kinds.length <= most && some.length >= 3 * kinds.length ? [{ at: k, title, kinds: typeof kinds[0] === "number" ? (kinds as number[]).sort((a, b) => a - b) : kinds }] : [];
+    }).flat().slice(0, 5);
+    for (const g of groups) {
+      for (const x of numbers.filter((n) => n.at !== g.at).slice(0, 8))
+        lines.push(`- ${x.title} by ${g.title}: ${g.kinds.map((kind) => {
+          const xs = body.filter((r) => r[g.at] === kind).map((r) => r[x.at]).filter((c): c is number => typeof c === "number"), n = xs.length, mean = xs.reduce((a, b) => a + b, 0) / n;
+          return `${kind}: ${n ? `n ${n}, mean ${short(mean)}${n > 1 ? `, sample standard deviation ${short(Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)))}` : ""}` : "no numbers"}`;
+        }).join("; ")}`);
+      for (const h of groups.slice(groups.indexOf(g) + 1)) lines.push(`- ${g.title} against ${h.title}, how many rows: ${g.kinds.map((a) => `${a}: ${h.kinds.map((b) => `${b} ${body.filter((r) => r[g.at] === a && r[h.at] === b).length}`).join(", ")}`).join("; ")}`);
+    }
     const table = rows.map((r) => r.map((c) => (c === null ? "" : typeof c === "number" ? short(c) : c.slice(0, 60))).join(" | ")).join("\n");
-    return [`${sheet && sheets.length > 1 ? `Sheet "${sheet}", ` : ""}${body.length} rows:\n${lines.join("\n")}${table.length <= 4000 ? `\nAll of it:\n${table}` : ""}`];
+    return [`${sheet && sheets.length > 1 ? `Sheet "${sheet}", ` : ""}${body.length} rows:\n${lines.join("\n")}${table.length <= (groups.length ? 2500 : 4000) ? `\nAll of it:\n${table}` : ""}`];
   });
-  return told.length ? `DATA FILE ${name}\n${told.join("\n").slice(0, 16_000)}` : null;
+  return told.length ? `DATA FILE ${name}\n${told.join("\n").slice(0, 20_000)}` : null;
 }

@@ -79,6 +79,15 @@ describe("the data files", () => {
     expect(staff).toMatch(/Y \(12 times\), N \(19 times\)/);
     expect(staff).toContain("All of it");
   });
+  it("a long list with groups (Dec 25, 400 rows): each group on its own, and groups against groups", () => {
+    const rows = Array.from({ length: 400 }, (_, i) => [i + 1, i % 2 ? "No" : "Yes", (i % 2 ? 8 : 5) + (i % 5) / 10, i % 4 ? "A" : "B"]);
+    const t = dataSummary("Waste", sheet([["Worker", "Successful?", "Hours", "Shop"], ...rows]))!;
+    expect(t).toMatch(/"Hours" by "Successful\?": Yes: n 200, mean 5\.2, sample standard deviation 0\.14\d+; No: n 200, mean 8\.2, sample/);
+    expect(t).toMatch(/"Successful\?" against "Shop", how many rows: Yes: B 100, A 100; No: B 0, A 200/);
+    expect(t).not.toMatch(/by "Worker"/);
+    expect(t.length).toBeLessThan(3000);
+  });
+  it("groups that are numbers (1 and 2)", () => expect(dataSummary("x", Buffer.from("g,y\n1,2\n1,4\n1,6\n2,10\n2,12\n2,14\n"))).toMatch(/"y" by "g": 1: n 3, mean 4, sample standard deviation 2; 2: n 3, mean 12/));
   it("pairs for a regression, a csv, and what is no sheet", () => {
     const s = dataSummary("x", Buffer.from('Ads,"Sales, $"\n1,"2"\n2,4\n3,6.5\n'))!;
     expect(s).toMatch(/"Ads" with "Sales, \$": 3 pairs, correlation 0\.99\d+, Sxx 2,/);

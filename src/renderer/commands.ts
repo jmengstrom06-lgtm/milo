@@ -106,6 +106,11 @@ export const SHOW_ONLY =
 /** Worksheet, and type the answers in (overrides a show-only default). */
 export const FILL_IN = /\b(fill (it|them|this|everything) in|type (them|it|the answers) in|put the answers in)\b/;
 
+const COUNT = "(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?)";
+const NAMED = new RegExp(`\\b(?:problems?|questions?|numbers?|exercises?|#)\\s*(?:number\\s*)?${COUNT}|\\b(?:do|answer|solve|finish|complete|skip)\\s+(?:just\\s+|only\\s+)?(?:#\\s*)?${COUNT}\\s*[a-h]?\\b(?!\\s*(?:more|minutes?|times?|hours?|steps?|things?|practice|examples?))|\\b(?:first|second|third|last|next|other)\\s+(?:${COUNT}\\s+)?(?:problems?|questions?|ones?)\\b|\\bparts?\\s+(?:${COUNT}|[a-h])\\b`, "i");
+/** Does it name problems of a homework ("problem sixteen", "do 16 and 18", "the last question", "part b")? Not "this one". */
+export const namesProblem = (text: string) => NAMED.test(text);
+
 /** Just "fill it in" / "type them in", nothing else: the worksheet on screen, answers typed in. */
 const FILL_ONLY = /^(?:just |go ahead and |can you |please )?(?:fill (?:it|them|this|everything) in|type (?:them|it|the answers) in|put the answers in)(?: for me)?$/;
 
