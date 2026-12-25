@@ -7,7 +7,7 @@ const lines = ["37a", "37b", "38", "17", "8.A1"].map((label, i) => ({ id: i + 1,
 const list = { ok: true as const, lines, groups: [[1, 2], [3], [4, 5]] };
 const ok = (id: number): Answer => ({ id, answer: `A${id}`, work: "" });
 type Read = (g: number) => Promise<{ ok: true; answers: Answer[] } | { ok: false; text: string }>;
-const go = async (read: Read, o = {}, stopped = () => false) => {
+const go = async (read: Read, o: { atOnce?: number } = {}, stopped = () => false) => {
   const shown: string[][] = [];
   const out = await answerList({ read, show: (l) => shown.push(l.map((x) => `${x.label}=${x.answer}`)), stopped }, list, o);
   return { out, shown, said: sweepSummary(out, false) };
@@ -34,12 +34,17 @@ describe("the card", () => {
     expect(c.out).toMatchObject({ error: "The brain is out.", results: [] });
     expect((await go(async () => { throw new Error("gone"); })).out.error).toBe("gone");
   });
-  it("only the numbers he asked for; one that is not there is said", async () => {
-    const asked: number[] = [];
-    const { out, said } = await go(async (g) => (asked.push(g), all(g)), { range: { from: 37, to: 39 } });
-    expect(out.results.map((r) => r.label)).toEqual(["37a", "37b", "38"]);
-    expect(asked.sort()).toEqual([0, 1]);
-    expect(said).toBe("Done. All 3 questions are answered on the card. I couldn't find number 39 on the page.");
+  it("only some were asked for: the card has those, and he says which, and what he left out", async () => {
+    const some = async (l: string[], o: { left: number; told: string }, read = all) => {
+      const pick = lines.filter((x) => l.includes(x.label)), one = { ok: true as const, lines: pick, groups: [pick.map((x) => x.id)], some: o };
+      const out = await answerList({ read: async () => ({ ok: true, answers: pick.map((x) => (read === all ? ok(x.id) : { id: x.id, answer: null, work: "" })) }), show: () => {}, stopped: () => false }, one);
+      return [out.results.map((r) => r.label).join(" "), sweepSummary(out, false)];
+    };
+    expect(await some(["37a", "37b"], { left: 3, told: "problem 37" })).toEqual(["37a 37b", "Done. Problem 37, all 2 parts, is answered on the card. I left out the other 3, as you asked."]);
+    expect(await some(["37b"], { left: 1, told: "37b" })).toEqual(["37b", "Done. 37b is answered on the card. I left out the other one, as you asked."]);
+    expect(await some(["38", "17"], { left: 3, told: "problems 38 and 17" })).toEqual(["38 17", "Done. Problems 38 and 17 are answered on the card. I left out the other 3, as you asked."]);
+    expect((await some(["37a", "38"], { left: 3, told: "" }))[1]).toBe("Done. All 2 questions are answered on the card. I left out the other 3, as you asked.");
+    expect((await some(["38"], { left: 4, told: "problem 38" }, (async () => null) as never))[1]).toBe("You asked for 1 question, and 0 are answered on the card. I couldn't work out 38. I left out the other 4, as you asked.");
   });
   it("Stop: nothing is said to be done", async () => {
     let stop = false;

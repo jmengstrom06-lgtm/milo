@@ -51,7 +51,7 @@ export type SweepDeps<T extends SweepItemCore> = {
   /** showing answers: from the first reading on, the fast loop takes over (readThrough.ts). Absent = this loop does it. */
   through?: (first: { look: number; read: SweepReading<T> }, o: { fromTop: boolean }) => Promise<SweepOutcome>;
 };
-export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: there is more, but no scroll moved the page */ stuck?: boolean; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean; /** the whole homework was listed first (homeworkRun.ts): these need a file he could not get, these he could not work out */ whole?: { need: string[]; failed: string[] } };
+export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: there is more, but no scroll moved the page */ stuck?: boolean; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean; /** the whole homework was listed first (homeworkRun.ts): these need a file he could not get, these he could not work out */ whole?: { need: string[]; failed: string[]; /** only these were asked for */ some?: { left: number; told: string } } };
 export type SweepRange = { from: number; to: number };
 
 /** Is a question inside the area they picked? Its center, with a little slack for a loose box. (pure) */
@@ -343,8 +343,10 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   if (o.whole) {
     const { need, failed } = o.whole, open = need.length + failed.length, these = (xs: string[]) => (xs.length > 4 ? `${xs.length} of them` : xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
     const more = `${notFound}${o.stuck ? " I may not have seen the whole page, so check that nothing is left." : ""}`;
-    if (!open) return `Done. ${n === 1 ? "The one question is" : `All ${n} questions are`} answered on the card.${more}`;
-    return `I found ${n} question${n === 1 ? "" : "s"}, and ${n - open} ${n - open === 1 ? "is" : "are"} answered on the card.${need.length ? ` ${these(need)} need${need.length === 1 ? "s" : ""} a file I couldn't get.` : ""}${failed.length ? ` I couldn't work out ${these(failed)}.` : ""}${more}`;
+    const { some } = o.whole, rest = some?.left ? ` I left out the other ${some.left === 1 ? "one" : some.left}, as you asked.` : "";
+    if (!open && some?.told) return `Done. ${some.told[0].toUpperCase()}${some.told.slice(1)}${n > 1 && !/ and |,/.test(some.told) ? `, all ${n} parts,` : ""} ${/^problem \S+$/.test(some.told) || n === 1 ? "is" : "are"} answered on the card.${rest}${more}`;
+    if (!open) return `Done. ${n === 1 ? "The one question is" : `All ${n} questions are`} answered on the card.${rest}${more}`;
+    return `${some ? "You asked for" : "I found"} ${n} question${n === 1 ? "" : "s"}, and ${n - open} ${n - open === 1 ? "is" : "are"} answered on the card.${need.length ? ` ${these(need)} need${need.length === 1 ? "s" : ""} a file I couldn't get.` : ""}${failed.length ? ` I couldn't work out ${these(failed)}.` : ""}${rest}${more}`;
   }
   const above = !fill && o.from ? ` I started at ${o.from}. There may be more above it.` : "";
   const only = !fill && o.stuck ? " I could only read what is on the screen. The page didn't move when I scrolled, so there may be more." : "";

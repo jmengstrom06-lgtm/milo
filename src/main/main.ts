@@ -74,7 +74,7 @@ import { inArea } from "./sweepCore";
 import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PDFDocument } from "pdf-lib";
 import { dataFile, dataSummary, docxParts, topicOf, type Part } from "./homeworkFile";
-import { answerThem, groups, listQuestions, type Page, type Question } from "./homeworkAsk";
+import { answerThem, groups, listQuestions, pick, toldAs, type Page, type Question } from "./homeworkAsk";
 import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
@@ -2788,7 +2788,8 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
 /** `list` is there once the AI has listed the questions; `data` = what is in the data files, by the name on the page. */
 type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<Map<string, string>>; /** groups that are with the AI */ busy: number };
-type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null };
+type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
+let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
 /** The homework's window alone, as sharp as the AI can see it. (The whole screen made small left it half blind.) */
 function sharp(shot: Shot, run: PlaceRun | null): string {
@@ -2823,10 +2824,10 @@ async function homeworkSource(): Promise<Source | null> {
   const buf = Buffer.from(b64, "base64"), kind = fileKind(buf);
   if (kind === "pdf") {
     const n = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false }).then((d) => d.getPageCount(), () => 0);
-    return n && n <= PDF_PAGES ? { how: "pdf", pages: [{ pdf: b64 }], class: where } : null;
+    return n && n <= PDF_PAGES ? { how: "pdf", pages: [{ pdf: b64 }], class: where, of: url } : null;
   }
   const parts = kind === "docx" ? docxParts(buf) : null, pages = parts && picturesFor(parts);
-  return pages && { how: "word", pages, class: where };
+  return pages && { how: "word", pages, class: where, of: url };
 }
 async function publicPdf(url: string): Promise<string | null> {
   const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null), buf = r?.ok ? Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
@@ -2861,7 +2862,7 @@ async function screenPages(run: PlaceRun, order: number[]): Promise<Source | nul
     const img = many ? nativeImage.createFromBuffer(Buffer.from(p.jpeg, "base64")) : null, s = img?.getSize(), k = s ? Math.min(1, 1900 / Math.max(s.width, s.height)) : 1;
     return [{ b64: k < 1 ? img!.resize({ width: Math.round(s!.width * k), height: Math.round(s!.height * k), quality: "best" }).toJPEG(80).toString("base64") : p.jpeg, type: "image/jpeg" }];
   });
-  return pages.length ? { how: "screens", pages, class: courseOf(url) } : null;
+  return pages.length ? { how: "screens", pages, class: courseOf(url), of: url } : null;
 }
 /** The list of the questions of it. `none`: there is no such homework, he goes on another way. */
 async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
@@ -2874,9 +2875,18 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   if (!r.ok) return { ok: false as const, text: r.text };
   bb("homework", "list", { n: r.data.length, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
   if (!r.data.length) return none;
+  // only the ones he asked for ("only problem 16", "16 but just part b", "skip the last one")
+  const same = lastPick && lastPick.of === from.of && Date.now() - lastPick.at < 15 * 60_000 ? lastPick : null;
+  const p = await pick(r.data, said, same, undefined, run.over.signal);
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (!p.ok) return { ok: false as const, ask: true, text: p.text };
+  const list = r.data.filter((q) => p.data.ids.includes(q.id)), left = r.data.length - list.length;
+  bb("homework", "pick", { wanted: list.length, of: r.data.length, names: list.map((q) => q.label).join(", ").slice(0, 380) });
+  if (!list.length) return { ok: false as const, ask: true, text: p.data.ask };
+  lastPick = { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() };
   run.pics?.clear();
-  run.hw = { busy: 0, pages: from.pages, list: r.data, groups: groups(r.data), data: classData(from.class, [...new Set(r.data.flatMap((q) => q.files))]) };
-  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: r.data.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)) } };
+  run.hw = { busy: 0, pages: from.pages, list, groups: groups(list), data: classData(from.class, [...new Set(list.flatMap((q) => q.files))]) };
+  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
 }
 /** The data files the problems name, from the same class, counted. A name that is not there is not in the map. */
 async function classData(where: Source["class"], names: string[]): Promise<Map<string, string>> {

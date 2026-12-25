@@ -9,7 +9,7 @@ import { clickGuard, isControl, overMilo } from "./clickable";
 import { cardStep, chimeAllowed, CONFIRM_WAIT_MS, mayConfirm, MISS_HINT, MissHint, namedByRoom, roomMay, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
-import { isSendIt, isSendItAfter, startsNewEmail, writesEmail, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
+import { namesProblem, isSendIt, isSendItAfter, startsNewEmail, writesEmail, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
@@ -4440,7 +4440,8 @@ export default function App() {
   // ---- Worksheet Sweep: every question, solved and filled in --------------------------
   /** Fill in or just show, switchable mid-worksheet from the progress bar. */
   const sweepFill = useRef(true);
-  const runSweep = async (fillOverride?: boolean, fromTop = false) => {
+  /** `orElse`: only when the homework is a file of the class; without one, that happens instead. */
+  const runSweep = async (fillOverride?: boolean, fromTop = false, orElse?: () => void) => {
     if (await heldBack("fill", "")) return;
     runId.current++;
     problemQ.current = null; // a worksheet run ends any set of problems in progress
@@ -4482,7 +4483,7 @@ export default function App() {
         .then((p) => p.autofill !== false)
         .catch(() => true));
     show({ fill: sweepFill.current });
-    say(sweepFill.current ? "Reading the page." : "Reading the page. I'll show you each answer and how I got it.").then(() => setBubble(null));
+    if (!orElse) say(sweepFill.current ? "Reading the page." : "Reading the page. I'll show you each answer and how I got it.").then(() => setBubble(null));
 
     // the student's mail came to the front: he touches nothing in it, and the whole sweep stops there
     let handsOff = false;
@@ -4538,8 +4539,7 @@ export default function App() {
           },
           stopped,
         },
-        list,
-        { range }
+        list
       );
     /** The homework is a file in the class: he reads that, all of it, wherever the student is on the page (Dec 24). Nothing
      *  can be typed into it, so the answers are shown. null = there is no such file. */
@@ -4547,14 +4547,22 @@ export default function App() {
       if (areaOn.current) return null;
       show({ line: "Getting the homework" });
       const r = await window.milo.sweepPlan([], ask, name, { run, show: true, whole: "file" }).catch(() => null);
+      if (!stopped() && r && !r.ok && r.ask) return { results: [], missed: [], error: r.text };
       if (stopped() || !r?.ok || !r.whole) return stopped() ? { results, missed: [], stopped: true } : (show({ line: undefined }), null);
       const readOnly = sweepFill.current;
       sweepFill.current = showing = false;
       void moveTo(home(), "jump").then(() => setMood("looking"));
       return { ...(await answerAll(r.whole)), ...(readOnly ? { readOnly } : {}) };
     };
+    const file = await fromFile().catch(() => null);
+    if (!file && orElse) {
+      if (mine !== sweepRun.current) return;
+      over();
+      setSweep(null);
+      return orElse();
+    }
     // the same loop the worksheet test bench runs (sweepCore.ts)
-    const out = (await fromFile().catch(() => null)) ?? await sweepCore<SweepItem>(
+    const out = file ?? await sweepCore<SweepItem>(
       {
         plan: async (skip) => {
           const r = await window.milo.sweepPlan(skip, ask, name, { run, show: showing, ...(areaOn.current ? {} : { whole: true as const }) });
@@ -4686,6 +4694,12 @@ export default function App() {
     await hops;
     over();
     if (mine === sweepRun.current) setMood("happy");
+  };
+  /** "Do problem 16", "do 16, only part b": when the homework is a file of the class, he works on that, with its data files,
+   *  and not only with what the screen shows (Dec 25: "the data file isn't on your screen"). Else as ever. */
+  const doNamed = (mode: string, text: string, sure: boolean, look: () => void) => {
+    if (mode === "do" && sure && !lessonRef.current && !areaOn.current && namesProblem(text)) return void runSweep(false, false, look);
+    look();
   };
   /** Milo hops along the questions on the screen, the purple frame around each, and leaves its answer beside it: 3 seconds
    *  in all at most. Only where the question really is now (tagWatch.ts); the page moved: he stops, the tags follow it. */
@@ -6328,8 +6342,10 @@ export default function App() {
         // homework, but they didn't say how to help: one line first ("teach it, or do it and show my work?")
         if (!modeIsClear(text)) return void handleThis(text);
         if (doLookNoName(intent.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
-        setMode(intent.mode);
-        look(intent.mode, intent.request, null, spoken);
+        doNamed(intent.mode, text, sureTurn, () => {
+          setMode(intent.mode);
+          look(intent.mode, intent.request, null, spoken);
+        });
         return;
       case "answer":
         gradeAnswer(intent.text, spoken);
@@ -6762,8 +6778,10 @@ export default function App() {
         const sec = m !== "do" ? sectionAsk(text) : null;
         if (sec) return void studyGo({ name: sec }, text);
         if (!modeIsClear(text) && !lessonRef.current && !problemQ.current) return void handleThis(text);
-        setMode(m);
-        look(m, text, null, spoken);
+        doNamed(m, text, sureLine, () => {
+          setMode(m);
+          look(m, text, null, spoken);
+        });
         return;
       }
       case "move":

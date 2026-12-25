@@ -91,6 +91,47 @@ export const DATA: Record<string, (string | number)[][]> = {
 /** What the class holds: also the traps. */
 export const CLASS = [...Object.keys(DATA).map((t) => ({ Title: t, Url: `/content/enforced/1-X/${encodeURIComponent(t)}.xlsx` })), { Title: "CH08_HomeworkAnswers", Url: "/content/enforced/1-X/CH08_HomeworkAnswers.docx" }, { Title: "Harbor_Answers", Url: "/content/enforced/1-X/Harbor_Answers.xlsx" }, { Title: "CH08 slides", Url: "/content/enforced/1-X/CH08.pptx" }];
 
+/** The other homework (Dec 25): long lists with groups, two problems with a number and two without. */
+const wave = (n: number, mid: number, by: number) => Array.from({ length: n }, (_, i) => Math.round((mid + by * Math.sin(i * 2.4) * (1 + (i % 3) / 4)) * 10) / 10);
+const ROASTS = { Dark: wave(18, 412, 38), Light: wave(14, 376, 34) }, BUSES = { North: wave(26, 31, 9), South: wave(22, 33, 8) }, BREAKS = { Yes: wave(200, 5, 1), No: wave(200, 7.6, 2.3) }, SHOPS = { A: wave(80, 47, 9), B: wave(50, 41, 12) };
+const long = (g: Record<string, number[]>, names: string[], more?: (g: string, i: number) => string) => [names, ...Object.entries(g).flatMap(([k, xs]) => xs.map((x, i) => [k, x, ...(more ? [more(k, i)] : [])])).map((r, i) => [i + 1, ...r])];
+const snack = (g: string, i: number) => (g === "A" ? i % 4 : i % 2) ? "Yes" : "No";
+export const DATA2: Record<string, (string | number)[][]> = {
+  RoastSales: long(ROASTS, ["Day", "Roast", "Cups"]),
+  LateBuses: long(BUSES, ["Bus", "Line", "Minutes_Late"]),
+  BreakTime: long(BREAKS, ["Worker", "Successful?", "Hours_Lost"]),
+  Shop_Layouts: long(SHOPS, ["ID", "Layout", "Amt", "Snack"], snack),
+};
+export const CLASS2 = Object.keys(DATA2).map((t) => ({ Title: t, Url: `/content/enforced/1-X/${t}.xlsx` }));
+export const groupsDocx = () =>
+  word(
+    [
+      p("CH10 Practice: Two Groups"),
+      p("16. [DATA file: RoastSales] Coffee Roasts. A cafe wants to know whether it sells more cups on days with a dark roast special than on days with a light roast special."),
+      ...["Formulate the hypotheses to test whether the population mean number of cups is higher on dark roast days.", "What is the point estimate of the difference between the two means?", "Compute the p-value for the hypothesis test.", "At a .05 level of significance, what is your conclusion?"].map((t) => p(t, 17)),
+      p("18. [DATA file: LateBuses] Bus Delays. The file holds how many minutes late delayed buses of the North and the South line were."),
+      ...["Formulate the hypotheses to test for a difference between the population means of the two lines.", "What is the sample mean number of minutes late for each line?", "At a .05 level of significance, what is the p-value and what is your conclusion?"].map((t) => p(t, 18)),
+      p("BreakTime. A consultant recorded the hours lost per week by 200 workers of successful companies and 200 workers of unsuccessful companies. Do these data provide enough evidence to infer that successful companies lose less time than unsuccessful ones?"),
+      p("Example Application: use the file Shop_Layouts, a random sample of 130 shoppers in stores with layout A or B, with the amount each one spent (Amt) and whether a snack was bought (Snack)."),
+      p("Is there enough evidence that the mean amount spent is more for layout A than for layout B? Develop a conclusion with supporting analysis."),
+      p("Is there enough evidence that the proportion of shoppers who buy a snack is greater for layout A than for layout B? Develop a conclusion with supporting analysis."),
+    ].join(""),
+  );
+const avg = (x: number[]) => x.reduce((a, b) => a + b) / x.length;
+/** in the order of the page: the numbers each answer must hold */
+export const KEY2: { numbers: number[]; words?: RegExp }[] = [
+  { numbers: [], words: /[<>≤≥]|greater|higher/ },
+  { numbers: [avg(ROASTS.Dark) - avg(ROASTS.Light)] },
+  { numbers: [], words: /\d/ },
+  { numbers: [], words: /reject|evidence|support/i },
+  { numbers: [], words: /[=≠]|differ/ },
+  { numbers: [avg(BUSES.North), avg(BUSES.South)] },
+  { numbers: [], words: /reject|evidence/i },
+  { numbers: [avg(BREAKS.Yes), avg(BREAKS.No)], words: /evidence|reject|less/i },
+  { numbers: [], words: /evidence|reject/i },
+  { numbers: [], words: /evidence|reject/i },
+];
+
 const z = (c: number) => ({ 0.95: 1.959963985, 0.9: 1.644853627, 0.8: 1.281551566, 0.82: 1.340755034 })[c]!;
 const share = (k: number, n: number, c: number) => { const q = k / n, m = z(c) * Math.sqrt((q * (1 - q)) / n); return [q - m, q + m]; };
 const stat = (x: number[]) => { const m = x.reduce((a, b) => a + b) / x.length; return { n: x.length, m, s: Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / (x.length - 1)) }; };

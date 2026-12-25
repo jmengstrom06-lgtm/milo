@@ -91,7 +91,7 @@ vi.mock("../src/main/d2l", async (orig) => ({
 }));
 vi.mock("../src/main/brain", async (orig) => {
   const real = await orig<typeof import("../src/main/brain")>();
-  return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && name === "homework" ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
+  return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && (name === "homework" || name === "pick") ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
 });
 
 import { CLASS, DATA, homeworkDocx, sheet } from "../evals/wholeHomework";
@@ -601,6 +601,30 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     expect(h.got.join(" ")).not.toMatch(/answers/i);
     // the pages are the same bytes in both calls (they come from the cache), and nothing of them is in the log
     expect(JSON.stringify(bodies[1].messages[0].content.slice(0, -1))).toBe(JSON.stringify(content.slice(0, -1)));
+    expect(logs()).not.toMatch(/SECRET/);
+  }, 30_000);
+
+  it("only some: the others are not answered, their data is not fetched, and nothing that fits is asked back", async () => {
+    two();
+    chrome();
+    await front(home());
+    file();
+    ai([q("37", "a", ["TownPlan"]), q("37", "b"), q("17", "", ["Harbor"]), q("8.A1")]);
+    const list = h.tool!;
+    let ids = [3];
+    const picks: any[] = [];
+    h.tool = (b) => (b.tools[0].name === "pick" ? (picks.push(b), { ids, ask: "" }) : list(b));
+    const say = (said: string) => call("milo:sweep-plan", [], said, "Jake", { run: `win ${++runs}`, show: true, whole: "file" });
+    const r = await say("only do problem seventeen");
+    expect(r.whole).toMatchObject({ lines: [{ id: 3, label: "17" }], groups: [[3]], some: { left: 3, told: "problem 17" } });
+    expect((await call("milo:sweep-read", 0, "", "")).answers).toHaveLength(1);
+    expect(h.got.join(" ")).toMatch(/Harbor/);
+    expect(h.got.join(" ")).not.toMatch(/TownPlan/);
+    ids = [1, 2, 4];
+    expect((await say("now do the rest")).whole.some).toEqual({ left: 1, told: "problems 37 and 8.A1" });
+    expect(JSON.stringify(picks[1].messages)).toMatch(/only do problem seventeen.*got: 17/);
+    ids = [];
+    expect(await say("do problem 40")).toEqual({ ok: false, ask: true, text: "I see problems 37, 17 and 8.A1. Which one do you want?" });
     expect(logs()).not.toMatch(/SECRET/);
   }, 30_000);
 
