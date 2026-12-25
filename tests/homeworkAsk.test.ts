@@ -1,6 +1,6 @@
 // The list, the names, the sums and the count of a whole homework. The AI is a fake here.
 import { describe, expect, it } from "vitest";
-import { answerThem, fillIn, groups, listQuestions, STATS, toQuestions, workOut, type Ask, type Question } from "../src/main/homeworkAsk";
+import { answerThem, fillIn, groups, listQuestions, misquoted, STATS, toQuestions, workOut, type Ask, type Question } from "../src/main/homeworkAsk";
 
 const q = (problem: string, part = "", extra = "", more: { section?: string; files?: string[] } = {}) => ({ section: "", files: [], ...more, problem, part, extra, asks: `what ${problem}${part}${extra} asks` });
 const names = (...raw: ReturnType<typeof q>[]) => toQuestions(raw).map((x) => x.label);
@@ -17,6 +17,10 @@ describe("names", () => {
     expect(names(q("1", "", "", { section: "Part I" }), q("1", "", "", { section: "Part II" }), q("2", "", "", { section: "Part II" }))).toEqual(["Part I 1", "Part II 1", "2"]);
     expect(names(q("1"), q("1"))).toEqual(["1", "1 (2)"]);
     expect(new Set(names(...Array.from({ length: 40 }, () => q("7", "a")))).size).toBe(40);
+  });
+  it("an extra task hung on one part belongs to the whole problem; several values of one part stay with it", () => {
+    expect(names(q("37", "b"), q("37", "c"), q("37", "c", "80% CI"), q("37", "d"), q("38", "a", "95%"), q("38", "a", "90%"))).toEqual(["37b", "37c", "37d", "37 80% CI", "38a 95%", "38a 90%"]);
+    expect(names(q("37", "c"), q("37", "c", "80%"), q("37", "d"), q("37", "d", "80%"))).toEqual(["37c", "37c 80%", "37d", "37d 80%"]);
   });
   it("a problem with only several values keeps their order; junk is no question", () => {
     expect(names(q("4", "", "95%"), q("4", "", "90%"))).toEqual(["4 95%", "4 90%"]);
@@ -66,6 +70,13 @@ describe("answers", () => {
     expect(f.asked[1]).not.toMatch(/id 1: /);
     expect(f.asked[1]).toMatch(/id 2: [\s\S]*id 3: [\s\S]*calc 1/);
     expect(f.asked).toHaveLength(2);
+  });
+  it("a number said again in the words must be the one that was worked out", async () => {
+    expect(misquoted("90% CI ({1:4}, {2:4}): between 60.1% and 67.9%", [0.59779, 0.6822])).toBe("60.1");
+    for (const fine of ["between 59.8% and 68.2%", "largest at 0.5", "margin .03 asked, 95% sure", "17.0 - 6.2", "8.A4 and $1,503.00"]) expect(misquoted(fine, [0.59779, 0.6822, 0.4921]), fine).toBeNull();
+    const f = fake([a(1, "{1:4}, so 60.1%", ["0.59779"]), a(2, "two"), a(3, "three")], [a(1, "{1:4}, so {2:1}%", ["0.59779", "100*c1"])]);
+    expect(await answerThem([], list, "", "", f)).toMatchObject({ data: [{ answer: "0.5978, so 59.8%" }, {}, {}] });
+    expect(f.asked[1]).toMatch(/60\.1/);
   });
   it("a file that is not there is said, never a number", async () => {
     const f = fake([a(1, "one"), a(2, "two"), a(3, "1503", [], "Miami")]);

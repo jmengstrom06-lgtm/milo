@@ -3,7 +3,7 @@
 // once, in the order of the page, and every answer right.
 import fs from "node:fs";
 import path from "node:path";
-import { answerThem, groups, listQuestions, type Page, type Question } from "../src/main/homeworkAsk";
+import { answerThem, groups, listQuestions, misquoted, type Page, type Question } from "../src/main/homeworkAsk";
 import { dataFile, dataSummary, docxParts } from "../src/main/homeworkFile";
 import { answerList } from "../src/main/homeworkRun";
 import { sweepSummary } from "../src/main/sweepCore";
@@ -47,6 +47,8 @@ async function one(c: (typeof CASES)[number]): Promise<boolean> {
     else if (w.name && !w.name.test(x.label)) bad.push(`line ${i + 1} is called "${x.label}", not ${w.name}`);
     else if (!w.right(x.answer)) bad.push(`${x.label}: wrong: ${x.answer.slice(0, 160)}`);
   });
+  // a number of the answer that is nearly, but not, one of the right ones
+  if (c.want === STATS) KEY.forEach((k, i) => { const x = out.results[i], off = x && k.numbers.length ? misquoted(x.answer, k.numbers) : null; if (off) bad.push(`${x.label}: says ${off}, which is nearly the right number: ${x.answer.slice(0, 200)}`); });
   if (!c.said.test(said)) bad.push(`he says: ${said}`);
   console.log(`${bad.length ? "FAIL" : "PASS"} ${c.id}: ${out.results.length} lines, listed after ${listed} s, all after ${secs()} s. "${said}"`);
   for (const x of out.results) console.log(`   ${x.label.padEnd(18)} ${x.answer.replace(/\s+/g, " ").slice(0, 150)}`);
