@@ -14,6 +14,7 @@
 //   4. save to Google Docs in "Milo Study Guides/<Class>", and keep a copy in Milo's notes linked to the Doc.
 //   5. nothing found: say so plainly. A from-memory guide is never passed off as the class's.
 
+import { answersIn } from "./homeworkFile";
 import { capPdfs, looksLikeText } from "./officeText";
 
 export type GuideClass = { id: string; name: string; code?: string };
@@ -27,8 +28,17 @@ export type GuideMaterial = {
   notes: { title: string; body: string }[];
 };
 export type GuideSection = { topic: string; points: string[] };
+/** One or more problems of the homework that is open: the guide is about these, not about the next exam. */
+export type GuideFocus = { /** "problem 16" */ name: string; /** what each part asks */ asks: string[]; /** the homework's own title: it says the chapter */ title: string };
+/** "a study guide based on problem sixteen", "for the last question on my homework": about a problem, not an exam. (pure) */
+export function aboutProblem(said: string): boolean {
+  const n = "(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-][a-z]+)?)";
+  return new RegExp(`\\b(?:problems?|questions?|exercises?)\\s*(?:numbers?\\s*|#\\s*)?${n}\\b|\\bnumbers?\\s+${n}\\b(?=.*\\b(?:homework|assignment|worksheet)\\b)|\\b(?:first|second|third|last)\\s+(?:problem|question|exercise)\\b`, "i").test(String(said ?? ""));
+}
 export type GuideDeps = {
   now: () => number;
+  /** The problem he named, from the homework that is open. `ask`: a question back. null: no such homework is open. */
+  focus?: () => Promise<GuideFocus | { ask: string } | null>;
   /** false: no D2L course could be matched or reached (signed out, no portal). */
   d2l: boolean;
   calendar: () => Promise<{ title: string; end: string; kind?: string }[]>;
@@ -43,7 +53,7 @@ export type GuideDeps = {
   /** Milo's saved notes for this class (never his own earlier guides). */
   notes: () => { title: string; body: string }[];
   /** The writer (an AI call in the app, a recorded answer in tests). `fromClass` false = general textbook topics. */
-  write: (q: { className: string; exam: ExamFound | null; covers: string; material: GuideMaterial; fromClass: boolean }) => Promise<{ ok: true; title: string; sections: GuideSection[] } | { ok: false; text: string }>;
+  write: (q: { className: string; exam: ExamFound | null; covers: string; material: GuideMaterial; fromClass: boolean; focus?: GuideFocus }) => Promise<{ ok: true; title: string; sections: GuideSection[] } | { ok: false; text: string }>;
   saveNote: (n: { title: string; course: string; body: string }) => { id: string };
   linkNote: (id: string, url: string) => void;
   google: { connected: () => boolean; create: (folders: string[], title: string, body: string) => Promise<{ url: string; filed: boolean }> };
@@ -260,26 +270,37 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   const now = d.now();
   const say = d.progress ?? (() => {});
   const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+  // 0. about one problem of his homework: that, and the material of its chapter (Dec 25: "based on problem sixteen" made a
+  //    guide for Exam 2, chapters 4 to 5)
+  let focus: GuideFocus | null = null;
+  if (d.focus && aboutProblem(ask)) {
+    say("Reading that problem…");
+    const f = await safe(d.focus(), null);
+    d.log("focus", { found: !!f && !("ask" in f), name: f && !("ask" in f) ? f.name : null });
+    if (!f || "ask" in f) return { ok: true, kind: "ask", say: f?.ask || `I can't see that ${k.name} homework. Open it in Chrome and ask me again.`, exam: null };
+    focus = f;
+  }
   // 1. the exam
   say(`Finding your next ${k.name} exam…`);
-  const [calendar, quizzes, syl, announcements] = d.d2l ? await Promise.all([safe(d.calendar(), []), safe(d.quizzes(), []), safe(d.syllabus(), null), safe(d.announcements(), [])]) : [[], [], null, []];
-  const exam = findNextExam({ calendar, quizzes, syllabus: syl?.text ?? "", announcements, now, quizOk: /\bquiz/i.test(ask) });
-  const told = coverage(ask);
+  const [calendar, quizzes, syl, announcements] = d.d2l && !focus ? await Promise.all([safe(d.calendar(), []), safe(d.quizzes(), []), safe(d.syllabus(), null), safe(d.announcements(), [])]) : [[], [], null, []];
+  const exam = focus ? null : findNextExam({ calendar, quizzes, syllabus: syl?.text ?? "", announcements, now, quizOk: /\bquiz/i.test(ask) });
+  const told = coverage(ask) ?? (focus ? coverage(focus.title) : null);
   const everything = /\b(everything|all of it|the whole (?:class|course|semester)|all (?:the )?(?:chapters|units|material)|cumulative)\b/i.test(ask);
   const units = told?.units ?? exam?.units ?? [];
   const unitWord = told?.word ?? exam?.unitWord ?? "";
   d.log("exam", { class: k.name, found: !!exam, name: exam?.name ?? null, date: exam?.date ?? null, units: exam?.units ?? [], from: exam?.from ?? null, told: told?.units ?? null });
-  if (!units.length && !everything) {
+  if (!units.length && !everything && !focus) {
     // never a made-up date or chapter: say what was found and ask
     const text = exam ? `${examLine(k.name, exam)} I couldn't find what it covers. Which chapters?` : `I couldn't find your next ${k.name} exam in D2L. What does it cover?`;
     return { ok: true, kind: "ask", say: text, exam };
   }
-  const covers = everything && !units.length ? "everything so far" : unitsLabel(unitWord, units);
+  const chapter = unitsLabel(unitWord, units), covers = focus ? `${focus.name}${chapter ? ` (${chapter})` : ""}` : everything && !units.length ? "everything so far" : chapter;
 
   // 2. the class's own material
   say(`Getting your ${k.name} files for ${covers}…`);
   const topics = d.d2l ? await safe(d.topics(), []) : [];
-  const picks = pickFiles(topics, units, everything && !units.length);
+  // (about a problem: never somebody's worked answers)
+  const picks = pickFiles(focus ? topics.filter((t) => !answersIn(`${t.Title} ${t.Url}`)) : topics, units, everything && !units.length && !focus);
   const material: GuideMaterial = { files: [], pdfs: [], syllabus: "", homework: [], notes: [] };
   // only real words are material: a spreadsheet or a picture read as text is junk, and is never cited. All the
   // text together stays under TEXT_BUDGET; PDFs under a file, size and page cap (one bounded AI call).
@@ -297,12 +318,12 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   const capped = await capPdfs(rawPdfs);
   material.pdfs = capped.map((p) => ({ name: p.name, b64: p.b64 }));
   material.syllabus = syl ? (units.length ? syllabusTopics(syl.text, units) : syl.text.slice(0, 2000)) : "";
-  const hw = d.d2l ? await safe(d.homework(), []) : [];
+  const hw = d.d2l && !focus ? await safe(d.homework(), []) : [];
   material.homework = [...new Set(hw.filter((h) => (units.length ? (coverage(h)?.units ?? []).some((u) => units.includes(u)) : true)))].slice(0, 12);
   // the switch may have been turned off while the files were read: then none of them goes to the writer
   if (d.filesOff?.()) (material.files = []), (material.pdfs = []), capped.splice(0);
   const notes = d.notes();
-  material.notes = (units.length ? notes.filter((n) => (coverage(`${n.title} ${n.body.slice(0, 400)}`)?.units ?? []).some((u) => units.includes(u))) : notes).slice(0, 6).map((n) => ({ title: n.title, body: n.body.slice(0, 6000) }));
+  material.notes = (units.length || focus ? notes.filter((n) => (coverage(`${n.title} ${n.body.slice(0, 400)}`)?.units ?? []).some((u) => units.includes(u))) : notes).slice(0, 6).map((n) => ({ title: n.title, body: n.body.slice(0, 6000) }));
   const sources = [...material.files.map((f) => f.name), ...material.pdfs.map((f) => f.name), ...(material.syllabus && syl ? [syl.title || "Syllabus"] : []), ...material.notes.map((n) => `your note "${n.title}"`)];
   const fromD2l = material.files.length + material.pdfs.length > 0;
   const fromClass = sources.length > 0;
@@ -312,10 +333,10 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
 
   // 3. write it
   say("Writing your study guide…");
-  const w = await d.write({ className: k.name, exam, covers, material, fromClass });
+  const w = await d.write({ className: k.name, exam, covers, material, fromClass, ...(focus ? { focus } : {}) });
   if (!w.ok) return { ok: false, text: w.text };
-  const line = exam ? examLine(k.name, told ? { ...exam, units: [], unitWord: "" } : exam) : "";
-  const title = `${k.name}: ${exam?.name && exam.name !== "your next exam" ? exam.name : "exam"} study guide`;
+  const line = focus ? `This one is about ${covers} on your homework.` : exam ? examLine(k.name, told ? { ...exam, units: [], unitWord: "" } : exam) : "";
+  const title = focus ? `${k.name}: ${focus.name} study guide` : `${k.name}: ${exam?.name && exam.name !== "your next exam" ? exam.name : "exam"} study guide`;
   const body = guideBody({ examLine: line, sections: w.sections, sources, className: k.name });
 
   // 4. Milo's own copy always; Google Docs when it's connected

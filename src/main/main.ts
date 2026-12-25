@@ -78,7 +78,7 @@ import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { SweepLooks } from "./sweepLooks";
 import { areThere, around, wordsOf, type Words } from "./tagCheck";
-import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, contentTopics, D2L_LE, type Course, type DTopic, type DPost } from "./d2l";
+import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, contentTopics, D2L_LE, d2lOptional, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
@@ -2737,6 +2737,20 @@ function picturesFor(parts: Part[]): Page[] | null {
   }
   return out;
 }
+/** The problem he names ("a study guide based on problem 16"), from the homework file that is open: what it asks, no answers. */
+async function homeworkProblem(said: string) {
+  const from = await homeworkSource(), at = from && topicOf(from.of);
+  if (!from || !at) return null;
+  const r = await listQuestions(from.pages, "");
+  if (!r.ok) return { ask: r.text };
+  const p = r.data.length ? await pick(r.data, said) : null;
+  if (!p) return null;
+  if (!p.ok) return { ask: p.text };
+  if (!p.data.ids.length) return { ask: p.data.ask };
+  const some = r.data.filter((q) => p.data.ids.includes(q.id)), about = await d2lOptional<{ Title?: string; Url?: string }>(at.origin, `/d2l/api/le/${D2L_LE}/${at.course}/content/topics/${at.topic}`).catch(() => null);
+  bb("homework", "guide", { of: r.data.length, names: some.map((q) => q.label).join(", ").slice(0, 200) });
+  return { course: at.course, name: toldAs(r.data, p.data.ids) || "your homework", asks: some.map((q) => `${q.label}: ${q.asks}`), title: `${about?.Title ?? ""} ${(about?.Url ?? "").split("/").pop()!.replace(/%20|_/g, " ")}` };
+}
 /** The screens he went through, top to bottom. */
 async function screenPages(run: PlaceRun, order: number[]): Promise<Source | null> {
   const got = await Promise.all(order.slice(0, 60).map((n) => run.pics?.get(Number(n)) ?? null)), many = got.length > 20, url = await homeworkTab();
@@ -3533,6 +3547,8 @@ onRemember((fact, how) =>
   did({ kind: "memory", title: how === "asked" ? `Remembered: ${fact}` : `Learned about you: ${fact}`, undo: { type: "memory_forget", data: { fact } } })
 );
 registerKit({
+  homeworkTab,
+  homeworkProblem,
   captureJpeg: async () => {
     const cap = await captureScreen();
     return cap.ok ? toJpeg(cap.shot.full, 1568).b64 : null;

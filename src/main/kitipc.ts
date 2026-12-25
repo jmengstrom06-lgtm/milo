@@ -10,7 +10,7 @@ import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseCla
 import { unfileMissing } from "./library";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
-import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
+import { aboutProblem, buildClassGuide, type GuideFocus, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { classRoad, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
@@ -22,6 +22,10 @@ import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
+  /** The address of the homework tab, also when the student types to Milo in front of it. */
+  homeworkTab?: () => Promise<string>;
+  /** The problem he names, read from the homework that is open. */
+  homeworkProblem?: (said: string) => Promise<(GuideFocus & { course: number }) | { ask: string } | null>;
   captureJpeg: () => Promise<string | null>;
   frontApp: () => Promise<string>;
   /** The front browser tab (address and title), "" when the front app isn't a browser. */
@@ -103,12 +107,13 @@ export function registerKit(d: Deps) {
 
   /** What the app already knows about the screen, cheaply (no AI): the D2L course open in the browser, the tab or
    *  window title, Milo's last one-line description of the screen, and the page text when the extension has it. */
-  async function screenHints(portal: string): Promise<ScreenHints> {
+  async function screenHints(portal: string, said = ""): Promise<ScreenHints> {
     const classes = loadClasses().classes;
     const front = await within(d.frontApp(), 1200, "");
     const tab = d.activeTab ? await within(d.activeTab(front), 1500, { url: "", title: "" }) : { url: "", title: "" };
     const win = !tab.title && d.windowTitle && !/milo|electron/i.test(front) ? await within(d.windowTitle(), 1500, "") : "";
-    const ou = courseIdInUrl(tab.url);
+    // (a guide about a problem of the homework: the class is the one of the homework, also with Milo's chat in front of it)
+    const ou = courseIdInUrl(tab.url) || (d.homeworkTab && wantsClassGuide(said) && aboutProblem(said) ? courseIdInUrl(await within(d.homeworkTab(), 2500, "")) : 0);
     let courseClassId: string | null = null;
     if (ou && portal && d.courses) {
       const list = await within(d.courses(portal), 1500, []);
@@ -329,7 +334,7 @@ export function registerKit(d: Deps) {
     if (q && "classId" in q && q.classId !== undefined) return done(q.classId && classById(q.classId) ? q.classId : null, "card", 1, "picked on the card");
     const said = answered();
     if (said) return done(said, "named", 0.9, "answered which class");
-    const screen = await screenHints(String(q?.portal ?? "")).catch((): ScreenHints => ({}));
+    const screen = await screenHints(String(q?.portal ?? ""), request).catch((): ScreenHints => ({}));
     // a lesson is about its own guide: the section's words count as what's on screen, and the class of whatever
     // Kit task came before it does not count at all
     if (q?.followUp) screen.text = `${String(q.context ?? "").slice(0, 4000)}\n${screen.text ?? ""}`;
@@ -424,6 +429,11 @@ export function registerKit(d: Deps) {
         },
         linkNote,
       }, progress);
+      // (only a homework of this class)
+      if (d.homeworkProblem) deps.focus = async () => {
+        const f = await d.homeworkProblem!(String(request ?? "").slice(0, 600));
+        return f && "course" in f && deps.course && f.course !== deps.course ? null : f;
+      };
       return await buildClassGuide(String(request ?? "").slice(0, 600), k, deps);
     } catch (err) {
       bb("guide", "failed", { error: (err as Error).message.slice(0, 120) });
