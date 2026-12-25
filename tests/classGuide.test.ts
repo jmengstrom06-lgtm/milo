@@ -359,7 +359,7 @@ describe("a guide about one problem of the homework (Dec 25: it made one for Exa
   it("an exam guide is as ever", async () => {
     const f = fake({ focus: async () => { throw new Error("asked"); } });
     expect(await buildClassGuide(ASK, STAT, f.deps)).toMatchObject({ kind: "built", title: "Statistical Analysis: Exam 2 study guide" });
-    for (const s of ["make a study guide with practice questions", "study guide for exam 2 chapters 6 to 8", "a study guide for my next stats exam", "study guide with 10 questions"]) expect(aboutProblem(s), s).toBe(false);
-    for (const s of [SAID, "make a study guide for question 4", "study guide on number 16 of my homework", "a study guide for the last problem"]) expect(aboutProblem(s), s).toBe(true);
+    for (const s of ["make a study guide with practice questions", "study guide for exam 2 chapters 6 to 8", "a study guide for my next stats exam", "study guide with 10 questions", "study guide for exam 2 problems one through ten", "study guide for chapter 4 problems 1 to 10", "study guide for the first question on the midterm", "make a study guide with questions 10 to 20 from the exam review"]) expect(aboutProblem(s), s).toBe(false);
+    for (const s of [SAID, "make a study guide for question 4", "study guide on number 16 of my homework", "a study guide for the last problem", "study guide for problem 3 on my chapter 8 homework"]) expect(aboutProblem(s), s).toBe(true);
   });
 });

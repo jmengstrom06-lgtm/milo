@@ -330,8 +330,28 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   return { results, missed, unseen, readOnly, ...(unchecked && opt.fill ? { unchecked: true } : {}) };
 }
 
-/** He named some of the questions, or some to leave out ("only 2 and 14", "skip number 3", "part b"). (pure) */
-export const namesSome = (said: string) => /\b(?:only|just|skip(?:ping)?|except|besides|without|leave|leaving|not|don'?t|part [a-h]|(?:number|problem|question)s? \w+ and)\b/i.test(said);
+const FEW = `(?:(?:doing|do|answer|fill in|the|out|problems?|questions?|numbers?|q|#)\\s*)*(${NUM.replace("(", "(?:")}(?:\\s*(?:,\\s*and|,|and|or|&|-|to|through|thru)\\s*(?:(?:problems?|questions?|numbers?|#)\\s*)?${NUM.replace("(", "(?:")})*)\\b(?!\\s*(?:pages?|minutes?|mins?|hours?|times?|points?|sentences?|words?|%))`;
+const numbersIn = (list: string) => {
+  const out = new Set<number>();
+  let last = NaN, to = false;
+  for (const m of list.matchAll(new RegExp(`(-|\\b(?:to|through|thru)\\b)|${NUM}`, "g"))) {
+    if (m[1]) { to = true; continue; }
+    const n = toNum(m[2]);
+    for (let k = to && n - last <= 300 ? last : n; k <= n; k++) out.add(k);
+    (last = n), (to = false);
+  }
+  return out;
+};
+/** Which numbers he said to leave: "skip 3 and 5" those, "only 2 and 14" all others. null = he named none. (pure) */
+export function toldToLeave(said: string): ((n: number) => boolean) | null {
+  const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'");
+  const skip = [...t.matchAll(new RegExp(`\\b(?:skip(?:ping)?|except(?: for)?|besides|without|leave|leaving|not|don't)\\s+${FEW}`, "g"))], only = [...t.matchAll(new RegExp(`\\b(?:only|just)\\s+${FEW}`, "g"))];
+  if (!skip.length && !only.length) return null;
+  const no = new Set(skip.flatMap((m) => [...numbersIn(m[1])])), yes = new Set(only.flatMap((m) => [...numbersIn(m[1])]));
+  return (n) => no.has(n) || (yes.size > 0 && !yes.has(n));
+}
+/** He named some of the questions, or some to leave out ("only 2 and 14", "skip the last one", "only part b"). (pure) */
+export const namesSome = (said: string) => !!toldToLeave(said) || /\b(?:only|just|skip(?:ping)?|except(?: for)?|but not|leave out|don'?t do|not)\s+(?:do(?:ing)?\s+)?(?:the\s+)?(?:first|second|third|last|odd|even|parts?\s+[a-h]\b)(?!\s+pages?)/i.test(said);
 /** What Milo says at the end: only what's true. `said` = what he was asked: a gap he was told to leave is not "never seen". (pure) */
 export function sweepSummary(o: SweepOutcome, fill: boolean, said = ""): string {
   const n = o.results.length;
@@ -354,7 +374,9 @@ export function sweepSummary(o: SweepOutcome, fill: boolean, said = ""): string 
   const only = !fill && o.stuck ? " I could only read what is on the screen. The page didn't move when I scrolled, so there may be more." : "";
   if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${only}${above}${notFound}${notRead}`;
   if (!fill) return `${only ? "" : "Done. "}${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${only}${above}${notFound}${notRead}`;
-  const unseen = o.unseen?.length && namesSome(said) ? (o.unseen.length > 4 ? " I left the others empty." : ` I left ${nums(o.unseen)} empty.`) : o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
+  // (only what he named himself was "left"; any other gap may be a real miss, and he says so)
+  const leave = toldToLeave(said), left = (o.unseen ?? []).filter((l) => leave?.(labelNum(l))), gone = (o.unseen ?? []).filter((l) => !left.includes(l));
+  const unseen = `${left.length ? (left.length > 4 ? " I left the others empty." : ` I left ${nums(left)} empty.`) : ""}${gone.length ? ` I never saw ${nums(gone)}, so check ${gone.length === 1 ? "it's" : "they're"} answered.` : ""}`;
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
   if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
   return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}? The answers are on the card.${unseen}${check}`;
