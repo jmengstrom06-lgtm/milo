@@ -2670,7 +2670,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
 /** `list` = the questions he does; `data` = what is in the data files that some of them need. */
-type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number };
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number; /** for "now do the rest", once he has given answers */ asked: NonNullable<typeof lastPick> };
 type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
 let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
@@ -2759,16 +2759,15 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   bb("homework", "list", { n: r.data.length, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
   if (!r.data.length) return none;
   // only the ones he asked for ("only problem 16", "16 but just part b", "skip the last one")
-  const same = lastPick && lastPick.of === from.of && Date.now() - lastPick.at < 15 * 60_000 ? lastPick : null;
+  const same = lastPick && from.of && lastPick.of === from.of && Date.now() - lastPick.at < 15 * 60_000 ? lastPick : null;
   const p = await pick(r.data, said, same, undefined, run.over.signal);
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
   if (!p.ok) return { ok: false as const, ask: true, text: p.text };
   const list = r.data.filter((q) => p.data.ids.includes(q.id)), left = r.data.length - list.length;
   bb("homework", "pick", { wanted: list.length, of: r.data.length, names: list.map((q) => q.label).join(", ").slice(0, 380) });
   if (!list.length) return { ok: false as const, ask: true, text: p.data.ask };
-  lastPick = { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() };
   run.pics?.clear();
-  run.hw = { busy: 0, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
+  run.hw = { busy: 0, asked: { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() }, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
   return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
 }
 /** The data files the problems need, from the same class, counted by code: for each group of questions its own. */
@@ -2791,6 +2790,7 @@ async function homeworkAnswers(run: PlaceRun, hw: Homework, group: number, said:
   if (!some) return { ok: false as const, text: "Stopped." };
   const r = await answerThem(hw.pages, some, (await hw.data)(some), said, { signal: run.over.signal });
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (r.ok) lastPick = hw.asked;
   bb("homework", "answers", { group, asked: some.length, ok: r.ok, ...(r.ok ? { answered: r.data.filter((a) => a.answer !== null).length, no_file: r.data.filter((a) => a.file).length } : {}), ms: Date.now() - t0 });
   return r.ok ? { ok: true as const, answers: r.data } : { ok: false as const, text: r.text };
 }
