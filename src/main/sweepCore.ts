@@ -346,6 +346,7 @@ const numbersIn = (list: string) => {
 export function toldToLeave(said: string): ((n: number) => boolean) | null {
   const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'");
   const skip = [...t.matchAll(new RegExp(`\\b(?:skip(?:ping)?|except(?: for)?|besides|without|leave|leaving|not|don't)\\s+${FEW}`, "g"))], only = [...t.matchAll(new RegExp(`\\b(?:only|just)\\s+${FEW}`, "g"))];
+  for (let i = skip.length - 1; i >= 0; i--) if (/\b(?:don't|do not|never|not)\s+(?:\w+\s+)?$/.test(t.slice(0, skip[i].index))) skip.splice(i, 1); // ("don't skip 5")
   if (!skip.length && !only.length) return null;
   const no = new Set(skip.flatMap((m) => [...numbersIn(m[1])])), yes = new Set(only.flatMap((m) => [...numbersIn(m[1])]));
   return (n) => no.has(n) || (yes.size > 0 && !yes.has(n));

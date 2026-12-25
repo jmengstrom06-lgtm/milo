@@ -158,6 +158,8 @@ async function guide(): Promise<boolean> {
 /** true = every one that was run is right */
 export async function runWhole(only: string[], repeat: number): Promise<boolean> {
   let good = true;
+  // a push runs three of them (its cap is small); the full run before a merge runs all
+  if (!only.length && process.env.EVAL_SLICE === "pr") only = ["whole-said", "whole-file", "whole-only16"];
   if (!only.length || only.includes("whole-said")) good = await sentences(repeat);
   if (!only.length || only.includes("whole-guide")) good = (await guide()) && good;
   for (const c of CASES.filter((x) => !only.length || only.includes(x.id))) for (let i = 0; i < repeat; i++) good = (await one(c)) && good;

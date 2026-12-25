@@ -64,6 +64,7 @@ ANSWERS: answer every id you are given, completely (all it asks: the number, the
 - Never work out a number in your head: write it in calc, and put {n:decimals} in the answer. That goes for EVERY number that is not printed in the homework, each time it stands in the answer, also when you say it again in words or as a percentage (then one more calc: 100*c1). In calc you may use + - * / ** Math.*, and these: z(c) = two-sided normal value for confidence c, as z(0.95); t(c, df) = the same for Student's t; normcdf(x), norminv(p), tcdf(x, df), chi2cdf(x, df), fcdf(x, d1, d2), binompdf(k, n, p), binomcdf(k, n, p), poissonpdf(k, m), poissoncdf(k, m), choose(n, k), fact(n), exactly these names. A later calc may use an earlier one as c1, c2 and so on. Never round inside calc. A sample size is rounded up: Math.ceil(...).
 - Percentages: calc 100*x, then "{1:1}%". Money: "\${1:2}".
 - The parts of a problem build on each other: what the problem or an earlier part gives (a sample proportion, a standard deviation) is what a later part works with. A general stand-in, such as p = 0.5, only when the problem gives nothing.
+- The homework says what its words mean, and you count exactly that: when it says "No means they do not", then "who do not" is the No answers only, and others (Unsure, no answer) stay in the total but in neither group. Never add or leave out a group on your own.
 - Use the counted data files when they are there. A problem that gives its numbers in the text needs no file. When a file, page or picture it needs is really not there, say in missing what it is, and never invent a number or use one that is only printed for comparison.
 - A question about the student's own life, opinion or experience: never make it up. The answer is "Yours to write: " and what it should say.
 - Multiple choice: the letter and its words.`;
@@ -216,7 +217,7 @@ export async function listOnce(pages: Page[], said = "", ask: Ask = askAi, signa
   const h = createHash("sha256");
   for (const p of pages) for (const v of Object.values(p)) h.update(String(v)).update("\0");
   const key = h.digest("hex");
-  if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
+  if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|(?:you|he|it) (?:skipped|left)|not all|there (?:are|is|should be)|too few|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
   const r = await listQuestions(pages, "", ask, signal); // (never his words: the list is the same whatever he asks for)
   if (r.ok && r.data.length) kept = { key, list: structuredClone(r.data), at: Date.now() };
   return r;

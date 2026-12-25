@@ -325,6 +325,7 @@ describe("only some, typed in (Dec 25)", () => {
     }
     for (const s of ["only do 2 and 14", "just 3", "skip the last one", "do 16 but only part b", "everything except number five", "don't do 4", "just problems 2, 5 and 9"]) expect(namesSome(s), s).toBe(true);
   });
+  it("\"don't skip 3\" is no wish to leave it", () => expect(sweepSummary(out(["3"]), true, "fill it in and don't skip 3")).toMatch(/I never saw number 3/));
   it("a real miss beside a wanted gap is still said", () => {
     expect(sweepSummary(out(["3", "7"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty. I never saw number 7, so check it's answered.");
     expect(sweepSummary(out(["3", "4"]), true, "only do problems 2 through 4")).toMatch(/^Filled 1. I never saw numbers 3 and 4/);
