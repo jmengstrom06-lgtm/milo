@@ -16,6 +16,10 @@ const h = vi.hoisted(() => ({
   front: null as null | { app: string; title: string; frame: { x: number; y: number; w: number; h: number } },
   list: null as null | Win[],
   listed: 0,
+  url: "",
+  files: {} as Record<string, Buffer>,
+  got: [] as string[],
+  tool: null as null | ((body: any) => any),
 }));
 vi.mock("../src/main/hands", async (orig) => ({
   ...(await orig<typeof import("../src/main/hands")>()),
@@ -28,6 +32,7 @@ vi.mock("../src/main/hands", async (orig) => ({
 vi.mock("../src/main/focus", async (orig) => ({
   ...(await orig<typeof import("../src/main/focus")>()),
   frontWindow: async () => h.front ?? { app: "", title: "", frame: null },
+  activeTab: async () => ({ url: h.url, title: "" }),
   windowsOnScreen: async () => (h.listed++, h.list && structuredClone(h.list)),
 }));
 vi.mock("electron", async () => {
@@ -70,7 +75,7 @@ vi.mock("electron", async () => {
   return {
     ...stub,
     app,
-    nativeImage: { createFromBitmap: (b: Buffer, o: { width: number; height: number }) => image({ w: o.width, h: o.height, d: Uint8Array.from({ length: o.width * o.height }, (_, i) => b[i * 4]) }) },
+    nativeImage: { createFromBuffer: (b: Buffer) => ({ isEmpty: () => false, getSize: () => ({ width: 1100, height: 700 }), toJPEG: () => b }), createFromBitmap: (b: Buffer, o: { width: number; height: number }) => image({ w: o.width, h: o.height, d: Uint8Array.from({ length: o.width * o.height }, (_, i) => b[i * 4]) }) },
     ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: (c: string, f: unknown) => h.listeners.set(c, [...(h.listeners.get(c) ?? []), f]), once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
     screen: { getPrimaryDisplay: display, getAllDisplays: () => [display()], getDisplayNearestPoint: display, getDisplayMatching: display, getCursorScreenPoint: () => ({ x: 795, y: 595 }), on: () => {} },
     desktopCapturer: { getSources: async () => [{ display_id: "1", thumbnail: image(h.frame!()) }] },
@@ -79,11 +84,18 @@ vi.mock("electron", async () => {
 });
 vi.mock("../src/main/blackbox", async (orig) => ({ ...(await orig<typeof import("../src/main/blackbox")>()), log: (...a: unknown[]) => void h.logs.push(a), saveClip: () => {} }));
 vi.mock("../src/main/account", async (orig) => ({ ...(await orig<typeof import("../src/main/account")>()), backend: async () => null }));
+vi.mock("../src/main/d2l", async (orig) => ({
+  ...(await orig<typeof import("../src/main/d2l")>()),
+  fileBase64: async (_portal: string, url: string) => (h.got.push(url), h.files[decodeURIComponent(new URL(url).pathname)]?.toString("base64") ?? null),
+  contentTopics: async () => CLASS,
+}));
 vi.mock("../src/main/brain", async (orig) => {
   const real = await orig<typeof import("../src/main/brain")>();
-  return { ...real, sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
+  return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && name === "homework" ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
 });
 
+import { CLASS, DATA, homeworkDocx, sheet } from "../evals/wholeHomework";
+import { walkPages } from "../src/main/homeworkRun";
 import { PlaceMemory } from "../src/main/samePlace";
 import { makeDoc, text, type Doc, type Gray } from "./fixtures/pixelPage";
 
@@ -179,6 +191,10 @@ beforeEach(async () => {
   fire("milo:sweep-drop");
   await call("milo:area-set", null);
   h.logs.length = 0;
+  h.url = "";
+  h.files = {};
+  h.got = [];
+  h.tool = null;
   h.listed = 0;
   miloBar = false;
   label = null;
@@ -543,5 +559,99 @@ describe("privacy", () => {
     const all = JSON.stringify([h.logs, aiArgs]);
     expect(all).not.toContain("SECRETTITLE");
     expect(all).not.toContain("SECRETAPP");
+  }, 30_000);
+});
+
+describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17, and he threw them away)", () => {
+  const TAB = "https://tcu.brightspace.com/d2l/le/lessons/7/topics/9", FILE = "/content/topics/9/file";
+  type Q = { section: string; problem: string; part: string; extra: string; asks: string; files: string[] };
+  const q = (problem: string, part = "", files: string[] = []): Q => ({ section: "", problem, part, extra: "", asks: `SECRETASK ${problem}${part}`, files });
+  const bodies: any[] = [];
+  const ai = (list: Q[]) => {
+    bodies.length = 0;
+    h.tool = (body) => {
+      bodies.push(body);
+      const said = body.messages[0].content.at(-1).text as string;
+      return /^Give the LIST/.test(said) ? { questions: list } : { answers: [...said.matchAll(/^id (\d+): /gm)].map((m) => ({ id: Number(m[1]), calc: ["2*21"], work: "", answer: `SECRETANSWER {1}`, missing: "" })) };
+    };
+  };
+  const whole = (what: unknown, run = `win ${runs}`) => call("milo:sweep-plan", [], "do it", "Jake", { run, show: true, whole: what });
+  const chrome = () => (home().app = "Google Chrome", tell());
+  const file = () => ((h.url = TAB), Object.entries({ [`/d2l/api/le/1.100/7${FILE}`]: homeworkDocx(), ...Object.fromEntries(Object.entries(DATA).map(([n, rows]) => [`/content/enforced/1-X/${n}.xlsx`, sheet(rows)])) }).forEach(([k, b]) => (h.files[k] = b)));
+  const logs = () => JSON.stringify(h.logs);
+
+  it("the file of the class, with the chat in front: no picture of the screen, no scroll, every word and picture, the data file counted, no one's answers opened", async () => {
+    two();
+    chrome();
+    other().app = "Claude";
+    tell();
+    await front(other());
+    file();
+    ai([q("37", "a"), q("37", "b"), q("17", "", ["Harbor"]), q("8.A1"), q("8.A4", "", ["Nowhere"])]);
+    const r = await whole("file", `win ${++runs}`);
+    expect(r.whole.lines.map((l: any) => l.label)).toEqual(["37a", "37b", "17", "8.A1", "8.A4"]);
+    expect([sent.length, wheels.length]).toEqual([0, 0]);
+    const content = bodies[0].messages[0].content;
+    expect(content.filter((b: any) => b.type === "image")).toHaveLength(6);
+    const all = (await Promise.all(r.whole.groups.map((_: unknown, g: number) => call("milo:sweep-read", g, "do it", "Jake")))).flatMap((x) => x.answers);
+    expect(all.map((a: any) => a.answer)).toEqual(Array(5).fill("SECRETANSWER 42"));
+    const told = bodies.slice(1).map((b) => b.messages[0].content.at(-1).text).join("\n");
+    expect(told).toMatch(/DATA FILE Harbor[\s\S]*"Rating": 44 numbers, mean/);
+    expect(told).toMatch(/DATA FILE Nowhere: it is not in the class/);
+    expect(h.got.join(" ")).not.toMatch(/answers/i);
+    // the pages are the same bytes in both calls (they come from the cache), and nothing of them is in the log
+    expect(JSON.stringify(bodies[1].messages[0].content.slice(0, -1))).toBe(JSON.stringify(content.slice(0, -1)));
+    expect(logs()).not.toMatch(/SECRET/);
+  }, 30_000);
+
+  it.each<[string, () => void | Promise<void>]>([
+    ["he works in another app, an old homework tab stands behind it", async () => { other().app = "Microsoft Word"; tell(); await front(other()); }],
+    ["the tab shows no file", () => { h.url = "https://tcu.brightspace.com/d2l/home"; }],
+    ["a page of somebody else that looks like it", () => { h.url = TAB.replace("tcu.brightspace.com", "brightspace.com.evil.io"); }],
+    ["the file does not come", () => { h.files = {}; }],
+    ["there is no question in it", () => ai([])],
+  ])("none: %s: he goes over the screen instead", async (_n, change) => {
+    two();
+    chrome();
+    await front(home());
+    file();
+    ai([q("1")]);
+    await change();
+    expect(await whole("file", `win ${++runs}`)).toMatchObject({ ok: false, none: true });
+  }, 30_000);
+
+  it("no file: from the middle to the top, then down to the end, only the homework's window, and all of it in one call", async () => {
+    two();
+    await front(other());
+    home().pos = 900;
+    ai([q("37"), q("17")]);
+    const f = await call("milo:sweep-plan", [], "do it", "Jake", { run: `win ${++runs}`, show: true, whole: true });
+    const at = new Map([[f.look, home().pos]]);
+    const way = await walkPages({ step: async (to) => { const s: any = await step(to); if (s.ok && !s.ended) at.set(s.look, home().pos); return s; }, drop: () => {}, stopped: () => false }, f.look);
+    if (!way.ok) throw new Error(way.text);
+    const seen = way.looks.map((l) => at.get(l)!);
+    expect(seen[0]).toBe(0);
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(seen.at(-1)).toBe(maxPos(home()));
+    for (let i = 1; i < seen.length; i++) expect(seen[i] - seen[i - 1], "no gap between two screens").toBeLessThan(home().box.height - BAR);
+    onlyHome();
+    const r = await whole(way.looks);
+    expect(r.whole.lines.map((l: any) => l.label)).toEqual(["37", "17"]);
+    const pics = bodies[0].messages[0].content.filter((b: any) => b.type === "image");
+    expect(pics).toHaveLength(way.looks.length);
+    expect((await call("milo:sweep-read", 0, "", "")).answers).toHaveLength(2);
+    expect(bodies).toHaveLength(2);
+  }, 60_000);
+
+  it("Stop while the AI lists: nothing goes on", async () => {
+    two();
+    chrome();
+    await front(home());
+    file();
+    ai([q("1")]);
+    const list = h.tool!;
+    h.tool = async (b) => (fire("milo:sweep-drop"), list(b));
+    expect(await whole("file", `win ${++runs}`)).toMatchObject({ ok: false, text: "Stopped." });
+    expect((await call("milo:sweep-read", 0, "", "")).ok).toBe(false);
   }, 30_000);
 });
