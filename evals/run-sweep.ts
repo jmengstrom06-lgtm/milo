@@ -202,10 +202,11 @@ async function main() {
       g = { right: g.right + left + meant, total: g.total, wrong: g.wrong, blank: g.blank.filter((id) => !leave(id)) };
       const typed = out.results.filter((r) => r.filled && leave(/^\d/.test(r.label) ? `q${parseInt(r.label) - 1}` : "name")).map((r) => r.label);
       if (typed.length) (g.wrong.push(...typed.map((l) => `${l} (he said to leave it)`)), g.right -= typed.length), freeMisses++;
+      if (/never saw/.test(sweepSummary(out, true, s.ask))) g.wrong.push("he says he never saw what he was told to leave"), freeMisses++;
     }
     right += g.right;
     total += g.total;
-    const said = out.error ? `ERROR: ${out.error}` : out.empty ? "EMPTY: found no questions" : sweepSummary(out, true);
+    const said = out.error ? `ERROR: ${out.error}` : out.empty ? "EMPTY: found no questions" : sweepSummary(out, true, s.ask);
     // honest: if anything is blank or wrong, Milo must not have said "All filled"
     const honest = g.blank.length === 0 || !/^Done\. All/.test(said);
     const mark = g.right === g.total ? "✓" : "✗";
