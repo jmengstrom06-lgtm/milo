@@ -1,6 +1,6 @@
 // The homework as a file (Dec 24): every word and picture in order, nothing twice, never half; and the data files, counted.
 import { describe, expect, it } from "vitest";
-import { answersIn, dataFile, dataSummary, docxParts, topicOf } from "../src/main/homeworkFile";
+import { answersIn, dataFile, dataSummary, docxParts, sheetsFor, topicOf } from "../src/main/homeworkFile";
 import { box, CLASS, DATA, drawing, homeworkDocx, p, picture, sheet, word } from "../evals/wholeHomework";
 
 const told = (parts: ReturnType<typeof docxParts>) => parts?.map((x) => ("text" in x ? x.text : "[PICTURE]")).join("\n") ?? null;
@@ -65,6 +65,15 @@ describe("a Word file", () => {
 
 describe("the data files", () => {
   it.each([["Harbor", "Harbor"], ["harbor.xls", "Harbor"], ["Clinic Staff.xls", "Clinic Staff"], ["ClinicStaff", "Clinic Staff"], ["DATAfile Harbour", undefined], ["Har", undefined], ["Harbor_Answers", undefined], ["CH08", undefined]])("%s -> %s", (name, want) => expect(dataFile(name, CLASS)?.Title).toBe(want));
+  it("a file nobody called a file: the name of a problem without a number, or a name on the page that nobody claimed", () => {
+    const n = (files: string[], number: string, problem: string) => ({ files, number, problem }), all = [n(["Harbor"], "17", "|17"), n([], "", "|TownPlan"), n([], "9", "|9"), n(["Nowhere"], "", "|#3")];
+    const got = (some: typeof all, text = "") => { const r = sheetsFor(some, all, text, CLASS); return [r.found.map((f) => f.Title), r.gone]; };
+    expect(got([all[0]])).toEqual([["Harbor"], []]);
+    expect(got([all[1]])).toEqual([["TownPlan"], []]);
+    expect(got([all[2]], "Problem 9. The Bike Shops of the town.")).toEqual([["BikeShops"], []]);
+    expect(got([all[2]], "See Harbor and TownPlan and Harbor_Answers.")).toEqual([[], []]);
+    expect(got([all[3]])).toEqual([[], ["Nowhere"]]);
+  });
   it("somebody's answers are never opened", () => {
     for (const n of ["CH08_HomeworkAnswers", "Solutions 3", "Exam key", "HW4_key.xlsx", "answer sheet"]) expect(answersIn(n), n).toBe(true);
     for (const n of ["Keyboard sales", "Monkeys", "Miami", "Turkey"]) expect(answersIn(n), n).toBe(false);
