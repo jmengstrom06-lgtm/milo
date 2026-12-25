@@ -319,6 +319,15 @@ describe("only some, typed in (Dec 25)", () => {
     expect(sweepSummary(out(["3"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty.");
     expect(sweepSummary(out(["3", "4", "5", "6", "7"]), true, "only do 2 and 14")).toBe("Filled 1. I left the others empty.");
     expect(sweepSummary(out(["3"]), true, "do this worksheet")).toMatch(/I never saw number 3/);
-    expect(["fill in this worksheet", "do my homework please", "complete the assignment"].some(namesSome)).toBe(false);
+    for (const s of ["fill in this worksheet", "do my homework please", "just fill it in", "fill in the worksheet and don't forget the name is Jake", "do my homework, i'm leaving in 5", "fill in everything, not just the first page", "just do it in 10 minutes"]) {
+      expect(namesSome(s), s).toBe(false);
+      expect(sweepSummary(out(["3"]), true, s), s).toMatch(/I never saw number 3, so check it's answered/);
+    }
+    for (const s of ["only do 2 and 14", "just 3", "skip the last one", "do 16 but only part b", "everything except number five", "don't do 4", "just problems 2, 5 and 9"]) expect(namesSome(s), s).toBe(true);
+  });
+  it("a real miss beside a wanted gap is still said", () => {
+    expect(sweepSummary(out(["3", "7"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty. I never saw number 7, so check it's answered.");
+    expect(sweepSummary(out(["3", "4"]), true, "only do problems 2 through 4")).toMatch(/^Filled 1. I never saw numbers 3 and 4/);
+    expect(sweepSummary(out(["8"]), true, "do it, skip problem five and number eight")).toBe("Filled 1. I left number 8 empty.");
   });
 });

@@ -32,6 +32,8 @@ export type GuideSection = { topic: string; points: string[] };
 export type GuideFocus = { /** "problem 16" */ name: string; /** what each part asks */ asks: string[]; /** the homework's own title: it says the chapter */ title: string };
 /** "a study guide based on problem sixteen", "for the last question on my homework": about a problem, not an exam. (pure) */
 export function aboutProblem(said: string): boolean {
+  // ("exam 2, problems 1 to 10", "chapter 4 problems 1 to 10": the exam and the chapter say what it is about)
+  if (!/\b(?:homework|assignment|worksheet|hw)\b/i.test(said) && /\b(?:exams?|tests?|midterm|finals?|quiz|review|(?:chapters?|ch|units?|modules?|weeks?)\.?\s*\d)/i.test(said)) return false;
   const n = "(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-][a-z]+)?)";
   return new RegExp(`\\b(?:problems?|questions?|exercises?)\\s*(?:numbers?\\s*|#\\s*)?${n}\\b|\\bnumbers?\\s+${n}\\b(?=.*\\b(?:homework|assignment|worksheet)\\b)|\\b(?:first|second|third|last)\\s+(?:problem|question|exercise)\\b`, "i").test(String(said ?? ""));
 }
