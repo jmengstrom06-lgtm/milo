@@ -119,6 +119,8 @@ export const groupsDocx = () =>
   );
 const avg = (x: number[]) => x.reduce((a, b) => a + b) / x.length;
 /** in the order of the page: the numbers each answer must hold */
+/** The test statistic of two groups (the same with equal or unequal variances here: both groups have 200 rows). */
+const tOf = (a: number[], b: number[]) => { const v = (x: number[]) => x.reduce((s, y) => s + (y - avg(x)) ** 2, 0) / (x.length - 1) / x.length; return (avg(a) - avg(b)) / Math.sqrt(v(a) + v(b)); };
 export const KEY2: { numbers: number[]; words?: RegExp }[] = [
   { numbers: [], words: /[<>≤≥]|greater|higher/ },
   { numbers: [avg(ROASTS.Dark) - avg(ROASTS.Light)] },
@@ -127,7 +129,8 @@ export const KEY2: { numbers: number[]; words?: RegExp }[] = [
   { numbers: [], words: /[=≠]|differ/ },
   { numbers: [avg(BUSES.North), avg(BUSES.South)] },
   { numbers: [], words: /reject|evidence/i },
-  { numbers: [avg(BREAKS.Yes), avg(BREAKS.No)], words: /evidence|reject|less/i },
+  // (the problem asks for the conclusion: the difference and t prove he used the file by group; writing out both means is not asked)
+  { numbers: [avg(BREAKS.No) - avg(BREAKS.Yes), tOf(BREAKS.No, BREAKS.Yes)], words: /evidence|reject|less/i },
   { numbers: [], words: /evidence|reject/i },
   { numbers: [], words: /evidence|reject/i },
 ];
