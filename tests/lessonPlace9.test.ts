@@ -658,7 +658,11 @@ describe("B4 with no name, a sweep phrase never starts a sweep that fills answer
   });
   it("every runSweep call from a line is behind a sure check (the count, so a new one is seen)", () => {
     const calls = callsOf(APP, "runSweep");
-    expect(calls.length, calls.map((c) => c.text).join(" | ")).toBe(4);
+    expect(calls.length, calls.map((c) => c.text).join(" | ")).toBe(5);
+    // the fifth (Dec 25), "do problem 16": only shows answers, only on a sure line, and both roads to it hand over their own check
+    expect(calls.filter((c) => /look\)$/.test(c.text)).map((c) => c.text)).toEqual(["runSweep(false, false, look)"]);
+    expect(APP).toMatch(/if \(mode === "do" && sure && [^\n]*runSweep\(false, false, look\)/);
+    expect(callsOf(APP, "doNamed").map((c) => c.text.split(",")[2].trim())).toEqual(["sureTurn", "sureLine"]);
   });
 });
 

@@ -106,6 +106,13 @@ export const SHOW_ONLY =
 /** Worksheet, and type the answers in (overrides a show-only default). */
 export const FILL_IN = /\b(fill (it|them|this|everything) in|type (them|it|the answers) in|put the answers in)\b/;
 
+const COUNT = "(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-](?:one|two|three|four|five|six|seven|eight|nine))?)";
+const NAMED = new RegExp(`\\b(?:problems?|questions?|numbers?|exercises?|#)\\s*(?:number\\s*)?${COUNT}|\\b(?:do|answer|solve|finish|complete|skip)\\s+(?:just\\s+|only\\s+)?(?:#\\s*)?${COUNT}\\s*[a-h]?\\b(?!\\s*(?:more|minutes?|times?|hours?|steps?|things?|practice|examples?))|\\b(?:first|second|third|last)\\s+(?:${COUNT}\\s+)?(?:problems?|questions?|ones?)\\b|\\bparts?\\s+(?:${COUNT}|[a-h])\\b`, "i");
+/** He wants to learn it, or to be checked: a lesson, never the answers on a card. */
+const TO_LEARN = /\b(?:teach|explain|learn|understand|study|guide|quiz|practi[cs]e|hint|check|help me|walk me|show me how|how (?:to|do|can|would|should|did))\b/i;
+/** Does it name problems of a homework ("problem sixteen", "do 16 and 18", "the last question", "part b")? Not "this one", and not "teach me number 4". */
+export const namesProblem = (text: string) => NAMED.test(text) && !TO_LEARN.test(text);
+
 /** Just "fill it in" / "type them in", nothing else: the worksheet on screen, answers typed in. */
 const FILL_ONLY = /^(?:just |go ahead and |can you |please )?(?:fill (?:it|them|this|everything) in|type (?:them|it|the answers) in|put the answers in)(?: for me)?$/;
 

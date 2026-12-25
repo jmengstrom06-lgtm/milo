@@ -155,7 +155,7 @@ contextBridge.exposeInMainWorld("milo", {
     return () => ipcRenderer.removeListener("milo:flag", l);
   },
   setClickable: (clickable: boolean) => ipcRenderer.send("milo:set-clickable", clickable),
-  frogRect: (r: { x: number; y: number; width: number; height: number }) => ipcRenderer.send("milo:frog-rect", r),
+  frogRect: (r: { x: number; y: number; width: number; height: number }, card?: { x: number; y: number; width: number; height: number } | null) => ipcRenderer.send("milo:frog-rect", r, card),
   ask: (history: unknown) => ipcRenderer.invoke("milo:ask", history),
   route: (text: string, ctx?: Record<string, unknown>) => ipcRenderer.invoke("milo:route", text, ctx ?? {}),
   convo: {
@@ -181,7 +181,7 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:ask-chunk", h);
     return () => ipcRenderer.removeListener("milo:ask-chunk", h);
   },
-  regionCheck: () => ipcRenderer.invoke("milo:region-check"),
+  regionCheck: (whose?: "tags") => ipcRenderer.invoke("milo:region-check", whose),
   regionRelocate: () => ipcRenderer.invoke("milo:region-relocate"),
   regionClear: () => ipcRenderer.send("milo:region-clear"),
   feedSource: () => ipcRenderer.invoke("milo:feed-source"),
@@ -459,12 +459,16 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:research-event", l);
     return () => ipcRenderer.removeListener("milo:research-event", l);
   },
-  sweepPlan: (skip: string[], extra?: string, name?: string) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name),
+  sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean; whole?: "file" | number[] | true }) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name, opts),
+  sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => ipcRenderer.invoke("milo:sweep-step", to, at, area),
+  sweepRead: (look: number, extra?: string, name?: string) => ipcRenderer.invoke("milo:sweep-read", look, extra, name),
+  sweepDrop: (look?: number) => ipcRenderer.send("milo:sweep-drop", look),
+  tagsSet: (boxes: unknown[]) => ipcRenderer.invoke("milo:region-set", boxes),
   scrollTop: () => ipcRenderer.invoke("milo:scroll-top"),
-  sweepFill: (item: unknown) => ipcRenderer.invoke("milo:sweep-fill", item),
+  sweepFill: (item: unknown, opts?: { next?: boolean }) => ipcRenderer.invoke("milo:sweep-fill", item, opts),
   studySection: (want: unknown, request: string, known: string[]) => ipcRenderer.invoke("milo:study-section", want, request, known),
   studyStop: () => ipcRenderer.invoke("milo:study-stop"),
-  scrollPage: (area?: { x: number; y: number; width: number; height: number }, up?: boolean) => ipcRenderer.invoke("milo:scroll-page", area, !!up),
+  scrollPage: (area?: { x: number; y: number; width: number; height: number }, up?: boolean, once?: boolean) => ipcRenderer.invoke("milo:scroll-page", area, !!up, !!once),
   build: (req: string) => ipcRenderer.invoke("milo:build", req),
   stopBuild: () => ipcRenderer.send("milo:build-stop"),
   onBuild: (cb: (ev: unknown) => void) => {

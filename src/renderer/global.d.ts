@@ -129,6 +129,9 @@ declare global {
     point: { x: number; y: number } | null;
     screen: { x: number; y: number } | null;
     later?: boolean; // too close to the bottom edge: do it after the next scroll
+    place?: number; // which spot of the page it is, and whether more of it shows now (samePlace.ts)
+    fuller?: boolean;
+    printed?: boolean; // only when showing answers: its number is on the page
   };
   type MiloBox = { x: number; y: number; width: number; height: number };
   type Err = { ok: false; text: string };
@@ -278,7 +281,7 @@ declare global {
       macSay: (text: string) => Promise<{ ok: true; audio: string } | { ok: false; text: string }>;
       onFlag: (fn: () => void) => () => void;
       setClickable: (clickable: boolean) => void;
-      frogRect: (r: { x: number; y: number; width: number; height: number }) => void;
+      frogRect: (r: { x: number; y: number; width: number; height: number }, /** the card with the answers; null = it is gone */ card?: MiloBox | null) => void;
       ask: (history: { role: "user" | "assistant"; content: string }[]) => Promise<{ ok: boolean; text: string }>;
       route: (
         text: string,
@@ -325,7 +328,7 @@ declare global {
       lookPrepareDrop: () => void;
       onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
       /** Where the lesson's problem is now (found on the Mac from a screenshot: no AI, nothing leaves the Mac). */
-      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; /** the part of the problem that can be seen (screen points); null = all of it */ vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean; /** it was still where it was (the cheap check) */ quick?: boolean; /** ms the screenshot took */ cap?: number }>;
+      regionCheck: (whose?: "tags") => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; /** the part of the problem that can be seen (screen points); null = all of it */ vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean; /** it was still where it was (the cheap check) */ quick?: boolean; /** ms the screenshot took */ cap?: number; /** the tags: is each question's own text there? */ seen?: boolean[] }>;
       /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
       regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; vis?: { top: number; bottom: number } | null; changed?: boolean }>;
       /** The lesson is over (or a new look starts): stop watching its problem. */
@@ -520,12 +523,19 @@ declare global {
       stopResearch: () => void;
       openUrl: (url: string) => void;
       onResearch: (cb: (ev: ResearchEvent) => void) => () => void;
-      sweepPlan: (skip: string[], extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | Err>;
+      sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean; /** all of it at once: its file, or these screens; true = keep sharp pictures */ whole?: "file" | number[] | true }) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect; /** the number of its picture */ look?: number; /** the window he is working in */ window?: MiloBox; /** the whole homework, listed (homeworkRun.ts) */ whole?: import("../main/homeworkRun").Listed } | (Err & { /** no such homework */ none?: boolean; /** `text` is for the student: he goes no other way */ ask?: boolean })>;
+      /** Showing answers (readThrough.ts): move the page and keep a picture, read a kept one, let one go (no number: all). */
+      sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<{ ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; home?: boolean; blank?: boolean } | Err>;
+      sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean; limit?: boolean; dead?: boolean })>;
+      sweepDrop: (look?: number) => void;
+      /** The answer tags follow these questions (their boxes in the picture the AI read). None: nothing is followed any more. */
+      tagsSet: (boxes: MiloBox[]) => Promise<{ ok: boolean }>;
       scrollTop: () => Promise<{ ok: true } | Err>;
-      sweepFill: (item: SweepItem) => Promise<{ ok: true } | Err>;
+      sweepFill: (item: SweepItem, opts?: { next?: boolean }) => Promise<{ ok: true } | Err>;
       studySection: (want: { name: string } | { after: string } | { before: string }, request: string, known: string[]) => Promise<{ ok: true; section: string; next: string | null; prev: string | null; headings: string[]; notes: string; box: MiloBox; lesson: MiloLesson } | { ok: false; why: string; headings: string[] }>;
       studyStop: () => Promise<void>;
-      scrollPage: (area?: MiloRect, up?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
+      /** `once`: one scroll whatever it did (without it, a page that did not move is scrolled once more, longer) */
+      scrollPage: (area?: MiloRect, up?: boolean, once?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
       build: (req: string) => Promise<boolean>;
       stopBuild: () => void;
       onBuild: (cb: (ev: { type: "code"; delta: string } | { type: "done"; title: string; html: string } | { type: "error"; text: string }) => void) => () => void;

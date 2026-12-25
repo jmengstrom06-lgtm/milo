@@ -7,6 +7,7 @@ import { screen } from "electron";
 import { log as bb } from "./blackbox";
 import { judge, isBrowser, hostOf } from "./focusRules";
 import { native } from "./native";
+import type { Win } from "./runWindow";
 
 export type FocusState = {
   status: "work" | "distracted" | "neutral";
@@ -48,6 +49,32 @@ export async function frontWindow(): Promise<{ app: string; title: string; frame
   // Older helper / no helper: name only via System Events.
   const app = await osa('tell application "System Events" to get name of first application process whose frontmost is true');
   return { app, title: "", frame: null };
+}
+
+// CoreGraphics: 1 | 16 = the windows on the screen now, without the desktop; layer 0 = normal windows. argv = the pid to leave out.
+const WINDOWS_JXA = `function run(argv) {
+  ObjC.import("CoreGraphics");
+  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0));
+  const out = [];
+  for (let i = 0; i < list.count; i++) {
+    const w = ObjC.deepUnwrap(list.objectAtIndex(i)), b = w.kCGWindowBounds;
+    if (!b || w.kCGWindowAlpha === 0 || w.kCGWindowLayer !== 0 || String(w.kCGWindowOwnerPID) === argv[0]) continue;
+    out.push({ id: w.kCGWindowNumber, app: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "", box: { x: b.X, y: b.Y, width: b.Width, height: b.Height } });
+  }
+  return JSON.stringify(out);
+}`;
+/** Every window on the screen, front to back, without Milo's own (points, whole-screen coordinates). null = not known.
+ *  The titles stay on this Mac: never to the AI, never in a log. */
+export function windowsOnScreen(): Promise<Win[] | null> {
+  return new Promise((resolve) => {
+    execFile("osascript", ["-l", "JavaScript", "-e", WINDOWS_JXA, String(process.pid)], { timeout: 2500, killSignal: "SIGKILL" }, (err, out) => {
+      try {
+        resolve(err ? null : (JSON.parse(String(out)) as Win[]));
+      } catch {
+        resolve(null);
+      }
+    });
+  });
 }
 
 // ---- the watcher -----------------------------------------------------------------------

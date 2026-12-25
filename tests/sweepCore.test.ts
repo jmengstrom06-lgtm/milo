@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COULDNT } from "../src/main/verify";
-import { labelNum, sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { labelNum, sweepCore, namesSome, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 
 // A fake page: questions at y positions, a viewport that scrolls, fills that may fail.
 function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }[], opt: { view?: number; step?: number; failOnce?: string[]; neverSticks?: string[]; blindTo?: string[]; startAt?: number } = {}) {
@@ -290,8 +290,8 @@ describe("the sweep's read-back can't run", () => {
     const page = fakePage(sheet(3), { failOnce: ["2"] });
     let plans = 0;
     const plan = page.deps.plan;
-    // plans 1-2 read the page, 3-4 are the read-back (2 is still blank), 5 is the re-read after refilling it
-    const o = await sweepCore({ ...page.deps, plan: async (skip: string[]) => (++plans >= 5 ? { ok: false as const, text: "couldn't see" } : plan(skip)) }, { fill: true });
+    // plan 1 reads the page (once: nothing scrolled), 2-3 are the read-back (2 is still blank), 4 is the re-read after refilling it
+    const o = await sweepCore({ ...page.deps, plan: async (skip: string[]) => (++plans >= 4 ? { ok: false as const, text: "couldn't see" } : plan(skip)) }, { fill: true });
     expect(o.unchecked).toBe(true);
   });
   it("the re-read works and shows other things that aren't blanks: no false warning", async () => {
@@ -310,5 +310,25 @@ describe("the sweep's read-back can't run", () => {
   it("only showing answers (no fill): no read-back, no warning", async () => {
     const o = await sweepCore(withBrokenReadBack(2), { fill: false });
     expect(o.unchecked).toBeUndefined();
+  });
+});
+
+describe("only some, typed in (Dec 25)", () => {
+  const out = (unseen: string[]) => ({ results: [{ label: "2", answer: "5", filled: true }], missed: [], unseen });
+  it("what he was told to leave is not something he never saw", () => {
+    expect(sweepSummary(out(["3"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty.");
+    expect(sweepSummary(out(["3", "4", "5", "6", "7"]), true, "only do 2 and 14")).toBe("Filled 1. I left the others empty.");
+    expect(sweepSummary(out(["3"]), true, "do this worksheet")).toMatch(/I never saw number 3/);
+    for (const s of ["fill in this worksheet", "do my homework please", "just fill it in", "fill in the worksheet and don't forget the name is Jake", "do my homework, i'm leaving in 5", "fill in everything, not just the first page", "just do it in 10 minutes"]) {
+      expect(namesSome(s), s).toBe(false);
+      expect(sweepSummary(out(["3"]), true, s), s).toMatch(/I never saw number 3, so check it's answered/);
+    }
+    for (const s of ["only do 2 and 14", "just 3", "skip the last one", "do 16 but only part b", "everything except number five", "don't do 4", "just problems 2, 5 and 9"]) expect(namesSome(s), s).toBe(true);
+  });
+  it("\"don't skip 3\" is no wish to leave it", () => expect(sweepSummary(out(["3"]), true, "fill it in and don't skip 3")).toMatch(/I never saw number 3/));
+  it("a real miss beside a wanted gap is still said", () => {
+    expect(sweepSummary(out(["3", "7"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty. I never saw number 7, so check it's answered.");
+    expect(sweepSummary(out(["3", "4"]), true, "only do problems 2 through 4")).toMatch(/^Filled 1. I never saw numbers 3 and 4/);
+    expect(sweepSummary(out(["8"]), true, "do it, skip problem five and number eight")).toBe("Filled 1. I left number 8 empty.");
   });
 });

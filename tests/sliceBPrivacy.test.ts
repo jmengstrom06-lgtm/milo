@@ -486,8 +486,11 @@ const CHANNELS_TODAY = [
   "milo:study-section",
   "milo:study-stop",
   "milo:suggest",
+  "milo:sweep-drop",
   "milo:sweep-fill",
   "milo:sweep-plan",
+  "milo:sweep-read",
+  "milo:sweep-step",
   "milo:syllabus",
   "milo:syllabus-pick",
   "milo:sync-exchange",
@@ -531,5 +534,38 @@ describe("P7: no new IPC channel (drift guard)", () => {
   it("the list is sorted and has no duplicates (so a bad edit shows up)", () => {
     expect([...CHANNELS_TODAY]).toEqual([...CHANNELS_TODAY].sort());
     expect(new Set(CHANNELS_TODAY).size).toBe(CHANNELS_TODAY.length);
+  });
+});
+
+// ======================================================================================================================
+// P7b. The three channels of the fast homework run (Dec 23) move the page and send pictures of it to the AI. Only a
+// homework run may reach them, and only the student's own sure line starts one (never an untrusted room line).
+// ======================================================================================================================
+const HOMEWORK_ONLY = ["sweepStep", "sweepRead", "sweepDrop"];
+describe("P7b: milo:sweep-step, sweep-read and sweep-drop are reached only from a homework run", () => {
+  const app = () => read("src/renderer/App.tsx");
+  it("only preload.ts names the channels, and only App.tsx calls them", () => {
+    const sources = walk(join(ROOT, "src")).filter((f) => /\.tsx?$/.test(f));
+    const naming = sources.filter((f) => /invoke\(\s*"milo:sweep-(step|read|drop)"|send\(\s*"milo:sweep-(step|read|drop)"/.test(readFileSync(f, "utf8"))).map(rel);
+    expect(naming).toEqual(["src/main/preload.ts"]);
+    const calling = sources.filter((f) => HOMEWORK_ONLY.some((n) => new RegExp(`milo[?]?\\.${n}\\b`).test(readFileSync(f, "utf8")))).map(rel);
+    expect(calling).toEqual(["src/renderer/App.tsx"]);
+  });
+  it("in App.tsx every call is inside the run: from runSweep to the end of closeSweep", () => {
+    const text = app(), from = text.indexOf("const runSweep = async"), close = text.indexOf("const closeSweep = ", from), end = text.indexOf("\n  };", close);
+    expect(from).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(from);
+    const calls = [...text.matchAll(/milo[?]?\.(sweepStep|sweepRead|sweepDrop)\b/g)];
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    expect(calls.filter((c) => c.index! < from || c.index! > end).map((c) => c[0])).toEqual([]);
+  });
+  it("every place that starts a run asks for the student's name first (SWEEP_NEEDS_NAME)", () => {
+    const lines = app().split("\n");
+    const starts = lines.flatMap((l, i) => (/\brunSweep\(/.test(l) && !/const runSweep/.test(l) && !/^\s*(\/\/|\*)/.test(l) && !/\(runSweep\)/.test(l) ? [i] : []));
+    expect(starts.length, "a new way to start a homework run needs a reviewer who attacks the gates").toBe(5);
+    // the fifth (Dec 25), "do problem 16": it asks nothing, it only runs on a sure line; else the look and its own name check
+    const named = starts.filter((i) => lines[i].includes("runSweep(false, false, look)"));
+    expect(named.map((i) => lines[i].trim())).toEqual([expect.stringMatching(/^if \(mode === "do" && sure && /)]);
+    for (const i of starts.filter((i) => !named.includes(i))) expect(lines.slice(Math.max(0, i - 20), i).join("\n"), lines[i].trim()).toContain("SWEEP_NEEDS_NAME");
   });
 });

@@ -20,6 +20,7 @@ import {
 import path from "node:path";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import dotenv from "dotenv";
 import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
@@ -68,7 +69,16 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
-import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
+import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
+import { PDFDocument } from "pdf-lib";
+import { dataSummary, docxParts, sheetsFor, topicOf, type Part } from "./homeworkFile";
+import { answerThem, groups, listOnce, pick, toldAs, type Page, type Question } from "./homeworkAsk";
+import { fileKind } from "./officeText";
+import { PlaceMemory, type Place } from "./samePlace";
+import { areaPixels, moveOn, type Picture } from "./pageMove";
+import { SweepLooks } from "./sweepLooks";
+import { areThere, around, wordsOf, type Words } from "./tagCheck";
+import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, contentTopics, D2L_LE, d2lOptional, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
@@ -99,7 +109,7 @@ import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallba
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
-import { planBlocks } from "./focusRules";
+import { isBrowser, planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
@@ -117,9 +127,9 @@ import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
-import { activeTab, frontWindow } from "./focus";
+import { activeTab, frontWindow, windowsOnScreen } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
-import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
+import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
 
 // Milo's name everywhere macOS shows it (the app menu, Activity Monitor in a dev run): never "Electron".
@@ -131,7 +141,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed"]);
+// (sweep-step and sweep-read write their own lines: counts and milliseconds, never what is on the page)
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -345,7 +356,8 @@ async function focusFor(
   small: { b64: string; size: { width: number; height: number }; k: number },
   said = "",
   named = true,
-  quiet = false // (a check before anything is shown: never flash the area)
+  quiet = false, // (a check before anything is shown: never flash the area)
+  run: PlaceRun | null = null // (a homework run has its own window)
 ): Promise<{ box: ScreenRect | null; how: string; label?: string } | { ask: { question: string; options: { label: string; box: ScreenRect }[]; redo: string } }> {
   const k = small.k * shot.pxPerPt;
   const toPx = (b: ScreenRect) => clampRect({ x: (b.x - shot.bounds.x) * k, y: (b.y - shot.bounds.y) * k, width: b.width * k, height: b.height * k }, small.size.width, small.size.height);
@@ -363,7 +375,8 @@ async function focusFor(
     }
     if (d.kind === "ask") return { ask: { question: "Which one?", options: d.options.map((o) => ({ label: o.label, box: screenToOverlay(toScreen(o.box)) })), redo: said } };
   }
-  if (workWindow && worthFocusing(workWindow.box, shot.bounds)) return { box: toPx(workWindow.box), how: "window" };
+  const win = windowBox(run);
+  if (win) return { box: toPx(win), how: "window" };
   return { box: null, how: "screen" };
 }
 
@@ -387,9 +400,9 @@ function dimOutside(img: Electron.NativeImage, box: ScreenRect): Electron.Native
 }
 
 /** The picture for the AI: downscaled, with everything but the part that matters dimmed. */
-async function focusedJpeg(shot: Shot, max: number, said = "", named = true) {
+async function focusedJpeg(shot: Shot, max: number, said = "", named = true, run: PlaceRun | null = null) {
   const small = toJpeg(shot.full, max);
-  const f = await focusFor(shot, small, said, named);
+  const f = await focusFor(shot, small, said, named, false, run);
   if ("ask" in f) {
     overlay?.webContents.send("milo:target-ask", f.ask);
     return { ask: true as const, small };
@@ -412,6 +425,7 @@ const ASKED = { ok: false as const, text: "", asked: true };
 let pageClickable = false;
 let overFrog = false;
 let frogRect: { x: number; y: number; width: number; height: number } | null = null;
+let cardRect: ScreenRect | null = null; // the card with the answers (Dec 24: the wheel over it scrolled the chat behind it until he clicked Milo)
 let handsBusy = 0; // while Milo clicks/types for you, his own window must never catch the click
 function applyClickable() {
   if (!overlay || overlay.isDestroyed()) return;
@@ -423,7 +437,8 @@ ipcMain.on("milo:set-clickable", (_e, clickable: boolean) => {
   pageClickable = !!clickable;
   applyClickable();
 });
-ipcMain.on("milo:frog-rect", (_e, r: { x: number; y: number; width: number; height: number }) => {
+ipcMain.on("milo:frog-rect", (_e, r: { x: number; y: number; width: number; height: number }, card?: ScreenRect | null) => {
+  if (card !== undefined) cardRect = card && [card.x, card.y, card.width, card.height].every((n) => Number.isFinite(n)) ? card : null;
   if (r && [r.x, r.y, r.width, r.height].every((n) => Number.isFinite(n))) frogRect = r;
 });
 setInterval(() => {
@@ -432,8 +447,8 @@ setInterval(() => {
   const b = overlay.getBounds();
   const x = p.x - b.x;
   const y = p.y - b.y;
-  const pad = 8;
-  const over = x >= frogRect.x - pad && x <= frogRect.x + frogRect.width + pad && y >= frogRect.y - pad && y <= frogRect.y + frogRect.height + pad;
+  const on = (r: NonNullable<typeof frogRect>, pad: number) => x >= r.x - pad && x <= r.x + r.width + pad && y >= r.y - pad && y <= r.y + r.height + pad;
+  const over = on(frogRect, 8) || (!!cardRect && on(cardRect, 0));
   if (over !== overFrog) {
     overFrog = over;
     applyClickable();
@@ -597,7 +612,49 @@ ipcMain.handle("milo:feed-source", async () => {
     return null;
   }
 });
-ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
+// The answer tags of a homework follow the page like a lesson's box does, but with a region of their own: a lesson never
+// sees it. The picture is the one the AI read, so a tag can only come where that same question is now.
+let tagRegion: (Region & { words: ({ x: number; y: number; words: Words } | null)[] }) | null = null;
+/** Follow the page by all its questions together (a page with little on it: by the biggest one that has enough to see),
+ *  and remember the words of each. No boxes: the tags are gone, nothing is followed. */
+function setTagRegion(boxes: Box[]): { ok: boolean } {
+  const shot = looks.home;
+  tagRegion = null;
+  if (!shot || !boxes.length || !boxes.every(goodBox)) return { ok: false };
+  const words = boxes.map((b) => {
+    const p = patchAt(shot, boxPx(shot, b)), w = p && wordsOf(p.g);
+    return p && w ? { x: p.x, y: p.y, words: w } : null;
+  });
+  const biggest = [...boxes].sort((p, q) => q.width * q.height - p.width * p.height);
+  for (const { x, y, width, height } of [around(boxes), ...biggest]) {
+    const box = { x, y, width, height }, fol = followOf(shot, box);
+    if (!fol) continue;
+    tagRegion = { from: box, box, src: new WeakRef(shot.full), print: null, fol, pxPerPt: shot.pxPerPt, label: "", request: "", app: "", last: null, relocAt: 0, relocs: 0, words };
+    return { ok: true };
+  }
+  return { ok: false };
+}
+/** Where are the questions of the tags now, and is each of them really there? One local screenshot: no AI, nothing leaves the Mac. */
+async function checkTags(): Promise<RegionReply> {
+  const R = tagRegion, t0 = Date.now();
+  if (!R?.fol) return SKIP;
+  const cap = await captureScreen(true);
+  if (tagRegion !== R || !cap.ok) return SKIP; // (nobody can tell: no tags)
+  const capMs = Date.now() - t0, still = R.last?.found ? followStill(R.fol, patchOf(cap.shot, R.fol)) : null, r = still ?? follow(R.fol, viewsOf(cap.shot));
+  const settled = sameFound(R.last, r);
+  if (!settled) bb("sweep", r.found ? "tags_moved" : "tags_hidden", { ...(r.found ? { dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : {}), ms: Date.now() - t0 });
+  R.last = r;
+  const there = (q: { x: number; y: number; words: Words } | null) => !!q && r.found && areThere(q.words, patchAt(cap.shot, { x: q.x + r.dx, y: q.y + r.dy, width: q.words.w, height: q.words.h })?.g ?? null);
+  return { ...regionReply(R, r, settled, Date.now() - t0 - capMs), quick: !!still, cap: capMs, ...(r.found ? { seen: R.words.map(there) } : {}) };
+}
+/** A piece of a screenshot; null = not wholly on it. */
+function patchAt(shot: Shot, b: Box): { x: number; y: number; g: Gray } | null {
+  const z = shot.full.getSize(), x = Math.round(b.x), y = Math.round(b.y), width = Math.round(b.width), height = Math.round(b.height);
+  if (x < 0 || y < 0 || width < 4 || height < 4 || x + width > z.width || y + height > z.height) return null;
+  return { x, y, g: grayOf(shot.full.crop({ x, y, width, height })) };
+}
+ipcMain.handle("milo:region-set", async (_e, box: Box | Box[], label: string, request: string) => {
+  if (Array.isArray(box)) return setTagRegion(box.slice(0, 40));
   if (!goodBox(box)) return { ok: false };
   const epoch = regionEpoch;
   const cap = await captureScreen(true);
@@ -612,7 +669,7 @@ ipcMain.on("milo:region-clear", () => {
   lessonRegion = null;
   recorder.stop();
 });
-type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number; /** the tags: is each question's own text there? */ seen?: boolean[] };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
   // what can be seen of it, top and bottom, on screen (points): boxes are drawn only inside this
@@ -624,7 +681,8 @@ const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to
 const SKIP: RegionReply = { ...STILL, skip: true };
 const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
 /** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
-ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
+ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionReply> => {
+  if (whose === "tags") return checkTags();
   const R = lessonRegion;
   if (!R) return SKIP;
   const t0 = Date.now();
@@ -1206,6 +1264,7 @@ function sendStep(step: { say: string; action: string; point?: { x: number; y: n
 
 ipcMain.on("milo:task-stop", () => {
   taskAbort = true;
+  forgetPlaces();
 });
 
 ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? "")));
@@ -2480,54 +2539,452 @@ async function doTask(task: string) {
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
-ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string) => {
-  const cap = await captureScreen();
-  if (!cap.ok) return cap;
-  const { shot } = cap;
-  const fj = await focusedJpeg(shot, 1568, "", false);
-  const small = fj.small;
-  const k = small.k * shot.pxPerPt;
-  // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
-  const area = !fj.ask && fj.how === "picked" ? fj.box : null;
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area });
-  if (!r.ok) return r;
-  if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
-  const { bounds, workArea } = shot;
+// Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
+// The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
+const places = new PlaceMemory();
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework };
+/** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
+ *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
+ *  window he works in and there is no list. */
+type RunWindow = { box: ScreenRect; at?: Point; id: number | null; listed?: ScreenRect /* its box in the list */; under?: number[] /* the windows that lay on it from the start: they cover nothing */; list: Win[] /* as last told */; ask: boolean /* wait for a new one before the first scroll */; asking?: Promise<void> | null };
+type Point = { x: number; y: number };
+let placeRun: PlaceRun | null = null;
+let placeTimer: ReturnType<typeof setTimeout> | null = null;
+function forgetPlaces() {
+  if (placeTimer) clearTimeout(placeTimer);
+  placeRun?.over.abort();
+  placeTimer = placeRun = null;
+  places.end();
+  looks.end();
+}
+/** Nothing happened for 2 minutes: every picture goes. */
+function keepPlaces() {
+  if (placeTimer) clearTimeout(placeTimer);
+  placeTimer = placeRun && setTimeout(forgetPlaces, 2 * 60_000);
+}
+/** The screen in grays, for placing questions. Red and blue weigh differently, so a red line never looks like a blue one. */
+function placeGray(img: Electron.NativeImage): Gray {
+  const { width: w, height: h } = img.getSize();
+  const bgra = img.toBitmap(), d = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < d.length; i += 4, j++) d[j] = (bgra[i] + 5 * bgra[i + 1] + 2 * bgra[i + 2]) >> 3;
+  return { w, h, d };
+}
+
+/** The questions of one reading, for the page (points over the screen) and for their places (`placed`, pixels). `k` = the
+ *  AI's pixels per point, `shrunk` = the AI's pixels per pixel of the picture. */
+function sweepItems(data: { questions: SweepItem[]; more_below: boolean; next_button?: { x: number; y: number }; scroll_area?: ScreenRect }, { bounds, workArea, pxPerPt }: Shot, shrunk: number, show: boolean) {
+  const k = shrunk * pxPerPt;
   const bottom = workArea.y + workArea.height - 70; // a box this close to the edge is often half hidden: do it after scrolling
   const toOverlay = (x: number, y: number) => ({ x: bounds.x + x / k - workArea.x, y: bounds.y + y / k - workArea.y });
-  const items = (r.data.questions ?? [])
-    .filter((q) => q && q.box && q.answer)
-    .map((q) => {
-      const tl = toOverlay(q.box.x, q.box.y);
-      const hasPt = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
-      const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
-      return {
-        label: String(q.label ?? "").slice(0, 8),
-        work: q.work ?? "",
-        answer: q.answer,
-        box: { x: tl.x, y: tl.y, width: q.box.width / k, height: q.box.height / k },
-        kind: hasPt ? q.input.kind : "none",
-        point: inOverlay, // overlay coords (for Milo to hop to)
-        screen: hasPt ? { x: bounds.x + q.input.x! / k, y: bounds.y + q.input.y! / k } : null, // for the click
-        later: hasPt && bounds.y + q.input.y! / k > bottom,
-      };
-    });
-  const nb = r.data.next_button;
-  const sa = r.data.scroll_area;
+  const questions = (data.questions ?? []).filter((q) => q && q.box && q.answer);
+  const items = questions.map((q) => {
+    const tl = toOverlay(q.box.x, q.box.y);
+    const hasPt = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
+    const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
+    return {
+      label: String(q.label ?? "").slice(0, 8),
+      work: q.work ?? "",
+      answer: q.answer,
+      box: { x: tl.x, y: tl.y, width: q.box.width / k, height: q.box.height / k },
+      kind: hasPt ? q.input.kind : "none",
+      point: inOverlay, // overlay coords (for Milo to hop to)
+      screen: hasPt ? { x: bounds.x + q.input.x! / k, y: bounds.y + q.input.y! / k } : null, // for the click
+      later: hasPt && bounds.y + q.input.y! / k > bottom,
+      ...(show && typeof q.printed === "boolean" ? { printed: q.printed } : {}),
+    } as SweptItem;
+  });
+  const placed = questions.map((q, i) => ({ label: items[i].label, answer: String(items[i].answer), printed: items[i].printed, box: { x: q.box.x / shrunk, y: q.box.y / shrunk, width: q.box.width / shrunk, height: q.box.height / shrunk } }));
+  const nb = data.next_button;
+  const sa = data.scroll_area;
   return {
-    ok: true,
-    items,
-    more: !!r.data.more_below,
-    next: nb && typeof nb.x === "number" ? { x: bounds.x + nb.x / k, y: bounds.y + nb.y / k } : undefined,
-    // a quiz inside a frame with its own scrollbar (D2L): scroll THAT, by its own size
-    area: sa && typeof sa.height === "number" ? { x: bounds.x + sa.x / k, y: bounds.y + sa.y / k, width: sa.width / k, height: sa.height / k } : undefined,
+    placed,
+    reply: {
+      ok: true as const,
+      items,
+      more: !!data.more_below,
+      next: nb && typeof nb.x === "number" ? { x: bounds.x + nb.x / k, y: bounds.y + nb.y / k } : undefined,
+      // a quiz inside a frame with its own scrollbar (D2L): scroll THAT, by its own size
+      area: sa && typeof sa.height === "number" ? { x: bounds.x + sa.x / k, y: bounds.y + sa.y / k, width: sa.width / k, height: sa.height / k } : undefined,
+    },
   };
+}
+type SweptItem = { label: string; work: string; answer: string; box: Box; kind: "type" | "choose" | "select" | "none"; point: { x: number; y: number } | null; screen: { x: number; y: number } | null; later: boolean; printed?: boolean } & Partial<Place>;
+
+/** Remember this look, and give its questions their places: always when showing answers, and until the page turns out to
+ *  have somewhere to type (a page being filled in pays for its first look with questions only). */
+function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, reply: { items } }: ReturnType<typeof sweepItems>, show: boolean) {
+  const t0 = Date.now();
+  const first = !run.found;
+  run.found ||= items.length > 0;
+  run.typed ||= items.some((it) => it.kind !== "none");
+  if (!show && run.typed && !first) return places.keep(gray, placed, pt, mask);
+  places.look(gray, placed, pt, mask).forEach((at, i) => Object.assign(items[i], at));
+  bb("sweep", "sweep_place", { known: placed.length - places.fresh, fresh: places.fresh, ms: Date.now() - t0 });
+}
+
+ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean; /** the whole homework at once: from its file, from these screens, or (true) keep sharp pictures from now on */ whole?: "file" | number[] | true }) => {
+  if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
+  if (opts?.run && placeRun?.id !== opts.run) forgetPlaces(), (placeRun = { id: opts.run, found: false, typed: false, over: new AbortController(), win: null });
+  const run = opts?.run ? placeRun : null;
+  if (run) places.start(run.id);
+  if (run && opts?.whole) run.pics ??= new Map();
+  try {
+    if (run && opts?.whole === "file") return await wholeHomework(run, await homeworkSource(), askWords(extra));
+    if (run && Array.isArray(opts?.whole)) return await wholeHomework(run, await screenPages(run, opts.whole), askWords(extra));
+    return await sweepLook(run, !!run && !!opts?.show, skip, extra, name);
+  } finally {
+    keepPlaces();
+  }
 });
+const askWords = (extra?: string) => String(extra ?? "").slice(0, 400), askName = (name?: string) => String(name ?? "").slice(0, 40);
+async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
+  // the first look of a run: its questions choose the window (the windows are asked for while the picture is taken)
+  const choosing = !!run && !run.win && !pickedArea, front = workWindow; // (he may click elsewhere while the AI reads)
+  let list = null as Win[] | null;
+  const asked = choosing ? listWindows().then((l) => void (list = l)) : null;
+  const cap = await captureScreen();
+  if (!cap.ok) return cap;
+  if (asked) await Promise.race([asked, sleep(LIST_WAIT)]);
+  const { shot } = cap;
+  const mask = mouseMask(shot);
+  const whole = choosing && seesTwo(list, front?.box ?? null, shot.bounds); // (nothing dimmed)
+  const fj = whole ? { ask: false as const, small: toJpeg(shot.full, 1568), how: "screen", box: null } : await focusedJpeg(shot, 1568, "", false, run);
+  const small = fj.small;
+  // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
+  const area = !fj.ask && fj.how === "picked" ? fj.box : null;
+  if (run && run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while the picture was taken)
+  const r = await sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show, signal: run?.over.signal });
+  if (!r.ok) return r;
+  if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
+  if (run?.win) r.data.questions = inWindow(r.data.questions ?? [], runBox(run), shot, small.k);
+  if (choosing) r.data.questions = chooseFor(run, r.data.questions ?? [], shot, small.k, list, front); // (a late list counts as well)
+  const seen = sweepItems(r.data, shot, small.k, show);
+  if (!run || run !== placeRun) return seen.reply; // (not after a Stop)
+  const gray = onlyWindow(placeGray(shot.full), shot, run);
+  placeItems(run, gray, shot.pxPerPt, mask, seen, show);
+  const look = looks.begin({ shot, gray, scale: shot.pxPerPt, mask });
+  if (seen.reply.next) run.pics = undefined; // (one question on each page: he reads page by page, as before)
+  run.pics?.set(look, Promise.resolve({ jpeg: sharp(shot, run) }));
+  return { ...seen.reply, look, window: windowNow(run) };
+}
+
+// ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
+/** `list` = the questions he does; `data` = what is in the data files that some of them need. */
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number; /** for "now do the rest", once he has given answers */ asked: NonNullable<typeof lastPick> };
+type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
+let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
+const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
+/** The homework's window alone, as sharp as the AI can see it. (The whole screen made small left it half blind.) */
+function sharp(shot: Shot, run: PlaceRun | null): string {
+  const all = shot.full.getSize(), { workArea, bounds, pxPerPt } = shot, b = areaPixels(runBox(run) ?? windowBox(run) ?? workArea, bounds, pxPerPt);
+  const x = Math.max(0, Math.round(b.x)), y = Math.max(0, Math.round(b.y)), width = Math.min(all.width - x, Math.round(b.width)), height = Math.min(all.height - y, Math.round(b.height));
+  const img = width > 40 && height > 40 && (width < all.width || height < all.height) ? shot.full.crop({ x, y, width, height }) : shot.full, s = img.getSize();
+  const k = Math.min(1, EDGE / Math.max(s.width, s.height), Math.sqrt((TILES * 784) / (s.width * s.height)) * 0.985);
+  return (k < 1 ? img.resize({ width: Math.round(s.width * k), height: Math.round(s.height * k), quality: "best" }) : img).toJPEG(82).toString("base64");
+}
+/** What the browser window on the screen shows, when the student works in it or only talks beside it. (He works in another
+ *  app: then the homework is there, whatever an old tab behind it shows.) */
+async function homeworkTab(): Promise<string> {
+  const front = workWindow?.app ?? "", list = await listWindows();
+  if (isPaused() || smokeOn() || (front && !isBrowser(front) && !isChat(front))) return "";
+  const shown = list && visibleWindows(list, screen.getPrimaryDisplay().bounds).find(({ win, share }) => isBrowser(win.app) && share > 0.08)?.win.app;
+  const app = isBrowser(front) ? front : shown;
+  return app ? (await activeTab(app).catch(() => ({ url: "" }))).url : "";
+}
+const courseOf = (url: string) => {
+  const t = topicOf(url), u = t ? null : /^https:\/\/[^/]+\.(?:brightspace|d2l|desire2learn)\.com\//i.test(url) ? new URL(url) : null, ou = Number(u && (u.searchParams.get("ou") ?? u.pathname.match(/^\/d2l\/(?:le\/(?:lessons|content)|home)\/(\d+)/i)?.[1]));
+  return t ? { origin: t.origin, course: t.course } : u && ou ? { origin: u.origin, course: ou } : null;
+};
+const FILE_MOST = 12e6, PDF_PAGES = 20; // (a whole textbook is no homework: there he starts where the student is)
+/** The file the open tab shows, as pages for the AI. null = there is none that can be read completely. */
+async function homeworkSource(): Promise<Source | null> {
+  const url = await homeworkTab(), topic = topicOf(url), where = courseOf(url);
+  const get = (at: string) => fileBase64(where!.origin, at, FILE_MOST).catch(() => null);
+  let b64: string | null = null;
+  if (topic) b64 = await get(`${topic.origin}/d2l/api/le/${D2L_LE}/${topic.course}/content/topics/${topic.topic}/file`);
+  else if (/^https:[^?#]+\.pdf(?:[?#]|$)/i.test(url)) b64 = where ? await get(url) : await publicPdf(url);
+  if (!b64) return null;
+  const buf = Buffer.from(b64, "base64"), kind = fileKind(buf);
+  if (kind === "pdf") {
+    const n = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false }).then((d) => d.getPageCount(), () => 0);
+    return n && n <= PDF_PAGES ? { how: "pdf", pages: [{ pdf: b64 }], class: where, of: url } : null;
+  }
+  const parts = kind === "docx" ? docxParts(buf) : null, pages = parts && picturesFor(parts);
+  return pages && { how: "word", pages, class: where, of: url };
+}
+async function publicPdf(url: string): Promise<string | null> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null), buf = r?.ok ? Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+  return buf && buf.length <= FILE_MOST && buf.subarray(0, 5).toString("latin1") === "%PDF-" ? buf.toString("base64") : null;
+}
+/** The pictures of a Word file, cut as Word shows them. null = one of them cannot be opened. */
+function picturesFor(parts: Part[]): Page[] | null {
+  const many = parts.filter((p) => "picture" in p).length > 20, out: Page[] = [];
+  for (const p of parts) {
+    if ("text" in p) {
+      out.push(p);
+      continue;
+    }
+    const img = nativeImage.createFromBuffer(p.picture), { width, height } = img.getSize();
+    if (img.isEmpty()) {
+      if (p.crop || p.type !== "image/gif") return null;
+      out.push({ b64: p.picture.toString("base64"), type: p.type });
+      continue;
+    }
+    const c = p.crop, cut = c ? img.crop({ x: Math.round(c.left * width), y: Math.round(c.top * height), width: Math.max(1, Math.round((1 - c.left - c.right) * width)), height: Math.max(1, Math.round((1 - c.top - c.bottom) * height)) }) : img;
+    const s = cut.getSize(), k = Math.min(1, (many ? 1900 : EDGE) / Math.max(s.width, s.height));
+    if (!c && k === 1 && p.picture.length < 3e6) out.push({ b64: p.picture.toString("base64"), type: p.type });
+    else out.push({ b64: (k < 1 ? cut.resize({ width: Math.round(s.width * k), height: Math.round(s.height * k), quality: "best" }) : cut).toJPEG(88).toString("base64"), type: "image/jpeg" });
+  }
+  return out;
+}
+/** The problem he names ("a study guide based on problem 16"), from the homework file that is open: what it asks, no answers. */
+async function homeworkProblem(said: string) {
+  const from = await homeworkSource(), at = from && topicOf(from.of);
+  if (!from || !at) return null;
+  const r = await listOnce(from.pages);
+  if (!r.ok) return { ask: r.text };
+  const p = r.data.length ? await pick(r.data, said) : null;
+  if (!p) return null;
+  if (!p.ok) return { ask: p.text };
+  if (!p.data.ids.length) return { ask: p.data.ask };
+  const some = r.data.filter((q) => p.data.ids.includes(q.id)), about = await d2lOptional<{ Title?: string; Url?: string }>(at.origin, `/d2l/api/le/${D2L_LE}/${at.course}/content/topics/${at.topic}`).catch(() => null);
+  bb("homework", "guide", { of: r.data.length, names: some.map((q) => q.label).join(", ").slice(0, 200) });
+  return { course: at.course, name: toldAs(r.data, p.data.ids) || "your homework", asks: some.map((q) => `${q.label}: ${q.asks}`), title: `${about?.Title ?? ""} ${(about?.Url ?? "").split("/").pop()!.replace(/%20|_/g, " ")}` };
+}
+/** The screens he went through, top to bottom. */
+async function screenPages(run: PlaceRun, order: number[]): Promise<Source | null> {
+  const got = await Promise.all(order.slice(0, 60).map((n) => run.pics?.get(Number(n)) ?? null)), many = got.length > 20, url = await homeworkTab();
+  const pages = got.flatMap((p): Page[] => {
+    if (!p) return [];
+    const img = many ? nativeImage.createFromBuffer(Buffer.from(p.jpeg, "base64")) : null, s = img?.getSize(), k = s ? Math.min(1, 1900 / Math.max(s.width, s.height)) : 1;
+    return [{ b64: k < 1 ? img!.resize({ width: Math.round(s!.width * k), height: Math.round(s!.height * k), quality: "best" }).toJPEG(80).toString("base64") : p.jpeg, type: "image/jpeg" }];
+  });
+  return pages.length ? { how: "screens", pages, class: courseOf(url), of: url } : null;
+}
+/** The list of the questions of it. `none`: there is no such homework, he goes on another way. */
+async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
+  const t0 = Date.now(), none = { ok: false as const, none: true, text: "" };
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  bb("homework", "source", { how: from?.how ?? "none", texts: from?.pages.filter((p) => "text" in p).length ?? 0, pictures: from?.pages.filter((p) => "b64" in p).length ?? 0 });
+  if (!from) return none;
+  const r = await listOnce(from.pages, said, undefined, run.over.signal);
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (!r.ok) return { ok: false as const, text: r.text };
+  bb("homework", "list", { n: r.data.length, again: !!r.again, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
+  if (!r.data.length) return none;
+  // only the ones he asked for ("only problem 16", "16 but just part b", "skip the last one")
+  const same = lastPick && from.of && lastPick.of === from.of && Date.now() - lastPick.at < 15 * 60_000 ? lastPick : null;
+  const p = await pick(r.data, said, same, undefined, run.over.signal);
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (!p.ok) return { ok: false as const, ask: true, text: p.text };
+  const list = r.data.filter((q) => p.data.ids.includes(q.id)), left = r.data.length - list.length;
+  bb("homework", "pick", { wanted: list.length, of: r.data.length, names: list.map((q) => q.label).join(", ").slice(0, 380) });
+  if (!list.length) return { ok: false as const, ask: true, text: p.data.ask };
+  run.pics?.clear();
+  run.hw = { busy: 0, asked: { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() }, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
+  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
+}
+/** The data files the problems need, from the same class, counted by code: for each group of questions its own. */
+async function classData(where: Source["class"], list: Question[], every: Question[], pages: Page[]): Promise<(some: Question[]) => string> {
+  const all = where && list.length ? await contentTopics(where.origin, { id: where.course } as Parameters<typeof contentTopics>[1]).catch(() => []) : [];
+  const text = pages.map((p) => ("text" in p ? p.text : "")).join("\n"), told = new Map<string, string>(), need = (some: Question[]) => sheetsFor(some, every, text, all);
+  const { found, gone } = need(list);
+  await Promise.all(found.slice(0, 20).map(async (f) => {
+    const b64 = await fileBase64(where!.origin, new URL(f.Url, where!.origin).href, FILE_MOST).catch(() => null), is = b64 && dataSummary(f.Title, Buffer.from(b64, "base64"));
+    if (is) told.set(f.Url, is);
+  }));
+  if (found.length || gone.length) bb("homework", "data", { asked: found.length + gone.length, found: told.size });
+  return (some) => {
+    const n = need(some);
+    return [...n.found.map((f) => told.get(f.Url) ?? `DATA FILE ${f.Title}: it is in the class, but it could not be read.`), ...n.gone.map((x) => `DATA FILE ${x}: it is not in the class, so nobody can open it.`)].join("\n\n");
+  };
+}
+async function homeworkAnswers(run: PlaceRun, hw: Homework, group: number, said: string) {
+  const some = hw.groups[group], t0 = Date.now();
+  if (!some) return { ok: false as const, text: "Stopped." };
+  const r = await answerThem(hw.pages, some, (await hw.data)(some), said, { signal: run.over.signal });
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  if (r.ok) lastPick = hw.asked;
+  bb("homework", "answers", { group, asked: some.length, ok: r.ok, ...(r.ok ? { answered: r.data.filter((a) => a.answer !== null).length, no_file: r.data.filter((a) => a.file).length } : {}), ms: Date.now() - t0 });
+  return r.ok ? { ok: true as const, answers: r.data } : { ok: false as const, text: r.text };
+}
+/** The window that counts: the one of this homework run, else the one he is working in. null = look at the whole screen. */
+function windowBox(run: PlaceRun | null): ScreenRect | null {
+  const box = run?.win?.box ?? workWindow?.box;
+  return box && worthFocusing(box, screen.getPrimaryDisplay().bounds) ? box : null;
+}
+/** The same, over the screen: answer tags stay inside it. */
+function windowNow(run: PlaceRun): Box | undefined {
+  const box = windowBox(run);
+  return box ? screenToOverlay(box) : undefined;
+}
+
+// ---- The window of a homework run (runWindow.ts): the questions choose it, once, and the whole run stays in it ----
+const LIST_WAIT = 500; // ms he waits for the list of windows at most (it may hang)
+const listWindows = async () => (isPaused() || smokeOn() ? null : windowsOnScreen());
+const LOST = { ok: false as const, text: "I lost the homework window. Click it and ask me again." };
+
+/** A box of the AI (its pixels) on the screen (points). `k` = the AI's pixels per point. */
+const aiToScreen = (b: Box, bounds: ScreenRect, k: number): ScreenRect => ({ x: bounds.x + b.x / k, y: bounds.y + b.y / k, width: b.width / k, height: b.height / k });
+/** The window this run stays in. null = a picked area, or nobody knows the windows: every question counts, as ever. */
+const runBox = (run: PlaceRun | null) => (pickedArea || !run?.win || run.win.id === null ? null : run.win.box);
+/** The later looks: another window is dimmed, but the AI may read it all the same. */
+const inWindow = (all: SweepItem[], win: ScreenRect | null, { bounds, pxPerPt }: Pick<Shot, "bounds" | "pxPerPt">, shrunk: number) => (win ? all.filter((q) => q?.box && inRegion(aiToScreen(q.box, bounds, shrunk * pxPerPt), win)) : all);
+
+/** The first look was read: choose the window. Returns the questions without those in other windows. `shrunk` = the AI's pixels
+ *  per pixel of the picture, `front` = the window he worked in when the picture was taken: it stays, unless the questions are
+ *  in another one. The list only corrects. */
+function chooseFor(run: PlaceRun, all: SweepItem[], { bounds, pxPerPt }: Shot, shrunk: number, list: Win[] | null, front: typeof workWindow): SweepItem[] {
+  const k = shrunk * pxPerPt, boxes = all.filter((q) => q?.box && q.answer).map((q) => aiToScreen(q.box, bounds, k));
+  const elsewhere = !!front && boxes.filter((b) => !inRegion(b, front.box)).length > boxes.length / 2;
+  const two = !!list && seesTwo(list, front?.box ?? null, bounds), chosen = two ? chooseWindow(boxes, list, front?.app ?? "") : null;
+  // his window in the list
+  const near = (a: ScreenRect, b: ScreenRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) <= 4);
+  const his = front && list?.find((w) => w.app === front.app && near(w.box, front.box));
+  // (his window is not in the list as he knows it, but the questions are in it: it stays)
+  const other = chosen && chosen !== his && (his || elsewhere || chosen.app !== front?.app) ? chosen : null;
+  bb("sweep", "window", { windows: list?.length ?? null, window: other ? "questions" : his ? "front" : "unknown" });
+  const win = other ?? his;
+  // (he sees this window and works in it: what lies on it now is see-through, or leaves enough of it)
+  const under = win && list ? list.slice(0, list.indexOf(win)).filter((w) => cut(w.box, win.box)).map((w) => w.id) : [];
+  if (list && win) run.win = { id: win.id, box: (other && cut(other.box, bounds)) ?? front?.box ?? bounds, listed: win.box, under, list, ask: two };
+  else if (!list && elsewhere) {
+    const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+    const over = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
+    run.win = { id: null, box: bounds, list: [], ask: false, at: middle(over) };
+  } else run.win = { id: null, box: front?.box ?? bounds, list: [], ask: false };
+  return list && chosen ? all.filter((q) => q?.box && questionOwner(middle(aiToScreen(q.box, bounds, k)), list) === chosen) : all;
+}
+
+/** Ask for the windows again, never twice at a time. It lands in this run's own window: a late one changes no other run. */
+const askList = (win: RunWindow) => (win.asking ??= listWindows().then((list) => ((win.list = list ?? win.list), void (win.asking = null))));
+/** What scrolls, and where the pointer goes. In a run: in its window and nowhere else. null = that one is gone, or covered. */
+function scrollSpotFor(run: PlaceRun | null, frame?: ScreenRect): { area: ScreenRect; at: Point } | null {
+  const win = pickedArea ? null : run?.win, { bounds, workArea } = screen.getPrimaryDisplay();
+  if (!win || win.id === null) {
+    const area = scrollArea(run, frame);
+    return { area, at: win?.at && inRegion({ ...win.at, width: 0, height: 0 }, area) ? win.at : middle(area) };
+  }
+  const now = win.list.find((w) => w.id === win.id)?.box, on = now && cut(now, bounds);
+  if (!on) return null;
+  if (!isDeepStrictEqual(now, win.listed)) (win.box = on), (win.listed = now); // (it moved)
+  // beside everything that lies on it, if there is such a place; else only what came later covers it
+  const spot = (list: Win[]) => scrollSpot(windowBox(run) ?? workArea, list, win.id!, frame), old = (w: Win) => !!win.under?.includes(w.id);
+  const over = (w: Win) => isDeepStrictEqual(cut(w.box, on), on); // (all of it)
+  return spot(win.list) ?? spot(win.list.filter((w) => !(old(w) && over(w)))) ?? spot(win.list.filter((w) => !old(w)));
+}
+/** Scroll there. The windows are asked for in the background, for the next time (only the first scroll beside another window
+ *  waits for them). It moved nothing: is the window still where it was? If not, once more where it is now. */
+async function scrollIn<R>(frame: ScreenRect | undefined, scroll: (area: ScreenRect, at: Point) => Promise<R>, still: (r: R) => boolean): Promise<R | { ok: false; text: string }> {
+  const run = placeRun, win = run?.win && run.win.id !== null && !pickedArea ? run.win : null;
+  const asked = win && askList(win);
+  if (win?.ask) {
+    win.ask = false;
+    await Promise.race([asked, sleep(LIST_WAIT)]);
+    if (run !== placeRun) return { ok: false, text: "Stopped." }; // (an old run never scrolls in a new one)
+  }
+  const spot = scrollSpotFor(run, frame);
+  if (!spot) return LOST;
+  const r = await scroll(spot.area, spot.at);
+  if (!win || run !== placeRun || !still(r)) return r;
+  const now = scrollSpotFor(run, frame);
+  if (!now) return LOST;
+  return isDeepStrictEqual(now, spot) ? r : scroll(now.area, now.at);
+}
+/** For the memory of places: everything outside the run's window is blank, so nothing that goes on there makes a question new.
+ *  (White, like paper: samePlace.ts takes the most common gray for the paper.) */
+function onlyWindow(gray: Gray, { bounds, pxPerPt }: Shot, run: PlaceRun | null): Gray {
+  if (!run?.win) return gray;
+  const b = areaPixels(run.win.box, bounds, pxPerPt), { w, h } = gray, d = new Uint8Array(w * h).fill(255);
+  const x0 = Math.max(0, Math.round(b.x)), x1 = Math.min(w, Math.round(b.x + b.width));
+  for (let y = Math.max(0, Math.round(b.y)); y < Math.min(h, Math.round(b.y + b.height)); y++) d.set(gray.d.subarray(y * w + x0, y * w + x1), y * w + x0);
+  return { w, h, d };
+}
+
+// ---- Showing answers: he scrolls and takes pictures while the AI reads them, several at once (readThrough.ts) ----
+type SweptReply = ReturnType<typeof sweepItems>["reply"];
+/** Is his own bar (top center, nearly black) in a quiet picture, where the first one, taken with him faded out, had none?
+ *  Then this Mac does not keep him out of the pictures, and he has to fade for each of them, as before. */
+function barShows(first: Shot, now: Picture<Shot>): boolean {
+  const { bounds, workArea } = now.shot, pt = now.scale;
+  const x0 = Math.round((workArea.x - bounds.x + workArea.width / 2 - 150) * pt), y0 = Math.round((workArea.y - bounds.y + 18) * pt);
+  const was = placeGray(first.full.crop({ x: x0, y: y0, width: Math.round(300 * pt), height: Math.round(36 * pt) })); // (the whole picture: his bar is not inside every window)
+  let dark = 0, came = 0, n = 0;
+  for (let y = y0; y < y0 + 36 * pt; y += 3) for (let x = x0; x < x0 + 300 * pt; x += 3, n++) if (now.gray.d[y * now.gray.w + x] < 45) dark++, (came += was.d[(y - y0) * was.w + x - x0] > 70 ? 1 : 0);
+  return dark > 0.6 * n && came > 0.5 * n;
+}
+let fades: string | null = null; // the run in which he has to fade
+async function lookAtPage() {
+  const run = placeRun, id = run?.id ?? "", first = looks.untouched;
+  let got = await lookNow(fades !== id);
+  if (got.ok && first && fades !== id && barShows(first.shot, got.pic)) {
+    fades = id;
+    bb("sweep", "shows_in_pictures", {});
+    got = await lookNow(false);
+  }
+  return got.ok ? { ok: true as const, pic: { ...got.pic, gray: onlyWindow(got.pic.gray, got.pic.shot, run) } } : got;
+}
+const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height: number }; k: number; shot: Omit<Shot, "full">; win: ScreenRect | null }, SweptReply>({
+  places,
+  look: lookAtPage,
+  wait: sleep,
+  scroll: (dy) => wheel(stepAt, dy),
+  click: (at) => click(at.x, at.y),
+  bubbles: (scale) => {
+    const list = placeRun?.win?.list ?? [], mine = list.find((w) => w.id === placeRun?.win?.id);
+    return mine ? list.slice(0, list.indexOf(mine)).filter((w) => isBubble(w, mine)).map((w) => areaPixels(w.box, screen.getPrimaryDisplay().bounds, scale)) : [];
+  },
+  shrink: async (shot) => {
+    const win = runBox(placeRun); // (as it is in this picture)
+    if (placeRun?.pics) return { jpeg: sharp(shot, placeRun), size: { width: 0, height: 0 }, k: 1, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea }, win };
+    const { small } = await focusedJpeg(shot, 1568, "", false, placeRun);
+    return { jpeg: small.b64, size: small.size, k: small.k, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea }, win };
+  },
+  ask: async (sent, extra, name, signal) => {
+    const r = await sweepPlan(sent.jpeg, sent.size, [], askWords(extra), askName(name), { area: false, show: true, signal });
+    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text), limit: /today's limit/i.test(r.text) };
+    r.data.questions = inWindow(r.data.questions ?? [], sent.win, sent.shot, sent.k);
+    const { placed, reply } = sweepItems(r.data, sent.shot as Shot, sent.k, true);
+    return { ok: true, placed, reply, put: (at) => at.forEach((p, i) => Object.assign(reply.items[i], p)) };
+  },
+  log: (known, fresh, ms) => bb("sweep", "sweep_place", { known, fresh, ms }),
+});
+let stepAt: Point = { x: 0, y: 0 }; // the pointer, during a step
+ipcMain.handle("milo:sweep-step", async (_e, to: "up" | "down" | "back" | "next", at?: { x: number; y: number }, frame?: ScreenRect) => {
+  const t0 = Date.now();
+  keepPlaces();
+  const step = (area: ScreenRect, spot: Point) => {
+    const { bounds } = screen.getPrimaryDisplay();
+    stepAt = spot;
+    return looks.step(to, at, { box: area, pixels: (p) => areaPixels(area, bounds, p.scale) });
+  };
+  const run = placeRun, r = await withHands(() => scrollIn(frame, step, (did) => did.ok && did.ended && to !== "next"));
+  if (run?.pics && run === placeRun && r.ok && r.look > 0 && to !== "back") run.pics.set(r.look, looks.take(r.look));
+  bb("sweep", "step", r.ok ? { to, look: r.look, ended: r.ended, by: Math.round(r.travelled), nothing_new: r.nothingNew, ...(r.home === undefined ? {} : { home: r.home }), ms: Date.now() - t0 } : { to, ok: false, ms: Date.now() - t0 });
+  return r;
+});
+ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?: string) => {
+  const t0 = Date.now(), hw = placeRun?.hw;
+  keepPlaces();
+  if (placeRun && hw) {
+    // (`look` = the group of questions. Nothing is forgotten while the AI works on one of them)
+    hw.busy++;
+    if (placeTimer) clearTimeout(placeTimer);
+    return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(() => --hw.busy || placeRun?.hw !== hw || keepPlaces());
+  }
+  const r = await looks.read(look, askWords(extra), askName(name)).catch((err: Error) => ({ ok: false as const, text: err.message }));
+  keepPlaces();
+  bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });
+  return r;
+});
+/** This look is not needed. No number: the run is over, and so is everything kept for it. */
+ipcMain.on("milo:sweep-drop", (_e, look?: number) => (typeof look === "number" ? (placeRun?.pics?.delete(look), looks.drop(look)) : forgetPlaces()));
 
 ipcMain.handle(
   "milo:sweep-fill",
-  async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }) => {
+  async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }, opts?: { next?: boolean }) => {
     if (!item.screen) return { ok: true };
+    if (opts?.next) places.moved({ kind: "next" });
     handsBusy++;
     overlay?.setFocusable(false);
     overlay?.blur();
@@ -2574,16 +3031,18 @@ ipcMain.handle("milo:scroll-top", async () => {
   handsBusy++;
   overlay?.setFocusable(false);
   overlay?.blur();
-  try {
-    const wa = screen.getPrimaryDisplay().workArea;
-    const area = pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
+  const top = async (_area: ScreenRect, at: Point) => {
+    places.moved({ kind: "top" });
     // the wheel works even when a text box has focus (where ⌘↑ would just move the cursor)
-    if (!(await scrollAt(area.x + area.width / 2, area.y + area.height / 2, -30000))) {
+    if (!(await scrollAt(at.x, at.y, -30000))) {
       await pressKeys("escape");
       await pressKeys("cmd+up");
     }
     await sleep(700);
     return { ok: true };
+  };
+  try {
+    return await scrollIn(undefined, top, () => false);
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2591,31 +3050,29 @@ ipcMain.handle("milo:scroll-top", async () => {
     overlay?.setFocusable(true);
   }
 });
-ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) => {
-  // Scroll ~60% of what Milo is looking at (the picked area / the work window / the screen), with the pointer
-  // over it so the right pane scrolls. Then compare: if nothing moved, that was the end of the page.
+/** The part of the screen he scrolls: the frame the AI saw, the picked area, the window that counts, or all of it. */
+function scrollArea(run: PlaceRun | null, frame?: ScreenRect): ScreenRect {
+  const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;
+  return (ok(frame) ? frame : null) ?? pickedArea?.box ?? windowBox(run) ?? screen.getPrimaryDisplay().workArea;
+}
+/** Around the mouse pointer, in the picture's pixels: what is there does not count when two pictures are compared. */
+function mouseMask(shot: Shot, mouse = screen.getCursorScreenPoint()) {
+  const pt = shot.pxPerPt;
+  return { x: (mouse.x - shot.bounds.x - 16) * pt, y: (mouse.y - shot.bounds.y - 16) * pt, width: 32 * pt, height: 32 * pt };
+}
+/** The page as it is now. Quiet: his card must not blink at every step (content protection keeps him out of the picture). */
+async function lookNow(quiet = true): Promise<{ ok: true; pic: Picture<Shot> } | { ok: false; text: string }> {
+  const cap = await captureScreen(quiet);
+  return cap.ok ? { ok: true, pic: { shot: cap.shot, gray: placeGray(cap.shot.full), scale: cap.shot.pxPerPt, mask: mouseMask(cap.shot) } } : cap;
+}
+/** Milo's hands are on the page: his own window must not catch the click or the keys. */
+async function withHands<R>(work: () => Promise<R>): Promise<R | { ok: false; text: string }> {
   handsBusy++;
   overlay?.setFocusable(false);
   overlay?.blur();
   applyClickable();
   try {
-    const wa = screen.getPrimaryDisplay().workArea;
-    const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;
-    const area = (ok(frame) ? frame : null) ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
-    const before = await captureScreen();
-    const cx = area!.x + area!.width / 2;
-    const cy = area!.y + area!.height / 2;
-    const amount = Math.max(150, area!.height * 0.55);
-    const native = await scrollAt(cx, cy, up ? -amount : amount);
-    if (!native) {
-      await pressKeys("escape"); // older helper: keyboard (leave any text box so the page itself scrolls)
-      await pressKeys(up ? "pageup" : "pagedown");
-    }
-    await sleep(650);
-    const after = await captureScreen();
-    const moved = before.ok && after.ok ? changed(thumb(before.shot.full), thumb(after.shot.full)) : true;
-    bb("sweep", "scroll", { native, moved, up: !!up });
-    return { ok: true, moved };
+    return await work();
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2623,6 +3080,35 @@ ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) 
     applyClickable();
     overlay?.setFocusable(true);
   }
+}
+/** The wheel in the middle of the area (or beside what covers it), so that the right pane scrolls; an older helper only knows Page Up and Page Down. */
+async function wheel(at: Point, dy: number): Promise<boolean> {
+  if (await scrollAt(at.x, at.y, dy)) return true;
+  await pressKeys("escape"); // (leave any text box, so that the page itself scrolls)
+  await pressKeys(dy < 0 ? "pageup" : "pagedown");
+  return false;
+}
+ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?: boolean) => {
+  const run = placeRun;
+  const page = async (area: ScreenRect, at: Point) => {
+    const before = await lookNow();
+    if (!before.ok) return before;
+    const { bounds } = screen.getPrimaryDisplay(), box = (p: { scale: number }) => areaPixels(area, bounds, p.scale);
+    let native = true;
+    const r = await moveOn(
+      // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
+      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(at, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }), stopped: () => run !== placeRun },
+      before.pic,
+      area.height,
+      box,
+      { up: !!up, once: !!once }
+    );
+    if (!r.ok) return r;
+    const moved = once ? r.moved : !r.ended;
+    bb("sweep", "scroll", { native, moved, up: !!up });
+    return { ok: true as const, moved };
+  };
+  return withHands(() => scrollIn(frame, page, (did) => did.ok && !did.moved));
 });
 
 // ---------- watch me work ------------------------------------------------------------------
@@ -3061,6 +3547,8 @@ onRemember((fact, how) =>
   did({ kind: "memory", title: how === "asked" ? `Remembered: ${fact}` : `Learned about you: ${fact}`, undo: { type: "memory_forget", data: { fact } } })
 );
 registerKit({
+  homeworkTab,
+  homeworkProblem,
   captureJpeg: async () => {
     const cap = await captureScreen();
     return cap.ok ? toJpeg(cap.shot.full, 1568).b64 : null;
