@@ -45,6 +45,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
+import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
 import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
@@ -563,6 +564,8 @@ export default function App() {
   const [sweep, setSweep] = useState<SweepState | null>(null);
   const [tagsUp, setTagsUp] = useState<Map<string, MiloBox>>(new Map()); // the answer tags that are beside their question right now, and where
   const [cardAt, setCardAt] = useState<MiloBox | null>(null); // where the card with the answers is
+  // (main watches the mouse over it as over the frog: the page behind him tells the window of the mouse only now and then)
+  useEffect(() => window.milo.frogRect({ x: posRef.current.x, y: posRef.current.y, width: MILO_W, height: MILO_H }, cardAt), [cardAt]);
   const tagView = useRef<TagView | null>(null); // where the questions of the tags are on the screen; null = not known
   const [sounds, setSoundsState] = useState(soundsOn());
   const [tool, setTool] = useState<{ request: string; id: number; existing?: SavedTool | null } | null>(null);
@@ -4219,11 +4222,38 @@ export default function App() {
       if (!r.ok) throw new Error(r.text);
       return r as Extract<R, { ok: true }>;
     };
+    /** All questions are listed: the card has every one of them, and the answers come in (homeworkRun.ts). */
+    const answerAll = (list: Listed) =>
+      answerList(
+        {
+          // (main reads the same number as the group, once there is a list)
+          read: (group) => window.milo.sweepRead(group, ask, name) as unknown as Promise<{ ok: true; answers: Answer[] } | { ok: false; text: string }>,
+          show: (lines, left) => {
+            results.splice(0, results.length, ...lines);
+            show({ status: "scanning", live: true, left, line: "Working out the answers" });
+          },
+          stopped,
+        },
+        list,
+        { range }
+      );
+    /** The homework is a file in the class: he reads that, all of it, wherever the student is on the page (Dec 24). Nothing
+     *  can be typed into it, so the answers are shown. null = there is no such file. */
+    const fromFile = async (): Promise<SweepOutcome | null> => {
+      if (areaOn.current) return null;
+      show({ line: "Getting the homework" });
+      const r = await window.milo.sweepPlan([], ask, name, { run, show: true, whole: "file" }).catch(() => null);
+      if (stopped() || !r?.ok || !r.whole) return stopped() ? { results, missed: [], stopped: true } : (show({ line: undefined }), null);
+      const readOnly = sweepFill.current;
+      sweepFill.current = showing = false;
+      void moveTo(home(), "jump").then(() => setMood("looking"));
+      return { ...(await answerAll(r.whole)), ...(readOnly ? { readOnly } : {}) };
+    };
     // the same loop the worksheet test bench runs (sweepCore.ts)
-    const out = await sweepCore<SweepItem>(
+    const out = (await fromFile().catch(() => null)) ?? await sweepCore<SweepItem>(
       {
         plan: async (skip) => {
-          const r = await window.milo.sweepPlan(skip, ask, name, { run, show: showing });
+          const r = await window.milo.sweepPlan(skip, ask, name, { run, show: showing, ...(areaOn.current ? {} : { whole: true as const }) });
           if (r.ok) state.window = r.window;
           return r;
         },
@@ -4234,6 +4264,19 @@ export default function App() {
           // the card stands where it covers no question of this screen, and stays there
           const corner = home(), boxes = first.read.items.map((it) => withTag(it.box));
           state.card = clearPlace(cardPlaces(window.innerWidth, window.innerHeight, { x: corner.x, y: corner.y, width: MILO_W, height: MILO_H }, MARGIN), boxes);
+          // every screen first, top to bottom, then all of it at once. (An area he picked, or one question on each page with
+          // a Next button: screen by screen, as before.)
+          if (!areaOn.current && !first.read.next) {
+            show({ status: "scanning", live: true, line: "Going to the top" });
+            const way = await walkPages({ step: (to) => window.milo.sweepStep(to, undefined, first.read.area), drop: (look) => window.milo.sweepDrop(look), stopped, seen: (n) => show({ line: `Reading page ${n}` }) }, first.look);
+            if (stopped()) return { results, missed: [], stopped: true };
+            if (!way.ok) throw new Error(way.text);
+            show({ line: "Listing every question" });
+            const r = await window.milo.sweepPlan([], ask, name, { run, show: true, whole: way.looks });
+            if (stopped()) return { results, missed: [], stopped: true };
+            if (!r.ok || !r.whole) return { results: [], missed: [], ...(r.ok || r.none ? { empty: true } : { error: r.text }) };
+            return { ...(await answerAll(r.whole)), ...(way.cut || (first.read.more && !way.moved) ? { stuck: true } : {}) };
+          }
           const all = await readThrough<SweepItem>(
             {
               step: (to, at, area) => window.milo.sweepStep(to, at, area),

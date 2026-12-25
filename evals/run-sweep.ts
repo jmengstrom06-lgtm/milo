@@ -14,6 +14,7 @@ import { HARD } from "./hardSheets";
 import { runsAsBench, sliceCases } from "./slice";
 import { aiErrorListener } from "./aiErrorReport";
 import { onLog } from "../src/main/blackbox";
+import { runWhole } from "./run-whole";
 
 /** Every sheet id with its category (its layout; the real-site pages are "hard"), for the PR slice / nightly sample. */
 export const SHEET_CATS: { id: string; cat: string }[] = [...SHEETS.map((s) => ({ id: s.id, cat: s.layout })), ...HARD.map((h) => ({ id: h.id, cat: "hard" }))];
@@ -109,6 +110,9 @@ async function main() {
   const only = (process.env.SWEEP_ONLY ?? "").split(",").filter(Boolean);
   const all = [...SHEETS.map((s) => ({ id: s.id, ask: s.ask, html: renderSheet(s) })), ...HARD.map((h) => ({ id: h.id, ask: h.ask, html: h.html }))];
   const repeat = Math.max(1, Number(process.env.SWEEP_REPEAT ?? 1));
+  // a whole homework read at once (homeworkAsk.ts): every run, all of it or it fails
+  const whole = await runWhole(only, repeat);
+  if (only.length && only.every((id) => id.startsWith("whole-"))) process.exit(whole ? 0 : 1);
   const cat = (id: string) => SHEET_CATS.find((x) => x.id === id)?.cat ?? "other";
   // free-form pages run every time (never sliced); SWEEP_ONLY picks among them too
   const free = FREEFORM.filter((s) => !only.length || only.includes(s.id));
@@ -201,7 +205,7 @@ async function main() {
   const dishonest = rows.filter((r) => !r.honest).length;
   if (dishonest) console.log(`${dishonest} sheet(s) said "all filled" with blanks left.`);
   if (freeMisses) console.log(`${freeMisses} free-form page(s) missed.`);
-  if (rate < BAR || dishonest || freeMisses) process.exit(1);
+  if (rate < BAR || dishonest || freeMisses || !whole) process.exit(1);
 }
 if (runsAsBench())
   main().catch((e) => {

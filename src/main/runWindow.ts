@@ -72,6 +72,8 @@ export function seesTwo(list: Win[] | null, front: Rect | null, screen: Rect): b
 /** Apps whose numbered lines are no homework (the whole name). */
 const CHAT = /^(claude|chatgpt|messages|slack|discord|whatsapp|telegram|signal|messenger|microsoft teams|msteams|mail|microsoft outlook|spark|terminal|iterm2)$/i;
 
+/** Is it a place to talk or a terminal, no place for homework? */
+export const isChat = (app: string) => CHAT.test(app.trim());
 /** The window with most of the questions (by the middle of each box); a chat only when no other window has one. A tie: the one
  *  of the app `front`, then the frontmost. */
 export function chooseWindow(questions: Rect[], list: Win[], front: string): Win | null {

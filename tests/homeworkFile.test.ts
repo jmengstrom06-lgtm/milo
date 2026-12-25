@@ -1,0 +1,85 @@
+// The homework as a file (Dec 24): every word and picture in order, nothing twice, never half; and the data files, counted.
+import { describe, expect, it } from "vitest";
+import { answersIn, dataFile, dataSummary, docxParts, topicOf } from "../src/main/homeworkFile";
+import { box, CLASS, DATA, drawing, homeworkDocx, p, picture, sheet, word } from "../evals/wholeHomework";
+
+const told = (parts: ReturnType<typeof docxParts>) => parts?.map((x) => ("text" in x ? x.text : "[PICTURE]")).join("\n") ?? null;
+
+describe("which file the tab shows", () => {
+  it.each([
+    ["https://tcu.brightspace.com/d2l/le/lessons/399950/topics/4421694", { origin: "https://tcu.brightspace.com", course: 399950, topic: 4421694 }],
+    ["https://school.brightspace.com/d2l/le/content/12/viewContent/34/View?x=1#a", { origin: "https://school.brightspace.com", course: 12, topic: 34 }],
+    ["https://tcu.brightspace.com/d2l/home/399950", null],
+    ["https://brightspace.com.evil.io/d2l/le/lessons/1/topics/2", null],
+    ["https://evilbrightspace.com/d2l/le/lessons/1/topics/2", null],
+    ["http://tcu.brightspace.com/d2l/le/lessons/1/topics/2", null],
+    ["", null],
+  ])("%s", (url, want) => expect(topicOf(url)).toEqual(want));
+});
+
+describe("a Word file", () => {
+  it("the homework of Dec 24: all words and all six pictures, in order, the text boxes once, the letters of the list", () => {
+    const parts = docxParts(homeworkDocx())!, text = told(parts)!;
+    expect(parts.filter((x) => "picture" in x)).toHaveLength(6);
+    expect(text.match(/A researcher takes/g)).toHaveLength(1);
+    expect(text).toContain("a. Mean years of service\nb. Proportion of employees");
+    const order = ["#37", "[PICTURE]", "#38", "#17", "8.A1", "8.A2", "8.A3", "8.A4", "8.A5"].map((s) => text.indexOf(s));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(text.trimEnd().endsWith("[PICTURE]")).toBe(true);
+  });
+  it("a picture that Word shows cut is cut the same", () => {
+    const [pic] = docxParts(word(drawing("a", { crop: 'l="10000" t="0" r="0" b="25000"' }), { a: picture(5) }))!;
+    expect(pic).toMatchObject({ crop: { left: 0.1, top: 0, right: 0, bottom: 0.25 } });
+  });
+  it("a tiny picture (a stroke, a bullet) is left out, and is no reason to give up", () => {
+    expect(told(docxParts(word(p("1. Why?") + drawing("a", { size: 90_000 }), { a: Buffer.from("wmf") })))).toBe("1. Why?");
+  });
+  it.each<[string, Buffer]>([
+    ["a formula", word(p("1. Solve") + "<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>")],
+    ["a chart", word(p("1. Read") + '<w:p><w:drawing><c:chart r:id="r"/></w:drawing></w:p>')],
+    ["a picture nobody can open (emf)", word(p("1.") + drawing("a"), { a: Buffer.alloc(900, 1) })],
+    ["a picture that is not there", word(p("1.") + drawing("zz"))],
+    ["a turned picture", word(p("1.") + drawing("a", { turned: true }), { a: picture(5) })],
+    ["no Word file", Buffer.from("PK nothing")],
+    ["an empty one", word("")],
+  ])("never half of it: %s", (_n, buf) => expect(docxParts(buf)).toBeNull());
+  it("a formula only in the copy for old Words is no reason to give up", () => {
+    expect(told(docxParts(word(box(p("1. Fine")).replace("<v:textbox>", "<v:textbox><m:oMath></m:oMath>"))))).toBe("1. Fine");
+  });
+  it("words that were deleted are gone, a table keeps its rows, two lists count on their own", () => {
+    const body = `<w:p><w:del><w:r><w:t>old</w:t></w:r></w:del><w:r><w:t>new</w:t></w:r></w:p><w:tbl><w:tr><w:tc>${p("A")}</w:tc><w:tc>${p("B")}</w:tc></w:tr></w:tbl>${p("one", 17)}${p("two", 17)}${p("first", 18)}`;
+    const t = told(docxParts(word(body)))!;
+    expect(t).not.toContain("old");
+    expect(t).toContain("a. one\nb. two\na. first");
+    expect(t).toMatch(/A[\s|]*B/);
+  });
+  it("a broken file with a million open brackets ends at once", () => {
+    const t0 = Date.now();
+    docxParts(word("<w:p>".repeat(200_000) + "<".repeat(200_000)));
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
+describe("the data files", () => {
+  it.each([["Harbor", "Harbor"], ["harbor.xls", "Harbor"], ["Clinic Staff.xls", "Clinic Staff"], ["ClinicStaff", "Clinic Staff"], ["DATAfile Harbour", undefined], ["Har", undefined], ["Harbor_Answers", undefined], ["CH08", undefined]])("%s -> %s", (name, want) => expect(dataFile(name, CLASS)?.Title).toBe(want));
+  it("somebody's answers are never opened", () => {
+    for (const n of ["CH08_HomeworkAnswers", "Solutions 3", "Exam key", "HW4_key.xlsx", "answer sheet"]) expect(answersIn(n), n).toBe(true);
+    for (const n of ["Keyboard sales", "Monkeys", "Miami", "Turkey"]) expect(answersIn(n), n).toBe(false);
+  });
+  it("counted by code: words, numbers, a title above the names, small ones written out", () => {
+    const town = dataSummary("TownPlan", sheet(DATA.TownPlan))!;
+    expect(town).toMatch(/1012 rows/);
+    expect(town).toMatch(/"Support\?": 1012 entries: Yes \(417 times\), No \(498 times\), Unsure \(97 times\)/);
+    expect(town).not.toContain("All of it");
+    const staff = dataSummary("Clinic Staff", sheet(DATA["Clinic Staff"]))!;
+    expect(staff).toMatch(/"Years of Service": 31 numbers, mean 15\.387\d+, sample standard deviation 8\.\d+/);
+    expect(staff).toMatch(/Y \(12 times\), N \(19 times\)/);
+    expect(staff).toContain("All of it");
+  });
+  it("pairs for a regression, a csv, and what is no sheet", () => {
+    const s = dataSummary("x", Buffer.from('Ads,"Sales, $"\n1,"2"\n2,4\n3,6.5\n'))!;
+    expect(s).toMatch(/"Ads" with "Sales, \$": 3 pairs, correlation 0\.99\d+, Sxx 2,/);
+    expect(dataSummary("x", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2]))).toBeNull();
+    expect(dataSummary("x", Buffer.from("PK"))).toBeNull();
+  });
+});

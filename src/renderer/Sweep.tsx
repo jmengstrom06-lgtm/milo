@@ -11,6 +11,7 @@ export type SweepState = {
   results: { label: string; answer: string; filled: boolean }[];
   message?: string;
   fill?: boolean; // typing answers in (true) or just showing them (false)
+  left?: number; // of the lines on the card, how many have no answer yet
   live?: boolean; // showing answers: the card is up from the first one on, and grows
   line?: string; // what he is doing right now ("Reading page 3")
   window?: MiloBox; // the page's window: tags stay inside it
@@ -41,7 +42,7 @@ export function SweepHUD({ s, onStop, hover, onFill }: { s: SweepState; onStop: 
     <div className="hud" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <span className={`hud-orb ${s.status === "done" ? "hud-orb--done" : s.status === "error" ? "hud-orb--err" : ""}`} />
       <div className="hud-text">
-        <div className="hud-kicker">Worksheet{total > 0 ? ` · ${Math.min(doneCount + (s.status === "working" ? 1 : 0), total)} of ${total}` : s.live && doneCount > 0 ? ` · ${answers(doneCount)}` : ""}</div>
+        <div className="hud-kicker">Worksheet{total > 0 ? ` · ${Math.min(doneCount + (s.status === "working" ? 1 : 0), total)} of ${total}` : s.live && doneCount > 0 ? ` · ${answers(doneCount - (s.left ?? 0))}` : ""}</div>
         <div className="hud-label">{label}</div>
       </div>
       {total > 0 && (
@@ -170,7 +171,7 @@ export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: {
             <div className="rp-kicker">{working ? s.line ?? "Reading the page" : s.status === "done" ? "Worksheet complete" : "Stopped"}</div>
             <div className="rp-q">
               {working
-                ? `Working on it · ${answers(s.results.length)} so far`
+                ? s.left === undefined ? `Working on it · ${answers(s.results.length)} so far` : `${s.results.length - s.left} of ${s.results.length} answered`
                 : filled
                   ? `${s.results.length} questions · ${filled} filled in${rest > 0 ? ` · ${rest} on this card` : ""}`
                   : `${answers(s.results.length)}, ready to copy`}
