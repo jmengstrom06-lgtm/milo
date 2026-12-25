@@ -44,6 +44,9 @@ describe("sums are done by the computer", () => {
   it("a later one uses an earlier one, one that is broken spoils no other, nothing gets out of the box", async () => {
     expect(await workOut([["384/1007", "z(0.95)*Math.sqrt(c1*(1-c1)/1007)", "c1-c2"], ["1+", "2*3"], [], ["process.exit()", "require('fs')", "while(true){}"]])).toEqual([[expect.closeTo(0.38133, 5), expect.closeTo(0.03, 4), expect.closeTo(0.35133, 4)], [NaN, 6], [], [NaN, NaN, NaN]].map((s, i, a) => (i < 0 ? a[i] : s)));
   });
+  it("a sum that never ends spoils no other answer", async () => {
+    expect(await workOut([["2+2"], ["(()=>{while(true){}})()"], ["3*3"]])).toEqual([[4], [NaN], [9]]);
+  });
   it("the numbers in their places", () => {
     expect(fillIn("95% CI: {1:4} to {2:4}", [0.351329, 0.41133])).toBe("95% CI: 0.3513 to 0.4113");
     expect(fillIn("${1:2}, n = {2}", [12551.004, 1046])).toBe("$12,551.00, n = 1046");
