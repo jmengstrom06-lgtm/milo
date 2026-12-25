@@ -1,11 +1,14 @@
 // The window of a homework run through the real main.ts (window spec, W1 to W3 and W5; harness of homeworkFast2Main.test.ts
 // and sweepFastMain.test.ts). A fake screen with two windows that scroll on their own; the wheel goes to the window
 // under the pointer. The bug of Dec 24: questions left, chat in front on the right: he scrolled the chat.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Win = { id: number; app: string; title: string; box: Rect };
-const h = vi.hoisted(() => ({
+const h = vi.hoisted(() => ({ home: "/nonexistent-milo-test",
   handlers: new Map<string, any>(),
   listeners: new Map<string, any[]>(),
   logs: [] as unknown[][],
@@ -70,7 +73,7 @@ vi.mock("electron", async () => {
   });
   const display = () => ({ id: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, workArea: { x: 0, y: 24, width: 800, height: 576 }, scaleFactor: 1, size: { width: 800, height: 600 } });
   const app = new Proxy({}, {
-    get: (_t, k) => (k === "then" ? undefined : k === "whenReady" ? () => new Promise(() => {}) : k === "getPath" || k === "getAppPath" ? () => "/nonexistent-milo-test" : k === "isPackaged" ? false : noop),
+    get: (_t, k) => (k === "then" ? undefined : k === "whenReady" ? () => new Promise(() => {}) : k === "getPath" || k === "getAppPath" ? () => h.home : k === "isPackaged" ? false : noop),
   });
   return {
     ...stub,
@@ -620,6 +623,7 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     ai([q("16", "a"), q("16", "b"), q("17")]);
     const list = h.tool!, wrote: any[] = [], SAID = "create me a study guide based on problem sixteen in my homework";
     h.tool = (b) => (b.tools[0].name === "pick" ? { ids: [1, 2], ask: "" } : b.tools[0].name === "study_guide" ? (wrote.push(b), { title: "x", sections: [{ topic: "Two means", points: ["a point"] }] }) : list(b));
+    h.home = mkdtempSync(join(tmpdir(), "milo-hw-")); // (a place this user may write)
     await call("kit:classes-save", [{ id: "s1", name: "Statistical Analysis", code: "INSC 20153", subject: "stats", color: "#fff" }, { id: "b1", name: "Biology", code: "BIOL 10504", subject: "science", color: "#fff" }], null);
     const task = await call("kit:task-class", { request: SAID, app: "notes", portal: "https://tcu.brightspace.com" });
     expect(task).toMatchObject({ classId: "s1", ask: null });
@@ -630,6 +634,7 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     expect(said).not.toMatch(/SECRETASK 17|Exam/);
     expect(h.got.join(" ")).not.toMatch(/answers/i);
     expect(logs()).not.toMatch(/SECRET/);
+    h.home = "/nonexistent-milo-test";
   }, 30_000);
 
   it("only some: the others are not answered, their data is not fetched, and nothing that fits is asked back", async () => {
