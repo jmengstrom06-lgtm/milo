@@ -86,7 +86,7 @@ export function wantedRange(text: string): SweepRange | null {
   return null;
 }
 
-export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null; /** typing: the numbers he said to leave (toldToLeave) */ leave?: ((n: number) => boolean) | null }): Promise<SweepOutcome> {
+export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null; /** typing: the numbers he said to skip (mustLeave) */ leave?: ((n: number) => boolean) | null }): Promise<SweepOutcome> {
   const opt = { ...optIn };
   const max = opt.maxPages ?? 30;
   const range = opt.range ?? null, leave = opt.leave ?? null;
@@ -346,13 +346,19 @@ const numbersIn = (list: string) => {
 /** Which numbers he said to leave: "skip 3 and 5" those, "only 2 and 14" all others. null = he named none. (pure) */
 export function toldToLeave(said: string): ((n: number) => boolean) | null {
   const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'");
-  // ("only 2 decimals", "just one try" name no question: a bare number counts only when the sentence ends or goes on after it)
-  const real = (m: RegExpMatchArray) => /\b(?:problems?|questions?|numbers?|q)\b|#/.test(m[0]) || /^\s*(?:$|[,.;!?]|(?:and|but|or|then|please|for me|today|now|thanks)\b|(?:on|in|of|from) (?:my|the|this)\b)/.test(t.slice(m.index! + m[0].length));
   const skip = [...t.matchAll(new RegExp(`\\b(?:skip(?:ping)?|except(?: for)?|besides|without|leave|leaving|not|don't)\\s+${FEW}`, "g"))], only = [...t.matchAll(new RegExp(`\\b(?:only|just)\\s+${FEW}`, "g"))];
-  for (const l of [skip, only]) l.splice(0, l.length, ...l.filter(real));
+  for (let i = skip.length - 1; i >= 0; i--) if (/\b(?:don't|do not|never|not)\s+(?:\w+\s+)?$/.test(t.slice(0, skip[i].index))) skip.splice(i, 1); // ("don't skip 5")
   if (!skip.length && !only.length) return null;
   const no = new Set(skip.flatMap((m) => [...numbersIn(m[1])])), yes = new Set(only.flatMap((m) => [...numbersIn(m[1])]));
   return (n) => no.has(n) || (yes.size > 0 && !yes.has(n));
+}
+/** The numbers that are never typed in, whatever the AI lists: only what he plainly told him to skip ("skip number 3", "don't do problems
+ *  4 and 5"). "Only 2", "just 1 or 2 sentences", "don't skip 5" are for the AI to understand: a wrong guess here would leave work out. (pure) */
+export function mustLeave(said: string): ((n: number) => boolean) | null {
+  const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'"), no = new Set<number>();
+  for (const m of t.matchAll(new RegExp(`(\\b(?:don't|do not|never|not|without|didn't|did not)\\s+(?:\\w+\\s+)?)?\\b(skip|leave out|don't (?:do|answer|fill in)|do not (?:do|answer|fill in))\\s+(?:the\\s+)?(?:problems?|questions?|numbers?|#)\\s*(${NUM.replace("(", "(?:")}(?:(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+|\\s*-\\s*|\\s+(?:to|through)\\s+)(?:number\\s+)?${NUM.replace("(", "(?:")}\\b(?!\\s+[a-z]+s\\b))*)\\b`, "g")))
+    if (!m[1]) for (const n of numbersIn(m[3])) no.add(n);
+  return no.size ? (n) => no.has(n) : null;
 }
 /** He named some of the questions, or some to leave out ("only 2 and 14", "skip the last one", "only part b"). (pure) */
 export const namesSome = (said: string) => !!toldToLeave(said) || /\b(?:only|just|skip(?:ping)?|except(?: for)?|but not|leave out|don'?t do|not)\s+(?:do(?:ing)?\s+)?(?:the\s+)?(?:first|second|third|last|odd|even|parts?\s+[a-h]\b)(?!\s+pages?)/i.test(said);

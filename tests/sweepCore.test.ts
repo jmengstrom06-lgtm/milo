@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COULDNT } from "../src/main/verify";
-import { labelNum, sweepCore, namesSome, sweepSummary, toldToLeave, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { labelNum, sweepCore, namesSome, sweepSummary, mustLeave, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 
 // A fake page: questions at y positions, a viewport that scrolls, fills that may fail.
 function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }[], opt: { view?: number; step?: number; failOnce?: string[]; neverSticks?: string[]; blindTo?: string[]; startAt?: number } = {}) {
@@ -325,15 +325,19 @@ describe("only some, typed in (Dec 25)", () => {
     }
     for (const s of ["only do 2 and 14", "just 3", "skip the last one", "do 16 but only part b", "everything except number five", "don't do 4", "just problems 2, 5 and 9"]) expect(namesSome(s), s).toBe(true);
   });
+  it("\"don't skip 3\" is no wish to leave it", () => expect(sweepSummary(out(["3"]), true, "fill it in and don't skip 3")).toMatch(/I never saw number 3/));
   it("a real miss beside a wanted gap is still said", () => {
     expect(sweepSummary(out(["3", "7"]), true, "do this but skip number 3")).toBe("Filled 1. I left number 3 empty. I never saw number 7, so check it's answered.");
     expect(sweepSummary(out(["3", "4"]), true, "only do problems 2 through 4")).toMatch(/^Filled 1. I never saw numbers 3 and 4/);
     expect(sweepSummary(out(["8"]), true, "do it, skip problem five and number eight")).toBe("Filled 1. I left number 8 empty.");
   });
   it("what he said to leave is never typed in, also when the AI lists it; a number that names no question changes nothing", async () => {
-    for (const [said, typed] of [["skip number 2", ["1", "3"]], ["only do 1 and 3", ["1", "3"]], ["fill it in", ["1", "2", "3"]], ["round to only 2 decimals", ["1", "2", "3"]], ["just 2 tries each", ["1", "2", "3"]]] as const) {
+    for (const [said, typed] of [["skip number 2", ["1", "3"]], ["do it but don't do problems 1 and 3", ["2"]], ["skip questions 1 through 2", ["3"]], ["skip problem two, please", ["1", "3"]],
+      // everything below names nothing to skip: all of it is done
+      ...["fill it in", "round to only 2 decimals", "just 2 tries each", "fill in this worksheet, just 1 or 2 sentences each", "fill it in, only 2 or 3 words per answer", "fill it in, only 2, 3 words each", "fill this in, there are only 10", "I have only 10 today",
+        "fill it in, only 1 and then stop", "fill it in and don't skip 2", "don't skip number 3 this time", "do not ever skip question 1", "number 3 is wrong, not 2", "for chapter 2, not 3", "skip 2 pages", "skip the intro, 2 sentences each"].map((x) => [x, ["1", "2", "3"]] as const)] as const) {
       const p = fakePage(sheet(3));
-      await sweepCore(p.deps, { fill: true, leave: toldToLeave(said) });
+      await sweepCore(p.deps, { fill: true, leave: mustLeave(said) });
       expect([...p.filled].sort(), said).toEqual(typed);
     }
   });
