@@ -24,7 +24,7 @@ const CASES: { id: string; ask?: string; pages: () => Page[]; want: Want[]; said
 const GROUPS: Want[] = KEY2.map((k) => ({ right: (a) => holds(a, k.numbers) && (!k.words || k.words.test(a)) }));
 CASES.push(
   { id: "whole-groups", pages: () => docxParts(groupsDocx())!.flatMap((p) => ("text" in p ? [p] : [])), want: GROUPS, said: /^Done\. All 10 questions/ },
-  { id: "whole-only16", ask: "Milo, show me the answers but only do problem sixteen in all of its parts.", pages: () => docxParts(groupsDocx())!.flatMap((p) => ("text" in p ? [p] : [])), want: GROUPS.slice(0, 4), said: /^Done\. Problem 16, all 4 parts, is answered on the card\. I left out the other 6, as you asked\.$/ },
+  { id: "whole-only16", ask: "Milo, show me the answers but only do problem sixteen in all of its parts.", pages: () => docxParts(groupsDocx())!.flatMap((p) => ("text" in p ? [p] : [])), want: GROUPS.slice(0, 4), said: /^Done\. Problem 16 is answered on the card\. I left out the rest, as you asked\.$/ },
   { id: "whole-only37b", ask: "Do problem 37, but only part b, and 17.", pages: word, want: [STATS[1], STATS[10], STATS[11]], said: /^Done\. .*37b.*17/ },
 );
 

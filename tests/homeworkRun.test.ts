@@ -40,11 +40,11 @@ describe("the card", () => {
       const out = await answerList({ read: async () => ({ ok: true, answers: pick.map((x) => (read === all ? ok(x.id) : { id: x.id, answer: null, work: "" })) }), show: () => {}, stopped: () => false }, one);
       return [out.results.map((r) => r.label).join(" "), sweepSummary(out, false)];
     };
-    expect(await some(["37a", "37b"], { left: 3, told: "problem 37" })).toEqual(["37a 37b", "Done. Problem 37, all 2 parts, is answered on the card. I left out the other 3, as you asked."]);
-    expect(await some(["37b"], { left: 1, told: "37b" })).toEqual(["37b", "Done. 37b is answered on the card. I left out the other one, as you asked."]);
-    expect(await some(["38", "17"], { left: 3, told: "problems 38 and 17" })).toEqual(["38 17", "Done. Problems 38 and 17 are answered on the card. I left out the other 3, as you asked."]);
-    expect((await some(["37a", "38"], { left: 3, told: "" }))[1]).toBe("Done. All 2 questions are answered on the card. I left out the other 3, as you asked.");
-    expect((await some(["38"], { left: 4, told: "problem 38" }, (async () => null) as never))[1]).toBe("You asked for 1 question, and 0 are answered on the card. I couldn't work out 38. I left out the other 4, as you asked.");
+    expect(await some(["37a", "37b"], { left: 3, told: "problem 37" })).toEqual(["37a 37b", "Done. Problem 37 is answered on the card. I left out the rest, as you asked."]);
+    expect(await some(["37b"], { left: 1, told: "37b" })).toEqual(["37b", "Done. 37b is answered on the card. I left out the rest, as you asked."]);
+    expect(await some(["38", "17"], { left: 3, told: "problems 38 and 17" })).toEqual(["38 17", "Done. Problems 38 and 17 are answered on the card. I left out the rest, as you asked."]);
+    expect((await some(["37a", "38"], { left: 3, told: "" }))[1]).toBe("Done. All 2 questions are answered on the card. I left out the rest, as you asked.");
+    expect((await some(["38"], { left: 4, told: "problem 38" }, (async () => null) as never))[1]).toBe("You asked for 1 question, and 0 are answered on the card. I couldn't work out 38. I left out the rest, as you asked.");
   });
   it("Stop: nothing is said to be done", async () => {
     let stop = false;

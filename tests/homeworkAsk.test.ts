@@ -43,7 +43,7 @@ describe("which ones he wants (Dec 25: only problem sixteen, and he did all ten)
       expect(wantsAll(s), s).toBe(true);
       expect(await pick(list, s, null, async () => { throw new Error("asked"); })).toEqual({ ok: true, data: { ids: list.map((x) => x.id), ask: "" } });
     }
-    for (const s of ["only do problem sixteen", "do my homework but skip the last one", "do 16", "do the first two problems", "do part b", "do the rest", "do the problem about airlines", "all but 18"]) expect(wantsAll(s), s).toBe(false);
+    for (const s of ["only do problem sixteen", "do my homework but skip the last one", "do 16", "do the first two problems", "do part b", "do the rest", "do the problem about airlines", "all but 18", "do a", "just do a and i", "only part a."]) expect(wantsAll(s), s).toBe(false);
   });
   it("the AI sees problems, not lines: counted from the top, with the printed number", async () => {
     const f = says({ ids: [1, 2, 3, 4] });
@@ -60,6 +60,9 @@ describe("which ones he wants (Dec 25: only problem sixteen, and he did all ten)
   });
   it("said back the way a student says it", () => {
     expect([[1, 2, 3, 4], [2], [1, 2, 3, 4, 5, 6, 7], [2, 7], [8], [1, 2, 3, 4, 8]].map((ids) => toldAs(list, ids))).toEqual(["problem 16", "16b", "problems 16 and 18", "16b and 18c", "TimeWasted", "problems 16 and TimeWasted"]);
+    const two = toQuestions([q("TimeWasted", "a"), q("TimeWasted", "b"), q("1", "", "", { section: "Part I" }), q("1", "", "", { section: "Part II" })]);
+    expect(toldAs(two, [1, 2])).toBe("TimeWasted");
+    expect(toldAs(two, [4])).toBe("Part II 1");
   });
   it("a second sentence of a question is no question of its own; its words are kept", () => {
     const [one, ...rest] = toQuestions([q("8.A1"), { ...q("8.A1", "", "narrower interval"), asks: "how to narrow it" }]);

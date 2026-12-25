@@ -4443,7 +4443,7 @@ export default function App() {
   /** `orElse`: only when the homework is a file of the class; without one, that happens instead. */
   const runSweep = async (fillOverride?: boolean, fromTop = false, orElse?: () => void) => {
     if (await heldBack("fill", "")) return;
-    runId.current++;
+    const began = ++runId.current;
     problemQ.current = null; // a worksheet run ends any set of problems in progress
     hush();
     setChatOpen(false);
@@ -4559,7 +4559,7 @@ export default function App() {
       if (mine !== sweepRun.current) return;
       over();
       setSweep(null);
-      return orElse();
+      return began === runId.current ? orElse() : undefined; // (he asked for something else meanwhile)
     }
     // the same loop the worksheet test bench runs (sweepCore.ts)
     const out = file ?? await sweepCore<SweepItem>(

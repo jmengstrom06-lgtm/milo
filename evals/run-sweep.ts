@@ -20,6 +20,11 @@ import { runWhole } from "./run-whole";
 export const SHEET_CATS: { id: string; cat: string }[] = [...SHEETS.map((s) => ({ id: s.id, cat: s.layout })), ...HARD.map((h) => ({ id: h.id, cat: "hard" }))];
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
+/** Typed in, but only what he asked for: everything else must stay empty. Runs when SWEEP_ONLY names it. */
+const SOME = [
+  { id: "algebra-only", of: "algebra-long", ask: "only do problems 2 and 14", want: ["2", "14"] },
+  { id: "algebra-skip", of: "stats-basic", ask: "do this worksheet but skip number 3 and don't put my name", skip: ["3"] },
+];
 const W = 1280;
 const H = 800;
 const BAR = 0.95;
@@ -41,6 +46,8 @@ async function plan(page: Page, skip: string[], ask: string) {
   return { ok: true as const, items, more: !!r.data.more_below, next: r.data.next_button, area: r.data.scroll_area };
 }
 
+/** The printed number of a question of a sheet, from the id of its box. */
+const num = (id: string) => String(Number(id.match(/\d+/)?.[0]) + 1);
 async function fill(page: Page, it: Item) {
   if (it.kind === "none" || it.x === undefined || it.y === undefined) return false;
   await page.mouse.click(it.x, it.y);
@@ -117,6 +124,7 @@ async function main() {
   // free-form pages run every time (never sliced); SWEEP_ONLY picks among them too
   const free = FREEFORM.filter((s) => !only.length || only.includes(s.id));
   const chosen = [...(only.length ? all.filter((s) => only.includes(s.id)) : sliceCases("sweep", all, (s) => s.id, (s) => cat(s.id))), ...free];
+  for (const x of SOME.filter((x) => only.includes(x.id))) chosen.push({ id: x.id, ask: x.ask, html: renderSheet(SHEETS.find((s) => s.id === x.of)!) });
   const sheets = chosen.flatMap((s) => Array.from({ length: repeat }, () => s));
   const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const dir = path.join(__dirname, "results", "sweep");
@@ -186,6 +194,15 @@ async function main() {
       if (!ok) freeMisses++;
       g = { right: ok ? expected.length : 0, total: expected.length, wrong: ok ? [] : [`${got.length} results: ${got.join(" | ")}`], blank: [] };
     } else g = (await page.evaluate("window.__grade()")) as { right: number; total: number; wrong: string[]; blank: string[] };
+    // only some: a question he was told to leave is right when it is empty, and a miss when something is in it
+    const part = SOME.find((x) => x.id === s.id);
+    if (part) {
+      const leave = (id: string) => id === "name" || (part.want ? !part.want.includes(num(id)) : part.skip!.includes(num(id)));
+      const left = g.blank.filter(leave).length, meant = g.total - g.right - g.wrong.length - g.blank.length;
+      g = { right: g.right + left + meant, total: g.total, wrong: g.wrong, blank: g.blank.filter((id) => !leave(id)) };
+      const typed = out.results.filter((r) => r.filled && leave(/^\d/.test(r.label) ? `q${parseInt(r.label) - 1}` : "name")).map((r) => r.label);
+      if (typed.length) (g.wrong.push(...typed.map((l) => `${l} (he said to leave it)`)), g.right -= typed.length), freeMisses++;
+    }
     right += g.right;
     total += g.total;
     const said = out.error ? `ERROR: ${out.error}` : out.empty ? "EMPTY: found no questions" : sweepSummary(out, true);

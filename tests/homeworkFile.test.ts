@@ -73,6 +73,8 @@ describe("the data files", () => {
     expect(got([all[2]], "Problem 9. The Bike Shops of the town.")).toEqual([["BikeShops"], []]);
     expect(got([all[2]], "See Harbor and TownPlan and Harbor_Answers.")).toEqual([[], []]);
     expect(got([all[3]])).toEqual([[], ["Nowhere"]]);
+    expect(got([all[0]], "The Bike Shops of the town.")).toEqual([["Harbor"], []]); // (it has its own)
+    expect(got([n([], "", "|Example Application Town_Plan")])).toEqual([["TownPlan"], []]);
   });
   it("somebody's answers are never opened", () => {
     for (const n of ["CH08_HomeworkAnswers", "Solutions 3", "Exam key", "HW4_key.xlsx", "answer sheet"]) expect(answersIn(n), n).toBe(true);

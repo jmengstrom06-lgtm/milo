@@ -202,14 +202,20 @@ export function dataFile(name: string, files: ClassFile[]): ClassFile | null {
 /** The data files these questions need: the names the AI read, the name of a problem that has no number ("TimeWasted" is a
  *  file, also when the page does not say so), and what the page names and nobody claimed. `gone` = named, and not there. */
 export function sheetsFor(some: Needs[], all: Needs[], text: string, files: ClassFile[]): { found: ClassFile[]; gone: string[] } {
-  const of = (q: Needs) => [...q.files, ...(q.number ? [] : [q.problem.replace(/^[^|]*\|#?/, "")])], found = new Set<ClassFile>(), gone = new Set<string>();
+  const sheet = (f: ClassFile) => plain(f.Title).length >= 6 && !/^(?:chapter|unit|week|homework|module|section|problem|exercise)s?\d*$/.test(plain(f.Title)) && dataFile(f.Title, files) === f;
+  // ("Example Application Store_Layouts": the file is in the name of the problem)
+  const inName = (name: string) => files.filter((f) => plain(name).includes(plain(f.Title)) && sheet(f)).map((f) => f.Title);
+  const of = (q: Needs) => { const name = q.number ? "" : q.problem.replace(/^[^|]*\|#?/, ""); return name ? [...q.files, name, ...inName(name)] : q.files; };
+  const found = new Set<ClassFile>(), gone = new Set<string>();
   for (const q of some) for (const name of of(q)) {
     const f = dataFile(name, files);
     if (f) found.add(f);
     else if (q.files.includes(name)) gone.add(name);
   }
+  // (nobody's file goes only to questions that have none)
+  if (some.every((q) => of(q).some((n) => dataFile(n, files)))) return { found: [...found], gone: [...gone] };
   const claimed = new Set(all.flatMap(of).map((n) => dataFile(n, files)?.Url)), page = plain(text);
-  for (const f of files.filter((f) => !claimed.has(f.Url) && plain(f.Title).length >= 6 && page.includes(plain(f.Title)) && dataFile(f.Title, files) === f).slice(0, 3)) found.add(f);
+  for (const f of files.filter((f) => !claimed.has(f.Url) && page.includes(plain(f.Title)) && sheet(f)).slice(0, 3)) found.add(f);
   return { found: [...found], gone: [...gone] };
 }
 type Needs = { files: string[]; number: string; problem: string };
@@ -266,6 +272,8 @@ function csvRows(text: string): Cell[][] {
     }),
   );
 }
+/** Whole lines only, and it says so: half a number at the end would be a wrong number. */
+const cutAt = (s: string, most: number) => (s.length <= most ? s : `${s.slice(0, s.lastIndexOf("\n", most))}\n(There is more in this file than fits here.)`);
 const short = (x: number) => (Number.isInteger(x) ? String(x) : String(Number(x.toPrecision(10))));
 /** What is in a data file, counted here and not by the AI: for each column how many, mean, standard deviation and so on, or
  *  how often each word comes. A small one is written out as well. */
@@ -302,13 +310,6 @@ export function dataSummary(name: string, buf: Buffer): string | null {
       else if (count.size) s += ` ${all.length} entries, ${count.size} different ones`;
       return s;
     }).filter(Boolean);
-    for (let i = 0; i < numbers.length && numbers.length <= 6; i++)
-      for (let j = i + 1; j < numbers.length; j++) {
-        const pairs = body.map((r) => [r[numbers[i].at], r[numbers[j].at]]).filter((p): p is number[] => p.every((x) => typeof x === "number")), n = pairs.length;
-        const mx = pairs.reduce((a, p) => a + p[0], 0) / n, my = pairs.reduce((a, p) => a + p[1], 0) / n;
-        const xx = pairs.reduce((a, p) => a + (p[0] - mx) ** 2, 0), yy = pairs.reduce((a, p) => a + (p[1] - my) ** 2, 0), xy = pairs.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0);
-        if (n > 2 && xx > 0 && yy > 0) lines.push(`- ${numbers[i].title} with ${numbers[j].title}: ${n} pairs, correlation ${short(xy / Math.sqrt(xx * yy))}, Sxx ${short(xx)}, Syy ${short(yy)}, Sxy ${short(xy)}`);
-      }
     // most class files are long lists: a column says which group, another holds the number (Dec 25: 400 rows, "Successful?"
     // and the hours, and only the mean of all was told). So: every number column for each group, and groups against groups.
     const groups = Array.from({ length: wide }, (_, k) => {
@@ -324,8 +325,15 @@ export function dataSummary(name: string, buf: Buffer): string | null {
         }).join("; ")}`);
       for (const h of groups.slice(groups.indexOf(g) + 1)) lines.push(`- ${g.title} against ${h.title}, how many rows: ${g.kinds.map((a) => `${a}: ${h.kinds.map((b) => `${b} ${body.filter((r) => r[g.at] === a && r[h.at] === b).length}`).join(", ")}`).join("; ")}`);
     }
+    for (let i = 0; i < numbers.length && numbers.length <= 6; i++)
+      for (let j = i + 1; j < numbers.length; j++) {
+        const pairs = body.map((r) => [r[numbers[i].at], r[numbers[j].at]]).filter((p): p is number[] => p.every((x) => typeof x === "number")), n = pairs.length;
+        const mx = pairs.reduce((a, p) => a + p[0], 0) / n, my = pairs.reduce((a, p) => a + p[1], 0) / n;
+        const xx = pairs.reduce((a, p) => a + (p[0] - mx) ** 2, 0), yy = pairs.reduce((a, p) => a + (p[1] - my) ** 2, 0), xy = pairs.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0);
+        if (n > 2 && xx > 0 && yy > 0) lines.push(`- ${numbers[i].title} with ${numbers[j].title}: ${n} pairs, correlation ${short(xy / Math.sqrt(xx * yy))}, Sxx ${short(xx)}, Syy ${short(yy)}, Sxy ${short(xy)}`);
+      }
     const table = rows.map((r) => r.map((c) => (c === null ? "" : typeof c === "number" ? short(c) : c.slice(0, 60))).join(" | ")).join("\n");
     return [`${sheet && sheets.length > 1 ? `Sheet "${sheet}", ` : ""}${body.length} rows:\n${lines.join("\n")}${table.length <= (groups.length ? 2500 : 4000) ? `\nAll of it:\n${table}` : ""}`];
   });
-  return told.length ? `DATA FILE ${name}\n${told.join("\n").slice(0, 20_000)}` : null;
+  return told.length ? `DATA FILE ${name}\n${cutAt(told.join("\n"), 20_000)}` : null;
 }

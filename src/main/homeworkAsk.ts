@@ -130,7 +130,7 @@ export function toQuestions(raw: NonNullable<Raw["questions"]>): Question[] {
 // ---- which of them the student wants (Dec 25: "only do problem sixteen" did all ten) --------------------------------------
 const PLAIN = new Set("a all an and answer answers assignment can complete could do doing done entire every everything finish for get give go hey hi homework in it just let's me milo my need now of ok okay on out page please problems questions screen set sheet show solve tell the these this to up want whole with work worksheet would yeah yes you i i'd like help fill".split(" "));
 /** Nothing in it says which ones: he wants all of them. (pure) */
-export const wantsAll = (said: string) => (said.toLowerCase().match(/[a-z']+|\d+/g) ?? []).every((w) => PLAIN.has(w));
+export const wantsAll = (said: string) => !/\b(?:do|just|only|part|and|letter)\s+[ai](?:\s+and\b|\s*(?:[,.!?]|$))/i.test(said) && (said.toLowerCase().match(/[a-z']+|\d+/g) ?? []).every((w) => PLAIN.has(w));
 const PICK = {
   name: "pick",
   description: "Which questions the student wants done.",
@@ -166,20 +166,25 @@ export function problemsOf(list: Question[]): Question[][] {
 export async function pick(list: Question[], said: string, before: { said: string; labels: string[] } | null = null, ask: AskPick = askPick, signal?: AbortSignal): Promise<ApiOk<Pick> | ApiErr> {
   const all = { ids: list.map((q) => q.id), ask: "" };
   if (wantsAll(said) || !list.length) return { ok: true, data: all };
-  const blocks = problemsOf(list), shown = blocks.map((b, i) => `PROBLEM ${i + 1} from the top of ${blocks.length}, ${b[0].number ? `printed number ${b[0].number}` : `no printed number ("${b[0].label}")`}:\n${b.map((q) => `  id ${q.id}: ${q.label}: ${q.asks}${q.files.length ? ` [data file ${q.files.join(", ")}]` : ""}`).join("\n")}`).join("\n");
+  const blocks = problemsOf(list), shown = blocks.map((b, i) => `PROBLEM ${i + 1} from the top of ${blocks.length}, ${b[0].number ? `printed number ${b[0].number}` : `no printed number ("${called(b, blocks)}")`}:\n${b.map((q) => `  id ${q.id}: ${q.label}: ${q.asks}${q.files.length ? ` [data file ${q.files.join(", ")}]` : ""}`).join("\n")}`).join("\n");
   const r = await ask(PICK_RULES, `The list:\n${shown}\n\n${before ? `Just before, the student said "${before.said}" and got: ${before.labels.join(", ")}.\n` : ""}The student says now: "${said}"`, signal);
   if (!r.ok) return r;
   const want = new Set((Array.isArray(r.data.ids) ? r.data.ids : []).map(Number)), ids = all.ids.filter((id) => want.has(id));
   return { ok: true, data: ids.length ? { ids, ask: "" } : { ids, ask: line(r.data.ask, 200) || `I see ${names(blocks)}. Which one do you want?` } };
 }
+/** What a whole problem is called: its number (with the section, when two have that number), or its name ("TimeWasted"). */
+const called = (b: Question[], blocks: Question[][]) => {
+  const [section, name] = b[0].problem.split(/\|#?/), base = b[0].number || (b.length > 1 && name) || b[0].label;
+  return section && b[0].number && blocks.filter((x) => x[0].number === b[0].number).length > 1 ? `${section} ${base}` : base;
+};
 const names = (blocks: Question[][]) => {
-  const n = blocks.slice(0, 6).map((b) => b[0].number || b[0].label), some = blocks.length > 6;
+  const n = blocks.slice(0, 6).map((b) => called(b, blocks)), some = blocks.length > 6;
   return `${n.length === 1 ? "one problem, " : "problems "}${n.length === 1 ? n[0] : some ? `${n.join(", ")} and more` : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`}`;
 };
 /** What he did, in the words a student uses: "problem 16", "16b", "problems 16 and 18". (pure) */
 export function toldAs(list: Question[], ids: number[]): string {
-  const got = new Set(ids), some = problemsOf(list).map((b) => ({ b, in: b.filter((q) => got.has(q.id)) })).filter((x) => x.in.length);
-  const each = some.flatMap((x) => (x.in.length === x.b.length ? [{ whole: true, name: x.b[0].number || x.b[0].label }] : x.in.map((q) => ({ whole: false, name: q.label }))));
+  const got = new Set(ids), blocks = problemsOf(list), some = blocks.map((b) => ({ b, in: b.filter((q) => got.has(q.id)) })).filter((x) => x.in.length);
+  const each = some.flatMap((x) => (x.in.length === x.b.length ? [{ whole: true, name: called(x.b, blocks) }] : x.in.map((q) => ({ whole: false, name: q.label }))));
   if (!each.length || each.length > 5) return "";
   const n = each.map((e) => e.name), all = n.length === 1 ? n[0] : `${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
   return each.every((e) => e.whole) && /^\d/.test(n[0]) ? `problem${n.length === 1 ? "" : "s"} ${all}` : all;

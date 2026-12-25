@@ -343,8 +343,8 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   if (o.whole) {
     const { need, failed } = o.whole, open = need.length + failed.length, these = (xs: string[]) => (xs.length > 4 ? `${xs.length} of them` : xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
     const more = `${notFound}${o.stuck ? " I may not have seen the whole page, so check that nothing is left." : ""}`;
-    const { some } = o.whole, rest = some?.left ? ` I left out the other ${some.left === 1 ? "one" : some.left}, as you asked.` : "";
-    if (!open && some?.told) return `Done. ${some.told[0].toUpperCase()}${some.told.slice(1)}${n > 1 && !/ and |,/.test(some.told) ? `, all ${n} parts,` : ""} ${/^problem \S+$/.test(some.told) || n === 1 ? "is" : "are"} answered on the card.${rest}${more}`;
+    const { some } = o.whole, rest = some?.left ? " I left out the rest, as you asked." : "";
+    if (!open && some?.told) return `Done. ${some.told[0].toUpperCase()}${some.told.slice(1)} ${/ and |,/.test(some.told) ? "are" : "is"} answered on the card.${rest}${more}`;
     if (!open) return `Done. ${n === 1 ? "The one question is" : `All ${n} questions are`} answered on the card.${rest}${more}`;
     return `${some ? "You asked for" : "I found"} ${n} question${n === 1 ? "" : "s"}, and ${n - open} ${n - open === 1 ? "is" : "are"} answered on the card.${need.length ? ` ${these(need)} need${need.length === 1 ? "s" : ""} a file I couldn't get.` : ""}${failed.length ? ` I couldn't work out ${these(failed)}.` : ""}${rest}${more}`;
   }

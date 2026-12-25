@@ -1435,7 +1435,7 @@ Only include a question when its answer box (and for multiple choice, the correc
 If one answer is split across boxes (a fraction's top and bottom box, hours and minutes, a table row), list one item per box ("2 top", "2 bottom"). Math answer boxes take plain typing: x^7, 5/6, sqrt(2).
 Custom-drawn bubbles and checkboxes (circles or squares next to options) are kind=choose at the circle/square. A box that says "Choose" with a list behind it is kind=select.
 Fields like Name, Date or Class at the top count as questions ONLY if the student asked for them or the field is required: use label "Name" etc. and the value they gave${name ? ` (the student's name is ${name})` : ""}.${extra ? `
-What the student asked: "${extra}". If they say an answer is wrong or name questions to redo, include those even if they are filled in, and re-solve them carefully.` : ""}`,
+What the student asked: "${extra}". If they say an answer is wrong or name questions to redo, include those even if they are filled in, and re-solve them carefully.${opts.show ? "" : ` If they name only some questions or parts ("only", "just", "do 3 and 5", "skip", "except", "part b"), list exactly those and leave every other one out: what they left out is never filled in. Set more_below as ever, theirs may be further down.`}` : ""}`,
       tools: [opts.show ? sweepShowTool() : SWEEP_TOOL],
       tool_choice: { type: "auto" },
       messages: [
@@ -1443,7 +1443,7 @@ What the student asked: "${extra}". If they say an answer is wrong or name quest
           role: "user",
           content: [
             { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
-            { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. ${opts.area ? "The student picked an AREA (everything outside it is dimmed): answer ONLY the questions inside it, none outside it." : "Do the whole worksheet."}` },
+            { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. ${opts.area ? "The student picked an AREA (everything outside it is dimmed): answer ONLY the questions inside it, none outside it." : extra && !opts.show ? "Do the whole worksheet, or only the questions the student named." : "Do the whole worksheet."}` },
           ],
         },
       ],
