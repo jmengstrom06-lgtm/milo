@@ -86,15 +86,14 @@ export function wantedRange(text: string): SweepRange | null {
   return null;
 }
 
-export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null; /** typing: the numbers he said to skip (mustLeave) */ leave?: ((n: number) => boolean) | null }): Promise<SweepOutcome> {
+export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null }): Promise<SweepOutcome> {
   const opt = { ...optIn };
   const max = opt.maxPages ?? 30;
-  const range = opt.range ?? null, leave = opt.leave ?? null;
+  const range = opt.range ?? null;
   // never change the caller's deps; a picked area is a fixed spot on the screen: scrolling would slide other content into it
   const d: SweepDeps<T> = opt.noScroll ? { ...dIn, scroll: async () => false, up: async () => false, top: async () => {} } : { ...dIn };
   // a range keeps its numbers (and unnumbered fields like Name); numbers outside it are dropped
-  // (and what he said to leave is never filled, whatever the AI lists)
-  const inRange = (it: T) => isNaN(labelNum(it.label)) || ((!range || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to)) && !leave?.(labelNum(it.label)));
+  const inRange = (it: T) => !range || isNaN(labelNum(it.label)) || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to);
   let placed = false; // questions carry their place
   const plan0: typeof dIn.plan = async (skip) => {
     const p = await dIn.plan(skip);
@@ -106,8 +105,8 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   let unchecked = false; // a read-back of the page failed (RC4)
   type Plan = Awaited<ReturnType<typeof dIn.plan>>;
   const ranged = (p: Plan): Plan => {
-    if (!p.ok || (!range && !leave)) return p;
-    if (range && p.items.some((it) => labelNum(it.label) > range.to)) pastRange = true;
+    if (!p.ok || !range) return p;
+    if (p.items.some((it) => labelNum(it.label) > range.to)) pastRange = true;
     return { ...p, items: p.items.filter(inRange) };
   };
   d.plan = async (skip) => ranged(await plan0(skip));
@@ -351,14 +350,6 @@ export function toldToLeave(said: string): ((n: number) => boolean) | null {
   if (!skip.length && !only.length) return null;
   const no = new Set(skip.flatMap((m) => [...numbersIn(m[1])])), yes = new Set(only.flatMap((m) => [...numbersIn(m[1])]));
   return (n) => no.has(n) || (yes.size > 0 && !yes.has(n));
-}
-/** The numbers that are never typed in, whatever the AI lists: only what he plainly told him to skip ("skip number 3", "don't do problems
- *  4 and 5"). "Only 2", "just 1 or 2 sentences", "don't skip 5" are for the AI to understand: a wrong guess here would leave work out. (pure) */
-export function mustLeave(said: string): ((n: number) => boolean) | null {
-  const t = said.toLowerCase().replace(/[–—]/g, "-").replace(/[’‘]/g, "'"), no = new Set<number>();
-  for (const m of t.matchAll(new RegExp(`(\\b(?:don't|do not|never|not|without|didn't|did not)\\s+(?:\\w+\\s+)?)?\\b(skip|leave out|don't (?:do|answer|fill in)|do not (?:do|answer|fill in))\\s+(?:the\\s+)?(?:problems?|questions?|numbers?|#)\\s*(${NUM.replace("(", "(?:")}(?:(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+|\\s*-\\s*|\\s+(?:to|through)\\s+)(?:number\\s+)?${NUM.replace("(", "(?:")}\\b(?!\\s+[a-z]+s\\b))*)\\b`, "g")))
-    if (!m[1]) for (const n of numbersIn(m[3])) no.add(n);
-  return no.size ? (n) => no.has(n) : null;
 }
 /** He named some of the questions, or some to leave out ("only 2 and 14", "skip the last one", "only part b"). (pure) */
 export const namesSome = (said: string) => !!toldToLeave(said) || /\b(?:only|just|skip(?:ping)?|except(?: for)?|but not|leave out|don'?t do|not)\s+(?:do(?:ing)?\s+)?(?:the\s+)?(?:first|second|third|last|odd|even|parts?\s+[a-h]\b)(?!\s+pages?)/i.test(said);

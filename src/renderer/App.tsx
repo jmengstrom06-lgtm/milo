@@ -43,7 +43,7 @@ import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, sty
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
-import { sweepCore, mustLeave, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
+import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
 import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
@@ -4343,7 +4343,7 @@ export default function App() {
         },
       },
       // start where they are; a picked area never scrolls; "1 through 13" stops at 13
-      { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range, leave: sweepFill.current ? mustLeave(ask) : null }
+      { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range }
     ).catch((err: Error): SweepOutcome => ({ results, missed: [], ...(stopped() ? { stopped: true } : { error: err.message }) }));
     if (mine !== sweepRun.current) return; // closed, or another run took over
     if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
