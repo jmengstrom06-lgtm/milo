@@ -72,7 +72,7 @@ import { inArea } from "./sweepCore";
 import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PDFDocument } from "pdf-lib";
 import { dataSummary, docxParts, sheetsFor, topicOf, type Part } from "./homeworkFile";
-import { answerThem, groups, listQuestions, pick, toldAs, type Page, type Question } from "./homeworkAsk";
+import { answerThem, groups, listOnce, pick, toldAs, type Page, type Question } from "./homeworkAsk";
 import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
@@ -2741,7 +2741,7 @@ function picturesFor(parts: Part[]): Page[] | null {
 async function homeworkProblem(said: string) {
   const from = await homeworkSource(), at = from && topicOf(from.of);
   if (!from || !at) return null;
-  const r = await listQuestions(from.pages, "");
+  const r = await listOnce(from.pages);
   if (!r.ok) return { ask: r.text };
   const p = r.data.length ? await pick(r.data, said) : null;
   if (!p) return null;
@@ -2767,10 +2767,10 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
   bb("homework", "source", { how: from?.how ?? "none", texts: from?.pages.filter((p) => "text" in p).length ?? 0, pictures: from?.pages.filter((p) => "b64" in p).length ?? 0 });
   if (!from) return none;
-  const r = await listQuestions(from.pages, said, undefined, run.over.signal);
+  const r = await listOnce(from.pages, said, undefined, run.over.signal);
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
   if (!r.ok) return { ok: false as const, text: r.text };
-  bb("homework", "list", { n: r.data.length, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
+  bb("homework", "list", { n: r.data.length, again: !!r.again, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
   if (!r.data.length) return none;
   // only the ones he asked for ("only problem 16", "16 but just part b", "skip the last one")
   const same = lastPick && from.of && lastPick.of === from.of && Date.now() - lastPick.at < 15 * 60_000 ? lastPick : null;

@@ -103,7 +103,7 @@ async function sentences(repeat: number): Promise<boolean> {
 
 async function one(c: (typeof CASES)[number]): Promise<boolean> {
   const t0 = Date.now(), secs = () => ((Date.now() - t0) / 1000).toFixed(1), pages = c.pages();
-  const r = await listQuestions(pages, "Show me the answers.");
+  const r = await listQuestions(pages, "");
   if (!r.ok) return console.log(`!! ${c.id}: ${r.text}`), false;
   const ask = c.ask ?? "Show me the answers.", chosen = await pick(r.data, ask);
   if (!chosen.ok) return console.log(`!! ${c.id}: ${chosen.text}`), false;

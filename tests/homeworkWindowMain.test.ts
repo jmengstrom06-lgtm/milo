@@ -96,7 +96,8 @@ vi.mock("../src/main/brain", async (orig) => {
   return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && ["homework", "pick", "study_guide"].includes(name) ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
 });
 
-import { CLASS, DATA, homeworkDocx, sheet } from "../evals/wholeHomework";
+import { CLASS, DATA, groupsDocx, homeworkDocx, sheet } from "../evals/wholeHomework";
+import { forgetList } from "../src/main/homeworkAsk";
 import { walkPages } from "../src/main/homeworkRun";
 import { PlaceMemory } from "../src/main/samePlace";
 import { makeDoc, text, type Doc, type Gray } from "./fixtures/pixelPage";
@@ -570,6 +571,7 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
   const q = (problem: string, part = "", files: string[] = []): Q => ({ section: "", problem, part, extra: "", asks: `SECRETASK ${problem}${part}`, files });
   const bodies: any[] = [];
   const ai = (list: Q[]) => {
+    forgetList();
     bodies.length = 0;
     h.tool = (body) => {
       bodies.push(body);
@@ -649,6 +651,15 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     ids = [1, 2, 4];
     expect((await say("now do the rest")).whole.some).toEqual({ left: 1, told: "problems 37 and 8.A1" });
     expect(JSON.stringify(picks[1].messages)).toMatch(/only do problem seventeen.*got: 17/);
+    // the homework is read once: the same names every time he asks, unless he says something is missing
+    const lists = () => bodies.filter((b) => /^Give the LIST/.test(b.messages[0].content.at(-1).text)).length;
+    expect(lists()).toBe(1);
+    ids = [3];
+    await say("you missed one, do 17");
+    expect(lists()).toBe(2);
+    h.files[`/d2l/api/le/1.100/7${FILE}`] = groupsDocx(); // the professor put another file there
+    await say("do 17");
+    expect(lists()).toBe(3);
     ids = [];
     expect(await say("do problem 40")).toEqual({ ok: false, ask: true, text: "I see problems 37, 17 and 8.A1. Which one do you want?" });
     expect(logs()).not.toMatch(/SECRET/);
