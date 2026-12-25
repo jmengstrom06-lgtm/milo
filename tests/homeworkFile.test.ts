@@ -39,10 +39,13 @@ describe("a Word file", () => {
     ["a chart", word(p("1. Read") + '<w:p><w:drawing><c:chart r:id="r"/></w:drawing></w:p>')],
     ["a picture nobody can open (emf)", word(p("1.") + drawing("a"), { a: Buffer.alloc(900, 1) })],
     ["a picture that is not there", word(p("1.") + drawing("zz"))],
+    ["a picture that is not in the file", word(drawing("a").replace("r:embed", "r:link"))],
+    ["a sign of an old font (a sigma)", word(p("1. x") + '<w:p><w:r><w:sym w:font="Symbol" w:char="F073"/></w:r></w:p>')],
     ["a turned picture", word(p("1.") + drawing("a", { turned: true }), { a: picture(5) })],
     ["no Word file", Buffer.from("PK nothing")],
     ["an empty one", word("")],
   ])("never half of it: %s", (_n, buf) => expect(docxParts(buf)).toBeNull());
+  it("a minus stays", () => expect(told(docxParts(word("<w:p><w:r><w:t>x =</w:t><w:noBreakHyphen/><w:t>5</w:t></w:r></w:p>")))).toBe("x =-5"));
   it("a formula only in the copy for old Words is no reason to give up", () => {
     expect(told(docxParts(word(box(p("1. Fine")).replace("<v:textbox>", "<v:textbox><m:oMath></m:oMath>"))))).toBe("1. Fine");
   });

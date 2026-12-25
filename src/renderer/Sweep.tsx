@@ -161,7 +161,7 @@ export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: {
     const b = ref.current?.getBoundingClientRect();
     place.current?.(b ? { x: b.left, y: b.top, width: b.width, height: b.height } : null);
     return () => place.current?.(null);
-  }, [s.results.length, s.status, style.left, style.top]);
+  }, [s.results.length, s.status, s.left, style.left, style.top]);
   return (
     <div ref={ref} className="rp rp--compact sweep-sum" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">

@@ -2787,7 +2787,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
 /** `list` is there once the AI has listed the questions; `data` = what is in the data files, by the name on the page. */
-type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<Map<string, string>> };
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<Map<string, string>>; /** groups that are with the AI */ busy: number };
 type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null };
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
 /** The homework's window alone, as sharp as the AI can see it. (The whole screen made small left it half blind.) */
@@ -2875,7 +2875,7 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   bb("homework", "list", { n: r.data.length, names: r.data.map((q) => q.label).join(", ").slice(0, 380), ms: Date.now() - t0 });
   if (!r.data.length) return none;
   run.pics?.clear();
-  run.hw = { pages: from.pages, list: r.data, groups: groups(r.data), data: classData(from.class, [...new Set(r.data.flatMap((q) => q.files))]) };
+  run.hw = { busy: 0, pages: from.pages, list: r.data, groups: groups(r.data), data: classData(from.class, [...new Set(r.data.flatMap((q) => q.files))]) };
   return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: r.data.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)) } };
 }
 /** The data files the problems name, from the same class, counted. A name that is not there is not in the map. */
@@ -3058,7 +3058,12 @@ ipcMain.handle("milo:sweep-step", async (_e, to: "up" | "down" | "back" | "next"
 ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?: string) => {
   const t0 = Date.now(), hw = placeRun?.hw;
   keepPlaces();
-  if (placeRun && hw) return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(keepPlaces); // (`look` = the group of questions)
+  if (placeRun && hw) {
+    // (`look` = the group of questions. Nothing is forgotten while the AI works on one of them)
+    hw.busy++;
+    if (placeTimer) clearTimeout(placeTimer);
+    return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(() => --hw.busy || placeRun?.hw !== hw || keepPlaces());
+  }
   const r = await looks.read(look, askWords(extra), askName(name)).catch((err: Error) => ({ ok: false as const, text: err.message }));
   keepPlaces();
   bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });

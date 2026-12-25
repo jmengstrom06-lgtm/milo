@@ -94,7 +94,7 @@ function pictureType(b: Buffer): Extract<Part, { picture: Buffer }>["type"] | nu
 const DOT = 230_000; // EMU, a quarter of an inch: a smaller picture is a stroke or a bullet
 
 /** A Word file: its words and pictures, in the order they stand. null = there is something in it that cannot be shown this
- *  way (a formula, a chart, a drawing): then it is not used half, the pages on the screen are read instead. */
+ *  way (a formula, a chart, a sign of an old font): then it is not used half, the pages on the screen are read instead. */
 export function docxParts(buf: Buffer): Part[] | null {
   let files: ReturnType<typeof zipEntries>;
   try {
@@ -103,7 +103,7 @@ export function docxParts(buf: Buffer): Part[] | null {
     return null;
   }
   const xml = part(files, "word/document.xml", XML_MOST)?.toString("utf8");
-  if (!xml || /<(?:m:oMath|c:chart|dgm:relIds|w:object|o:OLEObject|wpc:wpc|w:altChunk)[\s>/]/.test(withoutCopies(xml))) return null;
+  if (!xml || /<(?:m:oMath|c:chart|dgm:relIds|w:object|o:OLEObject|wpc:wpc|w:altChunk|w:sym)[\s>/]/.test(withoutCopies(xml))) return null;
   const links = new Map<string, string>();
   for (const p of pieces(part(files, "word/_rels/document.xml.rels", 5e6)?.toString("utf8") ?? "")) if ("tag" in p && p.name === "Relationship") links.set(attr(p.tag, "Id") ?? "", attr(p.tag, "Target") ?? "");
   const lists = listLevels(part(files, "word/numbering.xml", 5e6)?.toString("utf8") ?? "");
@@ -142,6 +142,7 @@ export function docxParts(buf: Buffer): Part[] | null {
     if (skip) continue;
     if (name === "w:t") textOn = open && !close;
     else if (name === "w:tab") say("\t");
+    else if (name === "w:noBreakHyphen") say("-");
     else if (name === "w:br" || name === "w:cr") say("\n");
     else if (name === "w:tc" && !open) say(" | ");
     else if ((name === "w:p" && !open) || (name === "w:tr" && !open)) say("\n");
@@ -161,7 +162,7 @@ export function docxParts(buf: Buffer): Part[] | null {
     } else if (name === "w:drawing" && open) (size = Infinity), (crop = null), (turned = false), (link = null);
     else if (name === "wp:extent") size = Math.max(Number(attr(tag, "cx")) || 0, Number(attr(tag, "cy")) || 0);
     else if (name === "a:xfrm" && open) turned = !!(Number(attr(tag, "rot")) || 0) || /[\s](?:flipH|flipV)="(?:1|true)"/.test(tag);
-    else if (name === "a:blip" && open) link = attr(tag, "r:embed");
+    else if (name === "a:blip" && open) (link = attr(tag, "r:embed")), (odd ||= !link && !!attr(tag, "r:link"));
     else if (name === "a:srcRect") {
       const side = (n: string) => Math.min(0.99, Math.max(0, (Number(attr(tag, n)) || 0) / 100_000)), c = { left: side("l"), top: side("t"), right: side("r"), bottom: side("b") };
       crop = Object.values(c).some((x) => x > 0) ? c : null;
