@@ -6,6 +6,7 @@ import MiloArt, { type Pose } from "../MiloArt";
 import NewMilo from "../newmilo/NewMilo";
 import { useNewLook } from "../newmilo/live";
 import { homeMoment } from "../newmilo/moments";
+import BlockIcon from "../blockmilo/BlockIcon";
 import BlockMilo from "../blockmilo/BlockMilo";
 import { useMiloBody } from "../blockmilo/body";
 
@@ -69,6 +70,7 @@ export default function MiloFrog({ mood = "idle", size = 120, title, live }: { m
         )}
       </div>
     );
+  if (newLook && body !== "light") return <BlockIcon size={size} mood={mood} title={title} />;
   return (
     <div style={{ width: size, height: size, display: "flex", justifyContent: "center", alignItems: "flex-end", flex: "none" }}>
       <MiloArt pose={homePose(mood)} height={size} title={title} />

@@ -218,6 +218,12 @@ contextBridge.exposeInMainWorld("milo", {
     list: () => ipcRenderer.invoke("milo:wrong-list"),
     remove: (id: string) => ipcRenderer.invoke("milo:wrong-delete", id),
   },
+  work: {
+    list: () => ipcRenderer.invoke("milo:work-list"),
+    save: (w: unknown) => ipcRenderer.invoke("milo:work-save", w),
+    remove: (id: string) => ipcRenderer.invoke("milo:work-remove", id),
+    onChange: (cb: () => void) => on("milo:work", cb),
+  },
   activity: {
     list: () => ipcRenderer.invoke("milo:activity-list"),
     undo: (id: string) => ipcRenderer.invoke("milo:activity-undo", id),

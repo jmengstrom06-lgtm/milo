@@ -82,6 +82,13 @@ export function withDemo(real: Window["milo"]): Window["milo"] {
     d2lCheck: () => P({ ok: true, signin: false, text: "", via: "chrome", chrome: true }),
     kit: { ...real.kit, classes: () => P({ classes, active: null }), studyToday: () => P(today), studyScore: () => P({ ok: true as const, line: "Demo: nothing is saved." }), notes: () => P([{ id: "dn1", title: "Enzyme kinetics", course: "Cell Biology", body: "Enzyme kinetics\n\n⚠️ THE PROFESSOR FLAGGED (likely on the exam)\n• Know Vmax and Km cold\n• One question reads a Lineweaver-Burk plot\n", created: now - 2 * D, updated: now }]) },
     home: { ...real.home, grades: () => P([{ name: "Intro to Statistics", grade: 88.4 }, { name: "American Writers", grade: 92.1 }, { name: "Cell Biology", grade: 84.7 }]), onEcho: (cb: (e: { kind: string; payload: unknown }) => void) => (echo.push(cb), () => {}), route: (t: string) => answer(t), action: (a: { kind: string; item?: { title: string } }) => answer(a.item ? `${a.kind === "do" ? "Do" : "Start"} ${a.item.title}` : "Quiz me for my midterm") },
+    work: { ...real.work, remove: () => P(false), list: () => P([{ id: "dw1", title: "Problem Set 6", course: "Intro to Statistics", classId: classes[0]?.id ?? null, of: "", said: "do problem set 6", at: Date.now() - 26 * 3600e3, updated: Date.now() - 26 * 3600e3, lines: [
+      { label: "1. Sample mean", answer: "52.4\nAdd the 10 values (524) and divide by 10.", filled: false },
+      { label: "2. Standard error", answer: "1.2\ns / sqrt(n) = 3.8 / sqrt(10).", filled: false },
+      { label: "3. Margin of error", answer: "2.7\nt = 2.262 with 9 degrees of freedom, times 1.2.", filled: false },
+      { label: "4. Interval", answer: "49.7 to 55.1", filled: false },
+      { label: "5. What would you do?", answer: "This one asks for your own opinion, so I left it for you.", filled: false, check: true },
+    ] }]) },
     activity: { ...real.activity, list: () => P(acts), undo: () => P({ ok: true, text: "Demo: nothing real to undo." }) },
     onTaskStep: (cb: (s: { say: string; action: string }) => void) => (steps.push(cb), () => {}),
     google: { ...real.google, status: () => P({ ready: true, connected: true, email: "sample.student@demo.edu" }) },

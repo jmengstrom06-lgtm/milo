@@ -150,6 +150,19 @@ gets the right result. For each area below: run its check, and only call it done
 - **Done means:** on Jake's Mac he is smooth, clicks and file drops on him still work, and at rest Activity Monitor shows
   no more energy use than the light look. If 3D costs too much, the overlay uses "flat" and Home base keeps 3D.
 
+### The new home base (Dec 25, off by default)
+
+- **Switch:** pref `newHome`; `MILO_HOME=1` turns it on for one run (with the new look and the block Milo). Off means
+  the old home is exactly as before.
+- **Free tests:** `npx vitest run tests/homeWork.test.ts tests/blockMilo.test.ts tests/newMilo.test.ts`.
+- **OPEN, JAKE DECIDES:** saving homework added three channels (`milo:work-list`, `milo:work-save`, `milo:work-remove`).
+  `tests/sliceBPrivacy.test.ts` P7 fails on purpose until he says yes. Do not add them to `CHANNELS_TODAY` before that.
+- **What they do:** homework answers are kept in `work.json` in the app's own folder on this Mac. Never synced or sent.
+- **By hand on a Mac (not done yet):** home opens with the real classes and due dates; a homework run shows
+  "Your homework, 3 of 10 answered" and Stop ends it; with home closed, run a homework, open home, it is in Library;
+  half-screen width; signed out and offline say so; note the fan and battery with home left open.
+- **Known:** the Milo on the screen and the Milo in home both show while home is open.
+
 ### Speed (fast after the student stops talking)
 - **Tests:** `tests/localRoute.test.ts` (the common commands route on the Mac in well under 50 ms; checked against
   the router bench's own labels; the early do-mode look only for a trusted line, never before a needed OK),

@@ -4,6 +4,7 @@
 import { app, BrowserWindow, shell } from "electron";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { prefs, withEnv } from "./prefs";
 
 let win: BrowserWindow | null = null;
 export const homeWin = () => (win && !win.isDestroyed() ? win : null);
@@ -22,14 +23,15 @@ export function openHome(isDev: boolean) {
     w.focus();
     return w;
   }
+  const next = !!withEnv(prefs()).newHome; // the new Home base works in half a screen too
   win = new BrowserWindow({
     width: 1320,
     height: 860,
-    minWidth: 980,
-    minHeight: 640,
+    minWidth: next ? 480 : 980,
+    minHeight: next ? 560 : 640,
     title: "Milo",
     show: false,
-    backgroundColor: "#0A0A0B",
+    backgroundColor: next ? "#0b0910" : "#0A0A0B",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 18 },
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },

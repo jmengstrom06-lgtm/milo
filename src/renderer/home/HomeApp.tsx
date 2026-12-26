@@ -14,6 +14,14 @@ import { WEEK_ASK } from "./weekFix";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
+import type { WorkItem } from "../../main/work";
+import type { LibItem, Note } from "../kit/types";
+import type { Moment as MiloMoment } from "../newmilo/moments";
+import { freshWork, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
+import Scene, { dropFor, unitFor } from "./base/Scene";
+import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Side, ToolRow, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
+import { useBase } from "./base/useBase";
+import "./base/base.css";
 
 // Home base talks to the Mac through M. In demo mode, reads come from a labeled sample student instead.
 const DEMO = demoOn();
@@ -25,7 +33,7 @@ type Grade = { name: string; grade: number | null };
 type Msg = { role: "user" | "milo" | "work"; text: string; at: number };
 type Chat = { id: string; title: string; classId: string | null; at: number; messages: Msg[] };
 type Step = { text: string; at: number; state: "done" | "doing" };
-type View = "today" | "chat" | "class" | "did" | "settings" | "milo";
+type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library";
 
 const DAY = 86400e3;
 const mono = "ui-monospace, 'SF Mono', Menlo, monospace";
@@ -116,7 +124,10 @@ const Ico = ({ d, size = 16, w = 1.8 }: { d: JSX.Element; size?: number; w?: num
 
 export default function HomeApp() {
   const [portal] = useState(() => localStorage.getItem("milo.portal") || (DEMO ? "demo.school.edu" : ""));
-  const [view, setView] = useState<View>("today");
+  /** the new Home base (pref newHome). Everything below is shared; only what is drawn differs. */
+  const base = useBase();
+  const [view, setView] = useState<View>(base ? "home" : "today");
+  useEffect(() => setView((v) => (base ? (v === "today" ? "home" : v) : v === "home" || v === "tools" || v === "library" ? "today" : v)), [base]);
   const [classId, setClassId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<null | "cmdk" | "voice">(null);
   const [due, setDue] = useState<Due[] | null>(null);
@@ -169,6 +180,8 @@ export default function HomeApp() {
   const [paper, setPaper] = useState<{ stage: string; text: string; url?: string; step?: number; of?: number } | null>(null);
   const [lecture, setLecture] = useState<{ course: string; startedAt: number } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
+  /** he is answering homework on the student's screen right now (the overlay tells us) */
+  const [sweep, setSweep] = useState<{ done: number; of: number } | null>(null);
   const [chats, setChats] = useState<Chat[]>(loadChats);
   const [chatId, setChatId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -297,6 +310,9 @@ export default function HomeApp() {
           setView("today");
           setWeek(false);
           window.setTimeout(() => setWeek(true), 0);
+        } else if (e.kind === "sweep") {
+          const p = e.payload as { on: boolean; done?: number; of?: number };
+          setSweep(p?.on ? { done: Number(p.done) || 0, of: Number(p.of) || 0 } : null);
         } else if (e.kind === "lecture") {
           const p = e.payload as { on: boolean; course?: string; startedAt?: number };
           setLecture(p.on ? { course: p.course ?? "", startedAt: p.startedAt ?? Date.now() } : null);
@@ -389,7 +405,8 @@ export default function HomeApp() {
   };
   const newChat = () => {
     setChatId(null);
-    setView("chat");
+    chatIdRef.current = null;
+    setView(base ? "home" : "chat");
     setSteps([]);
     window.setTimeout(() => inputRef.current?.focus(), 50);
   };
@@ -397,7 +414,23 @@ export default function HomeApp() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [chat?.messages.length, steps.length]);
 
+  // opening a chat lands on its newest message, not its first
+  useEffect(() => {
+    if (base && view === "chat") endRef.current?.scrollIntoView({ block: "end" });
+  }, [base, view, chatId]);
+
   // ---------------- derived ----------------
+  /** one honest word for the school, the same everywhere (a sign-in that ran out is not "connected") */
+  const school =
+    dueErr === "setup" || (!portal && !d2l?.ok)
+      ? "School not connected"
+      : !online
+        ? "Offline"
+        : dueErr === "signin" || d2l?.ok === false
+          ? "School signed out"
+          : d2l?.ok
+            ? "School connected"
+            : "Checking school";
   const week = useMemo(
     () =>
       (due ?? [])
@@ -570,6 +603,60 @@ export default function HomeApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ---------------- the new Home base: its own state ----------------
+  const [workItems, setWorkItems] = useState<WorkItem[]>([]);
+  const [openWork, setOpenWork] = useState<string | null>(null);
+  const [seenWork, setSeenWork] = useState(() => localStorage.getItem("milo.seenWork") || "");
+  const [libNotes, setLibNotes] = useState<Note[]>([]);
+  const [libSets, setLibSets] = useState<LibItem[]>([]);
+  const [deploy, setDeploy] = useState(false);
+  const [deployPick, setDeployPick] = useState<{ title: string; course: string; due: string } | null>(null);
+  const [toolGroup, setToolGroup] = useState<ToolGroup | null>(null);
+  const [litTool, setLitTool] = useState<ToolGroup | null>(null);
+  const [sideOpen, setSideOpen] = useState(false);
+  const askRef = useRef<HTMLElement | null>(null);
+  const hopRef = useRef<(() => void) | null>(null);
+  const [winH, setWinH] = useState({ w: window.innerWidth, h: window.innerHeight });
+  useEffect(() => {
+    if (!base) return;
+    const load = () => void M.work.list().then((l) => setWorkItems(l ?? [])).catch(() => {});
+    load();
+    void M.kit.notes().then((l) => setLibNotes(l ?? [])).catch(() => {});
+    const size = () => setWinH({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", size);
+    const off = M.work.onChange(load);
+    return () => {
+      off();
+      window.removeEventListener("resize", size);
+    };
+  }, [base]);
+  useEffect(() => {
+    if (!base || view !== "library") return;
+    void M.kit.notes().then((l) => setLibNotes(l ?? [])).catch(() => {});
+    void M.lib.list({ classId: "all", app: "study" }).then((l) => setLibSets(l ?? [])).catch(() => {});
+  }, [base, view]);
+  useEffect(() => {
+    setSideOpen(false);
+    setDeploy(false);
+    if (view !== "library") setOpenWork(null);
+  }, [view, chatId, classId]);
+  // he has said his answer since the last step: he is back, whatever the last step was
+  const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
+  /** he is on the student's screen, doing something (a lecture he hears from here) */
+  const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered));
+  const [justBack, setJustBack] = useState(false);
+  const wasOut = useRef(false);
+  useEffect(() => {
+    const was = wasOut.current;
+    wasOut.current = isOut;
+    if (isOut) return setDeploy(false), setJustBack(false);
+    if (!was) return;
+    setJustBack(true); // he walks back in with it in his hands
+    const t = window.setTimeout(() => setJustBack(false), 5500);
+    return () => window.clearTimeout(t);
+  }, [isOut]);
+  const words = useMemo(() => seaWords({ classes, due: due ?? [], notes: libNotes, chats }), [classes, due, libNotes, chats]);
+
   const [picking, setPicking] = useState<string | null>(null);
   const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due });
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
@@ -593,1227 +680,1217 @@ export default function HomeApp() {
     M.home.talk();
   };
 
-  // ---------------- render ----------------
-  return (
-    <div className="hb">
-      {working && <div className="hb-edge" aria-hidden="true" />}
-      <aside className="hb-side">
-        <div className="hb-brand">
-          <MiloFrog size={30} outfit={outfit} mood={paused?.on ? "sleep" : working ? "think" : "idle"} />
-          <span className="hb-word">milo</span>
-        </div>
-        <button className="hb-new" onClick={newChat}>
-          <Ico d={I.plus} />
-          <span>New chat</span>
-          <kbd>⌘N</kbd>
-        </button>
-        <button className="hb-search" onClick={() => setOverlay("cmdk")}>
-          <Ico d={I.search} />
-          <span>Search or do anything</span>
-          <kbd>⌘K</kbd>
-        </button>
-        <nav className="hb-nav" aria-label="Main">
-          <button className={view === "today" ? "on" : ""} onClick={() => setView("today")}>
-            <Ico d={I.cal} />
-            <span>Today</span>
-            {duePending === 0 && thisWeek.length > 0 && <em>{thisWeek.length}</em>}
-          </button>
-          <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")}>
-            <Ico d={I.chat} />
-            <span>Chat with Milo</span>
-            {working && <i className="hb-live" aria-label="working" />}
-          </button>
-          <button className={view === "did" ? "on" : ""} onClick={() => setView("did")}>
-            <Ico d={I.clock} />
-            <span>What Milo did</span>
-          </button>
-          <button className={view === "settings" ? "on" : ""} onClick={() => setView("settings")}>
-            <Ico d={I.gear} />
-            <span>Settings</span>
-          </button>
-        </nav>
-        <div className="hb-group">
-          <div className="hb-label">CLASSES</div>
-          {classes.map((c) => (
-            <button
-              key={c.id}
-              className={`hb-cls ${view === "class" && classId === c.id ? "on" : ""}`}
-              onClick={() => {
-                setClassId(c.id);
-                setView("class");
-              }}
-            >
-              <i style={{ background: dotFor(c) }} aria-hidden="true" />
-              <span>{c.name}</span>
-              <b>{pct(gradeOf(c.name))}</b>
+  /** The new Home base (Jake, Dec 25 2026): Milo sits on the horizon, home is one message box, and everything he
+   *  brings back is in the library. Same data, same doors as the look before it. */
+  function newHome() {
+    const empty = view === "chat" && !chat?.messages.length && !steps.length;
+    const place: Place = empty ? "home" : view;
+    const hasBox = place === "home" || place === "chat" || place === "class";
+    const last = chat?.messages[chat.messages.length - 1];
+    const waiting = place === "chat" && last?.role === "user" && now - last.at < 60e3;
+    const lastVoice = voiceLines[voiceLines.length - 1];
+    const deploying = deploy && hasBox;
+    const moment: MiloMoment =
+      paused?.on || !online ? "sleep" : overlay === "voice" ? (lastVoice?.who === "milo" ? "resonance" : "listen") : isOut ? "weave" : deploying ? "offering" : waiting ? "think" : justBack ? "ink" : lecture ? "listen" : "rest";
+    const unit = unitFor(winH.h, winH.w);
+    const go = (v: View) => setView(v);
+    const use = (t: Tool) => {
+      if ("say" in t) return send(t.say);
+      setChatId(null);
+      chatIdRef.current = null;
+      setDraft(t.fill);
+      setView("home");
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(t.fill.length, t.fill.length);
+      }, 40);
+    };
+    const connect = () => (portal ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3)) : send("Help me connect my school's D2L"));
+    const fresh = freshWork(workItems, now, seenWork);
+    const lookOver = (w: WorkItem) => {
+      const mark = `${w.id}:${w.updated}`;
+      setSeenWork(mark);
+      try {
+        localStorage.setItem("milo.seenWork", mark);
+      } catch {
+        /* it just shows once more */
+      }
+      setOpenWork(w.id);
+      setView("library");
+    };
+    const hello = greeting.replace(/\.$/, "");
+    const doing = sweep ? (sweep.of ? `Your homework, ${sweep.done} of ${sweep.of} answered` : "Reading your homework") : running[0] ? `${running[0].what}, ${running[0].detail}` : steps[steps.length - 1]?.text ?? "";
+    const line: HomeLine = paused?.on
+      ? { head: "Milo is paused", text: "He isn't looking at your screen, listening, or running anything.", action: { label: "Turn him back on", go: () => void M.pause.set(false).then(setPaused) } }
+      : !online
+        ? { head: "You're offline", text: "Your notes, flashcards and library still work. The rest waits for wifi." }
+        : isOut
+          ? { head: "He's on it", text: doing, action: { label: "Watch", go: () => go("chat") } }
+          : dueErr === "setup" || dueErr === "signin"
+            ? { head: hello, text: sub, action: { label: dueErr === "setup" ? "Connect it" : "Sign back in", go: connect } }
+            : fresh
+              ? { head: hello, text: `${fresh.title}: ${workLine(fresh).replace(/^All/, "all")}`, action: { label: "Look it over", go: () => lookOver(fresh) } }
+              : exam
+                ? { head: hello, text: `${exam.title} is ${whenShort(exam.due_iso) === "TODAY" ? "today" : "tomorrow"}. Everything else can wait.`, action: { label: "Plan it with me", go: () => send(`Make me a study plan for ${exam.title} in ${exam.course} tonight`) } }
+                : { head: hello, text: sub, ...(next ? { action: { label: `Start ${next.title}`, go: () => (setDeployPick({ title: next.title, course: next.course, due: next.due }), setDeploy(true)) } } : {}) };
+    const dueIn = (id: string) => {
+      const d = thisWeek.find((x) => classOf(x.course)?.id === id);
+      if (!d?.due_iso) return "";
+      const w = whenShort(d.due_iso);
+      return w === "TODAY" ? "Today" : new Date(d.due_iso).toLocaleDateString("en-US", { weekday: "short" });
+    };
+    const box = (
+      <AskBox
+        boxRef={askRef}
+        inputRef={inputRef}
+        draft={draft}
+        setDraft={setDraft}
+        placeholder={place === "class" && cls ? `Ask about ${cls.name}` : "Ask anything, or tell Milo what to do"}
+        onSend={(t) => send(place === "class" && cls && t.trim() && !/\b(class|course)\b/i.test(t) ? `${t} (for ${cls.name})` : t)}
+        onScreen={() => send("Look at my screen and help me with this")}
+        onVoice={openVoice}
+        deploy={deploying}
+        setDeploy={(on) => (setDeployPick(null), setDeploy(on))}
+        items={(place === "class" && cls ? week.filter((d) => classOf(d.course)?.id === cls.id) : week).slice(0, 3).map((d) => ({ title: d.title, course: d.course, due: d.due }))}
+        picked={deployPick}
+        onStart={(k: Kind, i) => startItem(k, i)}
+        out={isOut ? doing || "He's out working" : null}
+        onStop={() => {
+          stopAll();
+          if (sweep) M.home.route("stop"); // the homework runs in the overlay: the same word the student would say
+        }}
+        doc={paper?.url ? () => M.openUrl(paper.url!) : null}
+      />
+    );
+    const name = localStorage.getItem("milo.name") || "You";
+    return (
+      <div className="hb hb--base" data-place={place} data-deploy={deploying && place === "home" ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
+        <Side
+          open={sideOpen}
+          place={place}
+          classId={classId}
+          chatId={chatId}
+          classes={classes}
+          gradeOf={gradeOf}
+          dueIn={dueIn}
+          dueCount={duePending === 0 && due ? thisWeek.length : null}
+          chats={chats}
+          name={name}
+          under={school}
+          onNew={newChat}
+          onFind={() => setOverlay("cmdk")}
+          onGo={(v) => (v === "home" ? newChat() : go(v))}
+          onClass={(id) => (setClassId(id), setView("class"))}
+          onChat={(id) => (setChatId(id), setView("chat"))}
+        />
+        <div className="bx-shade" onClick={() => setSideOpen(false)} />
+        <main className="hb-main">
+          <Scene
+            box={askRef}
+            hop={hopRef}
+            state={{
+              mode: place === "home" ? "home" : hasBox ? "perch" : "corner",
+              moment,
+              progress: sweep ? (sweep.of ? sweep.done / sweep.of : 0) : running[0] ? Math.min(1, running[0].pct / 100) : 0,
+              away: isOut,
+              carry: justBack,
+              words,
+              lit: litTool ?? (place === "class" ? classId : null),
+              reading: deploying || !!draft.trim(),
+            }}
+          />
+          <header className="bx-top">
+            <button className="bx-menu" aria-label="Open the menu" aria-expanded={sideOpen} onClick={() => setSideOpen((o) => !o)}>
+              <BaseIcon k="menu" />
             </button>
-          ))}
-          {!classes.length && <p className="hb-empty">Classes show up once D2L is connected.</p>}
-        </div>
-        <div className="hb-group hb-recent">
-          <div className="hb-label">RECENT</div>
-          {chats.slice(0, 8).map((c) => (
-            <button
-              key={c.id}
-              className={chatId === c.id && view === "chat" ? "on" : ""}
-              onClick={() => {
-                setChatId(c.id);
-                setView("chat");
-              }}
-            >
-              <span>{c.title}</span>
-            </button>
-          ))}
-        </div>
-        <div className="hb-me">
-          <div className="hb-avatar" aria-hidden="true">
-            {(localStorage.getItem("milo.name") || "You").slice(0, 2).toUpperCase()}
-          </div>
-          <div className="hb-mename">
-            <b>{localStorage.getItem("milo.name") || "You"}</b>
-            <span>{d2l?.ok ? `D2L via ${d2l.via === "chrome" ? "Chrome" : "Milo"}` : "D2L not connected"}</span>
-          </div>
-          <button className="hb-ico" aria-label="Settings" onClick={() => setView("settings")}>
-            <Ico d={I.gear} size={17} w={1.7} />
-          </button>
-        </div>
-      </aside>
-
-      <main className="hb-main">
-        <header className="hb-top">
-          <div className="hb-crumb">
-            {view === "today" && `TODAY  ·  ${new Date(now).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }).toUpperCase()}  ·  ${new Date(now).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`}
-            {view === "chat" && `CHAT  ·  ${(chat?.title ?? "NEW").toUpperCase()}`}
-            {view === "class" && `CLASSES  ·  ${(cls?.name ?? "").toUpperCase()}`}
-            {view === "did" && "WHAT MILO DID"}
-            {view === "settings" && "SETTINGS"}
-            {view === "milo" && "MILO'S ROOM"}
-          </div>
-          <div className="hb-pills">
-            <span className="hb-pill">
-              <i style={{ background: d2l?.ok ? "#3DD68C" : "#F2555A" }} />
-              D2L
-            </span>
-            <span className="hb-pill">
-              <i style={{ background: google?.connected ? "#3DD68C" : "#5A5A63" }} />
-              Google
-            </span>
-            <button className="hb-pill hb-btnpill" onClick={() => send("Lock in for 50 minutes")}>
-              <Ico d={I.lock} size={13} w={2} />
-              Lock in
-            </button>
-          </div>
-        </header>
-
-        <div className="hb-scroll">
-          {DEMO && (
-            <div className="hb-demobar" role="status">
-              <b>DEMO</b> Sample student, fake classes. Nothing real is read or changed.
-              <button className="hb-link" onClick={() => setDemo(false)}>
-                Exit demo
-              </button>
-            </div>
-          )}
-          {/* ================= TODAY ================= */}
-          {view === "today" && exam && !showAll && !paused?.on && (
-            <div className="hb-page">
-              <ExamNight
-                exam={exam}
-                color={dotFor(examCls)}
-                notes={examNotes}
-                sets={examSets}
-                hidden={duePending > 0 ? 0 : Math.max(0, thisWeek.length - 1)}
-                outfit={outfit}
-                weak={today.reply?.plan && today.reply.plan.classId === examCls?.id ? today.reply.plan.topics[0]?.name : undefined}
-                onSend={send}
-                onShowAll={() => setShowAll(true)}
+            <div className="bx-crumb">{place === "chat" ? <b>{chat?.title ?? "New chat"}</b> : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : null}</div>
+            <span className={`bx-state ${school === "School connected" ? "ok" : ""}`}>{school}</span>
+          </header>
+          {place === "home" ? (
+            <div className="bx-home">
+              {DEMO && <p className="bx-demo">Demo: a sample student. Nothing real is read or changed.</p>}
+              <Greeting
+                line={line}
+                onMilo={() => {
+                  hopRef.current?.();
+                  if (!isOut && !paused?.on) setDeploy(true);
+                }}
               />
+              {box}
+              <ToolRow onLight={setLitTool} onPick={(g) => (setToolGroup(g), setView("tools"))} />
             </div>
+          ) : (
+            <>
+              <div className="hb-scroll">
+                {pages}
+                {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
+                {place === "library" && <LibraryPage work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
+              </div>
+              {hasBox && <div className="bx-ask">{box}</div>}
+            </>
           )}
-          {view === "today" && !(exam && !showAll && !paused?.on) && (
-            <div className="hb-page hb-rise">
-              {exam && (
-                <section className="hb-exam" aria-label="Exam coming up">
-                  <div>
-                    <div className="hb-kicker">EXAM NIGHT</div>
-                    <h2>
-                      {exam.title} · {exam.course}
-                    </h2>
-                    <p>
-                      {timeOf(exam.due_iso)} {whenShort(exam.due_iso) === "TMRW" ? "tomorrow" : "today"}. Everything else can wait.
-                    </p>
-                  </div>
-                  <div className="hb-row">
-                    <button className="hb-primary" onClick={() => send(`Make me a study plan for ${exam.title} in ${exam.course} tonight`)}>
-                      Plan tonight
-                    </button>
-                    <button className="hb-ghost" onClick={() => send(`Quiz me for ${exam.title} in ${exam.course}`)}>
-                      Quiz me
-                    </button>
-                  </div>
-                </section>
-              )}
+        </main>
+        {layers}
+      </div>
+    );
+  }
 
-              {!paused?.on && <Checkup items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />}
-              {weekOpen && !paused?.on && (
-                <WeekPanel
-                  M={M}
-                  due={due}
-                  pending={duePending}
-                  demo={DEMO}
-                  googleOn={!!google?.connected}
-                  dueErr={dueErr}
-                  outfit={outfit}
-                  onClose={() => setWeek(false)}
-                  onConnect={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}
-                  onSay={(t) => setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: t }])}
-                />
-              )}
-              {paused?.on && (
-                <section className="hb-state hb-state-paused" role="status">
-                  <MiloFrog size={64} mood="sleep" outfit={outfit} />
-                  <div>
-                    <b>Milo is paused{paused.until ? ` until ${new Date(paused.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}</b>
-                    <span>He isn't looking at your screen, listening, or running anything. Your stuff below is just what D2L already said.</span>
-                  </div>
-                  <button className="hb-primary hb-sm" onClick={() => void M.pause.set(false).then(setPaused)}>
-                    Turn Milo back on
-                  </button>
-                </section>
-              )}
-              {!online && (
-                <section className="hb-state hb-state-off" role="status">
-                  <MiloFrog size={64} mood="sleep" outfit={outfit} />
-                  <div>
-                    <b>You're offline. I'm still here.</b>
-                    <span>Lock in, timers, your notes and flashcards still work. Chat, homework help and D2L wait for wifi, and anything I was doing picks up where it left off.</span>
-                  </div>
-                  <button className="hb-ghost hb-sm" onClick={() => send("Lock in for 50 minutes")}>
-                    Lock in offline
-                  </button>
-                </section>
-              )}
-              {online && (dueErr === "signin" || dueErr === "setup" || d2l?.ok === false) && (
-                <section className="hb-state hb-state-warn" role="status">
-                  <MiloFrog size={64} mood="worried" outfit={outfit} />
-                  <div>
-                    <b>{dueErr === "setup" ? "Connect D2L so I can watch your due dates" : "D2L signed me out"}</b>
-                    <span>{dueErr === "setup" ? "Once it's connected I'll catch every due date, even the ones the calendar misses." : "Your login expired, so due dates below might be out of date. Sign in to D2L in Chrome and I'll pick it right back up."}</span>
-                  </div>
-                  <button
-                    className="hb-primary hb-sm"
-                    onClick={() =>
-                      portal
-                        ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3))
-                        : send("Help me connect my school's D2L")
-                    }
-                  >
-                    {dueErr === "setup" ? "Connect D2L" : "Sign back in"}
-                  </button>
-                </section>
-              )}
-              {online && !welcomed && due && !dueErr && (
-                <section className="hb-wow" aria-label="Milo read your D2L">
-                  <MiloFrog size={120} mood="celebrate" outfit={outfit} />
-                  <div className="hb-wowtext">
-                    <div className="hb-kicker hb-purple">I JUST READ YOUR D2L</div>
-                    <h2>
-                      {duePending > 0
-                        ? "I'm still checking some of your due dates."
-                        : thisWeek.length
-                        ? `You've got ${thisWeek.length} thing${thisWeek.length > 1 ? "s" : ""} due this week.${next ? ` The first one is ${next.title}.` : ""}`
-                        : "Nothing due this week. Nice."}
-                    </h2>
-                    <p>{next ? "Want me to start it with you? I'll split it into small steps, and nothing gets turned in without your yes." : "Want to get ahead while it's quiet?"}</p>
-                    <div className="hb-row">
-                      {next && (
-                        <button className="hb-primary" onClick={() => (dismissWelcome(), startNext("together"))}>
-                          Start it together
-                        </button>
-                      )}
-                      <button className="hb-ghost" onClick={dismissWelcome}>
-                        {next ? "Show me Home base" : "Got it"}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              <div className="hb-hello">
-                <div className="hb-hellome">
-                  <button className="hb-frogbtn" aria-label="Open Milo's room" onClick={() => setView("milo")}>
-                    <MiloFrog size={108} mood={heroMood} outfit={outfit} live />
-                  </button>
-                  <div>
-                    <h1>{greeting}</h1>
-                    <p>{sub}</p>
-                    <button className="hb-lvpill" onClick={() => setView("milo")}>
-                      Level {growth.level} · {growth.streak ? `${growth.streak}-day streak` : "start a streak today"} · {growth.toNext ? `${growth.toNext} XP to level ${growth.level + 1}` : "max level"}
-                    </button>
-                  </div>
-                </div>
-                <div className="hb-stats">
-                  <div>
-                    <b>{due && duePending === 0 ? thisWeek.length : "—"}</b>
-                    <span>DUE THIS WEEK</span>
-                  </div>
-                  <div>
-                    <b>
-                      {avg == null ? "—" : avg.toFixed(1)}
-                      {avg != null && <small>%</small>}
-                    </b>
-                    <span>AVERAGE GRADE</span>
-                  </div>
-                  <div>
-                    <b>{acts.filter((a) => now - a.at < DAY && !a.undone).length}</b>
-                    <span>DONE FOR YOU TODAY</span>
-                  </div>
-                </div>
+  // ---------------- what both looks share: the pages, and what lies over them ----------------
+  const pages = (
+    <>
+      {DEMO && (
+        <div className="hb-demobar" role="status">
+          <b>DEMO</b> Sample student, fake classes. Nothing real is read or changed.
+          <button className="hb-link" onClick={() => setDemo(false)}>
+            Exit demo
+          </button>
+        </div>
+      )}
+      {/* ================= TODAY ================= */}
+      {view === "today" && exam && !showAll && !paused?.on && (
+        <div className="hb-page">
+          <ExamNight
+            exam={exam}
+            color={dotFor(examCls)}
+            notes={examNotes}
+            sets={examSets}
+            hidden={duePending > 0 ? 0 : Math.max(0, thisWeek.length - 1)}
+            outfit={outfit}
+            weak={today.reply?.plan && today.reply.plan.classId === examCls?.id ? today.reply.plan.topics[0]?.name : undefined}
+            onSend={send}
+            onShowAll={() => setShowAll(true)}
+          />
+        </div>
+      )}
+      {view === "today" && !(exam && !showAll && !paused?.on) && (
+        <div className="hb-page hb-rise">
+          {exam && (
+            <section className="hb-exam" aria-label="Exam coming up">
+              <div>
+                <div className="hb-kicker">EXAM NIGHT</div>
+                <h2>
+                  {exam.title} · {exam.course}
+                </h2>
+                <p>
+                  {timeOf(exam.due_iso)} {whenShort(exam.due_iso) === "TMRW" ? "tomorrow" : "today"}. Everything else can wait.
+                </p>
               </div>
-
-              {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
-
-              {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
-                <section className="hb-clear" aria-label="Nothing due this week">
-                  <MiloFrog size={96} mood="happy" outfit={outfit} />
-                  <div className="hb-cleartext">
-                    <h2>You're clear for the next 7 days.</h2>
-                    <p>{growth.streak ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
-                    <div className="hb-clearlist">
-                      {laterDue.map((d) => (
-                        <button key={d.title + d.due} onClick={() => send(`Start ${d.title} for ${d.course}`)}>
-                          <span>Get ahead on {d.title}</span>
-                          <em>{new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</em>
-                        </button>
-                      ))}
-                      <button onClick={() => send("Quiz me on my last lecture")}>
-                        <span>Quiz me on my last lecture</span>
-                        <em>6 questions</em>
-                      </button>
-                      <button onClick={() => send("Lock in for 25 minutes")}>
-                        <span>Lock in for 25 minutes</span>
-                        <em>+{XP.focusDay} XP</em>
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              <section className="hb-card hb-live-card" aria-label="Milo, live">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker hb-purple">
-                    <i className={working ? "hb-live" : "hb-idle"} aria-hidden="true" />
-                    MILO · {paused?.on ? "PAUSED" : working ? "LIVE" : "READY"}
-                  </span>
-                  <span className="hb-muted">{running.length ? `${running.length} running` : "Say or type anything"}</span>
-                </div>
-                {running.map((r, i) => (
-                  <div className="hb-job" key={i}>
-                    <span className="hb-spin" aria-hidden="true" />
-                    <span className="hb-jobtext">
-                      <b>{r.what}</b>
-                      <em> · {r.detail}</em>
-                    </span>
-                    <span className="hb-bar" aria-hidden="true">
-                      <i style={{ width: `${Math.max(6, Math.min(100, r.pct))}%` }} />
-                    </span>
-                    <button className="hb-mini" onClick={() => setView("chat")}>
-                      Watch
-                    </button>
-                  </div>
-                ))}
-                <div className="hb-job">
-                  <span className="hb-dotok" aria-hidden="true" />
-                  <span className="hb-jobtext">
-                    <b>Keeping an eye on D2L</b>
-                    <em> · warns you before anything's due</em>
-                  </span>
-                  <span className="hb-bar" aria-hidden="true">
-                    <i style={{ width: "100%", background: "#2E2A3D" }} />
-                  </span>
-                  <span />
-                </div>
-                {lastDone && (
-                  <div className="hb-job">
-                    <span className="hb-check" aria-hidden="true">
-                      <Ico d={I.check} size={14} w={2.4} />
-                    </span>
-                    <span className="hb-jobtext">
-                      <b>{lastDone.title}</b>
-                      <em> · {new Date(lastDone.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</em>
-                    </span>
-                    <span className="hb-bar" aria-hidden="true">
-                      <i style={{ width: "100%", background: "#3DD68C" }} />
-                    </span>
-                    {lastDone.link ? (
-                      <button className="hb-mini" onClick={() => M.openUrl(lastDone.link!)}>
-                        Open
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                  </div>
-                )}
-              </section>
-
-              <section className="hb-card" aria-label="The week">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">THE WEEK</span>
-                  <span className="hb-muted">Deadlines move closer as the week goes</span>
-                </div>
-                <div className="hb-time">
-                  <div className="hb-track" />
-                  <div className="hb-past" style={{ width: `${nowPos}%` }} />
-                  {days.map((d, i) => (
-                    <div key={d} className="hb-day" style={{ left: `${(i * 100) / 7}%`, color: i === 0 ? "#C4B5FD" : undefined }}>
-                      {d}
-                    </div>
-                  ))}
-                  <div className="hb-now" style={{ left: `${nowPos}%` }}>
-                    <i />
-                    <span>NOW</span>
-                  </div>
-                  {due && !marks.length && <div className="hb-timeempty">{duePending > 0 ? "Still checking D2L…" : "Nothing due this week"}</div>}
-                  {marks.map(({ d, left }, i) => (
-                    <button key={i} className="hb-mark" style={{ left: `${left}%`, top: i % 2 ? 58 : 41 }} onClick={() => send(`Make a game plan for ${d.title} in ${d.course}`)} title={`${d.title} · ${d.course}`}>
-                      <i style={{ borderColor: dotFor(classOf(d.course)) }} />
-                      <span>{d.title.length > 22 ? `${d.title.slice(0, 21)}…` : d.title}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <div className="hb-grid">
-                <section className="hb-next" aria-label="Next up">
-                  {next ? (
-                    <>
-                      <div className="hb-nextmain">
-                        <div className="hb-kicker hb-purple">NEXT UP</div>
-                        <h2>{next.title}</h2>
-                        <div className="hb-meta">
-                          <span>
-                            <i style={{ background: dotFor(classOf(next.course)) }} />
-                            {next.course}
-                          </span>
-                          <span>Due {next.due}</span>
-                        </div>
-                        <p>I can help you do it, do it for you, or teach it first. You always turn it in yourself.</p>
-                        <div className="hb-row">
-                          <button className="hb-primary" onClick={() => startNext("together")}>
-                            Help me do it
-                          </button>
-                          <button className="hb-ghost" onClick={() => startNext("do")}>
-                            Do it for me
-                          </button>
-                          <button className="hb-ghost" onClick={() => startNext("teach")}>
-                            Teach me first
-                          </button>
-                        </div>
-                      </div>
-                      <div className="hb-count">
-                        <b>
-                          {hoursUntil(next.due_iso) != null && hoursUntil(next.due_iso)! >= 48 ? Math.round(hoursUntil(next.due_iso)! / 24) : hoursUntil(next.due_iso)}
-                          <small>{hoursUntil(next.due_iso) != null && hoursUntil(next.due_iso)! >= 48 ? "d" : "h"}</small>
-                        </b>
-                        <span>UNTIL DUE</span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="hb-nextmain">
-                      <div className="hb-kicker hb-purple">NEXT UP</div>
-                      <h2>{dueErr ? "Connect D2L" : due && duePending > 0 ? "Still checking D2L…" : due ? "You're all caught up" : "Checking D2L…"}</h2>
-                      <p>{dueErr ? sub : duePending > 0 ? `I'm still checking ${duePending} of your due dates.` : "Nothing due soon. Want to get ahead? Ask me to quiz you on your last lecture."}</p>
-                    </div>
-                  )}
-                </section>
-
-                <section className="hb-card" aria-label="Grades">
-                  <div className="hb-cardhead">
-                    <span className="hb-kicker">GRADES</span>
-                    <span className="hb-muted">from D2L</span>
-                  </div>
-                  {classes.map((c) => (
-                    <button
-                      key={c.id}
-                      className="hb-grade"
-                      onClick={() => {
-                        setClassId(c.id);
-                        setView("class");
-                      }}
-                    >
-                      <i style={{ background: dotFor(c) }} aria-hidden="true" />
-                      <span>{c.name}</span>
-                      <b>{pct(gradeOf(c.name))}</b>
-                    </button>
-                  ))}
-                </section>
+              <div className="hb-row">
+                <button className="hb-primary" onClick={() => send(`Make me a study plan for ${exam.title} in ${exam.course} tonight`)}>
+                  Plan tonight
+                </button>
+                <button className="hb-ghost" onClick={() => send(`Quiz me for ${exam.title} in ${exam.course}`)}>
+                  Quiz me
+                </button>
               </div>
-
-              <div className="hb-grid2">
-                <section className="hb-card" aria-label="This week">
-                  <div className="hb-cardhead">
-                    <span className="hb-kicker">COMING UP</span>
-                    <span className="hb-muted">tap one to start it</span>
-                  </div>
-                  {week.slice(0, 7).map((d, i) => (
-                    <div key={i}>
-                    <button className="hb-due" aria-expanded={picking === `${d.course}|${d.title}`} onClick={() => setPicking((p) => (p === `${d.course}|${d.title}` ? null : `${d.course}|${d.title}`))}>
-                      <span className="hb-when" style={{ color: whenShort(d.due_iso) === "TODAY" || whenShort(d.due_iso) === "TMRW" ? "#F5B544" : undefined }}>
-                        {whenShort(d.due_iso)}
-                      </span>
-                      <i style={{ background: dotFor(classOf(d.course)) }} aria-hidden="true" />
-                      <span className="hb-duetext">
-                        <b>{d.title}</b>
-                        <em>{d.course}</em>
-                      </span>
-                      <span className="hb-time2">{timeOf(d.due_iso)}</span>
-                    </button>
-                    {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={startItem} />}
-                    </div>
-                  ))}
-                  {due && !week.length && <p className="hb-empty">{duePending > 0 ? "Still checking D2L…" : "Nothing due in the next 10 days."}</p>}
-                </section>
-                <ActList acts={acts.slice(0, 5)} title="WHAT MILO DID" onAll={() => setView("did")} />
-              </div>
-            </div>
+            </section>
           )}
 
-          {/* ================= CHAT ================= */}
-          {view === "chat" && (
-            <div className="hb-chat hb-rise">
-              <div className="hb-thread">
-                {!chat?.messages.length && !steps.length && (
-                  <div className="hb-hero">
-                    <MiloFrog size={110} mood={working ? "think" : "wave"} outfit={outfit} />
-                    <h2>What should we get done?</h2>
-                    <p>I can see your classes, your due dates and your notes, and I can do the work, not just talk about it.</p>
-                  </div>
-                )}
-                {chat?.messages.map((m, i) =>
-                  m.role === "user" ? (
-                    <div key={i} className="hb-you">
-                      {m.text}
-                    </div>
-                  ) : m.role === "work" ? (
-                    <div key={i} className="hb-workdone">
-                      <Ico d={I.check} size={13} w={2.4} />
-                      {m.text}
-                    </div>
-                  ) : (
-                    <div key={i} className="hb-milo">
-                      <div className="hb-mav" aria-hidden="true">
-                        <MiloFrog size={34} mood="happy" outfit={outfit} />
-                      </div>
-                      <div className="hb-mtext">
-                        <p>{m.text}</p>
-                        <div className="hb-tools">
-                          <button className="hb-ico" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(m.text)}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                              <rect x="9" y="9" width="11" height="11" rx="2" />
-                              <path d="M5 15V5h10" />
-                            </svg>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                )}
-                {steps.length > 0 && (
-                  <div className="hb-steps" aria-live="polite">
-                    {steps.map((s, i) => (
-                      <div key={i} className={`hb-step ${s.state}`}>
-                        {s.state === "done" ? <Ico d={I.check} size={13} w={2.6} /> : <span className="hb-spin" aria-hidden="true" />}
-                        <span>{s.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div ref={endRef} />
-              </div>
-              {(working || steps.length > 0) && (
-                <aside className="hb-watch" aria-label="Milo is working">
-                  <div className="hb-cardhead">
-                    <span className="hb-kicker hb-purple">
-                      <i className="hb-live" aria-hidden="true" />
-                      WATCH MILO WORK
-                    </span>
-                  </div>
-                  <div className="hb-watchlog">
-                    {steps.slice(-6).map((s, i) => (
-                      <div key={i} className={s.state}>
-                        <span>{new Date(s.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}</span>
-                        {s.text}
-                      </div>
-                    ))}
-                    {!steps.length && <div className="doing">{running[0]?.what ?? "Working…"}</div>}
-                  </div>
-                  <div className="hb-row">
-                    <button className="hb-ghost hb-sm" onClick={stopAll}>
-                      <Ico d={I.stop} size={13} /> Stop
-                    </button>
-                    <button className="hb-ghost hb-sm" onClick={stopAll}>
-                      Take over
-                    </button>
-                  </div>
-                  {paper?.url && (
-                    <button className="hb-ghost hb-sm" onClick={() => M.openUrl(paper.url!)}>
-                      Open the Google Doc
-                    </button>
-                  )}
-                </aside>
-              )}
-            </div>
-          )}
-
-          {/* ================= CLASS ================= */}
-          {view === "class" && cls && <ClassPage cls={cls} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />}
-
-          {/* ================= WHAT MILO DID ================= */}
-          {view === "did" && (
-            <DidPage
-              acts={acts}
-              now={now}
-              filter={didFilter}
-              setFilter={setDidFilter}
-              sel={didSel}
-              setSel={setDidSel}
+          {!paused?.on && <Checkup items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />}
+          {weekOpen && !paused?.on && (
+            <WeekPanel
+              M={M}
+              due={due}
+              pending={duePending}
+              demo={DEMO}
+              googleOn={!!google?.connected}
+              dueErr={dueErr}
               outfit={outfit}
+              onClose={() => setWeek(false)}
+              onConnect={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}
+              onSay={(t) => setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: t }])}
             />
           )}
-
-          {/* ================= MILO'S ROOM ================= */}
-          {view === "milo" && (
-            <div className="hb-page hb-rise">
-              <section className="hb-room" aria-label="Milo">
-                <MiloFrog size={230} mood={growth.level > 1 ? "happy" : "wave"} outfit={outfit} title="Milo" />
-                <div className="hb-roomtext">
-                  <div className="hb-bubble">
-                    {growth.xp
-                      ? `We've done ${growth.stepsDone} step${growth.stepsDone === 1 ? "" : "s"} and ${growth.focusDays} lock-in day${growth.focusDays === 1 ? "" : "s"} together. ${growth.toNext ? `${growth.toNext} more XP and I hit level ${growth.level + 1}.` : "I'm maxed out. Legend."}`
-                      : "Finish one step of a game plan or lock in for 10 minutes and I start growing."}
-                  </div>
-                  <div className="hb-roomname">
-                    <h1>Milo</h1>
-                    <span>
-                      Level {growth.level} · {growth.name}
-                    </span>
-                  </div>
-                  <div className="hb-xp">
-                    <span className="hb-xpbar" aria-hidden="true">
-                      <i style={{ width: `${Math.round(growth.pct * 100)}%` }} />
-                    </span>
-                    <b>{growth.toNext ? `${growth.xp - growth.floor} / ${growth.ceil - growth.floor} XP` : `${growth.xp} XP`}</b>
-                  </div>
-                  <div className="hb-row">
-                    <button className="hb-primary" onClick={() => send("Lock in for 45 minutes")}>
-                      Lock in for {XP.focusDay} XP
-                    </button>
-                    {next && (
-                      <button className="hb-ghost" onClick={() => startNext("together")}>
-                        Start {next.title}
-                      </button>
-                    )}
-                    <button className="hb-ghost" onClick={() => setSharing(true)}>
-                      Share Milo
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <div className="hb-grid2">
-                <section className="hb-card" aria-label="School colors">
-                  <div className="hb-cardhead">
-                    <span className="hb-kicker">SCHOOL COLORS</span>
-                    <span className="hb-muted">Milo wears your school's colors</span>
-                  </div>
-                  <SchoolPicker />
-                </section>
-
-                <section className="hb-card" aria-label="Streak">
-                  <div className="hb-cardhead">
-                    <span className="hb-kicker">STREAK</span>
-                    <span className="hb-muted">days with 10+ focused minutes</span>
-                  </div>
-                  <div className="hb-streak">
-                    <b>{growth.streak}</b>
-                    <span>day{growth.streak === 1 ? "" : "s"}</span>
-                  </div>
-                  <div className="hb-week">
-                    {growth.week.map((d, i) => (
-                      <div key={i} className={`hb-sday ${d.on ? "on" : ""} ${d.today ? "today" : ""}`}>
-                        <i aria-hidden="true" />
-                        <span>{d.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="hb-muted">{growth.week[6].on ? "Today counts. See you tomorrow." : "Lock in for 10 minutes today to keep it going."}</p>
-                </section>
+          {paused?.on && (
+            <section className="hb-state hb-state-paused" role="status">
+              <MiloFrog size={64} mood="sleep" outfit={outfit} />
+              <div>
+                <b>Milo is paused{paused.until ? ` until ${new Date(paused.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}</b>
+                <span>He isn't looking at your screen, listening, or running anything. Your stuff below is just what D2L already said.</span>
               </div>
-
-              <section className="hb-card" aria-label="How Milo grows">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">HOW MILO GROWS</span>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Finish a step of a game plan</b>
-                  </div>
-                  <em className="hb-plus">+{XP.step}</em>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Lock in for 10+ minutes in a day</b>
-                  </div>
-                  <em className="hb-plus">+{XP.focusDay}</em>
-                </div>
-                <p className="hb-muted">Opening the app doesn't count, and neither does “Do it for me.”</p>
-              </section>
-
-              <section className="hb-card" aria-label="Moments Milo remembers">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">MOMENTS MILO REMEMBERS</span>
-                  <span className="hb-muted">tap one to share it</span>
-                </div>
-                {moments.map((m) => (
-                  <div key={m.id} className="hb-moment">
-                    <MiloFrog size={48} mood={m.mood} outfit={outfit} />
-                    <div>
-                      <b>{m.what}</b>
-                      <span>{m.when}</span>
-                    </div>
-                    <button className="hb-mini" onClick={() => (setShareFirst(m.id), setSharing(true))}>
-                      Share
+              <button className="hb-primary hb-sm" onClick={() => void M.pause.set(false).then(setPaused)}>
+                Turn Milo back on
+              </button>
+            </section>
+          )}
+          {!online && (
+            <section className="hb-state hb-state-off" role="status">
+              <MiloFrog size={64} mood="sleep" outfit={outfit} />
+              <div>
+                <b>You're offline. I'm still here.</b>
+                <span>Lock in, timers, your notes and flashcards still work. Chat, homework help and D2L wait for wifi, and anything I was doing picks up where it left off.</span>
+              </div>
+              <button className="hb-ghost hb-sm" onClick={() => send("Lock in for 50 minutes")}>
+                Lock in offline
+              </button>
+            </section>
+          )}
+          {online && (dueErr === "signin" || dueErr === "setup" || d2l?.ok === false) && (
+            <section className="hb-state hb-state-warn" role="status">
+              <MiloFrog size={64} mood="worried" outfit={outfit} />
+              <div>
+                <b>{dueErr === "setup" ? "Connect D2L so I can watch your due dates" : "D2L signed me out"}</b>
+                <span>{dueErr === "setup" ? "Once it's connected I'll catch every due date, even the ones the calendar misses." : "Your login expired, so due dates below might be out of date. Sign in to D2L in Chrome and I'll pick it right back up."}</span>
+              </div>
+              <button
+                className="hb-primary hb-sm"
+                onClick={() =>
+                  portal
+                    ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3))
+                    : send("Help me connect my school's D2L")
+                }
+              >
+                {dueErr === "setup" ? "Connect D2L" : "Sign back in"}
+              </button>
+            </section>
+          )}
+          {online && !welcomed && due && !dueErr && (
+            <section className="hb-wow" aria-label="Milo read your D2L">
+              <MiloFrog size={120} mood="celebrate" outfit={outfit} />
+              <div className="hb-wowtext">
+                <div className="hb-kicker hb-purple">I JUST READ YOUR D2L</div>
+                <h2>
+                  {duePending > 0
+                    ? "I'm still checking some of your due dates."
+                    : thisWeek.length
+                    ? `You've got ${thisWeek.length} thing${thisWeek.length > 1 ? "s" : ""} due this week.${next ? ` The first one is ${next.title}.` : ""}`
+                    : "Nothing due this week. Nice."}
+                </h2>
+                <p>{next ? "Want me to start it with you? I'll split it into small steps, and nothing gets turned in without your yes." : "Want to get ahead while it's quiet?"}</p>
+                <div className="hb-row">
+                  {next && (
+                    <button className="hb-primary" onClick={() => (dismissWelcome(), startNext("together"))}>
+                      Start it together
                     </button>
-                  </div>
-                ))}
-                {!moments.length && <p className="hb-muted">Your first finished game plan or lock-in shows up here.</p>}
-              </section>
-            </div>
+                  )}
+                  <button className="hb-ghost" onClick={dismissWelcome}>
+                    {next ? "Show me Home base" : "Got it"}
+                  </button>
+                </div>
+              </div>
+            </section>
           )}
 
-          {/* ================= SETTINGS ================= */}
-          {view === "settings" && (
-            <div className="hb-page hb-rise hb-settings">
-              <h1 className="hb-h1">Settings</h1>
-
-              {/* checkup first: "Fix it" lands here, and the Pause switch below must never be the first thing under your finger */}
-              <Checkup all items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />
-
-              <section className={`hb-pause ${paused?.on ? "on" : ""}`} aria-label="Pause Milo">
-                <MiloFrog size={84} mood={paused?.on ? "sleep" : "happy"} outfit={outfit} />
-                <div className="hb-pausetext">
-                  <b>{paused?.on ? `Milo is paused${paused.until ? ` until ${new Date(paused.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}` : "Milo is on"}</b>
-                  <span>
-                    {paused?.on
-                      ? "He isn't looking at your screen, listening, or running anything. Jobs that were going stopped where they were."
-                      : "He only looks at your screen when you ask or while a job you started runs, and only listens after “Milo…”."}
-                  </span>
-                  {!paused?.on && (
-                    <div className="hb-row">
-                      <button className="hb-ghost hb-sm" onClick={() => void M.pause.set(true, 60).then(setPaused)}>
-                        Pause 1 hour
-                      </button>
-                      <button
-                        className="hb-ghost hb-sm"
-                        onClick={() => {
-                          const t = new Date();
-                          t.setDate(t.getDate() + 1);
-                          t.setHours(8, 0, 0, 0);
-                          void M.pause.set(true, Math.round((t.getTime() - Date.now()) / 60e3)).then(setPaused);
-                        }}
-                      >
-                        Until tomorrow 8 AM
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <button
-                  role="switch"
-                  aria-checked={!!paused?.on}
-                  aria-label="Pause Milo"
-                  className={`hb-switch hb-switch-warn ${paused?.on ? "on" : ""}`}
-                  onClick={() => void M.pause.set(!paused?.on).then(setPaused)}
-                >
-                  <i aria-hidden="true" />
+          <div className="hb-hello">
+            <div className="hb-hellome">
+              <button className="hb-frogbtn" aria-label="Open Milo's room" onClick={() => setView("milo")}>
+                <MiloFrog size={108} mood={heroMood} outfit={outfit} live={!base} />
+              </button>
+              <div>
+                <h1>{greeting}</h1>
+                <p>{sub}</p>
+                <button className="hb-lvpill" onClick={() => setView("milo")}>
+                  Level {growth.level} · {growth.streak ? `${growth.streak}-day streak` : "start a streak today"} · {growth.toNext ? `${growth.toNext} XP to level ${growth.level + 1}` : "max level"}
                 </button>
-              </section>
+              </div>
+            </div>
+            <div className="hb-stats">
+              <div>
+                <b>{due && duePending === 0 ? thisWeek.length : "—"}</b>
+                <span>DUE THIS WEEK</span>
+              </div>
+              <div>
+                <b>
+                  {avg == null ? "—" : avg.toFixed(1)}
+                  {avg != null && <small>%</small>}
+                </b>
+                <span>AVERAGE GRADE</span>
+              </div>
+              <div>
+                <b>{acts.filter((a) => now - a.at < DAY && !a.undone).length}</b>
+                <span>DONE FOR YOU TODAY</span>
+              </div>
+            </div>
+          </div>
 
+          {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
 
-              <section className="hb-card" aria-label="Check this beta">
-                <div className="hb-set">
-                  <div>
-                    <b>
-                      Check this <em className="hb-setstate">beta</em>
-                    </b>
-                    <span>
-                      {prefs?.preflight
-                        ? "On. “Milo, check this” checks your work against the rubric you copied (or instructions on screen) and labels each thing Fix, Check, or Can't tell."
-                        : "Off. “Check my work” just looks for mistakes. Turn on to also check against the rubric."}
-                    </span>
-                  </div>
-                  <button role="switch" aria-checked={!!prefs?.preflight} aria-label="Check this beta" className={`hb-switch ${prefs?.preflight ? "on" : ""}`} onClick={() => setPref({ preflight: !prefs?.preflight })}>
-                    <i aria-hidden="true" />
-                  </button>
-                </div>
-              </section>
-
-              <section className="hb-card" aria-label="Demo mode">
-                <div className="hb-set">
-                  <div>
-                    <b>Demo mode</b>
-                    <span>Show Home base with a sample student's week. Good for showing friends or filming Milo without your real classes on screen.</span>
-                  </div>
-                  <button role="switch" aria-checked={DEMO} aria-label="Demo mode" className={`hb-switch ${DEMO ? "on" : ""}`} onClick={() => setDemo(!DEMO)}>
-                    <i aria-hidden="true" />
-                  </button>
-                </div>
-              </section>
-
-              <section className="hb-card" aria-label="What Milo can see and do">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">WHAT MILO CAN SEE AND DO</span>
-                  <span className="hb-muted">your Mac asks for each one once</span>
-                </div>
-                {(
-                  [
-                    ["screen", "Screen", "So he can see the question you're stuck on. Only when you ask, or while a job you started runs.", perms?.screen],
-                    ["mic", "Microphone", "For “Milo, …” and lecture notes. He ignores everything that doesn't start with his name.", perms?.mic],
-                    ["hands", "Clicking and typing", "So he can do things for you. Anything that submits, sends, buys or deletes waits for your yes.", perms?.hands],
-                  ] as const
-                ).map(([kind, label, why, on]) => (
-                  <div className="hb-set" key={kind}>
-                    <div>
-                      <b>
-                        <i className={`hb-dot ${paused?.on ? "" : on ? "ok" : "off"}`} aria-hidden="true" />
-                        {label}
-                        <em className="hb-setstate">{paused?.on ? "paused" : on == null ? "" : on ? "allowed" : "off"}</em>
-                      </b>
-                      <span>{why}</span>
-                    </div>
-                    {on === false && (
-                      <button className="hb-ghost hb-sm" onClick={() => void M.permAsk(kind).then(() => M.perms().then(setPerms))}>
-                        Turn on
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <div className="hb-set">
-                  <div>
-                    <b>Type worksheet answers in for me</b>
-                    <span>
-                      {prefs?.autofill
-                        ? "On. “Do this worksheet” fills in the answers. Say “show me the answers” anytime and I'll just show them."
-                        : "Off. I show each answer and how I got it, and you type it in. Say “fill it in” and I will."}
-                    </span>
-                  </div>
-                  <button
-                    role="switch"
-                    aria-checked={!!prefs?.autofill}
-                    aria-label="Type worksheet answers in for me"
-                    className={`hb-switch ${prefs?.autofill ? "on" : ""}`}
-                    onClick={() => setPref({ autofill: !prefs?.autofill })}
-                  >
-                    <i aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Milo's voice</b>
-                    <span>
-                      {prefs?.voiceEngine === "elevenlabs"
-                        ? "Cloud voice. Uses the internet for every line."
-                        : "Made on this Mac: free, private, works offline. The first time, it downloads in the background (about 100 MB); until then the cloud voice speaks."}
-                    </span>
-                  </div>
-                  <select
-                    aria-label="Milo's voice"
-                    className="hb-select"
-                    value={prefs?.voiceEngine === "elevenlabs" ? "elevenlabs" : prefs?.kokoroVoice ?? DEFAULT_KOKORO_VOICE}
-                    onChange={(e) => setPref(e.target.value === "elevenlabs" ? { voiceEngine: "elevenlabs" } : { voiceEngine: "kokoro", kokoroVoice: e.target.value })}
-                  >
-                    {Object.entries(KOKORO_VOICES).map(([id, v]) => (
-                      <option key={id} value={id}>
-                        {v.label}
-                      </option>
-                    ))}
-                    <option value="elevenlabs">Cloud voice</option>
-                  </select>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Turn lectures into text on this Mac</b>
-                    <span>
-                      {prefs?.localLecture === false
-                        ? "Off. Class audio goes to the cloud to be turned into text."
-                        : "On. Class audio stays on this Mac. If that ever fails, I use the cloud so you still get your notes."}
-                    </span>
-                  </div>
-                  <button
-                    role="switch"
-                    aria-checked={prefs?.localLecture !== false}
-                    aria-label="Turn lectures into text on this Mac"
-                    className={`hb-switch ${prefs?.localLecture !== false ? "on" : ""}`}
-                    onClick={() => setPref({ localLecture: prefs?.localLecture === false })}
-                  >
-                    <i aria-hidden="true" />
-                  </button>
-                </div>
-                <p className="hb-muted hb-promiseline">I ask before anything gets turned in, sent, bought or deleted. Everything I do shows up in What Milo did, with Undo where it's possible. Crash reports never include what's on your screen or what you say.</p>
-              </section>
-
-              <section className="hb-card" aria-label="Connections">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">CONNECTIONS</span>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>
-                      <i className={`hb-dot ${d2l?.ok ? "ok" : "off"}`} aria-hidden="true" />
-                      D2L Brightspace
-                    </b>
-                    <span>{d2l?.ok ? `Due dates, grades and syllabi, through ${d2l.via === "chrome" ? "your Chrome sign-in" : "Milo's own sign-in"}. Checks every 10 minutes while Home is open.` : portal ? "Signed out. Sign in to D2L in Chrome and I'll pick it up." : "Not set up yet."}</span>
-                  </div>
-                  <div className="hb-row">
-                    <button
-                      className="hb-ghost hb-sm"
-                      onClick={() => {
-                        if (!portal) return send("Help me connect my school's D2L");
-                        void M.d2lCheck(portal).then((c) => setD2l({ ok: c.ok, via: c.via }));
-                        void loadDue();
-                      }}
-                    >
-                      {portal ? "Recheck" : "Set up"}
+          {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
+            <section className="hb-clear" aria-label="Nothing due this week">
+              <MiloFrog size={96} mood="happy" outfit={outfit} />
+              <div className="hb-cleartext">
+                <h2>You're clear for the next 7 days.</h2>
+                <p>{growth.streak ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
+                <div className="hb-clearlist">
+                  {laterDue.map((d) => (
+                    <button key={d.title + d.due} onClick={() => send(`Start ${d.title} for ${d.course}`)}>
+                      <span>Get ahead on {d.title}</span>
+                      <em>{new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</em>
                     </button>
-                    {portal && (
-                      <button
-                        className="hb-ghost hb-sm"
-                        onClick={() => {
-                          if (!window.confirm("Turn off D2L? Milo stops reading your due dates and grades until you set it up again.")) return;
-                          try {
-                            localStorage.removeItem("milo.portal");
-                          } catch {
-                            /* ignore */
-                          }
-                          location.reload();
-                        }}
-                      >
-                        Turn off
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>
-                      <i className={`hb-dot ${google?.connected ? "ok" : "off"}`} aria-hidden="true" />
-                      Google
-                    </b>
-                    <span>{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Sending and adding always wait for your yes.` : "Calendar, Gmail drafts and Docs."}</span>
-                  </div>
-                  {google?.connected ? (
-                    <button
-                      className="hb-ghost hb-sm"
-                      onClick={() => {
-                        if (window.confirm("Disconnect Google? Milo won't see your calendar, Gmail or Docs until you connect again.")) void M.googleDisconnect().then(setGoogle);
-                      }}
-                    >
-                      Disconnect
-                    </button>
-                  ) : (
-                    <button className="hb-ghost hb-sm" onClick={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}>
-                      Connect
-                    </button>
-                  )}
-                </div>
-              </section>
-
-              <section className="hb-card" aria-label="Lecture listener">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">LECTURE LISTENER</span>
-                  <span className="hb-muted">say “Milo, listen to class”</span>
-                </div>
-                {classes.map((c) => {
-                  const on = !(prefs?.noRecord ?? []).includes(c.id);
-                  return (
-                    <div className="hb-set" key={c.id}>
-                      <div>
-                        <b>
-                          <i className="hb-dot" style={{ background: dotFor(c) }} aria-hidden="true" />
-                          {c.name}
-                        </b>
-                        <span>{on ? "Milo takes notes when you ask" : "Milo never listens in this class"}</span>
-                      </div>
-                      <button
-                        role="switch"
-                        aria-checked={on}
-                        aria-label={`Lecture notes in ${c.name}`}
-                        className={`hb-switch ${on ? "on" : ""}`}
-                        onClick={() => setPref({ noRecord: on ? [...(prefs?.noRecord ?? []), c.id] : (prefs?.noRecord ?? []).filter((x) => x !== c.id) })}
-                      >
-                        <i aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
-                {!classes.length && <p className="hb-muted">Your classes show up here once D2L is connected.</p>}
-                <p className="hb-muted hb-promiseline">
-                  Say “Milo, listen to class” to start. Turn off any class you never want recorded. In class, tap “Not in this class” on the listening badge to delete the recording on the spot. Audio is deleted once your notes are made.
-                </p>
-              </section>
-
-              <section className="hb-card" aria-label="Notifications">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">NOTIFICATIONS</span>
-                  <span className="hb-muted">when you're at the Mac, Milo just tells you out loud</span>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>When a job finishes or needs you</b>
-                    <span>A Mac notification if you've walked away, so you can come back to it.</span>
-                  </div>
-                  <button role="switch" aria-checked={!!prefs?.notifyAway} aria-label="Job notifications" className={`hb-switch ${prefs?.notifyAway ? "on" : ""}`} onClick={() => setPref({ notifyAway: !prefs?.notifyAway })}>
-                    <i aria-hidden="true" />
+                  ))}
+                  <button onClick={() => send("Quiz me on my last lecture")}>
+                    <span>Quiz me on my last lecture</span>
+                    <em>6 questions</em>
+                  </button>
+                  <button onClick={() => send("Lock in for 25 minutes")}>
+                    <span>Lock in for 25 minutes</span>
+                    <em>+{XP.focusDay} XP</em>
                   </button>
                 </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Quiet hours</b>
-                    <span>
-                      No notifications from{" "}
-                      <select aria-label="Quiet hours start" className="hb-select" value={prefs?.quietFrom ?? 23} disabled={!prefs?.quiet} onChange={(e) => setPref({ quietFrom: Number(e.target.value) })}>
-                        {Array.from({ length: 24 }, (_, h) => (
-                          <option key={h} value={h}>
-                            {new Date(2026, 0, 1, h).toLocaleTimeString("en-US", { hour: "numeric" })}
-                          </option>
-                        ))}
-                      </select>{" "}
-                      to{" "}
-                      <select aria-label="Quiet hours end" className="hb-select" value={prefs?.quietTo ?? 8} disabled={!prefs?.quiet} onChange={(e) => setPref({ quietTo: Number(e.target.value) })}>
-                        {Array.from({ length: 24 }, (_, h) => (
-                          <option key={h} value={h}>
-                            {new Date(2026, 0, 1, h).toLocaleTimeString("en-US", { hour: "numeric" })}
-                          </option>
-                        ))}
-                      </select>
-                    </span>
-                  </div>
-                  <button role="switch" aria-checked={!!prefs?.quiet} aria-label="Quiet hours" className={`hb-switch ${prefs?.quiet ? "on" : ""}`} onClick={() => setPref({ quiet: !prefs?.quiet })}>
-                    <i aria-hidden="true" />
-                  </button>
-                </div>
-              </section>
+              </div>
+            </section>
+          )}
 
-              <section className="hb-card" aria-label="Account">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">ACCOUNT</span>
-                </div>
-                {acct?.signedIn ? (
-                  <div className="hb-set">
-                    <div>
-                      <b>
-                        <i className="hb-dot ok" aria-hidden="true" />
-                        {acct.email || "This Mac"}
-                      </b>
-                      <span>{acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
-                    </div>
-                    {!acct.guest && (
-                      <button className="hb-ghost hb-sm" onClick={() => void M.accountSignOut().then(setAcct)}>
-                        Sign out
-                      </button>
-                    )}
-                  </div>
+          <section className="hb-card hb-live-card" aria-label="Milo, live">
+            <div className="hb-cardhead">
+              <span className="hb-kicker hb-purple">
+                <i className={working ? "hb-live" : "hb-idle"} aria-hidden="true" />
+                MILO · {paused?.on ? "PAUSED" : working ? "LIVE" : "READY"}
+              </span>
+              <span className="hb-muted">{running.length ? `${running.length} running` : "Say or type anything"}</span>
+            </div>
+            {running.map((r, i) => (
+              <div className="hb-job" key={i}>
+                <span className="hb-spin" aria-hidden="true" />
+                <span className="hb-jobtext">
+                  <b>{r.what}</b>
+                  <em> · {r.detail}</em>
+                </span>
+                <span className="hb-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.max(6, Math.min(100, r.pct))}%` }} />
+                </span>
+                <button className="hb-mini" onClick={() => setView("chat")}>
+                  Watch
+                </button>
+              </div>
+            ))}
+            <div className="hb-job">
+              <span className="hb-dotok" aria-hidden="true" />
+              <span className="hb-jobtext">
+                <b>Keeping an eye on D2L</b>
+                <em> · warns you before anything's due</em>
+              </span>
+              <span className="hb-bar" aria-hidden="true">
+                <i style={{ width: "100%", background: "#2E2A3D" }} />
+              </span>
+              <span />
+            </div>
+            {lastDone && (
+              <div className="hb-job">
+                <span className="hb-check" aria-hidden="true">
+                  <Ico d={I.check} size={14} w={2.4} />
+                </span>
+                <span className="hb-jobtext">
+                  <b>{lastDone.title}</b>
+                  <em> · {new Date(lastDone.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</em>
+                </span>
+                <span className="hb-bar" aria-hidden="true">
+                  <i style={{ width: "100%", background: "#3DD68C" }} />
+                </span>
+                {lastDone.link ? (
+                  <button className="hb-mini" onClick={() => M.openUrl(lastDone.link!)}>
+                    Open
+                  </button>
                 ) : (
-                  <form
-                    className="hb-signin"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setAcctMsg("");
-                      if (acctStep === "email") {
-                        const em = acctEmail.trim();
-                        if (!/^\S+@\S+\.\S+$/.test(em)) return setAcctMsg("That doesn't look like an email.");
-                        void M.accountSend(em).then((r) => (r.ok ? (setAcctStep("code"), setAcctMsg(`Code sent to ${em}.`)) : setAcctMsg(r.text)));
-                      } else {
-                        void M.accountVerify(acctEmail.trim(), acctCode.trim()).then((r) => {
-                          if (!r.ok) return setAcctMsg(r.text);
-                          setAcctStep("email");
-                          setAcctCode("");
-                          void M.account().then(setAcct);
-                        });
-                      }
-                    }}
-                  >
-                    <div>
-                      <b>Sign in to sync</b>
-                      <span>Your memory, classes and plans follow you to any Mac.</span>
-                    </div>
-                    <div className="hb-teach">
-                      {acctStep === "email" ? (
-                        <>
-                          <label htmlFor="hb-email" className="hb-sr">
-                            Email
-                          </label>
-                          <input id="hb-email" type="email" autoComplete="email" value={acctEmail} onChange={(e) => setAcctEmail(e.target.value)} placeholder="you@tcu.edu" />
-                          <button className="hb-primary hb-sm" type="submit">
-                            Send code
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <label htmlFor="hb-code" className="hb-sr">
-                            6-digit code
-                          </label>
-                          <input id="hb-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={acctCode} onChange={(e) => setAcctCode(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code" />
-                          <button className="hb-primary hb-sm" type="submit">
-                            Sign in
-                          </button>
-                          <button className="hb-ghost hb-sm" type="button" onClick={() => (setAcctStep("email"), setAcctMsg(""))}>
-                            Back
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    {acctMsg && (
-                      <p className="hb-muted" role="status">
-                        {acctMsg}
-                      </p>
-                    )}
-                  </form>
+                  <span />
                 )}
-                <div className="hb-set">
-                  <div>
-                    <b>Plan</b>
-                    <span>Milo beta. Billing and plans turn on at launch.</span>
-                  </div>
-                </div>
-              </section>
+              </div>
+            )}
+          </section>
 
-              <section className="hb-card" aria-label="What Milo knows about you">
-                <div className="hb-cardhead">
-                  <span className="hb-kicker">WHAT MILO KNOWS ABOUT YOU</span>
-                  <button
-                    className="hb-link hb-danger"
-                    onClick={() => {
-                      if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) void M.forgetAll().then(() => setMems([]));
-                    }}
-                  >
-                    Forget everything
-                  </button>
+          <section className="hb-card" aria-label="The week">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">THE WEEK</span>
+              <span className="hb-muted">Deadlines move closer as the week goes</span>
+            </div>
+            <div className="hb-time">
+              <div className="hb-track" />
+              <div className="hb-past" style={{ width: `${nowPos}%` }} />
+              {days.map((d, i) => (
+                <div key={d} className="hb-day" style={{ left: `${(i * 100) / 7}%`, color: i === 0 ? "#C4B5FD" : undefined }}>
+                  {d}
                 </div>
-                {(mems ?? []).slice(0, 12).map((m, i) => (
-                  <div className="hb-set" key={i}>
-                    <div>
-                      <span className="hb-memline">{m}</span>
+              ))}
+              <div className="hb-now" style={{ left: `${nowPos}%` }}>
+                <i />
+                <span>NOW</span>
+              </div>
+              {due && !marks.length && <div className="hb-timeempty">{duePending > 0 ? "Still checking D2L…" : "Nothing due this week"}</div>}
+              {marks.map(({ d, left }, i) => (
+                <button key={i} className="hb-mark" style={{ left: `${left}%`, top: i % 2 ? 58 : 41 }} onClick={() => send(`Make a game plan for ${d.title} in ${d.course}`)} title={`${d.title} · ${d.course}`}>
+                  <i style={{ borderColor: dotFor(classOf(d.course)) }} />
+                  <span>{d.title.length > 22 ? `${d.title.slice(0, 21)}…` : d.title}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <div className="hb-grid">
+            <section className="hb-next" aria-label="Next up">
+              {next ? (
+                <>
+                  <div className="hb-nextmain">
+                    <div className="hb-kicker hb-purple">NEXT UP</div>
+                    <h2>{next.title}</h2>
+                    <div className="hb-meta">
+                      <span>
+                        <i style={{ background: dotFor(classOf(next.course)) }} />
+                        {next.course}
+                      </span>
+                      <span>Due {next.due}</span>
+                    </div>
+                    <p>I can help you do it, do it for you, or teach it first. You always turn it in yourself.</p>
+                    <div className="hb-row">
+                      <button className="hb-primary" onClick={() => startNext("together")}>
+                        Help me do it
+                      </button>
+                      <button className="hb-ghost" onClick={() => startNext("do")}>
+                        Do it for me
+                      </button>
+                      <button className="hb-ghost" onClick={() => startNext("teach")}>
+                        Teach me first
+                      </button>
                     </div>
                   </div>
-                ))}
-                {mems && !mems.length && <p className="hb-muted">Nothing yet. I learn as we talk, like your classes, your exams and what you find hard.</p>}
-                <form
-                  className="hb-teach"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = teach.trim();
-                    if (!f) return;
-                    void M.remember(f).then(() => M.memories().then(setMems));
-                    setTeach("");
+                  <div className="hb-count">
+                    <b>
+                      {hoursUntil(next.due_iso) != null && hoursUntil(next.due_iso)! >= 48 ? Math.round(hoursUntil(next.due_iso)! / 24) : hoursUntil(next.due_iso)}
+                      <small>{hoursUntil(next.due_iso) != null && hoursUntil(next.due_iso)! >= 48 ? "d" : "h"}</small>
+                    </b>
+                    <span>UNTIL DUE</span>
+                  </div>
+                </>
+              ) : (
+                <div className="hb-nextmain">
+                  <div className="hb-kicker hb-purple">NEXT UP</div>
+                  <h2>{dueErr ? "Connect D2L" : due && duePending > 0 ? "Still checking D2L…" : due ? "You're all caught up" : "Checking D2L…"}</h2>
+                  <p>{dueErr ? sub : duePending > 0 ? `I'm still checking ${duePending} of your due dates.` : "Nothing due soon. Want to get ahead? Ask me to quiz you on your last lecture."}</p>
+                </div>
+              )}
+            </section>
+
+            <section className="hb-card" aria-label="Grades">
+              <div className="hb-cardhead">
+                <span className="hb-kicker">GRADES</span>
+                <span className="hb-muted">from D2L</span>
+              </div>
+              {classes.map((c) => (
+                <button
+                  key={c.id}
+                  className="hb-grade"
+                  onClick={() => {
+                    setClassId(c.id);
+                    setView("class");
                   }}
                 >
-                  <label htmlFor="hb-teach" className="hb-sr">
-                    Teach Milo something about you
-                  </label>
-                  <input id="hb-teach" value={teach} onChange={(e) => setTeach(e.target.value)} placeholder="Teach Milo something, like “I study best after 9 PM”" />
-                  <button className="hb-ghost hb-sm" type="submit">
-                    Remember
-                  </button>
-                </form>
-              </section>
+                  <i style={{ background: dotFor(c) }} aria-hidden="true" />
+                  <span>{c.name}</span>
+                  <b>{pct(gradeOf(c.name))}</b>
+                </button>
+              ))}
+            </section>
+          </div>
 
-              <section className="hb-card" aria-label="More">
-                <div className="hb-set">
-                  <div>
-                    <b>Milo's look</b>
-                    <span>Unlock outfits by studying</span>
-                  </div>
-                  <button className="hb-ghost hb-sm" onClick={() => setView("milo")}>
-                    Wardrobe
-                  </button>
+          <div className="hb-grid2">
+            <section className="hb-card" aria-label="This week">
+              <div className="hb-cardhead">
+                <span className="hb-kicker">COMING UP</span>
+                <span className="hb-muted">tap one to start it</span>
+              </div>
+              {week.slice(0, 7).map((d, i) => (
+                <div key={i}>
+                <button className="hb-due" aria-expanded={picking === `${d.course}|${d.title}`} onClick={() => setPicking((p) => (p === `${d.course}|${d.title}` ? null : `${d.course}|${d.title}`))}>
+                  <span className="hb-when" style={{ color: whenShort(d.due_iso) === "TODAY" || whenShort(d.due_iso) === "TMRW" ? "#F5B544" : undefined }}>
+                    {whenShort(d.due_iso)}
+                  </span>
+                  <i style={{ background: dotFor(classOf(d.course)) }} aria-hidden="true" />
+                  <span className="hb-duetext">
+                    <b>{d.title}</b>
+                    <em>{d.course}</em>
+                  </span>
+                  <span className="hb-time2">{timeOf(d.due_iso)}</span>
+                </button>
+                {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={startItem} />}
                 </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Shortcuts</b>
-                    <span>Talk to Milo: ⌘⇧Space · Look at my screen: ⌘⇧Y · Pick an area: ⌘⇧2 · Open Home base: ⌘⇧H · Search: ⌘K</span>
-                  </div>
-                </div>
-                <div className="hb-set">
-                  <div>
-                    <b>Feedback</b>
-                    <span>Something broke, or an idea? It goes straight to Jake.</span>
-                  </div>
-                  <button className="hb-ghost hb-sm" onClick={() => send("Report a bug")}>
-                    Send
-                  </button>
-                </div>
-              </section>
-            </div>
-          )}
+              ))}
+              {due && !week.length && <p className="hb-empty">{duePending > 0 ? "Still checking D2L…" : "Nothing due in the next 10 days."}</p>}
+            </section>
+            <ActList acts={acts.slice(0, 5)} title="WHAT MILO DID" onAll={() => setView("did")} />
+          </div>
         </div>
+      )}
 
-        {/* ================= COMPOSER ================= */}
-        {view !== "did" && view !== "settings" && view !== "milo" && (
-          <div className="hb-compose">
-            {(view === "today" || !chat?.messages.length) && (
-              <div className="hb-chips">
-                {chips.map((c) => (
-                  <button
-                    key={c}
-                    className="hb-chip"
-                    onClick={() => {
-                      if (c.endsWith("…")) {
-                        setDraft(c.replace(/…$/, ""));
-                        inputRef.current?.focus();
-                      } else send(c);
-                    }}
-                  >
-                    {c}
-                  </button>
+      {/* ================= CHAT ================= */}
+      {view === "chat" && (
+        <div className="hb-chat hb-rise">
+          <div className="hb-thread">
+            {!chat?.messages.length && !steps.length && (
+              <div className="hb-hero">
+                <MiloFrog size={110} mood={working ? "think" : "wave"} outfit={outfit} />
+                <h2>What should we get done?</h2>
+                <p>I can see your classes, your due dates and your notes, and I can do the work, not just talk about it.</p>
+              </div>
+            )}
+            {chat?.messages.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="hb-you">
+                  {m.text}
+                </div>
+              ) : m.role === "work" ? (
+                <div key={i} className="hb-workdone">
+                  <Ico d={I.check} size={13} w={2.4} />
+                  {m.text}
+                </div>
+              ) : (
+                <div key={i} className="hb-milo">
+                  <div className="hb-mav" aria-hidden="true">
+                    <MiloFrog size={34} mood="happy" outfit={outfit} />
+                  </div>
+                  <div className="hb-mtext">
+                    <p>{m.text}</p>
+                    <div className="hb-tools">
+                      <button className="hb-ico" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(m.text)}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                          <rect x="9" y="9" width="11" height="11" rx="2" />
+                          <path d="M5 15V5h10" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            )}
+            {steps.length > 0 && (
+              <div className="hb-steps" aria-live="polite">
+                {steps.map((s, i) => (
+                  <div key={i} className={`hb-step ${s.state}`}>
+                    {s.state === "done" ? <Ico d={I.check} size={13} w={2.6} /> : <span className="hb-spin" aria-hidden="true" />}
+                    <span>{s.text}</span>
+                  </div>
                 ))}
               </div>
             )}
-            <div className="hb-box">
-              <label htmlFor="hb-ask" className="hb-sr">
-                Ask Milo
-              </label>
-              <textarea
-                id="hb-ask"
-                ref={inputRef}
-                rows={1}
-                value={draft}
-                placeholder={view === "class" && cls ? `Ask about ${cls.name}…` : "Ask Milo, or tell him to do something…"}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    send(view === "class" && cls && !/\b(class|course)\b/i.test(draft) ? `${draft} (for ${cls.name})` : draft);
-                  }
-                }}
-              />
-              <div className="hb-boxrow">
-                <button className="hb-ico" aria-label="Look at my screen" onClick={() => send("Look at my screen and help me with this")}>
-                  <Ico d={I.screen} size={17} />
+            <div ref={endRef} />
+          </div>
+          {(working || steps.length > 0) && (
+            <aside className="hb-watch" aria-label="Milo is working">
+              <div className="hb-cardhead">
+                <span className="hb-kicker hb-purple">
+                  <i className="hb-live" aria-hidden="true" />
+                  WATCH MILO WORK
+                </span>
+              </div>
+              <div className="hb-watchlog">
+                {steps.slice(-6).map((s, i) => (
+                  <div key={i} className={s.state}>
+                    <span>{new Date(s.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}</span>
+                    {s.text}
+                  </div>
+                ))}
+                {!steps.length && <div className="doing">{running[0]?.what ?? "Working…"}</div>}
+              </div>
+              <div className="hb-row">
+                <button className="hb-ghost hb-sm" onClick={stopAll}>
+                  <Ico d={I.stop} size={13} /> Stop
                 </button>
-                <span className="hb-hint">knows your D2L, calendar and notes</span>
-                <span className="hb-flex" />
-                <button className="hb-mic" aria-label="Talk to Milo" onClick={openVoice}>
-                  <Ico d={I.mic} size={18} />
+                <button className="hb-ghost hb-sm" onClick={stopAll}>
+                  Take over
                 </button>
-                <button className="hb-send" aria-label="Send" disabled={!draft.trim()} onClick={() => send(draft)}>
-                  <Ico d={I.up} size={18} w={2.2} />
+              </div>
+              {paper?.url && (
+                <button className="hb-ghost hb-sm" onClick={() => M.openUrl(paper.url!)}>
+                  Open the Google Doc
+                </button>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+
+      {/* ================= CLASS ================= */}
+      {view === "class" && cls && <ClassPage cls={cls} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />}
+
+      {/* ================= WHAT MILO DID ================= */}
+      {view === "did" && (
+        <DidPage
+          acts={acts}
+          now={now}
+          filter={didFilter}
+          setFilter={setDidFilter}
+          sel={didSel}
+          setSel={setDidSel}
+          outfit={outfit}
+        />
+      )}
+
+      {/* ================= MILO'S ROOM ================= */}
+      {view === "milo" && (
+        <div className="hb-page hb-rise">
+          <section className="hb-room" aria-label="Milo">
+            <MiloFrog size={230} mood={growth.level > 1 ? "happy" : "wave"} outfit={outfit} title="Milo" />
+            <div className="hb-roomtext">
+              <div className="hb-bubble">
+                {growth.xp
+                  ? `We've done ${growth.stepsDone} step${growth.stepsDone === 1 ? "" : "s"} and ${growth.focusDays} lock-in day${growth.focusDays === 1 ? "" : "s"} together. ${growth.toNext ? `${growth.toNext} more XP and I hit level ${growth.level + 1}.` : "I'm maxed out. Legend."}`
+                  : "Finish one step of a game plan or lock in for 10 minutes and I start growing."}
+              </div>
+              <div className="hb-roomname">
+                <h1>Milo</h1>
+                <span>
+                  Level {growth.level} · {growth.name}
+                </span>
+              </div>
+              <div className="hb-xp">
+                <span className="hb-xpbar" aria-hidden="true">
+                  <i style={{ width: `${Math.round(growth.pct * 100)}%` }} />
+                </span>
+                <b>{growth.toNext ? `${growth.xp - growth.floor} / ${growth.ceil - growth.floor} XP` : `${growth.xp} XP`}</b>
+              </div>
+              <div className="hb-row">
+                <button className="hb-primary" onClick={() => send("Lock in for 45 minutes")}>
+                  Lock in for {XP.focusDay} XP
+                </button>
+                {next && (
+                  <button className="hb-ghost" onClick={() => startNext("together")}>
+                    Start {next.title}
+                  </button>
+                )}
+                <button className="hb-ghost" onClick={() => setSharing(true)}>
+                  Share Milo
                 </button>
               </div>
             </div>
-          </div>
-        )}
-      </main>
+          </section>
 
+          <div className="hb-grid2">
+            <section className="hb-card" aria-label="School colors">
+              <div className="hb-cardhead">
+                <span className="hb-kicker">SCHOOL COLORS</span>
+                <span className="hb-muted">Milo wears your school's colors</span>
+              </div>
+              <SchoolPicker />
+            </section>
+
+            <section className="hb-card" aria-label="Streak">
+              <div className="hb-cardhead">
+                <span className="hb-kicker">STREAK</span>
+                <span className="hb-muted">days with 10+ focused minutes</span>
+              </div>
+              <div className="hb-streak">
+                <b>{growth.streak}</b>
+                <span>day{growth.streak === 1 ? "" : "s"}</span>
+              </div>
+              <div className="hb-week">
+                {growth.week.map((d, i) => (
+                  <div key={i} className={`hb-sday ${d.on ? "on" : ""} ${d.today ? "today" : ""}`}>
+                    <i aria-hidden="true" />
+                    <span>{d.label}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="hb-muted">{growth.week[6].on ? "Today counts. See you tomorrow." : "Lock in for 10 minutes today to keep it going."}</p>
+            </section>
+          </div>
+
+          <section className="hb-card" aria-label="How Milo grows">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">HOW MILO GROWS</span>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Finish a step of a game plan</b>
+              </div>
+              <em className="hb-plus">+{XP.step}</em>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Lock in for 10+ minutes in a day</b>
+              </div>
+              <em className="hb-plus">+{XP.focusDay}</em>
+            </div>
+            <p className="hb-muted">Opening the app doesn't count, and neither does “Do it for me.”</p>
+          </section>
+
+          <section className="hb-card" aria-label="Moments Milo remembers">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">MOMENTS MILO REMEMBERS</span>
+              <span className="hb-muted">tap one to share it</span>
+            </div>
+            {moments.map((m) => (
+              <div key={m.id} className="hb-moment">
+                <MiloFrog size={48} mood={m.mood} outfit={outfit} />
+                <div>
+                  <b>{m.what}</b>
+                  <span>{m.when}</span>
+                </div>
+                <button className="hb-mini" onClick={() => (setShareFirst(m.id), setSharing(true))}>
+                  Share
+                </button>
+              </div>
+            ))}
+            {!moments.length && <p className="hb-muted">Your first finished game plan or lock-in shows up here.</p>}
+          </section>
+        </div>
+      )}
+
+      {/* ================= SETTINGS ================= */}
+      {view === "settings" && (
+        <div className="hb-page hb-rise hb-settings">
+          <h1 className="hb-h1">Settings</h1>
+
+          {/* checkup first: "Fix it" lands here, and the Pause switch below must never be the first thing under your finger */}
+          <Checkup all items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />
+
+          <section className={`hb-pause ${paused?.on ? "on" : ""}`} aria-label="Pause Milo">
+            <MiloFrog size={84} mood={paused?.on ? "sleep" : "happy"} outfit={outfit} />
+            <div className="hb-pausetext">
+              <b>{paused?.on ? `Milo is paused${paused.until ? ` until ${new Date(paused.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}` : "Milo is on"}</b>
+              <span>
+                {paused?.on
+                  ? "He isn't looking at your screen, listening, or running anything. Jobs that were going stopped where they were."
+                  : "He only looks at your screen when you ask or while a job you started runs, and only listens after “Milo…”."}
+              </span>
+              {!paused?.on && (
+                <div className="hb-row">
+                  <button className="hb-ghost hb-sm" onClick={() => void M.pause.set(true, 60).then(setPaused)}>
+                    Pause 1 hour
+                  </button>
+                  <button
+                    className="hb-ghost hb-sm"
+                    onClick={() => {
+                      const t = new Date();
+                      t.setDate(t.getDate() + 1);
+                      t.setHours(8, 0, 0, 0);
+                      void M.pause.set(true, Math.round((t.getTime() - Date.now()) / 60e3)).then(setPaused);
+                    }}
+                  >
+                    Until tomorrow 8 AM
+                  </button>
+                </div>
+              )}
+            </div>
+            <button
+              role="switch"
+              aria-checked={!!paused?.on}
+              aria-label="Pause Milo"
+              className={`hb-switch hb-switch-warn ${paused?.on ? "on" : ""}`}
+              onClick={() => void M.pause.set(!paused?.on).then(setPaused)}
+            >
+              <i aria-hidden="true" />
+            </button>
+          </section>
+
+
+          <section className="hb-card" aria-label="Check this beta">
+            <div className="hb-set">
+              <div>
+                <b>
+                  Check this <em className="hb-setstate">beta</em>
+                </b>
+                <span>
+                  {prefs?.preflight
+                    ? "On. “Milo, check this” checks your work against the rubric you copied (or instructions on screen) and labels each thing Fix, Check, or Can't tell."
+                    : "Off. “Check my work” just looks for mistakes. Turn on to also check against the rubric."}
+                </span>
+              </div>
+              <button role="switch" aria-checked={!!prefs?.preflight} aria-label="Check this beta" className={`hb-switch ${prefs?.preflight ? "on" : ""}`} onClick={() => setPref({ preflight: !prefs?.preflight })}>
+                <i aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+
+          <section className="hb-card" aria-label="Demo mode">
+            <div className="hb-set">
+              <div>
+                <b>Demo mode</b>
+                <span>Show Home base with a sample student's week. Good for showing friends or filming Milo without your real classes on screen.</span>
+              </div>
+              <button role="switch" aria-checked={DEMO} aria-label="Demo mode" className={`hb-switch ${DEMO ? "on" : ""}`} onClick={() => setDemo(!DEMO)}>
+                <i aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+
+          <section className="hb-card" aria-label="What Milo can see and do">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">WHAT MILO CAN SEE AND DO</span>
+              <span className="hb-muted">your Mac asks for each one once</span>
+            </div>
+            {(
+              [
+                ["screen", "Screen", "So he can see the question you're stuck on. Only when you ask, or while a job you started runs.", perms?.screen],
+                ["mic", "Microphone", "For “Milo, …” and lecture notes. He ignores everything that doesn't start with his name.", perms?.mic],
+                ["hands", "Clicking and typing", "So he can do things for you. Anything that submits, sends, buys or deletes waits for your yes.", perms?.hands],
+              ] as const
+            ).map(([kind, label, why, on]) => (
+              <div className="hb-set" key={kind}>
+                <div>
+                  <b>
+                    <i className={`hb-dot ${paused?.on ? "" : on ? "ok" : "off"}`} aria-hidden="true" />
+                    {label}
+                    <em className="hb-setstate">{paused?.on ? "paused" : on == null ? "" : on ? "allowed" : "off"}</em>
+                  </b>
+                  <span>{why}</span>
+                </div>
+                {on === false && (
+                  <button className="hb-ghost hb-sm" onClick={() => void M.permAsk(kind).then(() => M.perms().then(setPerms))}>
+                    Turn on
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="hb-set">
+              <div>
+                <b>Type worksheet answers in for me</b>
+                <span>
+                  {prefs?.autofill
+                    ? "On. “Do this worksheet” fills in the answers. Say “show me the answers” anytime and I'll just show them."
+                    : "Off. I show each answer and how I got it, and you type it in. Say “fill it in” and I will."}
+                </span>
+              </div>
+              <button
+                role="switch"
+                aria-checked={!!prefs?.autofill}
+                aria-label="Type worksheet answers in for me"
+                className={`hb-switch ${prefs?.autofill ? "on" : ""}`}
+                onClick={() => setPref({ autofill: !prefs?.autofill })}
+              >
+                <i aria-hidden="true" />
+              </button>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Milo's voice</b>
+                <span>
+                  {prefs?.voiceEngine === "elevenlabs"
+                    ? "Cloud voice. Uses the internet for every line."
+                    : "Made on this Mac: free, private, works offline. The first time, it downloads in the background (about 100 MB); until then the cloud voice speaks."}
+                </span>
+              </div>
+              <select
+                aria-label="Milo's voice"
+                className="hb-select"
+                value={prefs?.voiceEngine === "elevenlabs" ? "elevenlabs" : prefs?.kokoroVoice ?? DEFAULT_KOKORO_VOICE}
+                onChange={(e) => setPref(e.target.value === "elevenlabs" ? { voiceEngine: "elevenlabs" } : { voiceEngine: "kokoro", kokoroVoice: e.target.value })}
+              >
+                {Object.entries(KOKORO_VOICES).map(([id, v]) => (
+                  <option key={id} value={id}>
+                    {v.label}
+                  </option>
+                ))}
+                <option value="elevenlabs">Cloud voice</option>
+              </select>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Turn lectures into text on this Mac</b>
+                <span>
+                  {prefs?.localLecture === false
+                    ? "Off. Class audio goes to the cloud to be turned into text."
+                    : "On. Class audio stays on this Mac. If that ever fails, I use the cloud so you still get your notes."}
+                </span>
+              </div>
+              <button
+                role="switch"
+                aria-checked={prefs?.localLecture !== false}
+                aria-label="Turn lectures into text on this Mac"
+                className={`hb-switch ${prefs?.localLecture !== false ? "on" : ""}`}
+                onClick={() => setPref({ localLecture: prefs?.localLecture === false })}
+              >
+                <i aria-hidden="true" />
+              </button>
+            </div>
+            <p className="hb-muted hb-promiseline">I ask before anything gets turned in, sent, bought or deleted. Everything I do shows up in What Milo did, with Undo where it's possible. Crash reports never include what's on your screen or what you say.</p>
+          </section>
+
+          <section className="hb-card" aria-label="Connections">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">CONNECTIONS</span>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>
+                  <i className={`hb-dot ${d2l?.ok ? "ok" : "off"}`} aria-hidden="true" />
+                  D2L Brightspace
+                </b>
+                <span>{d2l?.ok ? `Due dates, grades and syllabi, through ${d2l.via === "chrome" ? "your Chrome sign-in" : "Milo's own sign-in"}. Checks every 10 minutes while Home is open.` : portal ? "Signed out. Sign in to D2L in Chrome and I'll pick it up." : "Not set up yet."}</span>
+              </div>
+              <div className="hb-row">
+                <button
+                  className="hb-ghost hb-sm"
+                  onClick={() => {
+                    if (!portal) return send("Help me connect my school's D2L");
+                    void M.d2lCheck(portal).then((c) => setD2l({ ok: c.ok, via: c.via }));
+                    void loadDue();
+                  }}
+                >
+                  {portal ? "Recheck" : "Set up"}
+                </button>
+                {portal && (
+                  <button
+                    className="hb-ghost hb-sm"
+                    onClick={() => {
+                      if (!window.confirm("Turn off D2L? Milo stops reading your due dates and grades until you set it up again.")) return;
+                      try {
+                        localStorage.removeItem("milo.portal");
+                      } catch {
+                        /* ignore */
+                      }
+                      location.reload();
+                    }}
+                  >
+                    Turn off
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>
+                  <i className={`hb-dot ${google?.connected ? "ok" : "off"}`} aria-hidden="true" />
+                  Google
+                </b>
+                <span>{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Sending and adding always wait for your yes.` : "Calendar, Gmail drafts and Docs."}</span>
+              </div>
+              {google?.connected ? (
+                <button
+                  className="hb-ghost hb-sm"
+                  onClick={() => {
+                    if (window.confirm("Disconnect Google? Milo won't see your calendar, Gmail or Docs until you connect again.")) void M.googleDisconnect().then(setGoogle);
+                  }}
+                >
+                  Disconnect
+                </button>
+              ) : (
+                <button className="hb-ghost hb-sm" onClick={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}>
+                  Connect
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section className="hb-card" aria-label="Lecture listener">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">LECTURE LISTENER</span>
+              <span className="hb-muted">say “Milo, listen to class”</span>
+            </div>
+            {classes.map((c) => {
+              const on = !(prefs?.noRecord ?? []).includes(c.id);
+              return (
+                <div className="hb-set" key={c.id}>
+                  <div>
+                    <b>
+                      <i className="hb-dot" style={{ background: dotFor(c) }} aria-hidden="true" />
+                      {c.name}
+                    </b>
+                    <span>{on ? "Milo takes notes when you ask" : "Milo never listens in this class"}</span>
+                  </div>
+                  <button
+                    role="switch"
+                    aria-checked={on}
+                    aria-label={`Lecture notes in ${c.name}`}
+                    className={`hb-switch ${on ? "on" : ""}`}
+                    onClick={() => setPref({ noRecord: on ? [...(prefs?.noRecord ?? []), c.id] : (prefs?.noRecord ?? []).filter((x) => x !== c.id) })}
+                  >
+                    <i aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+            {!classes.length && <p className="hb-muted">Your classes show up here once D2L is connected.</p>}
+            <p className="hb-muted hb-promiseline">
+              Say “Milo, listen to class” to start. Turn off any class you never want recorded. In class, tap “Not in this class” on the listening badge to delete the recording on the spot. Audio is deleted once your notes are made.
+            </p>
+          </section>
+
+          <section className="hb-card" aria-label="Notifications">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">NOTIFICATIONS</span>
+              <span className="hb-muted">when you're at the Mac, Milo just tells you out loud</span>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>When a job finishes or needs you</b>
+                <span>A Mac notification if you've walked away, so you can come back to it.</span>
+              </div>
+              <button role="switch" aria-checked={!!prefs?.notifyAway} aria-label="Job notifications" className={`hb-switch ${prefs?.notifyAway ? "on" : ""}`} onClick={() => setPref({ notifyAway: !prefs?.notifyAway })}>
+                <i aria-hidden="true" />
+              </button>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Quiet hours</b>
+                <span>
+                  No notifications from{" "}
+                  <select aria-label="Quiet hours start" className="hb-select" value={prefs?.quietFrom ?? 23} disabled={!prefs?.quiet} onChange={(e) => setPref({ quietFrom: Number(e.target.value) })}>
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>
+                        {new Date(2026, 0, 1, h).toLocaleTimeString("en-US", { hour: "numeric" })}
+                      </option>
+                    ))}
+                  </select>{" "}
+                  to{" "}
+                  <select aria-label="Quiet hours end" className="hb-select" value={prefs?.quietTo ?? 8} disabled={!prefs?.quiet} onChange={(e) => setPref({ quietTo: Number(e.target.value) })}>
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>
+                        {new Date(2026, 0, 1, h).toLocaleTimeString("en-US", { hour: "numeric" })}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </div>
+              <button role="switch" aria-checked={!!prefs?.quiet} aria-label="Quiet hours" className={`hb-switch ${prefs?.quiet ? "on" : ""}`} onClick={() => setPref({ quiet: !prefs?.quiet })}>
+                <i aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+
+          <section className="hb-card" aria-label="Account">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">ACCOUNT</span>
+            </div>
+            {acct?.signedIn ? (
+              <div className="hb-set">
+                <div>
+                  <b>
+                    <i className="hb-dot ok" aria-hidden="true" />
+                    {acct.email || "This Mac"}
+                  </b>
+                  <span>{acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
+                </div>
+                {!acct.guest && (
+                  <button className="hb-ghost hb-sm" onClick={() => void M.accountSignOut().then(setAcct)}>
+                    Sign out
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form
+                className="hb-signin"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setAcctMsg("");
+                  if (acctStep === "email") {
+                    const em = acctEmail.trim();
+                    if (!/^\S+@\S+\.\S+$/.test(em)) return setAcctMsg("That doesn't look like an email.");
+                    void M.accountSend(em).then((r) => (r.ok ? (setAcctStep("code"), setAcctMsg(`Code sent to ${em}.`)) : setAcctMsg(r.text)));
+                  } else {
+                    void M.accountVerify(acctEmail.trim(), acctCode.trim()).then((r) => {
+                      if (!r.ok) return setAcctMsg(r.text);
+                      setAcctStep("email");
+                      setAcctCode("");
+                      void M.account().then(setAcct);
+                    });
+                  }
+                }}
+              >
+                <div>
+                  <b>Sign in to sync</b>
+                  <span>Your memory, classes and plans follow you to any Mac.</span>
+                </div>
+                <div className="hb-teach">
+                  {acctStep === "email" ? (
+                    <>
+                      <label htmlFor="hb-email" className="hb-sr">
+                        Email
+                      </label>
+                      <input id="hb-email" type="email" autoComplete="email" value={acctEmail} onChange={(e) => setAcctEmail(e.target.value)} placeholder="you@tcu.edu" />
+                      <button className="hb-primary hb-sm" type="submit">
+                        Send code
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <label htmlFor="hb-code" className="hb-sr">
+                        6-digit code
+                      </label>
+                      <input id="hb-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={acctCode} onChange={(e) => setAcctCode(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code" />
+                      <button className="hb-primary hb-sm" type="submit">
+                        Sign in
+                      </button>
+                      <button className="hb-ghost hb-sm" type="button" onClick={() => (setAcctStep("email"), setAcctMsg(""))}>
+                        Back
+                      </button>
+                    </>
+                  )}
+                </div>
+                {acctMsg && (
+                  <p className="hb-muted" role="status">
+                    {acctMsg}
+                  </p>
+                )}
+              </form>
+            )}
+            <div className="hb-set">
+              <div>
+                <b>Plan</b>
+                <span>Milo beta. Billing and plans turn on at launch.</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="hb-card" aria-label="What Milo knows about you">
+            <div className="hb-cardhead">
+              <span className="hb-kicker">WHAT MILO KNOWS ABOUT YOU</span>
+              <button
+                className="hb-link hb-danger"
+                onClick={() => {
+                  if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) void M.forgetAll().then(() => setMems([]));
+                }}
+              >
+                Forget everything
+              </button>
+            </div>
+            {(mems ?? []).slice(0, 12).map((m, i) => (
+              <div className="hb-set" key={i}>
+                <div>
+                  <span className="hb-memline">{m}</span>
+                </div>
+              </div>
+            ))}
+            {mems && !mems.length && <p className="hb-muted">Nothing yet. I learn as we talk, like your classes, your exams and what you find hard.</p>}
+            <form
+              className="hb-teach"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = teach.trim();
+                if (!f) return;
+                void M.remember(f).then(() => M.memories().then(setMems));
+                setTeach("");
+              }}
+            >
+              <label htmlFor="hb-teach" className="hb-sr">
+                Teach Milo something about you
+              </label>
+              <input id="hb-teach" value={teach} onChange={(e) => setTeach(e.target.value)} placeholder="Teach Milo something, like “I study best after 9 PM”" />
+              <button className="hb-ghost hb-sm" type="submit">
+                Remember
+              </button>
+            </form>
+          </section>
+
+          <section className="hb-card" aria-label="More">
+            <div className="hb-set">
+              <div>
+                <b>Milo's look</b>
+                <span>Unlock outfits by studying</span>
+              </div>
+              <button className="hb-ghost hb-sm" onClick={() => setView("milo")}>
+                Wardrobe
+              </button>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Shortcuts</b>
+                <span>Talk to Milo: ⌘⇧Space · Look at my screen: ⌘⇧Y · Pick an area: ⌘⇧2 · Open Home base: ⌘⇧H · Search: ⌘K</span>
+              </div>
+            </div>
+            <div className="hb-set">
+              <div>
+                <b>Feedback</b>
+                <span>Something broke, or an idea? It goes straight to Jake.</span>
+              </div>
+              <button className="hb-ghost hb-sm" onClick={() => send("Report a bug")}>
+                Send
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+  const layers = (
+    <>
       {sharing && (
         <ShareSheet
           moments={(() => {
@@ -1933,6 +2010,184 @@ export default function HomeApp() {
           </div>
         </div>
       )}
+    </>
+  );
+
+  // ---------------- the new Home base ----------------
+  if (base) return newHome();
+
+  // ---------------- render ----------------
+  return (
+    <div className="hb">
+      {working && <div className="hb-edge" aria-hidden="true" />}
+      <aside className="hb-side">
+        <div className="hb-brand">
+          <MiloFrog size={30} outfit={outfit} mood={paused?.on ? "sleep" : working ? "think" : "idle"} />
+          <span className="hb-word">milo</span>
+        </div>
+        <button className="hb-new" onClick={newChat}>
+          <Ico d={I.plus} />
+          <span>New chat</span>
+          <kbd>⌘N</kbd>
+        </button>
+        <button className="hb-search" onClick={() => setOverlay("cmdk")}>
+          <Ico d={I.search} />
+          <span>Search or do anything</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <nav className="hb-nav" aria-label="Main">
+          <button className={view === "today" ? "on" : ""} onClick={() => setView("today")}>
+            <Ico d={I.cal} />
+            <span>Today</span>
+            {duePending === 0 && thisWeek.length > 0 && <em>{thisWeek.length}</em>}
+          </button>
+          <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")}>
+            <Ico d={I.chat} />
+            <span>Chat with Milo</span>
+            {working && <i className="hb-live" aria-label="working" />}
+          </button>
+          <button className={view === "did" ? "on" : ""} onClick={() => setView("did")}>
+            <Ico d={I.clock} />
+            <span>What Milo did</span>
+          </button>
+          <button className={view === "settings" ? "on" : ""} onClick={() => setView("settings")}>
+            <Ico d={I.gear} />
+            <span>Settings</span>
+          </button>
+        </nav>
+        <div className="hb-group">
+          <div className="hb-label">CLASSES</div>
+          {classes.map((c) => (
+            <button
+              key={c.id}
+              className={`hb-cls ${view === "class" && classId === c.id ? "on" : ""}`}
+              onClick={() => {
+                setClassId(c.id);
+                setView("class");
+              }}
+            >
+              <i style={{ background: dotFor(c) }} aria-hidden="true" />
+              <span>{c.name}</span>
+              <b>{pct(gradeOf(c.name))}</b>
+            </button>
+          ))}
+          {!classes.length && <p className="hb-empty">Classes show up once D2L is connected.</p>}
+        </div>
+        <div className="hb-group hb-recent">
+          <div className="hb-label">RECENT</div>
+          {chats.slice(0, 8).map((c) => (
+            <button
+              key={c.id}
+              className={chatId === c.id && view === "chat" ? "on" : ""}
+              onClick={() => {
+                setChatId(c.id);
+                setView("chat");
+              }}
+            >
+              <span>{c.title}</span>
+            </button>
+          ))}
+        </div>
+        <div className="hb-me">
+          <div className="hb-avatar" aria-hidden="true">
+            {(localStorage.getItem("milo.name") || "You").slice(0, 2).toUpperCase()}
+          </div>
+          <div className="hb-mename">
+            <b>{localStorage.getItem("milo.name") || "You"}</b>
+            <span>{d2l?.ok ? `D2L via ${d2l.via === "chrome" ? "Chrome" : "Milo"}` : "D2L not connected"}</span>
+          </div>
+          <button className="hb-ico" aria-label="Settings" onClick={() => setView("settings")}>
+            <Ico d={I.gear} size={17} w={1.7} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="hb-main">
+        <header className="hb-top">
+          <div className="hb-crumb">
+            {view === "today" && `TODAY  ·  ${new Date(now).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }).toUpperCase()}  ·  ${new Date(now).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`}
+            {view === "chat" && `CHAT  ·  ${(chat?.title ?? "NEW").toUpperCase()}`}
+            {view === "class" && `CLASSES  ·  ${(cls?.name ?? "").toUpperCase()}`}
+            {view === "did" && "WHAT MILO DID"}
+            {view === "settings" && "SETTINGS"}
+            {view === "milo" && "MILO'S ROOM"}
+          </div>
+          <div className="hb-pills">
+            <span className="hb-pill">
+              <i style={{ background: d2l?.ok ? "#3DD68C" : "#F2555A" }} />
+              D2L
+            </span>
+            <span className="hb-pill">
+              <i style={{ background: google?.connected ? "#3DD68C" : "#5A5A63" }} />
+              Google
+            </span>
+            <button className="hb-pill hb-btnpill" onClick={() => send("Lock in for 50 minutes")}>
+              <Ico d={I.lock} size={13} w={2} />
+              Lock in
+            </button>
+          </div>
+        </header>
+
+        <div className="hb-scroll">{pages}</div>
+
+        {/* ================= COMPOSER ================= */}
+        {view !== "did" && view !== "settings" && view !== "milo" && (
+          <div className="hb-compose">
+            {(view === "today" || !chat?.messages.length) && (
+              <div className="hb-chips">
+                {chips.map((c) => (
+                  <button
+                    key={c}
+                    className="hb-chip"
+                    onClick={() => {
+                      if (c.endsWith("…")) {
+                        setDraft(c.replace(/…$/, ""));
+                        inputRef.current?.focus();
+                      } else send(c);
+                    }}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="hb-box">
+              <label htmlFor="hb-ask" className="hb-sr">
+                Ask Milo
+              </label>
+              <textarea
+                id="hb-ask"
+                ref={inputRef}
+                rows={1}
+                value={draft}
+                placeholder={view === "class" && cls ? `Ask about ${cls.name}…` : "Ask Milo, or tell him to do something…"}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(view === "class" && cls && !/\b(class|course)\b/i.test(draft) ? `${draft} (for ${cls.name})` : draft);
+                  }
+                }}
+              />
+              <div className="hb-boxrow">
+                <button className="hb-ico" aria-label="Look at my screen" onClick={() => send("Look at my screen and help me with this")}>
+                  <Ico d={I.screen} size={17} />
+                </button>
+                <span className="hb-hint">knows your D2L, calendar and notes</span>
+                <span className="hb-flex" />
+                <button className="hb-mic" aria-label="Talk to Milo" onClick={openVoice}>
+                  <Ico d={I.mic} size={18} />
+                </button>
+                <button className="hb-send" aria-label="Send" disabled={!draft.trim()} onClick={() => send(draft)}>
+                  <Ico d={I.up} size={18} w={2.2} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {layers}
     </div>
   );
 }

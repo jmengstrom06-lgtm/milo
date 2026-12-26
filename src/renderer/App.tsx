@@ -4362,6 +4362,11 @@ export default function App() {
       return setSweep(null);
     }
     results.splice(0, results.length, ...out.results);
+    // home first: the answers are on the disk (Home base reads them there, open or not) before he says he is done
+    void window.milo.work
+      .save({ lines: out.results, check: [...(out.whole?.need ?? []), ...(out.whole?.failed ?? []), ...out.missed], said: ask, whole: !!out.whole })
+      .catch(() => false)
+      .then((ok) => bb("work_saved", { ok, n: out.results.length }));
     setBox(null);
     show({ status: "done", ...(state.live ? { items: onScreen, index: 0 } : {}) });
     sweepDoneAt.current = Date.now();
@@ -6462,6 +6467,16 @@ export default function App() {
       }),
     []
   );
+  // Home base knows when he is out on the student's homework, and how far he is
+  const sweepOn = !!sweep && ["scanning", "working", "scrolling"].includes(sweep.status);
+  const sweepAll = sweep?.results.length ?? 0;
+  const sweepHas = Math.max(0, sweepAll - (sweep?.left ?? 0));
+  const sweepTold = useRef(false);
+  useEffect(() => {
+    if (!sweepOn && !sweepTold.current) return;
+    sweepTold.current = sweepOn;
+    window.milo.home.echo("sweep", { on: sweepOn, done: sweepHas, of: sweepAll });
+  }, [sweepOn, sweepHas, sweepAll]);
   // Home base's Next up card: Start together / Do it for me
   useEffect(
     () =>

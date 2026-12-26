@@ -22,7 +22,7 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo?: boolean; miloBody?: "light" | "block" | "flat"; talkSpeed?: number };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo?: boolean; miloBody?: "light" | "block" | "flat"; newHome?: boolean; talkSpeed?: number };
   type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
   type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
@@ -468,6 +468,13 @@ declare global {
         send: (input: MiloWrongInput) => Promise<{ ok: boolean; needConsent?: boolean; text: string; id?: string }>;
         list: () => Promise<{ ok: boolean; reports: MiloWrongSent[]; text?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; text: string }>;
+      };
+      /** the homework Milo brought home (src/main/work.ts): saved on this Mac, never synced */
+      work: {
+        list: () => Promise<import("../main/work").WorkItem[]>;
+        save: (w: { lines: { label: string; answer: string; filled: boolean }[]; check: string[]; said: string; whole: boolean }) => Promise<boolean>;
+        remove: (id: string) => Promise<boolean>;
+        onChange: (cb: () => void) => () => void;
       };
       activity: {
         list: () => Promise<MiloActivity[]>;

@@ -119,6 +119,7 @@ import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, re
 import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
+import { registerWork } from "./work";
 import { looksLikeRubric, NEW_LOOK_KEY, newLookToggle, prefs, setPrefs, withEnv, type Prefs } from "./prefs";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
@@ -3393,6 +3394,16 @@ ipcMain.handle("milo:bridge-status", () => bridgeConnected());
 registerLibrary();
 // ---------- "What Milo did": the timeline, and how each kind of thing gets undone ----------
 registerActivity();
+// The homework he just answered: its name and its class, as D2L has them. (The overlay sends the answers; it doesn't know either.)
+registerWork(async (whole) => {
+  const of = whole && lastPick && Date.now() - lastPick.at < 10 * 60_000 ? lastPick.of : "", at = topicOf(of), where = courseOf(of);
+  if (!where) return { of };
+  const list = await courses(where.origin).catch(() => []), course = list.find((c) => c.id === where.course)?.short ?? "";
+  const about = at ? await d2lOptional<{ Title?: string }>(at.origin, `/d2l/api/le/${D2L_LE}/${at.course}/content/topics/${at.topic}`).catch(() => null) : null;
+  const plain = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), name = plain(course);
+  const mine = name ? loadClasses().classes.find((k) => plain(k.name) === name || name.startsWith(plain(k.name)) || plain(k.name).startsWith(name)) : undefined;
+  return { of, title: (about?.Title ?? "").replace(/\.(pdf|docx?)$/i, ""), course, classId: mine?.id ?? null };
+});
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes
