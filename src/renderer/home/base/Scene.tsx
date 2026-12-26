@@ -35,13 +35,15 @@ const FH = 330;
 const FEET = 318;
 type Spot = { x: number; y: number; u: number };
 
-export default function Scene({ state, box, hop }: { state: SceneState; box: MutableRefObject<HTMLElement | null>; hop: MutableRefObject<(() => void) | null> }) {
+export default function Scene({ state, box, hop, onGone }: { state: SceneState; box: MutableRefObject<HTMLElement | null>; hop: MutableRefObject<(() => void) | null>; /** he has left the page, or is stepping back in */ onGone: (gone: boolean) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const seaRef = useRef<HTMLCanvasElement>(null);
   const figRef = useRef<HTMLCanvasElement>(null);
   const flatRef = useRef<HTMLCanvasElement>(null);
   const s = useRef(state);
   s.current = state;
+  const tell = useRef(onGone);
+  tell.current = onGone;
   const sea = useRef<Sea | null>(null);
 
   useEffect(() => {
@@ -104,6 +106,7 @@ export default function Scene({ state, box, hop }: { state: SceneState; box: Mut
     let raf = 0;
     let last = performance.now();
     const t0 = last;
+    let told: boolean | null = null;
     let settled = last;
 
     const step = (now: number) => {
@@ -130,7 +133,7 @@ export default function Scene({ state, box, hop }: { state: SceneState; box: Mut
 
       let pose: BlockInput["leap"] = null;
       let walk = 0;
-      if (still.matches) me.out = goal;
+      if (still.matches || !document.hasFocus()) me.out = goal; // (the student is in another app: no walk to wait for)
       else if (me.out !== goal) {
         // off to the right edge and gone; back the same way, with what he brought
         const trip = Math.max(1, W - to.x + 120);
@@ -155,6 +158,7 @@ export default function Scene({ state, box, hop }: { state: SceneState; box: Mut
       const look = walk ? null : p.reading ? { x: -0.15, y: -0.85 } : near ? { x: Math.max(-1, Math.min(1, (mouse.x - me.x) / 420)), y: Math.max(-1, Math.min(1, (me.y - me.u - mouse.y) / 300)) } : null;
       const b = motion.update(dt, { moment: p.moment, progress: p.progress, look, walk, leap: pose, carry: p.carry, reduced: still.matches });
       const gone = me.out >= 1;
+      if (gone !== told) tell.current((told = gone));
       figEl.style.visibility = gone ? "hidden" : "visible";
       if (fig && !gone) {
         fig.draw(b, { ox: FW / 2, oy: FEET, unit: me.u });

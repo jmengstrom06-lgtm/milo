@@ -15,6 +15,10 @@ export function toHome(channel: string, payload?: unknown) {
   if (w) w.webContents.send(channel, payload);
 }
 
+let onGone: () => void = () => {};
+/** Home base closed or crashed: the on-screen Milo must know, or he would be drawn nowhere. */
+export const whenHomeGone = (fn: () => void) => void (onGone = fn);
+
 export function openHome(isDev: boolean) {
   const w = homeWin();
   if (w) {
@@ -39,12 +43,14 @@ export function openHome(isDev: boolean) {
   // A real app while Home base is open (Dock icon, ⌘Tab); back to a quiet menu bar app when it closes.
   if (process.platform === "darwin") void app.dock?.show();
   win.once("ready-to-show", () => win?.show());
+  win.webContents.on("render-process-gone", () => onGone());
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.on("closed", () => {
     win = null;
+    onGone();
     if (process.platform === "darwin") app.dock?.hide();
     bb("home", "closed", {});
   });

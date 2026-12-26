@@ -1,0 +1,20 @@
+/* The card when you click Milo, in Home base's own colors. */
+@font-face { font-family: "Instrument Sans"; src: url("./assets/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: block; }
+.mcard { position: fixed; z-index: 47; box-sizing: border-box; width: 300px; padding: 12px; color: #f3f0f9; background: #15111e; border: 1px solid rgba(190, 170, 240, 0.24); border-radius: 16px; box-shadow: 0 14px 38px rgba(0, 0, 0, 0.38); font: 500 14px/1.4 "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif; animation: pop 0.16s ease-out; }
+.mcard svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mcard__ask { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; background: #0b0910; border: 1px solid rgba(190, 170, 240, 0.2); border-radius: 11px; }
+.mcard__ask:focus-within { border-color: #b79cff; }
+.mcard__ask input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+.mcard__ask input::placeholder { color: #a298b4; }
+.mcard__ask button { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: #1d1729; color: #a298b4; cursor: pointer; }
+.mcard__ask button[data-on] { background: #6f45d8; color: #fff; }
+.mcard__doors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.mcard__doors button { display: grid; justify-items: center; gap: 5px; padding: 11px 0 9px; border: 0; border-radius: 11px; background: none; color: #f3f0f9; font: inherit; font-size: 13px; cursor: pointer; }
+.mcard__doors svg { color: #b79cff; }
+.mcard__doors button:hover, .mcard__doors button:focus-visible { background: #1d1729; }
+.mcard button:focus-visible { outline: 2px solid #b79cff; outline-offset: 1px; }
+.mcard__tip { margin: 7px 2px 0; text-align: center; font-size: 12.5px; color: #a298b4; }
+/* He is in Home base: his spot on the screen is empty and lets clicks through. The mic sign and "Watching" stay. */
+.milo-wrap[data-home] { pointer-events: none; }
+.milo-wrap[data-home] > button { pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .mcard { animation: none; } }

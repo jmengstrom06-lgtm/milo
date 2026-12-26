@@ -669,6 +669,7 @@ describe("Home base reaches a lesson as every door does", () => {
       startHomeworkRef: { current: rec("homework") },
       teachFirstRef: { current: rec("teach") },
       doItForMeRef: { current: rec("doit") },
+      readWhere: () => null, // (not a message about where Milo is: src/renderer/oneMilo.ts)
     };
     new Function(...Object.keys(env), `${code}\nreturn f;`)(...Object.values(env))(action);
     return log;

@@ -310,6 +310,9 @@ export default function HomeApp() {
           setView("today");
           setWeek(false);
           window.setTimeout(() => setWeek(true), 0);
+        } else if (e.kind === "where") {
+          setScreenOut(!!(e.payload as { out?: boolean } | null)?.out);
+          setAsked((n) => n + 1); // every question gets an answer, even "nothing changed"
         } else if (e.kind === "sweep") {
           const p = e.payload as { on: boolean; done?: number; of?: number };
           setSweep(p?.on ? { done: Number(p.done) || 0, of: Number(p.of) || 0 } : null);
@@ -644,6 +647,26 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered));
+  // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
+  const [screenOut, setScreenOut] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [win, setWin] = useState(() => ({ seen: document.visibilityState !== "hidden", front: document.hasFocus() }));
+  useEffect(() => {
+    const look = () => setWin({ seen: document.visibilityState !== "hidden", front: document.hasFocus() });
+    document.addEventListener("visibilitychange", look); // (on a Mac this is also "fully covered by another window")
+    window.addEventListener("focus", look);
+    window.addEventListener("blur", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+      window.removeEventListener("blur", look);
+    };
+  }, []);
+  const reads = (view === "chat" && !!chat) || overlay === "voice";
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut });
+  }, [base, win, gone, reads, screenOut, asked]);
   const [justBack, setJustBack] = useState(false);
   const wasOut = useRef(false);
   useEffect(() => {
@@ -788,11 +811,12 @@ export default function HomeApp() {
           <Scene
             box={askRef}
             hop={hopRef}
+            onGone={setGone}
             state={{
               mode: place === "home" ? "home" : hasBox ? "perch" : "corner",
               moment,
               progress: sweep ? (sweep.of ? sweep.done / sweep.of : 0) : running[0] ? Math.min(1, running[0].pct / 100) : 0,
-              away: isOut,
+              away: isOut || screenOut,
               carry: justBack,
               words,
               lit: litTool ?? (place === "class" ? classId : null),

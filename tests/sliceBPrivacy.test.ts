@@ -259,6 +259,8 @@ describe("P5: runTool.ts is pure, if it exists", () => {
 // Every channel registered in src/main today (ipcMain.handle / ipcMain.on, and kitipc.ts's own handle(...) wrapper).
 // B1 to B6 add behavior to the renderer only: this list must not change. A real new channel is a decision for Jake,
 // not a side effect of slice B.
+// Dec 26 2026: Jake said yes to milo:work-list, work-remove and work-save (homework he answered, kept in a file on this
+// Mac, never sent). They only save, list and delete it.
 const CHANNELS_TODAY = [
   "kit:check",
   "kit:class-active",
@@ -507,6 +509,9 @@ const CHANNELS_TODAY = [
   "milo:watch-reset",
   "milo:week-apply",
   "milo:week-busy",
+  "milo:work-list",
+  "milo:work-remove",
+  "milo:work-save",
   "milo:wrong-consent",
   "milo:wrong-delete",
   "milo:wrong-list",

@@ -71,6 +71,10 @@ import { lectureCommand, minutesText } from "../main/lectureNotes";
 import { LectureRecorder } from "./lectureRecorder";
 import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
+import MiloCard from "./MiloCard";
+import BlockIcon from "./blockmilo/BlockIcon";
+import { useBase } from "./home/base/useBase";
+import { bubbleOnScreen, drawnOnScreen, NOT_HOME, readWhere, screenNeeds, spotFor, type HomeWhere } from "./oneMilo";
 
 type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
 type Pos = { x: number; y: number };
@@ -937,10 +941,13 @@ export default function App() {
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
   // progress: the one "Reading problem 37" line (not an answer). full: say all of it (default: a long answer is
   // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
+  const sentHome = useRef(""); // the last line Home base got too
+  const cardDraft = useRef(""); // what is typed in his card, kept if something covers it
   const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
     if (!opts.progress) progress.current.answered();
     if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
+    sentHome.current = text;
     try {
       window.milo.home.echo("said", text);
     } catch {
@@ -6477,10 +6484,43 @@ export default function App() {
     sweepTold.current = sweepOn;
     window.milo.home.echo("sweep", { on: sweepOn, done: sweepHas, of: sweepAll });
   }, [sweepOn, sweepHas, sweepAll]);
+  // One Milo (src/renderer/oneMilo.ts): he is in Home base or on this screen, never both. His body only.
+  const newBase = useBase();
+  const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
+  const homeNow = newBase ? homeSays : NOT_HOME;
+  const needed = screenNeeds(
+    {
+      work: setup || !!lesson || sweepOn || working || !!offer || !!nudge || !!preflight || menu || chatOpen || !!picking || watching,
+      talk: !!bubble || speaking || !!pending || busy || earState === "hearing" || earState === "thinking" || !!answering,
+    },
+    homeNow
+  );
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    if (needed) return setOut(true);
+    const t = window.setTimeout(() => setOut(false), 900); // (between two of his lines he doesn't run home and back)
+    return () => window.clearTimeout(t);
+  }, [needed]);
+  useEffect(() => {
+    if (newBase && homeSays.out !== out) window.milo.home.echo("where", { out });
+  }, [newBase, out, homeSays]);
+  useEffect(() => {
+    if (newBase) window.milo.home.echo("where", { out: false }); // this screen just started: home answers with where he is
+  }, [newBase]);
+  const drawn = drawnOnScreen(homeNow);
+  useEffect(() => {
+    if (newBase) window.milo.frogRect(spotFor(homeNow, { x: pos.x, y: pos.y, width: MILO_W, height: MILO_H }), cardAt); // (after the two effects above that send his place)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newBase, drawn, pos.x, pos.y, cardAt]);
+  useEffect(() => {
+    if (!drawn) hover(false); // he left from under the mouse: the screen must not keep catching it
+  }, [drawn, hover]);
   // Home base's Next up card: Start together / Do it for me
   useEffect(
     () =>
       window.milo.home.onAction((a) => {
+        const where = readWhere(a);
+        if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         homeQuietUntil.current = Date.now() + 120e3;
         if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
@@ -7752,7 +7792,8 @@ export default function App() {
     hover(false);
   };
 
-  useEffect(() => window.milo.onSummon(() => (lesson ? undefined : openChat())), [openChat, lesson]);
+  // (new Home base: the shortcut opens the same small card as a click on him)
+  useEffect(() => window.milo.onSummon(() => (lesson ? undefined : newBase ? (setOffer(null), setChatOpen(false), setMenu(true)) : openChat())), [openChat, lesson, newBase]);
   useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
 
@@ -8451,6 +8492,7 @@ export default function App() {
 
       <div
         className="milo-wrap"
+        data-home={drawnOnScreen(homeNow) ? undefined : ""}
         style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, visibility: setup ? "hidden" : undefined }}
         onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
         onMouseLeave={() => !chatOpen && hover(false)}
@@ -8475,10 +8517,10 @@ export default function App() {
         onDrop={onDropToMilo}
         title="Click me · Cmd+Shift+Y = look at my screen"
       >
-        {(earState === "hearing" || (earState === "waiting" && ears.current?.mode === "once")) && (
+        {drawnOnScreen(homeNow) && (earState === "hearing" || (earState === "waiting" && ears.current?.mode === "once")) && (
           <div className="ear-ring" style={{ transform: `scale(${1 + level * 0.6})` }} />
         )}
-        <Milo mood={mood} facing={facing} speaking={speaking} character={character} />
+        {drawnOnScreen(homeNow) && <Milo mood={mood} facing={facing} speaking={speaking} character={character} />}
         {watching && !working && !pending && !sweep && (
           <button
             className="watch-pill"
@@ -8510,7 +8552,7 @@ export default function App() {
         )}
       </div>
 
-      {bubble && !setup && <Bubble text={short(bubble)} style={bStyle} />}
+      {bubble && !setup && !(menu && newBase) && bubbleOnScreen(homeNow, bubble === sentHome.current) && <Bubble text={short(bubble)} style={bStyle} />}
       {clipsOffer > 0 && !setup && (
         <div className="clips-offer" role="dialog" aria-label="Saved audio clips" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           <b>Delete old recordings and logs?</b>
@@ -8523,7 +8565,30 @@ export default function App() {
           </span>
         </div>
       )}
-      {menu && !bubble && !pending && (
+      {menu && !pending && newBase && (
+        <MiloCard
+          style={bubble ? bubblePos("…") : bStyle}
+          note={bubble ? short(bubble) : null}
+          draft={cardDraft}
+          hover={hover}
+          onClose={() => (setMenu(false), hover(false))}
+          onAsk={(text) => {
+            setMenu(false);
+            hover(false);
+            setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
+            routeRef.current(text, false);
+          }}
+          onDoor={(d) => {
+            setMenu(false);
+            if (d === "snap") return setPicking({});
+            hover(false);
+            if (d === "look") void handleThis("handle this");
+            else if (d === "talk") talk();
+            else void window.milo.home.open();
+          }}
+        />
+      )}
+      {menu && !bubble && !pending && !newBase && (
         <div className="qmenu" style={bStyle} role="menu" aria-label="Milo" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {(
             [
@@ -8800,7 +8865,7 @@ export default function App() {
           {/* header: who, how he's doing, and three quiet buttons */}
           <div className="mc__head">
             <span className="mc__avatar" aria-hidden="true">
-              {character === "frog" ? "🐸" : "🐵"}
+              {newBase ? <BlockIcon size={24} /> : character === "frog" ? "🐸" : "🐵"}
             </span>
             <div className="mc__who">
               <b>Milo</b>

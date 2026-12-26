@@ -479,6 +479,24 @@ async function main() {
     return `${info.renderer}, ${info.moment}, ${info.lit} pixels`;
   });
 
+  // 7d. One Milo (new Home base, off by default): in home or on the screen, never both, and back when home closes.
+  await flow("one-milo", 40000, async () => {
+    const o = overlay!;
+    const setPrefs = (p: object) => o.evaluate((x) => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set(x), p);
+    await setPrefs({ newMilo: true, miloBody: "block", newHome: true });
+    const el = o.locator(".milo-wrap .blockmilo");
+    await el.waitFor({ state: "attached", timeout: 5000 });
+    const opening = app!.waitForEvent("window", { timeout: 10000 });
+    await o.evaluate(() => (window as unknown as { milo: { home: { open: () => Promise<void> } } }).milo.home.open());
+    const home = await opening;
+    await home.locator('.bx-scene[data-away="0"]').waitFor({ state: "attached", timeout: 10000 });
+    await el.waitFor({ state: "detached", timeout: 5000 });
+    await home.close();
+    await el.waitFor({ state: "attached", timeout: 5000 });
+    await setPrefs({ newMilo: false, miloBody: "light", newHome: false });
+    return "home, then the screen again when home closed";
+  });
+
   // 8. Quit: "Quit Milo" in settings; the app exits on its own with code 0.
   await flow("quit", 20000, async () => {
     quitting = true;
