@@ -19,6 +19,8 @@ import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
+import type { ClassMemory } from "../../main/classMemory";
+import VoicePage from "./base/VoicePage";
 import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
 import "./base/base.css";
@@ -33,7 +35,7 @@ type Grade = { name: string; grade: number | null };
 type Msg = { role: "user" | "milo" | "work"; text: string; at: number };
 type Chat = { id: string; title: string; classId: string | null; at: number; messages: Msg[] };
 type Step = { text: string; at: number; state: "done" | "doing" };
-type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library";
+type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice";
 
 const DAY = 86400e3;
 const mono = "ui-monospace, 'SF Mono', Menlo, monospace";
@@ -127,7 +129,7 @@ export default function HomeApp() {
   /** the new Home base (pref newHome). Everything below is shared; only what is drawn differs. */
   const base = useBase();
   const [view, setView] = useState<View>(base ? "home" : "today");
-  useEffect(() => setView((v) => (base ? (v === "today" ? "home" : v) : v === "home" || v === "tools" || v === "library" ? "today" : v)), [base]);
+  useEffect(() => setView((v) => (base ? (v === "today" ? "home" : v) : v === "home" || v === "tools" || v === "library" || v === "voice" ? "today" : v)), [base]);
   const [classId, setClassId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<null | "cmdk" | "voice">(null);
   const [due, setDue] = useState<Due[] | null>(null);
@@ -664,9 +666,10 @@ export default function HomeApp() {
   }, []);
   const reads = (view === "chat" && !!chat) || overlay === "voice";
   const [asked, setAsked] = useState(0);
+  const [recording, setRecording] = useState(false); // Write Like Me has the mic
   useEffect(() => {
-    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut });
-  }, [base, win, gone, reads, screenOut, asked]);
+    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording });
+  }, [base, win, gone, reads, screenOut, recording, asked]);
   const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
   const [toolCourse, setToolCourse] = useState<string | null>(null);
   useEffect(() => {
@@ -728,6 +731,7 @@ export default function HomeApp() {
       const words = toolWords(t, course);
       setRoom(null);
       setLitTool(null);
+      if ("page" in t) return setView(t.page);
       if (t.quiet && !DEMO && !paused?.on) return void M.home.route(words.text);
       setChatId(null); // a tool starts its own chat, never the end of an old one
       chatIdRef.current = null;
@@ -860,6 +864,7 @@ export default function HomeApp() {
               <div className="hb-scroll">
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
+                {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
                 {place === "library" && <LibraryPage work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}
@@ -2634,6 +2639,16 @@ function ClassPage({ tools, cls, grade, due, checking = 0, chats, onAsk, onChat 
     void M.kit.notes().then((n) => setNotes(n.filter((x) => x.course === cls.name || x.course.startsWith(cls.name.split(" ")[0])).slice(0, 6)));
     void M.lib.list({ classId: cls.id, app: "study" }).then((l) => setSets(l.slice(0, 6) as { id: string; title: string; data: unknown }[]));
   }, [cls.id, cls.name]);
+  const [about, setAbout] = useState<ClassMemory | null>(null); // the heart (src/main/classMemory.ts), for the new Home base
+  const [heart, setHeart] = useState(0);
+  useEffect(() => {
+    const again = () => setHeart((n) => n + 1);
+    window.addEventListener("focus", again); // back from studying: the list is read again
+    return () => window.removeEventListener("focus", again);
+  }, []);
+  useEffect(() => {
+    if (tools) void M.classAbout(cls.id).then(setAbout, () => setAbout(null));
+  }, [!!tools, cls.id, heart]);
   const cards = (d: unknown) => ((d as { items?: unknown[] })?.items?.length ?? 0);
   const dueCard = (
         <section className={`hb-card ${tools ? "bx-due" : ""}`}>
@@ -2686,6 +2701,30 @@ function ClassPage({ tools, cls, grade, due, checking = 0, chats, onAsk, onChat 
       {!tools && <RulesCard cls={cls} />}
       {tools && dueCard}
       {tools}
+      {about && (about.weak.length > 0 || about.strong.length > 0) && (
+        <section className="hb-card bx-knows" aria-label="What Milo knows about you in this class">
+          <div className="hb-cardhead">
+            <span className="hb-kicker">WHAT MILO KNOWS</span>
+            <span className="hb-muted">{about.review ? `${about.review} ready to review` : ""}</span>
+          </div>
+          {about.weak.length > 0 && (
+            <p>
+              <b>Work on</b>
+              {about.weak.map((t) => (
+                <button key={t} className="bx-quiet" onClick={() => onAsk(`For ${cls.name}, teach me ${t}`)}>
+                  {t}
+                </button>
+              ))}
+            </p>
+          )}
+          {about.strong.length > 0 && (
+            <p>
+              <b>You know</b>
+              <span>{about.strong.join(", ")}</span>
+            </p>
+          )}
+        </section>
+      )}
       <div className="hb-grid2">
         {!tools && dueCard}
         {(!tools || notes.length > 0) && (

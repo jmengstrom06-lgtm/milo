@@ -341,3 +341,12 @@ log shows `barge_dropped`, no `lesson_line`).
   channel. The drift test also holds the import fence: only an allow-list may mention the registry, never `preload.ts` or a listening module.
 - **Done means:** all three pass on main before and after every slice B step. A new router kind, IPC channel or registry user fails
   one of them on purpose: classify it, or ask Jake. No AI, no network.
+
+### The heart, Write Like Me, study room rules (Dec 26, new Home base only)
+- **Tests:** `tests/classMemory.test.ts`, `tests/ownVoice.test.ts`, `tests/rooms.test.ts`, `tests/roomCode.test.ts`, `tests/studyRoomsSql.test.ts`
+  (a throwaway Postgres on this machine; the migration is NOT applied to any Supabase project, that is Jake's call).
+- `tests/sliceBPrivacy.test.ts` P7 stays red until Jake says yes to `milo:class-about`, `milo:own-voice`, `milo:own-voice-hear`.
+- **On the Mac:** Write, Write Like Me, Talk to Milo. The orange mic dot shows only between Record and Stop, and goes away when the
+  page is left, the window is covered or hidden, or Milo is paused. With hands-free on, say "OK Milo" inside an answer: he must not react, and the log
+  has no `milo:stt` or `flux` line for it. The words appear with wifi off. `voice.json` is the only file it leaves.
+- Then add 3 real papers, learn, rewrite a real draft: read every change against the original.

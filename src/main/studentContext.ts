@@ -14,6 +14,16 @@ export function setStudentContext(c: Partial<StudentContext>) {
       : ctx.classes,
   };
 }
+/** What the class memory has to say about a chat line (set by main: src/main/classMemory.ts). "" when it is about no class. */
+let memo: (text: string) => string = () => "";
+export const setClassMemo = (fn: typeof memo) => void (memo = fn);
+export function classMemo(text: string): string {
+  try {
+    return memo(String(text ?? "").slice(0, 2000));
+  } catch {
+    return ""; // a file that can't be read is no reason not to answer
+  }
+}
 /** A few lines for the brain's instructions. (pure given ctx) */
 export function contextPrompt(c: StudentContext = ctx): string {
   if (!c.portal && !c.classes.length) return "";

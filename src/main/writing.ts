@@ -3,6 +3,7 @@
 //  - citations: real sources (scholarly databases + the web, every one checked), MLA/APA, added to the doc
 // Pure decisions live in docEdit.ts and citations.ts (tested); this file talks to the AI and Google.
 
+import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
 import { accessToken, SUPABASE_ANON, SUPABASE_URL } from "./account";
 import { log as bb } from "./blackbox";
@@ -96,7 +97,7 @@ You are editing a college student's own paper, in place, while they watch. Make 
 - Never change direct quotations, citations, headings, the title, names, or the Works Cited / References list.
 - Each edit's "find" must be copied character for character from the document and sit inside one paragraph. Prefer whole sentences.
 - Fewer, meaningful edits beat many tiny word swaps. Don't edit the same sentence twice.
-${editBrief(ask, rubric)}`,
+${editBrief(ask, rubric)}${/Fix only grammar/.test(editBrief(ask, rubric)) ? "" : ownVoice()}`,
       tools: [EDIT_TOOL],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: `Document title: ${title}\n\n${text}` }],

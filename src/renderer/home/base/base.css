@@ -161,6 +161,50 @@
 .hb--base .bx-quiet:hover { background: rgba(190, 170, 240, 0.18); }
 .bx-note > div { margin: 18px 0; }
 
+/* Write Like Me */
+.bx-voice { max-width: 800px; }
+.bx-voice > section { margin-top: 18px; }
+.bx-voice h2 { margin: 0; font-size: 19px; font-weight: 550; letter-spacing: -0.02em; line-height: 1.35; }
+.bx-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-top: 22px; }
+.hb--base .bx-ways > button:not(.bx-link) { min-height: 84px; padding: 16px 20px; border-radius: 18px; background: #2b2050; box-shadow: 0 0 0 1px #7d5be0; text-align: left; color: var(--text); }
+.hb--base .bx-ways > button:not(.bx-link):hover { background: #352763; }
+.hb--base .bx-ways .bx-link { grid-column: 1 / -1; justify-self: start; min-height: 36px; }
+.bx-ways b { display: block; font-size: 17px; font-weight: 550; }
+.bx-ways small { display: block; margin-top: 3px; font-size: 14px; color: #cfc0f5; }
+.bx-voice textarea { display: block; width: 100%; margin: 14px 0; padding: 12px 14px; border: 0; border-radius: 12px; resize: vertical; background: #0e0b15; box-shadow: inset 0 0 0 1px var(--line2); color: var(--text); font: inherit; font-size: 16px; line-height: 1.55; }
+.bx-voice textarea:focus { outline: 2px solid #8f6bff; outline-offset: 0; }
+.bx-voice textarea::placeholder { color: #a79eb8; }
+.bx-voice ul { margin: 14px 0; padding-left: 20px; line-height: 1.6; color: #ebe6f3; }
+.bx-problem { margin: 14px 0 0; padding: 11px 14px; border-radius: 12px; background: #33202a; color: #ffd9de; }
+.bx-talk h2 { margin: 6px 0 16px; font-size: 24px; font-weight: 500; }
+.bx-rec { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.bx-rec span { flex: 1 1 220px; font-size: 14px; color: var(--muted); }
+.hb--base .bx-go.stop { background: #e5484d; }
+.bx-rec .live { display: flex; align-items: center; gap: 10px; font-size: 16px; color: #fff; font-variant-numeric: tabular-nums; }
+.bx-rec .live i { width: 12px; height: 12px; border-radius: 50%; background: #ff5c61; }
+.bx-switch { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text2); }
+.bx-switch input { width: 18px; height: 18px; accent-color: #8f6bff; }
+.bx-voice details { margin-top: 14px; }
+.bx-voice summary { min-height: 32px; cursor: pointer; color: #dccfff; }
+.bx-sample { display: flex; align-items: center; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.bx-sample span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bx-sample small { display: block; font-size: 13px; color: var(--muted); }
+.bx-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; padding: 16px 0; border-top: 1px solid var(--line); margin-top: 14px; }
+.bx-pair p { margin: 0; line-height: 1.6; color: #ebe6f3; overflow-wrap: anywhere; }
+.bx-pair p:first-child, .bx-pair[data-no] p:nth-child(2) { color: var(--muted); }
+.bx-pair[data-no] p:first-child { color: #ebe6f3; }
+.bx-pair small { display: block; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.bx-pair > div { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.bx-pair > div span { flex: 1; font-size: 14px; color: var(--muted); }
+.bx-fine { margin: 26px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+@media (max-width: 720px) { .bx-pair { grid-template-columns: 1fr; } }
+
+/* what Milo knows, on a class page */
+.hb--base .bx-knows { margin-bottom: 20px; }
+.bx-knows p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+.bx-knows p b { flex: 0 0 76px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.bx-knows p span { flex: 1; color: var(--text2); }
+
 /* the pages Home base already had, in the new look */
 .hb--base .hb-primary, .hb--base .hb-ghost { border-radius: 12px; padding: 0 16px; }
 .hb--base .hb-primary { background: var(--purple); }

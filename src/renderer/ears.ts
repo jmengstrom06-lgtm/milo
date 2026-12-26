@@ -754,6 +754,21 @@ export class Ears {
     this.onState("waiting");
   }
 
+  private deaf = false;
+  /** Home base is recording an answer for Write Like Me, which never leaves this Mac: until that ends, nothing the mic
+   *  brings is looked at here, in any mode, not even for "Milo". A line half heard, or streaming, is dropped now. */
+  setDeaf(on: boolean) {
+    if (this.deaf === on) return;
+    this.deaf = on;
+    if (on && this.mode === "once") void this.setMode("off"); // a follow-up window never waits behind a recording
+    this.closeEarly("deaf");
+    this.stopStream();
+    this.resetUtterance();
+    this.sampleAt += RATE;
+    this.hist = [];
+    this.pauseEngine();
+  }
+
   /** Ignore the mic while Milo is talking so he doesn't hear himself.
    *  The first ~0.8s of each line only measures how loud his own voice is in the mic; after that,
    *  you have to be clearly louder than him to interrupt. allowBargeIn=false turns interrupting off for this line. */
@@ -1203,6 +1218,7 @@ export class Ears {
   }
 
   private frame(input: Float32Array, band: Float32Array) {
+    if (this.deaf) return;
     if (this.mode === "off") return;
     const data = new Float32Array(input); // copy: the browser reuses the buffer
     const at = this.sampleAt;

@@ -37,7 +37,7 @@ const Mark = () => (
 );
 
 // ---------- sidebar ----------
-export type Place = "home" | "today" | "library" | "did" | "settings" | "chat" | "class" | "tools" | "milo";
+export type Place = "home" | "today" | "library" | "did" | "settings" | "chat" | "class" | "tools" | "milo" | "voice";
 export function Side(p: {
   open: boolean;
   place: Place;

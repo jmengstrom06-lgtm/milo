@@ -218,6 +218,13 @@ contextBridge.exposeInMainWorld("milo", {
     list: () => ipcRenderer.invoke("milo:wrong-list"),
     remove: (id: string) => ipcRenderer.invoke("milo:wrong-delete", id),
   },
+  /** what Milo knows about one class (src/main/classMemory.ts) */
+  classAbout: (id: string) => ipcRenderer.invoke("milo:class-about", id),
+  /** Write Like Me (src/main/ownVoiceIpc.ts) */
+  ownVoice: {
+    ask: (a: unknown) => ipcRenderer.invoke("milo:own-voice", a),
+    hear: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:own-voice-hear", wav),
+  },
   work: {
     list: () => ipcRenderer.invoke("milo:work-list"),
     save: (w: unknown) => ipcRenderer.invoke("milo:work-save", w),

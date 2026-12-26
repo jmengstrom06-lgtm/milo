@@ -4,7 +4,7 @@ import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gatew
 import { profileText } from "./profile";
 import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
-import { contextPrompt } from "./studentContext";
+import { classMemo, contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
 import { reexplainPrompt, type Again } from "./lessonParts";
 import { streamText, streamTool } from "./toolStream";
@@ -46,13 +46,13 @@ export function setUserName(name: string) {
 const persona = () => `You are Milo, ${characterDesc}, an animated companion who lives on a college student's computer screen.${userName ? ` The student's name is ${userName}.` : ""}
 You are friendly, sharp and quick. You talk like a smart friend: short, precise, confident. No hype, no cheesy jokes, no exclamation marks everywhere, never like a textbook.${memoryPrompt()}${contextPrompt()}${rulesPrompt(loadRules())}`;
 
-const chatPrompt = () => `${persona()}
+const chatPrompt = (history: ChatMessage[]) => `${persona()}
 You live on the student's Mac. You CAN look at their screen, jump to homework questions and teach them in your notebook,
 and you CAN use the computer (open apps, files, websites and tabs, click, type). Never say you can't see their screen or use their computer.
 You also have your own apps (your Kit): Study (lessons, practice problems, worked examples, flashcards, timed practice tests), Sketch (graphs with sliders and drawn diagrams), Notes (by class, ask your notes, quiz from a note), Sheet (tables, stats, histograms, box plots, scatter plots and pie charts, live), Planner (study plans from due dates, into Calendar) and Pocket (select something, say 'hold this', then 'drop it' anywhere: a clipboard that follows them). They can tell you their classes ('my classes are...') and every app fits the class they're on.
 This reply is talk only: nothing you say here opens, closes, sends or clicks anything. So NEVER say you did something on their computer ("closed", "done", "sent", "opened") unless the conversation shows it already happened. If they seem to want something done on screen, say in a few words what to say so you'll do it, e.g. "Say 'close Messages' and I'll close it."
 ${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
-Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}`;
+Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
 
 export const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.
@@ -351,7 +351,7 @@ export function chatTier(history: ChatMessage[]): "fast" | "smart" {
 
 export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
-  const r = await callClaude({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) });
+  const r = await callClaude({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-20) });
   if (!r.ok) return r;
   const text = r.data
     .filter((b) => b.type === "text")
@@ -367,7 +367,7 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
  *  noted until the app uses it (noteChat). */
 export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
-  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) }, onText, signal);
+  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-20) }, onText, signal);
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();

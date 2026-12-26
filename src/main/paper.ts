@@ -1,6 +1,7 @@
 // Milo writes a paper: plan it, find real sources (checked), open a Google Doc and write it in section by
 // section while the student watches, then the Works Cited / References page. Formatting lives in paperFormat.ts.
 
+import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
@@ -119,7 +120,7 @@ async function writeSectionOnce(ask: PaperAsk, p: Plan, i: number, sources: (Sou
     model: models.smart(),
     max_tokens: room,
     system: `You write one section of a college ${ask.kind} at a strong undergraduate level: clear, specific, confident, varied sentences, no filler, no clichés ("in today's world", "delve", "tapestry"), no bullet points, no headings. Write ONLY this section's paragraphs, separated by blank lines. Length: ${Math.round(s.words * 0.9)} to ${Math.round(s.words * 1.1)} words. Stay inside that range.
-Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.${ask.brief ? `\nThis completes a real class assignment. Do exactly what it asks, in the voice it asks for (first person for journals and reflections):\n${ask.brief.slice(0, 3000)}` : ""}`,
+Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.${ask.brief ? `\nThis completes a real class assignment. Do exactly what it asks, in the voice it asks for (first person for journals and reflections):\n${ask.brief.slice(0, 3000)}` : ""}${ownVoice()}`,
     messages: [
       {
         role: "user",

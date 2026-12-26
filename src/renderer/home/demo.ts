@@ -60,6 +60,7 @@ export function withDemo(real: Window["milo"]): Window["milo"] {
     ],
     estimate: { low: 40, high: 65, answers: 33 },
   };
+  const demoVoice = { on: true, edited: false, learned: now, card: ["Starts with the point, then explains it.", "Short sentences, about 14 words.", "Says \"the thing is\" before the main idea."], samples: [{ id: "s1", kind: "paper", title: "Gatsby essay", text: "", words: 1240, at: now - 1 }, { id: "s2", kind: "talk", title: "Something you learned this year", text: "", words: 212, at: now - 1 }] };
   const steps: ((s: { say: string; action: string }) => void)[] = [];
   const echo: ((e: { kind: string; payload: unknown }) => void)[] = [];
   const answer = (text: string) => {
@@ -89,6 +90,12 @@ export function withDemo(real: Window["milo"]): Window["milo"] {
       { label: "4. Interval", answer: "49.7 to 55.1", filled: false },
       { label: "5. What would you do?", answer: "This one asks for your own opinion, so I left it for you.", filled: false, check: true },
     ] }]) },
+    classAbout: (id: string) => P(id === "d3" ? { classId: id, name: "Cell Biology", weak: ["Enzyme kinetics", "Cell signaling"], strong: ["Membranes"], review: 1, homework: [], notes: [], sets: [], files: [] } : null),
+    ownVoice: {
+      // the sample student's page: nothing they type or say is read, saved or sent
+      ask: (a: { do: string }) => P(a.do === "learn" || a.do === "rewrite" ? { ok: false, text: "This is demo mode. Turn it off in Settings and I'll do it for real." } : /files|paste|talk/.test(a.do) ? { state: demoVoice, problems: [{ name: "", why: "This is demo mode, so nothing is saved." }] } : a.do === "ears" ? { ready: true, can: true } : { state: demoVoice, problems: a.do === "get" ? [] : [{ name: "", why: "This is demo mode, so nothing changes." }] }),
+      hear: () => P({ ok: false, why: "paused" }),
+    },
     activity: { ...real.activity, list: () => P(acts), undo: () => P({ ok: true, text: "Demo: nothing real to undo." }) },
     onTaskStep: (cb: (s: { say: string; action: string }) => void) => (steps.push(cb), () => {}),
     google: { ...real.google, status: () => P({ ready: true, connected: true, email: "sample.student@demo.edu" }) },

@@ -121,7 +121,7 @@ describe("the tools", () => {
   it("every tool says something, or gives the student a sentence to finish", () => {
     const all = GROUPS.flatMap((g) => TOOLS[g]);
     expect(new Set(all.map((t) => t.name)).size).toBe(all.length);
-    for (const t of all) "say" in t ? expect(t.say.length).toBeGreaterThan(4) : expect(t.fill).toMatch(/\S $/);
+    for (const t of all) "page" in t ? expect(t.page).toBe("voice") : "say" in t ? expect(t.say.length).toBeGreaterThan(4) : expect(t.fill).toMatch(/\S $/);
   });
   it("never promises to beat a detector or to turn work in", () => {
     expect(JSON.stringify(TOOLS)).not.toMatch(/detect|undetect|humaniz|submit|turn it in for/i);

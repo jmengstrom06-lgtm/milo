@@ -4,12 +4,12 @@ import type { WorkItem } from "../../../main/work";
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
 /** say = he does it right away. fill = it goes in the message box and the student finishes the sentence.
  *  inClass = the same words when the tool is opened in a class ({c} is the class). */
-export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string });
+export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string } | { /** opens a page of its own */ page: "voice" });
 
 /** Every tool here is something Milo can already do today, said in words he already understands. A tool that isn't built
  *  is not on this list (claude/aevos-tool-map-dec25.md in the project has the whole plan). The first one in each room is its
  *  main tool, and the first four are what opens under the message box. Main tools Jake chose Dec 26: Snap and Solve,
- *  Write Like Me (joins Write, first, when it is built), Study guide, Find sources, My week. */
+ *  Write Like Me, Study guide, Find sources, My week. */
 export const TOOLS: Record<ToolGroup, Tool[]> = {
   Solve: [
     { name: "Snap and Solve", what: "Drag a box around it", say: "Let me pick an area", quiet: true },
@@ -20,6 +20,7 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
     { name: "Fill in this worksheet", what: "He types, you check", say: "Fill in this worksheet for me" },
   ],
   Write: [
+    { name: "Write Like Me", what: "Milo learns how you sound", page: "voice" },
     { name: "Write a paper", what: "With real sources", fill: "Write a 3 page paper on ", inClass: "Write a 3 page paper for {c} on " },
     { name: "Edit my paper", what: "You approve each change", say: "Edit my paper" },
     { name: "Discussion post", what: "A draft in your own style", say: "Help me answer this week's discussion", inClass: "Help me answer this week's discussion in {c}" },
@@ -50,6 +51,7 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
 export const IN_ROOM = 4;
 /** What a tool does when it's clicked: words sent now, or words to finish. In a class, it already knows the class. */
 export function toolWords(t: Tool, course: string | null): { text: string; send: boolean } {
+  if ("page" in t) return { text: "", send: false };
   const plain = "say" in t ? t.say : t.fill;
   const text = course && t.inClass ? t.inClass.replace("{c}", course) : plain;
   return { text, send: !/\s$/.test(text) };

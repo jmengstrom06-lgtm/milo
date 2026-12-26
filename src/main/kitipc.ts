@@ -22,6 +22,8 @@ import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
+  /** what Milo knows about a class, as lines for the prompt (src/main/classMemory.ts) */
+  about?: (classId: string) => string;
   /** The address of the homework tab, also when the student types to Milo in front of it. */
   homeworkTab?: () => Promise<string>;
   /** The problem he names, read from the homework that is open. */
@@ -57,6 +59,7 @@ function save(name: string, v: unknown) {
 
 export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number; /** its Google Doc */ doc?: string; /** a study guide Milo built (never counted as class material) */ kind?: "guide" };
 /** Add a note from elsewhere in Milo (lecture notes). Returns it. */
+export const allNotes = () => load<Note[]>("notes.json", []);
 export function addNote(n: { title: string; course: string; body: string }): Note {
   const notes = load<Note[]>("notes.json", []);
   const note: Note = { id: Date.now().toString(36), title: n.title.slice(0, 200), course: n.course.slice(0, 80) || "General", body: n.body.slice(0, 100000), created: Date.now(), updated: Date.now() };
@@ -100,7 +103,7 @@ export function registerKit(d: Deps) {
   const handle = (ch: string, fn: (e: Electron.IpcMainInvokeEvent, ...a: any[]) => unknown) =>
     ipcMain.handle(ch, (e, ...a) => {
       const c = stepClass();
-      setClassCtx(classLine(c));
+      setClassCtx(classLine(c) + (c ? d.about?.(c.id) ?? "" : ""));
       if (c) bb("kit", "class", { ch, class: c.name, task: kitTask.current()?.task ?? 0 });
       return fn(e, ...a);
     });

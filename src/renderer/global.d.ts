@@ -362,7 +362,7 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
+        action: (a: { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
@@ -468,6 +468,13 @@ declare global {
         send: (input: MiloWrongInput) => Promise<{ ok: boolean; needConsent?: boolean; text: string; id?: string }>;
         list: () => Promise<{ ok: boolean; reports: MiloWrongSent[]; text?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; text: string }>;
+      };
+      /** what Milo knows about one class, read from this Mac (src/main/classMemory.ts) */
+      classAbout: (id: string) => Promise<import("../main/classMemory").ClassMemory | null>;
+      /** Write Like Me: everything stays in one file on this Mac; the recorded answers are never kept */
+      ownVoice: {
+        ask: <T = { state: import("../main/ownVoice").VoiceState; problems: { name: string; why: string }[] }>(a: { do: "ears" | "get" | "files" | "paste" | "talk" | "remove" | "set" | "forget" | "learn" | "rewrite"; id?: string; text?: string; title?: string; card?: string[]; on?: boolean }) => Promise<T>;
+        hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;
       };
       /** the homework Milo brought home (src/main/work.ts): saved on this Mac, never synced */
       work: {

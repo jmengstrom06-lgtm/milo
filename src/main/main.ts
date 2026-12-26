@@ -40,10 +40,14 @@ import { SimDoc } from "./docSim";
 import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
-import { registerKit } from "./kitipc";
+import { allNotes, registerKit } from "./kitipc";
 import { prebuild } from "./studyToday";
 import { screenSeen, seenFromLocate } from "./taskClass";
-import { registerLibrary } from "./library";
+import { listItems, registerLibrary } from "./library";
+import { loadIndex } from "./classFiles";
+import { dueTopics, topicStates, weakTopics } from "./studyStore";
+import { classBrief, joinClass, type ClassMemory } from "./classMemory";
+import { registerOwnVoice } from "./ownVoiceIpc";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
 import { makeGamePlan } from "./homework";
@@ -57,7 +61,7 @@ import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
 import { asideFor, homeWin, openHome, toHome, whenHomeGone } from "./home";
 import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, forgetLectureNote, lectureNow, startLecture } from "./lecture";
-import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
+import { classFor, classNamed, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
@@ -119,12 +123,12 @@ import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, re
 import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
-import { registerWork } from "./work";
+import { registerWork, work } from "./work";
 import { looksLikeRubric, NEW_LOOK_KEY, newLookToggle, prefs, setPrefs, withEnv, type Prefs } from "./prefs";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
-import { setStudentContext, type StudentContext } from "./studentContext";
+import { setClassMemo, setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
@@ -143,7 +147,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
 // (sweep-step and sweep-read write their own lines: counts and milliseconds, never what is on the page)
-const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:own-voice", "milo:own-voice-hear", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -161,7 +165,7 @@ const brief = (v: unknown): unknown => {
 const rec = startRecord(LOG_DIR, logStamp, app.getVersion());
 if (rec) bb("main", "record_on", {}); // (a label: the timeline shows that this session was recorded)
 // (sound going by frame by frame, and the timeline's own lines: far too many, and nothing a replay needs)
-const REC_SKIP = new Set(["milo:wake-feed", "milo:flux-audio", "milo:log", "milo:log-quiet", "milo:set-clickable", "milo:frog-rect"]);
+const REC_SKIP = new Set(["milo:own-voice", "milo:own-voice-hear", "milo:wake-feed", "milo:flux-audio", "milo:log", "milo:log-quiet", "milo:set-clickable", "milo:frog-rect"]);
 {
   const orig = ipcMain.handle.bind(ipcMain);
   (ipcMain as unknown as { handle: typeof ipcMain.handle }).handle = (channel, fn) =>
@@ -175,7 +179,7 @@ const REC_SKIP = new Set(["milo:wake-feed", "milo:flux-audio", "milo:log", "milo
         return out;
       } catch (err) {
         const ms = done();
-        bb("ipc", channel.replace("milo:", "") + "_crash", { ms, args: brief(args), error: String((err as Error)?.stack ?? err) });
+        bb("ipc", channel.replace("milo:", "") + "_crash", { ms, args: QUIET.has(channel) ? "" : brief(args), error: String((err as Error)?.stack ?? err) });
         if (rec && !REC_SKIP.has(channel)) rec.ask(channel, args, { error: String((err as Error)?.message ?? err) }, ms, true);
         throw err;
       }
@@ -3404,6 +3408,37 @@ registerWork(async (whole) => {
   const mine = name ? loadClasses().classes.find((k) => plain(k.name) === name || name.startsWith(plain(k.name)) || plain(k.name).startsWith(name)) : undefined;
   return { of, title: (about?.Title ?? "").replace(/\.(pdf|docx?)$/i, ""), course, classId: mine?.id ?? null };
 });
+// ---------- The heart: what Milo knows about one class (src/main/classMemory.ts reads what is already on this Mac) ----------
+const classAbout = (id: string): ClassMemory | null => {
+  const all = loadClasses().classes, k = all.find((c) => c.id === id);
+  if (!k) return null;
+  const states = topicStates(k.id);
+  return joinClass({
+    klass: k,
+    others: all.filter((c) => c.id !== k.id).map((c) => c.name),
+    states,
+    weak: weakTopics(states, 5),
+    due: dueTopics(states, Date.now()),
+    work: work.list(),
+    notes: allNotes(),
+    sets: listItems({ classId: k.id, app: "study" }),
+    files: (loadIndex(k.id)?.files ?? []).map((f) => f.title),
+  });
+};
+/** Lines for a prompt. Only with the new Home base, where the student can see the same list on the class page. */
+const classLines = (id: string): string => {
+  try {
+    return withEnv(prefs()).newHome ? classBrief(classAbout(id)) : "";
+  } catch {
+    return ""; // a broken file never stops a tool
+  }
+};
+ipcMain.handle("milo:class-about", (_e, id: string) => classAbout(String(id)));
+setClassMemo((text) => {
+  const k = classNamed(text);
+  return k ? classLines(k.id) : "";
+});
+registerOwnVoice(() => withEnv(prefs()).newHome === true);
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes
@@ -3564,6 +3599,7 @@ onRemember((fact, how) =>
   did({ kind: "memory", title: how === "asked" ? `Remembered: ${fact}` : `Learned about you: ${fact}`, undo: { type: "memory_forget", data: { fact } } })
 );
 registerKit({
+  about: classLines,
   homeworkTab,
   homeworkProblem,
   captureJpeg: async () => {

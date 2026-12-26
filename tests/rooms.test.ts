@@ -8,11 +8,11 @@ const all = GROUPS.flatMap((g) => TOOLS[g]);
 const tool = (n: string) => all.find((t) => t.name === n)!;
 
 describe("the rooms", () => {
-  it("open with Jake's main tool (Write Like Me joins Write when it is built)", () => {
-    expect(GROUPS.map((g) => TOOLS[g][0].name)).toEqual(["Snap and Solve", "Write a paper", "Study guide", "Find sources", "My week"]);
+  it("open with Jake's main tool", () => {
+    expect(GROUPS.map((g) => TOOLS[g][0].name)).toEqual(["Snap and Solve", "Write Like Me", "Study guide", "Find sources", "My week"]);
   });
   it("never show a tool that isn't built", () => {
-    expect(all.map((t) => t.name).join("|")).not.toMatch(/write like me|plagiarism|gpa|photo/i);
+    expect(all.map((t) => t.name).join("|")).not.toMatch(/plagiarism|humaniz|detector|gpa|photo/i);
   });
   it("show 3 or 4 tools, never a wall", () => {
     expect(IN_ROOM).toBe(4);
@@ -30,6 +30,7 @@ describe("a tool opened in a class", () => {
     for (const t of all) expect(toolWords(t, null).text).not.toContain("{c}");
     for (const t of all) expect(toolWords(t, "Stats").text).not.toContain("{c}");
     expect(toolWords(tool("Final exam"), null).send).toBe(false);
+    expect(toolWords(tool("Write Like Me"), "Stats")).toEqual({ text: "", send: false }); // it opens its own page: nothing is ever sent for it
   });
   it("exact commands stay exactly as the app knows them, in a class too", () => {
     for (const n of ["Snap and Solve", "Check my work", "Edit my paper", "Cite this page", "Answer this homework"]) expect(toolWords(tool(n), "Stats")).toEqual(toolWords(tool(n), null));

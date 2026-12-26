@@ -6488,6 +6488,7 @@ export default function App() {
   const newBase = useBase();
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
   const homeNow = newBase ? homeSays : NOT_HOME;
+  useEffect(() => ears.current?.setDeaf(homeNow.rec), [homeNow.rec]); // (off with the new Home base: never stuck)
   const needed = screenNeeds(
     {
       work: setup || !!lesson || sweepOn || working || !!offer || !!nudge || !!preflight || menu || chatOpen || !!picking || watching,

@@ -131,6 +131,8 @@ export function whisperBin(): string | null {
   return candidates.find((c) => fs.existsSync(c)) ?? null;
 }
 
+/** This Mac has the tool that turns speech into words (its model may still be on the way). */
+export const canHear = () => !!whisperBin();
 export const localEars: LocalEars = {
   ready: () => eChecked && !!whisperBin() && isReady(modelsDir(), whisperModel()),
   prepare() {

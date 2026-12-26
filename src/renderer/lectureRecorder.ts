@@ -76,7 +76,7 @@ export class LectureRecorder {
   }
 }
 
-function encodeWav(frames: Float32Array[], rate: number): ArrayBuffer {
+export function encodeWav(frames: Float32Array[], rate: number): ArrayBuffer {
   const n = frames.reduce((a, f) => a + f.length, 0);
   const buf = new ArrayBuffer(44 + n * 2);
   const v = new DataView(buf);

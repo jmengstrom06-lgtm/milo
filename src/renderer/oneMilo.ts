@@ -1,6 +1,6 @@
 // One Milo: he is drawn in Home base or on the student's screen, never in both. Home owns the truth about its own
 // window (can it be seen, has he walked off yet) and tells the screen; the screen tells home when it needs him.
-//   home   -> screen: { here, front, reads }   screen -> home: { out }
+//   home   -> screen: { here, front, reads, rec }   screen -> home: { out }
 // The screen draws him exactly when home doesn't. Only his body: cards, answers and the mic sign always stay.
 
 export type HomeWhere = {
@@ -12,14 +12,16 @@ export type HomeWhere = {
   reads: boolean;
   /** what home believes the screen last asked for (so a message that got lost is sent again) */
   out: boolean;
+  /** Home base is recording an answer (Write Like Me): the wake listener looks away until it ends */
+  rec: boolean;
 };
-export const NOT_HOME: HomeWhere = { here: false, front: false, reads: false, out: false };
+export const NOT_HOME: HomeWhere = { here: false, front: false, reads: false, out: false, rec: false };
 
 /** A message from home, or nothing: anything malformed means he is not there, so he can never vanish from both. */
 export function readWhere(a: unknown): HomeWhere | null {
   const m = a as { kind?: unknown } & Partial<Record<keyof HomeWhere, unknown>>;
   if (!m || m.kind !== "where") return null;
-  return { here: m.here === true, front: m.front === true, reads: m.reads === true, out: m.out === true };
+  return { here: m.here === true, front: m.front === true, reads: m.reads === true, out: m.out === true, rec: m.rec === true };
 }
 
 export type ScreenState = {

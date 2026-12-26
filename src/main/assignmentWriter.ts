@@ -3,6 +3,7 @@
 // real experiences where the work needs them (marked spots for them to fill when they skipped a question:
 // never invented), then the reference list and a check against every requirement.
 
+import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
 import { citeLine, split, type Source as Cite } from "./citations";
@@ -478,7 +479,7 @@ ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
 Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Every in-text citation must be one of the "cite as" forms above (or a textbook below): never cite a work from memory, and never cite a study that an abstract only mentions. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}
 Never state as fact anything about how the student worked (their research steps, drafts, tools, AI use, what they checked). Only if THIS part's own goal or structure asks for that, write a "[YOUR EXAMPLE: ...]" placeholder telling them what to describe; otherwise leave it out entirely.
 A made-up organization or scenario must be plainly framed as hypothetical ("Consider a hypothetical..."); never present an invented company, person or event as real or as the student's own.
-${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people, feelings, reactions, habits or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
+${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people, feelings, reactions, habits or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}${ownVoice()}`,
     messages: [
       {
         role: "user",
