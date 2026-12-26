@@ -55,7 +55,7 @@ import { awayWatch } from "./away";
 import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailSendDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
 import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
-import { homeWin, openHome, toHome, whenHomeGone } from "./home";
+import { asideFor, homeWin, openHome, toHome, whenHomeGone } from "./home";
 import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, forgetLectureNote, lectureNow, startLecture } from "./lecture";
 import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
@@ -3407,7 +3407,12 @@ registerWork(async (whole) => {
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes
-ipcMain.on("milo:home-route", (_e, text: string) => overlay?.webContents.send("milo:route-text", String(text ?? "").slice(0, 4000)));
+ipcMain.on("milo:home-route", (_e, text: string) => {
+  const ask = String(text ?? "").slice(0, 4000);
+  const pass = () => void (overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:route-text", ask));
+  if (isPaused()) pass();
+  else asideFor(ask, pass);
+});
 ipcMain.on("milo:home-action", (_e, a: unknown) => overlay?.webContents.send("milo:home-action", a));
 whenHomeGone(() => overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:home-action", { kind: "where", here: false })); // (one Milo: he is on the screen again)
 ipcMain.on("milo:home-talk", () => !isPaused() && overlay?.webContents.send("milo:talk"));

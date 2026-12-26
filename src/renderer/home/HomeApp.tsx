@@ -17,9 +17,9 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { freshWork, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
+import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
-import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Side, ToolRow, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
+import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
 import "./base/base.css";
 
@@ -667,6 +667,12 @@ export default function HomeApp() {
   useEffect(() => {
     if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut });
   }, [base, win, gone, reads, screenOut, asked]);
+  const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
+  const [toolCourse, setToolCourse] = useState<string | null>(null);
+  useEffect(() => {
+    setRoom(view === "class" ? "Study" : null);
+    setLitTool(null);
+  }, [view, classId]);
   const [justBack, setJustBack] = useState(false);
   const wasOut = useRef(false);
   useEffect(() => {
@@ -718,14 +724,19 @@ export default function HomeApp() {
     const unit = unitFor(winH.h, winH.w);
     const go = (v: View) => setView(v);
     const use = (t: Tool) => {
-      if ("say" in t) return send(t.say);
-      setChatId(null);
+      const course = place === "class" && cls ? cls.name : place === "tools" ? toolCourse : null; // (All tools opened from a class keeps the class)
+      const words = toolWords(t, course);
+      setRoom(null);
+      setLitTool(null);
+      if (t.quiet && !DEMO && !paused?.on) return void M.home.route(words.text);
+      setChatId(null); // a tool starts its own chat, never the end of an old one
       chatIdRef.current = null;
-      setDraft(t.fill);
-      setView("home");
+      if (words.send) return send(words.text);
+      if (place !== "class") setView("home");
+      setDraft(words.text);
       window.setTimeout(() => {
         inputRef.current?.focus();
-        inputRef.current?.setSelectionRange(t.fill.length, t.fill.length);
+        inputRef.current?.setSelectionRange(words.text.length, words.text.length);
       }, 40);
     };
     const connect = () => (portal ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3)) : send("Help me connect my school's D2L"));
@@ -769,7 +780,7 @@ export default function HomeApp() {
         draft={draft}
         setDraft={setDraft}
         placeholder={place === "class" && cls ? `Ask about ${cls.name}` : "Ask anything, or tell Milo what to do"}
-        onSend={(t) => send(place === "class" && cls && t.trim() && !/\b(class|course)\b/i.test(t) ? `${t} (for ${cls.name})` : t)}
+        onSend={(t) => send(place === "class" && cls ? forClass(t, cls.name) : t)}
         onScreen={() => send("Look at my screen and help me with this")}
         onVoice={openVoice}
         deploy={deploying}
@@ -785,6 +796,7 @@ export default function HomeApp() {
         doc={paper?.url ? () => M.openUrl(paper.url!) : null}
       />
     );
+    const rooms = <Rooms open={room} onOpen={setRoom} onUse={use} onLight={setLitTool} onAll={(g) => (setRoom(null), setToolCourse(place === "class" && cls ? cls.name : null), setToolGroup(g), setView("tools"))} />;
     const name = localStorage.getItem("milo.name") || "You";
     return (
       <div className="hb hb--base" data-place={place} data-deploy={deploying && place === "home" ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
@@ -841,12 +853,12 @@ export default function HomeApp() {
                 }}
               />
               {box}
-              <ToolRow onLight={setLitTool} onPick={(g) => (setToolGroup(g), setView("tools"))} />
+              {!deploying && rooms}
             </div>
           ) : (
             <>
               <div className="hb-scroll">
-                {pages}
+                {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "library" && <LibraryPage work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
@@ -860,6 +872,7 @@ export default function HomeApp() {
   }
 
   // ---------------- what both looks share: the pages, and what lies over them ----------------
+  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   const pages = (
     <>
       {DEMO && (
@@ -1322,7 +1335,7 @@ export default function HomeApp() {
       )}
 
       {/* ================= CLASS ================= */}
-      {view === "class" && cls && <ClassPage cls={cls} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />}
+      {view === "class" && cls && classPage()}
 
       {/* ================= WHAT MILO DID ================= */}
       {view === "did" && (
@@ -2613,7 +2626,7 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
 }
 
 /** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
-function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+function ClassPage({ tools, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
@@ -2622,8 +2635,31 @@ function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cl
     void M.lib.list({ classId: cls.id, app: "study" }).then((l) => setSets(l.slice(0, 6) as { id: string; title: string; data: unknown }[]));
   }, [cls.id, cls.name]);
   const cards = (d: unknown) => ((d as { items?: unknown[] })?.items?.length ?? 0);
+  const dueCard = (
+        <section className={`hb-card ${tools ? "bx-due" : ""}`}>
+          <div className="hb-cardhead">
+            <span className="hb-kicker">DUE</span>
+            <span className="hb-muted">{due.length}</span>
+          </div>
+          {due.slice(0, 6).map((d, i) => (
+            <div key={i}>
+              <button className="hb-due" aria-expanded={pick === i} onClick={() => setPick((p) => (p === i ? null : i))}>
+                <span className="hb-when">{whenShort(d.due_iso)}</span>
+                <i style={{ background: cls.color }} aria-hidden="true" />
+                <span className="hb-duetext">
+                  <b>{d.title}</b>
+                  <em>{d.due}</em>
+                </span>
+                <span />
+              </button>
+              {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={(kind, item) => (setPick(null), M.home.action({ kind, item }))} />}
+            </div>
+          ))}
+          {!due.length && <p className="hb-empty">{checking > 0 ? "Still checking D2L…" : "Nothing due right now."}</p>}
+        </section>
+  );
   return (
-    <div className="hb-page hb-rise">
+    <div className={`hb-page hb-rise ${tools ? "bx-class" : ""}`}>
       <div className="hb-hello">
         <div>
           <div className="hb-code">
@@ -2647,29 +2683,12 @@ function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cl
           </div>
         </div>
       </div>
-      <RulesCard cls={cls} />
+      {!tools && <RulesCard cls={cls} />}
+      {tools && dueCard}
+      {tools}
       <div className="hb-grid2">
-        <section className="hb-card">
-          <div className="hb-cardhead">
-            <span className="hb-kicker">DUE</span>
-            <span className="hb-muted">{due.length}</span>
-          </div>
-          {due.slice(0, 6).map((d, i) => (
-            <div key={i}>
-              <button className="hb-due" aria-expanded={pick === i} onClick={() => setPick((p) => (p === i ? null : i))}>
-                <span className="hb-when">{whenShort(d.due_iso)}</span>
-                <i style={{ background: cls.color }} aria-hidden="true" />
-                <span className="hb-duetext">
-                  <b>{d.title}</b>
-                  <em>{d.due}</em>
-                </span>
-                <span />
-              </button>
-              {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={(kind, item) => (setPick(null), M.home.action({ kind, item }))} />}
-            </div>
-          ))}
-          {!due.length && <p className="hb-empty">{checking > 0 ? "Still checking D2L…" : "Nothing due right now."}</p>}
-        </section>
+        {!tools && dueCard}
+        {(!tools || notes.length > 0) && (
         <section className="hb-card">
           <div className="hb-cardhead">
             <span className="hb-kicker">LECTURE NOTES</span>
@@ -2688,6 +2707,8 @@ function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cl
           ))}
           {!notes.length && <p className="hb-empty">Say “listen to my {cls.name.split(" ")[0]} lecture” in class and notes show up here.</p>}
         </section>
+        )}
+        {(!tools || sets.length > 0) && (
         <section className="hb-card">
           <div className="hb-cardhead">
             <span className="hb-kicker">FLASHCARDS</span>
@@ -2706,6 +2727,8 @@ function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cl
           ))}
           {!sets.length && <p className="hb-empty">Flashcards from lectures and study sessions land here.</p>}
         </section>
+        )}
+        {(!tools || chats.length > 0) && (
         <section className="hb-card">
           <div className="hb-cardhead">
             <span className="hb-kicker">CHATS</span>
@@ -2724,7 +2747,9 @@ function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cl
           ))}
           {!chats.length && <p className="hb-empty">Ask about this class below.</p>}
         </section>
+        )}
       </div>
+      {tools && <RulesCard cls={cls} />}
     </div>
   );
 }

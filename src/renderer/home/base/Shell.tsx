@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
 import type { LibItem, Note } from "../../kit/types";
-import { findTools, GROUPS, workLine, workText, type Tool, type ToolGroup } from "./data";
+import { findTools, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
 type Item = { title: string; course: string; due: string; due_iso?: string };
@@ -137,17 +137,38 @@ export function Greeting({ line, onMilo }: { line: HomeLine; onMilo: () => void 
   );
 }
 
-export function ToolRow({ onPick, onLight }: { onPick: (g: ToolGroup | null) => void; onLight: (g: ToolGroup | null) => void }) {
+/** The five rooms. A click opens the room's best tools right here; nothing else on the page moves away. */
+export function Rooms({ open, onOpen, onUse, onAll, onLight }: { open: ToolGroup | null; onOpen: (g: ToolGroup | null) => void; onUse: (t: Tool) => void; onAll: (g: ToolGroup | null) => void; onLight: (g: ToolGroup | null) => void }) {
+  const close = useRef(onOpen);
+  close.current = onOpen;
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: globalThis.KeyboardEvent) => e.key === "Escape" && !document.querySelector(".hb-scrim, .hb-voice") && close.current(null); // (a window on top closes first)
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open]);
   return (
-    <div className="bx-tools" onMouseLeave={() => onLight(null)}>
-      {GROUPS.map((g) => (
-        <button key={g} onClick={() => onPick(g)} onMouseEnter={() => onLight(g)} onFocus={() => onLight(g)} onBlur={() => onLight(null)}>
-          {g}
+    <div className="bx-rooms">
+      <div className="bx-tools" onMouseLeave={() => onLight(open)}>
+        {GROUPS.map((g) => (
+          <button key={g} aria-expanded={open === g} aria-controls="bx-room" onClick={() => (onOpen(open === g ? null : g), onLight(open === g ? null : g))} onMouseEnter={() => onLight(g)}>
+            {g}
+          </button>
+        ))}
+        <button className="all" onClick={() => onAll(open)}>
+          All tools
         </button>
-      ))}
-      <button className="all" onClick={() => onPick(null)}>
-        All tools
-      </button>
+      </div>
+      {open && (
+        <div className="bx-room" id="bx-room" role="group" aria-label={open} key={open}>
+          {TOOLS[open].slice(0, IN_ROOM).map((t, i) => (
+            <button key={t.name} className={i ? "" : "main"} onClick={() => onUse(t)}>
+              <b>{t.name}</b>
+              <small>{t.what}</small>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -166,6 +166,11 @@ gets the right result. For each area below: run its check, and only call it done
   half and half, he stays home; start a job, he walks off home and shows up on the screen; close home, he is on the screen.
   While he is home, click and scroll in another app right where he used to stand: it must work. The mic sign never hides.
   Known: with "Hide Milo" chosen in the menu bar, a heads-up can keep him away from home until it is answered.
+- **Rooms** (`home/base/data.ts`, `Rooms` in `Shell.tsx`, `tests/rooms.test.ts`): Solve, Write, Study, Research, Plan open 3 or 4
+  tools under the message box and on every class page, where they already know the class. A tool that isn't built is not there.
+- **Home steps aside** (`src/main/aside.ts`): an ask about the page behind (Snap, Check my work, this homework) puts a Home base
+  that covers the screen in the Dock first. By hand on a Mac: home full size over Chrome, click Snap and Solve: Chrome shows, the
+  box can be drawn. Same from macOS full screen. At half a screen home stays.
 - **The click card** (`MiloCard.tsx`): ask box, Snap, Look, Talk, Home. Only with `newHome`; otherwise the old menu.
 
 ### Speed (fast after the student stops talking)

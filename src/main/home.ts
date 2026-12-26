@@ -1,10 +1,11 @@
 // Home base: Milo's real app window (sidebar, Today, chat, classes). The same agent as the frog:
 // what you type here runs through the overlay's command router, and what Milo does shows in both.
 
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, screen, shell } from "electron";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { prefs, withEnv } from "./prefs";
+import { covers, needsPage } from "./aside";
 
 let win: BrowserWindow | null = null;
 export const homeWin = () => (win && !win.isDestroyed() ? win : null);
@@ -18,6 +19,31 @@ export function toHome(channel: string, payload?: unknown) {
 let onGone: () => void = () => {};
 /** Home base closed or crashed: the on-screen Milo must know, or he would be drawn nowhere. */
 export const whenHomeGone = (fn: () => void) => void (onGone = fn);
+
+let held: (() => void)[] | null = null; // asks that came while Home base was still moving away: they keep their order
+/** The new Home base covers the page this ask is about: it goes to the Dock first (⌘⇧H brings it back), then `go`. */
+export function asideFor(text: string, go: () => void) {
+  if (held) return void held.push(go);
+  const w = homeWin();
+  if (!w || !withEnv(prefs()).newHome || w.isMinimized() || !w.isVisible() || !needsPage(text)) return go();
+  if (!covers(w.getBounds(), screen.getPrimaryDisplay().workArea)) return go(); // (he reads the main display: Home base on a second one hides nothing)
+  bb("home", "aside", {});
+  held = [go];
+  let went = false;
+  const once = () => {
+    if (went) return;
+    went = true;
+    setTimeout(() => {
+      const all = held ?? [];
+      held = null;
+      for (const f of all) f();
+    }, 250); // the page behind is drawn again
+  };
+  const down = () => (w.isDestroyed() ? once() : (w.once("minimize", once), w.minimize()));
+  if (w.isFullScreen()) (w.once("leave-full-screen", down), w.setFullScreen(false)); // (a full-screen window can't be minimized)
+  else down();
+  setTimeout(once, 2500); // whatever macOS does, the ask is never lost
+}
 
 export function openHome(isDev: boolean) {
   const w = homeWin();

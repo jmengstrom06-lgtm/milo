@@ -2,52 +2,68 @@
 import type { WorkItem } from "../../../main/work";
 
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
-/** say = he does it right away. fill = it goes in the message box and the student finishes the sentence. */
-export type Tool = { name: string; what: string } & ({ say: string } | { fill: string });
+/** say = he does it right away. fill = it goes in the message box and the student finishes the sentence.
+ *  inClass = the same words when the tool is opened in a class ({c} is the class). */
+export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string });
 
 /** Every tool here is something Milo can already do today, said in words he already understands. A tool that isn't built
- *  is not on this list (claude/aevos-tool-map-dec25.md in the project has the whole plan). */
+ *  is not on this list (claude/aevos-tool-map-dec25.md in the project has the whole plan). The first one in each room is its
+ *  main tool, and the first four are what opens under the message box. Main tools Jake chose Dec 26: Snap and Solve,
+ *  Write Like Me (joins Write, first, when it is built), Study guide, Find sources, My week. */
 export const TOOLS: Record<ToolGroup, Tool[]> = {
   Solve: [
-    { name: "What's on my screen", what: "He looks and helps", say: "Look at my screen and help me with this" },
+    { name: "Snap and Solve", what: "Drag a box around it", say: "Let me pick an area", quiet: true },
     { name: "Answer this homework", what: "Every question, with the work", say: "Show me the answers to this homework" },
-    { name: "Fill in this worksheet", what: "He types, you check", say: "Fill in this worksheet for me" },
     { name: "Check my work", what: "Before you turn it in", say: "Check my work" },
     { name: "Graph it", what: "Type an equation", fill: "Graph " },
+    { name: "What's on my screen", what: "He looks and helps", say: "Look at my screen and help me with this" },
+    { name: "Fill in this worksheet", what: "He types, you check", say: "Fill in this worksheet for me" },
   ],
   Write: [
-    { name: "Write a paper", what: "With real sources", fill: "Write a 3 page paper on " },
+    { name: "Write a paper", what: "With real sources", fill: "Write a 3 page paper on ", inClass: "Write a 3 page paper for {c} on " },
     { name: "Edit my paper", what: "You approve each change", say: "Edit my paper" },
+    { name: "Discussion post", what: "A draft in your own style", say: "Help me answer this week's discussion", inClass: "Help me answer this week's discussion in {c}" },
     { name: "Works cited page", what: "MLA or APA", say: "Make my works cited page" },
     { name: "Cite this page", what: "The page you have open", say: "Cite this page" },
-    { name: "Discussion post", what: "A draft in your own style", say: "Help me answer this week's discussion" },
   ],
   Study: [
-    { name: "Study guide", what: "From your class files", fill: "Make me a study guide for " },
-    { name: "Flashcards", what: "On any topic", fill: "Make me flashcards for " },
-    { name: "Practice problems", what: "As many as you want", fill: "Make me five practice problems on " },
-    { name: "Quiz me", what: "On your last lecture", say: "Quiz me on my last lecture" },
-    { name: "Teach me", what: "Step by step", fill: "Teach me " },
+    { name: "Study guide", what: "From your class files", fill: "Make me a study guide for ", inClass: "Make me a study guide for {c} on " },
+    { name: "Flashcards", what: "On any topic", fill: "Make me flashcards for ", inClass: "Make me flashcards for {c} on " },
+    { name: "Practice problems", what: "As many as you want", fill: "Make me five practice problems on ", inClass: "Make me five practice problems for {c} on " },
+    { name: "Teach me", what: "Step by step", fill: "Teach me ", inClass: "For {c}, teach me " },
+    { name: "Quiz me", what: "On the page you have open", say: "Quiz me on this page" },
     { name: "Listen to my lecture", what: "Notes after class", say: "Listen to my lecture" },
   ],
   Research: [
-    { name: "Look it up", what: "Live, with sources", fill: "Research " },
     { name: "Find sources", what: "Scholarly ones", fill: "I need 5 scholarly sources on " },
+    { name: "Look it up", what: "Live, with sources", fill: "Research " },
     { name: "Summarize this page", what: "The page you have open", say: "Summarize this page" },
   ],
   Plan: [
-    { name: "Plan my week", what: "Around what's due", say: "What's next?" },
-    { name: "What's due", what: "This week", say: "What's due this week?" },
-    { name: "Final exam", what: "The score you need", fill: "What do I need on the final in " },
+    { name: "My week", what: "Around what's due", say: "What's next?" },
+    { name: "What's due", what: "This week, every class", say: "What's due this week?" },
+    { name: "Final exam", what: "The score you need", fill: "What do I need on the final in ", inClass: "What do I need on the final in {c} for an A?" },
     { name: "Lock in", what: "50 quiet minutes", say: "Lock in for 50 minutes" },
   ],
 };
+/** How many open under the message box. The rest are one click away, in All tools. */
+export const IN_ROOM = 4;
+/** What a tool does when it's clicked: words sent now, or words to finish. In a class, it already knows the class. */
+export function toolWords(t: Tool, course: string | null): { text: string; send: boolean } {
+  const plain = "say" in t ? t.say : t.fill;
+  const text = course && t.inClass ? t.inClass.replace("{c}", course) : plain;
+  return { text, send: !/\s$/.test(text) };
+}
 export const GROUPS = Object.keys(TOOLS) as ToolGroup[];
 
 export function findTools(q: string): [ToolGroup, Tool[]][] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return GROUPS.map((g): [ToolGroup, Tool[]] => [g, TOOLS[g].filter((t) => words.every((w) => `${g} ${t.name} ${t.what}`.toLowerCase().includes(w)))]).filter(([, l]) => l.length);
 }
+
+/** The message box on a class page tells Milo the class, once. */
+export const forClass = (text: string, course: string): string =>
+  !text.trim() || text.toLowerCase().includes(course.toLowerCase()) || /\b(class|course)\b/i.test(text) || /^\s*graph\b/i.test(text) ? text : `${text} (for ${course})`;
 
 // ---------- the words the water is made of ----------
 export type SeaWord = { t: string; k: string };
