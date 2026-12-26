@@ -7,7 +7,10 @@ import path from "node:path";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "./models";
 import { setTalkSpeed, validSpeed } from "./talkSpeed";
 
-export type Prefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo: boolean; talkSpeed: number }; // preflight: "check this" uses the rubric check (beta); autofill: type answers into worksheets (off = show them, the student types) // noRecord: class ids Milo never listens to; okRecord: classes the student said allow recording
+/** Which body the new Milo look has: the light on a line, or the black block (3D, or drawn flat). */
+export type MiloBody = "light" | "block" | "flat";
+export const isMiloBody = (x: unknown): x is MiloBody => x === "light" || x === "block" || x === "flat";
+export type Prefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo: boolean; miloBody?: MiloBody; talkSpeed: number }; // preflight: "check this" uses the rubric check (beta); autofill: type answers into worksheets (off = show them, the student types) // noRecord: class ids Milo never listens to; okRecord: classes the student said allow recording
 const DEFAULTS: Prefs = { notifyAway: true, quiet: true, quietFrom: 23, quietTo: 8, noRecord: [], okRecord: [], autofill: true, preflight: true, voiceEngine: "kokoro", kokoroVoice: DEFAULT_KOKORO_VOICE, localLecture: true, reportConsent: 0, newMilo: false, talkSpeed: 1 }; // voiceEngine: who speaks first (on-device Kokoro, cloud as backup); localLecture: transcribe classes on this Mac; reportConsent: when the student said yes to sending "Milo got this wrong" reports (0 = not yet)
 const file = () => path.join(app.getPath("userData"), "prefs.json");
 let cache: Prefs | null = null;
@@ -33,6 +36,7 @@ export function setPrefs(p: Partial<Prefs>): Prefs {
   if (typeof p.kokoroVoice === "string" && p.kokoroVoice in KOKORO_VOICES) next.kokoroVoice = p.kokoroVoice;
   if (typeof p.localLecture === "boolean") next.localLecture = p.localLecture;
   if (typeof p.newMilo === "boolean") next.newMilo = p.newMilo;
+  if (isMiloBody(p.miloBody)) next.miloBody = p.miloBody;
   if (validSpeed(p.talkSpeed)) next.talkSpeed = p.talkSpeed;
   if (typeof p.reportConsent === "number" && Number.isFinite(p.reportConsent) && p.reportConsent >= 0) next.reportConsent = p.reportConsent;
   if (Number.isInteger(p.quietFrom) && p.quietFrom! >= 0 && p.quietFrom! < 24) next.quietFrom = p.quietFrom!;
@@ -52,8 +56,10 @@ export function setPrefs(p: Partial<Prefs>): Prefs {
   return next;
 }
 
-/** The prefs the windows see: MILO_NEW_LOOK=1 turns the new Milo look on for testing, whatever was saved. (pure) */
+/** The prefs the windows see: MILO_NEW_LOOK=1 turns the new Milo look on for testing, whatever was saved, and
+ *  MILO_BLOCK=1 (or MILO_BLOCK=flat) turns it on as the black block. (pure) */
 export function withEnv(p: Prefs, env: Record<string, string | undefined> = process.env): Prefs {
+  if (env.MILO_BLOCK === "1" || env.MILO_BLOCK === "flat") return { ...p, newMilo: true, miloBody: env.MILO_BLOCK === "1" ? "block" : "flat" };
   return env.MILO_NEW_LOOK === "1" ? { ...p, newMilo: true } : p;
 }
 

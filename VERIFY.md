@@ -139,6 +139,17 @@ gets the right result. For each area below: run its check, and only call it done
 - **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
   60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
 
+### The black block Milo (preview body for the new look)
+- **Switch:** pref `miloBody` ("light" by default; "block" = 3D, "flat" = the same Milo drawn flat). `MILO_BLOCK=1` or
+  `MILO_BLOCK=flat` turns it on for one run. Off means the light look and the frog are exactly as before.
+- **Tests:** `tests/blockMilo.test.ts` (a picture per moment, every change stays finite, the corner's light follows real
+  job steps and the student's voice, an arm up only when he needs an OK, same motion at 30 and 120 fps, reduced motion
+  holds still, the leap follows the app's own move plan, the switch).
+- **Render check:** `MILO_CHROMIUM=<chrome> npx tsx tools/blockmilo-shots/shots.ts <dir>`: every moment, both bodies, on a
+  dark and a white screen, plus `sheet-dark.png` and `sheet-white.png`. Look at the sheets, not just the exit code.
+- **Done means:** on Jake's Mac he is smooth, clicks and file drops on him still work, and at rest Activity Monitor shows
+  no more energy use than the light look. If 3D costs too much, the overlay uses "flat" and Home base keeps 3D.
+
 ### Speed (fast after the student stops talking)
 - **Tests:** `tests/localRoute.test.ts` (the common commands route on the Mac in well under 50 ms; checked against
   the router bench's own labels; the early do-mode look only for a trusted line, never before a needed OK),

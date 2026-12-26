@@ -455,6 +455,30 @@ async function main() {
     return `${info.renderer}, ${info.moment}, ${info.lit} pixels lit`;
   });
 
+  // 7c. The black block body of the new look (pref miloBody, off by default): he draws in the same box, never takes the
+  // mouse, and the pref puts everything back.
+  await flow("block-look", 20000, async () => {
+    const o = overlay!;
+    const setPrefs = (p: object) => o.evaluate((x) => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set(x), p);
+    await setPrefs({ newMilo: true, miloBody: "block" });
+    const el = o.locator(".milo-wrap .blockmilo");
+    await el.waitFor({ state: "attached", timeout: 5000 });
+    await sleep(1500);
+    const info = await o.evaluate(() => {
+      const root = document.querySelector(".milo-wrap .blockmilo") as HTMLElement;
+      const c = root.querySelector("canvas") as HTMLCanvasElement & { __miloProbe?: () => number };
+      const wrap = document.querySelector(".milo-wrap") as HTMLElement;
+      return { renderer: root.dataset.renderer ?? "", moment: root.dataset.moment ?? "", lit: c.__miloProbe?.() ?? -1, clicks: getComputedStyle(c).pointerEvents, w: wrap.offsetWidth, h: wrap.offsetHeight };
+    });
+    await shot("block-look");
+    await setPrefs({ newMilo: false, miloBody: "light" });
+    await el.waitFor({ state: "detached", timeout: 5000 });
+    if (!(info.lit > 2000)) throw new Error(`the block drew almost nothing (${info.lit} pixels, ${info.renderer})`);
+    if (info.clicks !== "none") throw new Error("the block's canvas takes the mouse");
+    if (info.w !== 120 || info.h !== 140) throw new Error(`the Milo box changed size: ${info.w}x${info.h}`);
+    return `${info.renderer}, ${info.moment}, ${info.lit} pixels`;
+  });
+
   // 8. Quit: "Quit Milo" in settings; the app exits on its own with code 0.
   await flow("quit", 20000, async () => {
     quitting = true;

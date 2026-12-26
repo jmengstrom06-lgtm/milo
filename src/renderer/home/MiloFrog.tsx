@@ -6,6 +6,8 @@ import MiloArt, { type Pose } from "../MiloArt";
 import NewMilo from "../newmilo/NewMilo";
 import { useNewLook } from "../newmilo/live";
 import { homeMoment } from "../newmilo/moments";
+import BlockMilo from "../blockmilo/BlockMilo";
+import { useMiloBody } from "../blockmilo/body";
 
 export type FrogMood = "idle" | "happy" | "wave" | "celebrate" | "think" | "focus" | "write" | "listen" | "sad" | "worried" | "sleep";
 export type FrogOutfit = "none" | "beanie" | "headphones" | "scarf" | "gradcap";
@@ -56,10 +58,15 @@ export function homePose(mood: FrogMood): Pose {
 export default function MiloFrog({ mood = "idle", size = 120, title, live }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string; live?: boolean }) {
   // `live`: this one may show the new look when it's on (one canvas per window: the hero only)
   const [newLook] = useNewLook();
+  const body = useMiloBody();
   if (live && newLook)
     return (
       <div style={{ width: size, height: size, display: "flex", justifyContent: "center", alignItems: "center", flex: "none" }}>
-        <NewMilo boxW={120} boxH={140} scale={size / 140} moment={homeMoment(mood)} theme="dark" title={title} />
+        {body === "light" ? (
+          <NewMilo boxW={120} boxH={140} scale={size / 140} moment={homeMoment(mood)} theme="dark" title={title} />
+        ) : (
+          <BlockMilo flat={body === "flat"} scale={size / 140} moment={homeMoment(mood)} title={title} />
+        )}
       </div>
     );
   return (

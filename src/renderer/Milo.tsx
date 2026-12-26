@@ -4,6 +4,8 @@
 import MiloArt, { type Pose } from "./MiloArt";
 import NewMilo from "./newmilo/NewMilo";
 import { useNewLook } from "./newmilo/live";
+import BlockMilo from "./blockmilo/BlockMilo";
+import { useMiloBody } from "./blockmilo/body";
 
 export type Mood =
   | "idle"
@@ -74,6 +76,8 @@ export default function Milo({
 }) {
   // the new look (preview, Settings > "New Milo look"): the light and the line. Off: exactly as before.
   const [newLook] = useNewLook();
+  const body = useMiloBody();
+  if (newLook && body !== "light") return <BlockMilo flat={body === "flat"} override={{ mood, speaking }} onMoment={(m) => window.milo?.log?.("look", "moment", { m })} />;
   if (newLook) return <NewMilo override={{ mood, speaking }} onMoment={(m) => window.milo?.log?.("look", "moment", { m })} />;
   // the frog is Milo's real art now; the monkey keeps its drawn version
   if (character === "frog")
