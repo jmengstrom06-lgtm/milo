@@ -159,6 +159,11 @@ async function reportDelete(req: Request, token: string) {
   return json(200, { ok: true });
 }
 
+async function usage(uid: string) {
+  const { data } = await admin.from("usage").select("kind, amount").eq("user_id", uid).eq("day", new Date().toISOString().slice(0, 10));
+  return json(200, { usage: data ?? [] });
+}
+
 // ---- Milo in a study room ----------------------------------------------------------------------------------------
 // Everything is read as the STUDENT who asked (row-level security: a room they aren't active in reads as nothing, and the
 // other one's answer only once both are shown). Only the finished line is written with the service role, because no student
@@ -204,11 +209,6 @@ async function room(req: Request, token: string, uid: string) {
   const { error } = await admin.from("study_room_messages").insert({ room_id: id, kind: "milo", body: line });
   if (error) return json(409, { error: /^(not_in_room|too_many_messages)$/.test(error.message) ? error.message : "server_error" });
   return json(200, { ok: true });
-}
-
-async function usage(uid: string) {
-  const { data } = await admin.from("usage").select("kind, amount").eq("user_id", uid).eq("day", new Date().toISOString().slice(0, 10));
-  return json(200, { usage: data ?? [] });
 }
 
 Deno.serve(async (req: Request) => {

@@ -394,11 +394,11 @@ export default function HomeApp() {
       if (over) return;
       if (r?.ok) setKnock(r.rooms.some((x) => x.knock));
       // (not switched on, or no room yet: hardly ever)
-      t = window.setTimeout(() => void look(), r && (!r.ok || !r.rooms.length) ? 120_000 : 15_000);
+      t = window.setTimeout(() => void look(), r && (!r.ok || !r.rooms.length) ? 120_000 : 15_000); // (looked at again at once when they step out of Friends)
     };
-    void look();
+    if (view !== "friends") void look(); // (that page looks for itself)
     return () => ((over = true), window.clearTimeout(t));
-  }, [base]);
+  }, [base, view === "friends"]);
   const [inRoom, setInRoom] = useState(false); // a room is open: it gets the whole width
   const [mic, setMic] = useState(""); // his mic is on: "talk" (one request), "handsfree", "class"
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
@@ -917,7 +917,7 @@ export default function HomeApp() {
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
-                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} wide={setInRoom} />}
+                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} />}
                 {place === "library" && <LibraryPage onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}

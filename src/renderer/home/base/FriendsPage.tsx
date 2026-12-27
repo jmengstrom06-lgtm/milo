@@ -429,7 +429,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
   );
 }
 
-export default function FriendsPage({ M, classes, name, start, onStarted, paused, wide }: { M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
+export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide }: { M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
   const [rooms, setRooms] = useState<RoomRow[] | null>(null);
   const [off, setOff] = useState(false);
   const [practice, setPractice] = useState(false);
@@ -447,24 +447,26 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   useEffect(() => {
     if (start) (setAt(null), setMode("start"), setCls(start), began.current());
   }, [start]);
+  const tell = useRef(onKnock);
+  tell.current = onKnock;
   const list = useCallback(async () => {
     const r = await M.friends<{ rooms: RoomRow[]; practice: boolean }>({ do: "list" }).catch(() => null);
-    if (r?.ok) (setRooms(r.rooms), setPractice(r.practice), setOff(false));
+    if (r?.ok) (setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
     else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
   }, [M]);
   useEffect(() => {
     if (!at) void list();
     wide(!!at);
-    const t = at ? 0 : window.setInterval(() => !document.hidden && void list(), 5000); // (someone may be knocking)
+    const t = at || off ? 0 : window.setInterval(() => !document.hidden && void list(), 5000); // (someone may be knocking)
     return () => window.clearInterval(t);
-  }, [at, list, wide]);
+  }, [at, off, list, wide]);
   useEffect(() => () => wide(false), [wide]);
 
   if (at)
     return (
       <>
         {practice && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
-        <Room key={at} M={M} id={at} paused={paused} onList={() => (setNote(""), setAt(null))} onGone={(why) => (setNote(why), setAt(null))} />
+        <Room key={at} M={M} id={at} paused={paused} onList={() => (setNote(""), setAt(null))} onGone={(why) => (drafts.delete(at), setNote(why), setAt(null))} />
       </>
     );
   const run = async <T extends object>(a: Parameters<Milo["friends"]>[0]) => {

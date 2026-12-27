@@ -1634,14 +1634,15 @@ export default function App() {
       setLessonMode(m);
       setBusy(false);
       const perch = { x: box.x + box.width - MILO_W * 0.55, y: box.y - MILO_H + 22 >= MARGIN ? box.y - MILO_H + 22 : box.y + box.height - 30 };
-      const line = snap ? "Got it." : locateLine(lv.plan);
-      if (voiceRef.current) tts.prefetch(line, true);
+      const line = locateLine(lv.plan);
+      const opening = snap ? "Got it." : line;
+      if (voiceRef.current) tts.prefetch(opening, true);
       await moveTo(perch, "jump");
       if (id !== runId.current || dropped) return;
       setFacing(box.x + box.width + NB_W + 40 < window.innerWidth ? "right" : "left");
       setMood("pointing");
       spoke = true;
-      const said = say(line);
+      const said = say(opening).catch(() => {});
       await Promise.all([snap ? null : said, firstStepP]); // (a snap: the first line never waits for his voice)
       if (id !== runId.current || dropped || !lv.steps.length) return;
       // 2) the notebook and the parts, while the rest is still being written
@@ -1677,7 +1678,7 @@ export default function App() {
         } else if (snap && id === runId.current) setRevealed((n) => (n ? live!.steps.length : n)); // (the notebook is up: the line shows as it is written)
       } else if (ev.kind === "restart") {
         bb("look_live_dropped", { why: ev.why });
-        if (snap && ev.why === "several") (drop(), void say("There are a few in here. Let me read them all.")); // (not his mistake: they boxed more than one, he asks next)
+        if (snap && ev.why === "several") (drop(), void say("There are a few in here. Let me read them all."), startProgress(request)); // (not his mistake: they boxed more than one, he asks next)
         else if (snap && ev.why === "nothing_there") drop();
         else drop(true);
       } else if (ev.kind === "steps_done") live?.endLines();

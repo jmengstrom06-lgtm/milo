@@ -283,7 +283,7 @@
 .bx-two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 14px; margin-top: 14px; }
 .bx-talkside, .bx-tableside { min-height: 0; display: flex; flex-direction: column; border-radius: 18px; background: #15111e; box-shadow: 0 0 0 1px var(--line); overflow: hidden; contain: paint; }
 .bx-lines { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
-.bx-lineof { max-width: 88%; }
+.bx-lineof { align-self: flex-start; max-width: 88%; }
 .bx-lineof small { display: block; margin-bottom: 3px; }
 .bx-lineof p { margin: 0; padding: 10px 14px; border-radius: 16px; background: #211a30; }
 .bx-lineof[data-who="me"] { align-self: flex-end; }

@@ -381,6 +381,7 @@ log shows `barge_dropped`, no `lesson_line`).
 
 ### Friends (Dec 27, new Home base only; the server is NOT switched on)
 - **Tests:** `tests/friendsTwo.test.ts` (two pretend students on the real rules, a throwaway Postgres; a third who tries to get in),
+  `tests/roomServer.test.ts` (the server's own Milo code, run on those rules with a fake AI),
   `tests/friends.test.ts` (no server: addresses, errors, what Milo is told, the practice room), `tests/studyRoomsSql.test.ts` (the rules).
 - **Rules:** one channel, `milo:friends`. A room gets the class name, the topic and the name they typed, what they write, and what they put on
   the table with their own click: nothing else, ever. The other one's words are shown as plain text. `backend/milo/roomMilo.ts` is a copy of

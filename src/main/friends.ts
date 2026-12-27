@@ -129,6 +129,7 @@ export function makeFriends(server: () => RoomServer) {
         const mine = await s.select("study_room_members", { cols: COLS.member, eq: { user_id: me } });
         const ids = mine.filter((m) => m.status === "active").map((m) => str(m.room_id));
         const [rooms, people] = ids.length ? await Promise.all([s.select("study_rooms", { cols: COLS.room, in: { id: ids } }), s.select("study_room_members", { cols: COLS.member, in: { room_id: ids } })]) : [[], []];
+        for (const p of people) if (p.user_id !== me) codes.delete(str(p.room_id)); // (used)
         for (const id of kept.keys()) if (!ids.includes(id)) kept.delete(id);
         const rows: RoomRow[] = mine.map((m) => {
           const id = str(m.room_id), r = rooms.find((x) => x.id === id), w = seenWaiting.get(id);
