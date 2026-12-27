@@ -26,7 +26,8 @@ export function asideFor(text: string, go: () => void) {
   if (held) return void held.push(go);
   const w = homeWin();
   if (!w || !withEnv(prefs()).newHome || w.isMinimized() || !w.isVisible() || !needsPage(text)) return go();
-  if (!covers(w.getBounds(), screen.getPrimaryDisplay().workArea)) return go(); // (he reads the main display: Home base on a second one hides nothing)
+  // (snapping needs the page itself: any Home base on that display is in the way, however small)
+  if (!covers(w.getBounds(), screen.getPrimaryDisplay().workArea, /^let me pick an area$/i.test(text.trim()) ? 0.02 : undefined)) return go(); // (he reads the main display: Home base on a second one hides nothing)
   bb("home", "aside", {});
   held = [go];
   let went = false;

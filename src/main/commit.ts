@@ -11,6 +11,16 @@ export function needsYes(label: string, url: string): string | null {
   return m ? m[1].toLowerCase() : null;
 }
 
+/** They asked for a chatbot to be told something ("open ChatGPT and have it make me an image"): sending that message there IS
+ *  the request, so it needs no second yes. Only that site, only its Send. */
+const BOTS: [RegExp, RegExp][] = [
+  [/^https:\/\/(?:www\.)?(?:chatgpt\.com|chat\.openai\.com)\//i, /\bchat ?gpt\b/i],
+  [/^https:\/\/claude\.ai\//i, /\bclaude\b/i],
+  [/^https:\/\/gemini\.google\.com\//i, /\bgemini\b/i],
+  [/^https:\/\/(?:www\.)?perplexity\.ai\//i, /\bperplexity\b/i],
+];
+export const chatbotSend = (label: string, url: string, task: string): boolean => /^\W*send(?: (?:message|prompt))?\W*$/i.test((label ?? "").trim()) && BOTS.some(([site, name]) => site.test(url ?? "") && name.test(task ?? ""));
+
 // Graded work is the student's to turn in. Milo can help them do it, fill it in and check it, but the button
 // that hands it to the professor is theirs, every time, even if they say "and turn it in".
 const LMS_SITE = /brightspace\.com|\/d2l\/|instructure\.com|canvas\.|blackboard\.com|\/ultra\/|moodle|schoology\.com|gradescope\.com|mylab|pearson\.com|mheducation\.com|connect\.mheducation|webassign\.net|wileyplus|cengage\.com|aplia|mastering|achieve\.macmillan/i;

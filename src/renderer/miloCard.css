@@ -12,6 +12,7 @@
 .mcard__doors button { display: grid; justify-items: center; gap: 5px; padding: 11px 0 9px; border: 0; border-radius: 11px; background: none; color: #f3f0f9; font: inherit; font-size: 13px; cursor: pointer; }
 .mcard__doors svg { color: #b79cff; }
 .mcard__doors button:hover, .mcard__doors button:focus-visible { background: #1d1729; }
+.mcard__doors button[data-on] { background: #4a1f2b; }
 .mcard button:focus-visible { outline: 2px solid #b79cff; outline-offset: 1px; }
 .mcard__tip { margin: 7px 2px 0; text-align: center; font-size: 12.5px; color: #a298b4; }
 /* He is in Home base: his spot on the screen is empty and lets clicks through. The mic sign and "Watching" stay. */

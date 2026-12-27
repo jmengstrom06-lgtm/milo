@@ -362,7 +362,7 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
+        action: (a: { kind: "mic_off" } | { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;

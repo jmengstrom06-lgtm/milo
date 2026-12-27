@@ -57,3 +57,17 @@ export async function helperSoon(connected: () => boolean, ms = 3500, sleep = (n
   }
   return connected();
 }
+
+/** Words that mean the browser. */
+export const WEBBY = /\b(chrome|browser|website|site|tab|search|google|youtube|chatgpt|chat gpt|gmail|amazon|reddit|wikipedia|online|web|internet|d2l|canvas|quizlet|espn)\b|\.(com|org|edu|net|io|ai)\b/i;
+
+/** The first half already opened a Mac app ("open ChatGPT and have it make me an image"): the rest happens in that app, on the
+ *  screen. (Dec 26: the app opened, then the same thing was done again in Chrome.) Null when the browser is meant: any browser
+ *  word but the app's own name ("search" alone can be the app's own search). */
+export function appRoad(task: string): string | null {
+  const app = task.match(/\(Already done:[^\n]*Opened the ([^\n;,)]+?) app\b/)?.[1] ?? null;
+  if (!app || /chrome|safari|firefox|\barc\b|\bedge\b|brave|browser/i.test(app)) return null;
+  let ask = task.split("\n")[0].toLowerCase().split(app.toLowerCase()).join(" ").replace(/\bsearch\b/g, " ");
+  if (/^chatgpt$/i.test(app)) ask = ask.replace(/\bchat ?gpt\b/g, " ");
+  return WEBBY.test(ask) ? null : app;
+}

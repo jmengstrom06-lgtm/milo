@@ -82,6 +82,7 @@ export function plan(raw: string): { steps: QuickStep[]; rest: string | null } {
     .replace(/^(?:(?:hey |ok(?:ay)? |yo )?milo|um+|uh+|so|okay|ok|now|just|please|can you|could you|would you|will you|go ahead and|i want you to|i'd like you to)[, ]+/gi, "")
     .replace(/^(?:(?:can you|could you|would you|please|just|now)[, ]+)+/i, "")
     .replace(/,? (?:please|for me|real quick|quickly)$/i, "")
+    .replace(/^((?:open|launch|start|pull up|bring up) (?!(?:my|the|this|that|a|an|it) )[\w.]+(?: (?!and\b|then\b)[\w.]+)?) (?:as an?|in its own) (?:own |desktop |mac |separate )*(?:app|application)$/i, "$1 app") // "open ChatGPT as an application"
     .trim();
 
   // "Make a note that ..." -> Notes, new note, type it. The whole thing, no AI.

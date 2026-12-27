@@ -6,7 +6,7 @@ import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
-import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
+import { roomTalk, controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { namesProblem, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
@@ -319,7 +319,7 @@ export default function App() {
   const writingOn = useRef(false);
   const droppedPath = useRef<string | null>(null);
   // "Pick an area": the drag box, the request to run after it (if any), and a quick outline of what Milo is looking at
-  const [picking, setPicking] = useState<{ then?: string } | null>(null);
+  const [picking, setPicking] = useState<{ then?: string; /** Snap: solve what is in the box right away */ solve?: boolean; /** asked in Home base, which stepped aside for it */ fromHome?: boolean } | null>(null);
   const [areaFlash, setAreaFlash] = useState<{ box: MiloRect; label?: string; id: number } | null>(null);
   const targetOpts = useRef<{ label: string; box: MiloRect }[]>([]); // the chat's settings list (instead of a wall of chips)
   const [input, setInput] = useState("");
@@ -764,6 +764,9 @@ export default function App() {
     return p;
   };
   const pendingTask = useRef<string | null>(null);
+  const pendingAsked = useRef({ text: "", at: 0 }); // his question about it, and when
+  /** His question, while it is fresh: two minutes later "send it" is about something else. */
+  const openAsk = () => (pendingTask.current && Date.now() - pendingAsked.current.at < 120e3 ? pendingAsked.current.text || true : false);
   const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
@@ -1037,6 +1040,10 @@ export default function App() {
     // (W2 round 9: listen() with no `true` is Milo reopening the mic himself, after "Your turn", a graded answer or
     // his give-up line: anyone near the mic may speak then, so what it hears is not push-to-talk trust)
     const auto = !pushToTalk;
+    // They typed it: he waits for them to type back. (Dec 26: "send it?" to a typed request opened the mic, and 25 s of the
+    // room went to the speech service.) The same after they stopped it.
+    if (auto && restoreHandsFree.current) return; // hands-free is on, or coming back by itself: nothing to open
+    if (auto && micNotAsked()) return void bb("mic_not_opened", { why: typedAsk.current ? "typed" : "stopped" });
     if (e.mode === "always" && pushToTalk) {
       // Push-to-talk beats hands-free: listen to just you right now, then go back to hands-free.
       restoreHandsFree.current = true;
@@ -2057,6 +2064,7 @@ export default function App() {
       }
       if (r.status === "ask") {
         pendingTask.current = task;
+        pendingAsked.current = { text: r.text, at: Date.now() };
         setMood("happy");
         await say(r.text);
         setBubble(null);
@@ -2144,6 +2152,14 @@ export default function App() {
   // answer with no "Milo" needed. The clock starts when he stops talking, gets longer once you start
   // speaking, and only yes/no style answers count. Silence = nothing happens.
   const answerUntil = useRef(0);
+  /** the last request was typed, not said */
+  const typedAsk = useRef(true);
+  /** they turned the mic off (or its minute was up): it stays off until they press it or say "Milo" */
+  const micStopped = useRef(false);
+  /** when they last pressed talk or said "Milo": three minutes on, he doesn't keep reopening it (a lesson is a conversation: there he does) */
+  const lastAsked = useRef(0);
+  /** Would opening it now be his own idea? Hands-free is their setting: the mic is on already, so nothing changes there. */
+  const micNotAsked = () => ears.current?.mode !== "always" && !restoreHandsFree.current && (typedAsk.current || micStopped.current || !!ears.current?.timeUp || (!lessonRef.current && Date.now() - lastAsked.current > 180e3));
   /** He asked something and waits for the answer (no "Milo" needed): the look shows he's listening. Read every frame. */
   const awaitingNow = useRef(() => {
     const now = Date.now();
@@ -2171,6 +2187,7 @@ export default function App() {
     setMood((m) => (m === "listening" ? "idle" : m));
   };
   const waitForAnswer = (hint = "say yes or no") => {
+    if (micNotAsked()) return void bb("mic_not_opened", { why: "typed_answer" }); // (the question waits; a typed yes answers it)
     answerUntil.current = Date.now() + ANSWER_MS;
     followUntil.current = Math.max(followUntil.current, answerUntil.current);
     setAnswering(hint);
@@ -5189,7 +5206,7 @@ export default function App() {
     paperRef.current?.phase === "review" ||
     !!chipsRef.current ||
     !!radarViewRef.current ||
-    !!pendingTask.current ||
+    !!openAsk() ||
     (!!lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) ||
     (!!paperTopic.current && Date.now() - paperTopic.current.at < 90e3) ||
     (!!offerRef.current && Date.now() - offerRef.current.at < 120e3) ||
@@ -5214,6 +5231,7 @@ export default function App() {
       progress.current.stop();
       stopRun.current++;
       sw.begin({ how: "typed" });
+      typedAsk.current = true;
       startProgress(raw);
     }
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
@@ -5420,13 +5438,13 @@ export default function App() {
     const carriedWaitAnswer = waitAnswerCall.current;
     waitAnswerCall.current = false;
     if (carriedWaitAnswer) {
-      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: openAsk(), ...answerCtx(true), trusted: false });
       bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
       return gradeAnswer(a.kind === "answer" && a.text ? a.text : text, spoken);
     }
     // (the old check, kept only for a line that carried no flag: routeNow called on another road)
     if (!sureTurn && lessonRef.current && awaitingRef.current.on) {
-      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: openAsk(), ...answerCtx(true), trusted: false });
       if (a.kind === "answer") {
         bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
         return gradeAnswer(a.text, spoken);
@@ -5500,8 +5518,10 @@ export default function App() {
     }
     if (PICK_AREA.test(text.trim())) {
       bb("route_instant", { text, kind: "pick_area" });
+      progress.current.answered(); // (dragging the box is their turn: "Thinking it over" over it made no sense)
       setChatOpen(false);
-      setPicking({});
+      const snap = !spoken && /^let me pick an area$/i.test(text.trim()); // Snap and Solve in Home base; said any other way he asks what to do with it
+      setPicking({ solve: snap, fromHome: snap && newBaseRef.current && Date.now() < homeQuietUntil.current });
       return;
     }
     if (CLEAR_AREA.test(text.trim())) {
@@ -5868,7 +5888,9 @@ export default function App() {
     const inLesson = !!lessonRef.current;
     const awaitingAnswer = inLesson && awaitingRef.current.on;
     // (trusted: a question about the work with a stop word in it is answered while he waits, W2 round 8)
-    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted: sureTurn });
+    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: openAsk(), ...answerCtx(awaitingAnswer), trusted: sureTurn });
+    // They moved on to something else: a later "sure" or "send it" is not about his old question.
+    if (intent.kind !== "yes" && intent.kind !== "no") pendingTask.current = null;
     const nb = notebookRef.current;
     /** A look in do mode while a lesson is up (a new picture of the screen, the problem worked and its answer shown):
      *  only from a sure line. With no name, "do number 5 for me" with the router down became a goto in do mode, and
@@ -6627,9 +6649,11 @@ export default function App() {
   useEffect(
     () =>
       window.milo.home.onAction((a) => {
+        if ((a as { kind: string }).kind === "mic_off") return void ((micStopped.current = true), micLiveNow() && (closeTalk("home") ? (pendingRef.current && cancelPending(), setBubble(null)) : void micOff("home")));
         const where = readWhere(a);
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         homeQuietUntil.current = Date.now() + 120e3;
+        typedAsk.current = true; // clicked
         if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
         else if (a.kind === "study_today")
@@ -7015,6 +7039,8 @@ export default function App() {
         turnTrusted.current = false;
         window.milo.quietLog(60_000);
       }
+      if (trusted) (typedAsk.current = false), (lastAsked.current = Date.now());
+      if (heardWake) (micStopped.current = false), (e.timeUp = false);
       // you were clearly talking to Milo ("Milo" heard on this Mac counts even if the cloud spells it differently)
       // (opened: a mic Milo reopened himself to hear the answer. The line is for him, as before, but not trusted)
       const direct = pushToTalk || opened || !!pendingRef.current || inFollow() || heardWake || goAhead;
@@ -7064,7 +7090,7 @@ export default function App() {
       // opened my email" is "open my email" to routeRef, so it is not his answer. One decision, made here, carried
       // with the line to routeNow: waitAnswerLine)
       const answerRead = (s: string, whole: string) => {
-        const kind = parse(s, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind;
+        const kind = parse(s, { inLesson: true, awaitingAnswer: true, pendingAsk: openAsk(), ...answerCtx(true), trusted }).kind;
         if (!["answer", "yes", "no"].includes(kind)) return false;
         return yesNoCheck(answerKey()) || (kind === "answer" && !BARE_YES_NO.test(whole.trim()));
       };
@@ -7232,6 +7258,16 @@ export default function App() {
         if (c) return void controlRef.current(c, true);
       }
       e.bargedAt = 0; // (they said something after talking over him: nothing later is "his own echo" of that line)
+      // Two people talking, on a mic opened for one request: nothing in it is an order, and the mic goes off.
+      if (pushToTalk && !addressed && roomTalk(text)) {
+        bb("room_talk", { chars: text.length });
+        closeTalk("room_talk");
+        if (pendingRef.current) cancelPending();
+        const line = "That sounded like a conversation, so I stopped listening.";
+        setBubble(line);
+        setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
+        return;
+      }
       // (W2 round 13: the answer check reads the line with the name stripped: "Milo, go" is a go, never an answer)
       waitHold = waitingNow && (!trusted || answersHim(text));
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
@@ -7376,7 +7412,7 @@ export default function App() {
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && awaitingRef.current.on;
-      const intent = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted });
+      const intent = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: openAsk(), ...answerCtx(awaitingAnswer), trusted });
       const kind = intent.kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
@@ -7545,7 +7581,7 @@ export default function App() {
     } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
       const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
-      const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: !!pendingTask.current }).kind;
+      const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: openAsk() }).kind;
       if (kind === "chat" && QUICK_Q.test(said.trim()) && !isFinishPaper(said)) {
         const history = chatHistory(said, messagesRef.current);
         earlyChat.current = { key: said, history: JSON.stringify(history), s: startChatStream(history, false), at: Date.now() };
@@ -7570,6 +7606,7 @@ export default function App() {
     bb("card_cancel", { text: pendingRef.current?.text });
     // nothing started for the card survives it: the early answer, the do-mode picture and locate call
     if (earlyChat.current) dropEarlyChat(earlyChat.current, "cancelled");
+    closeTalk("cancelled"); // the mic they opened for it goes off too (Dec 26: it stayed open 107 s)
     earlyChat.current = null;
     window.milo.lookPrepareDrop?.();
     pendingRef.current = null;
@@ -7602,8 +7639,25 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The mic the student opened for one request (push-to-talk) goes off. Hands-free comes back by itself if it was on. */
+  function closeTalk(why: string): boolean {
+    if (ears.current?.mode !== "once") return false;
+    bb("talk_closed", { why });
+    micStopped.current = true;
+    window.clearTimeout(answerTimer.current);
+    answerUntil.current = 0;
+    setAnswering(false);
+    setLive(null);
+    setHearingDots(false);
+    setMood((m) => (m === "listening" ? "idle" : m));
+    void ears.current.setMode("off").catch(() => {});
+    return true;
+  }
   const talk = useCallback(() => {
     const e = ears.current!;
+    typedAsk.current = micStopped.current = false;
+    e.timeUp = false;
+    lastAsked.current = Date.now();
     // Pressed again while listening: send what you said right now (push-to-talk in loud rooms).
     if (e.mode === "once") {
       e.claim(); // (the student pressed it: a mic Milo reopened is theirs now, so this line is push-to-talk. W2 round 9)
@@ -7650,6 +7704,7 @@ export default function App() {
     () =>
       window.milo.pause.onChange((p) => {
         if (p.on) {
+          micStopped.current = true;
           void ears.current?.setMode("off").catch(() => {});
           setHandsFree(false);
           if (recRef.current) void stopLecture();
@@ -7702,6 +7757,7 @@ export default function App() {
   /** Every way to turn the mic off ends here: hands-free, push-to-talk and a lecture recording all stop at once. */
   const micOff = async (why: string) => {
     bb("mic_off", { why });
+    micStopped.current = true; // he doesn't open it again by himself
     mutedRef.current = true;
     hush();
     restoreHandsFree.current = false;
@@ -7795,6 +7851,11 @@ export default function App() {
   }, []);
   // The menu bar knows when the mic is on.
   const micLive = handsFree || earState !== "off" || !!lecture;
+  // Home base shows it too, with its own Stop: his light sits by the corner of the screen, easy to miss from there
+  const micAs = !micLive ? "" : earState !== "off" && ears.current?.mode === "once" ? "talk" : lecture ? "class" : "handsfree";
+  useEffect(() => {
+    if (newBase) window.milo.home.echo("mic", { as: micAs });
+  }, [micAs, newBase, homeSays.open]);
   useEffect(() => window.milo.micLive(micLive), [micLive]);
   // Hands-free with nobody saying "Milo" for a while (a class, a long study session): it turns itself off.
   useEffect(() => {
@@ -7875,13 +7936,14 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [areaFlash]);
   const areaPicked = (b: MiloRect) => {
-    const then = picking?.then;
+    const then = picking?.then, solve = picking?.solve;
     setPicking(null);
     hover(false);
     areaOn.current = true;
     void window.milo.areaSet(b).then(() => {
       setAreaFlash({ box: b, id: Date.now() });
       if (then) return routeRef.current(then, false);
+      if (solve) return void look(mode, "Solve what is in the box I picked, one step at a time, with the answer.");
       // no request yet: ask what to do with it
       setOffer({
         seen: "Got it. What should I do here?",
@@ -7919,6 +7981,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (closeTalk("escape")) {
+        if (pendingRef.current) cancelPending();
+        if (!speaking && !lesson) return setBubble(null); // (still talking: Esc hushes him too, below)
+      }
       if (speaking) {
         interrupted.current = true;
         hush();
@@ -8678,6 +8744,7 @@ export default function App() {
         <MiloCard
           style={bubble ? bubblePos("…") : bStyle}
           note={bubble ? short(bubble) : null}
+          listening={earState !== "off" && ears.current?.mode === "once"}
           draft={cardDraft}
           hover={hover}
           onClose={() => (setMenu(false), hover(false))}
@@ -8689,10 +8756,11 @@ export default function App() {
           }}
           onDoor={(d) => {
             setMenu(false);
-            if (d === "snap") return setPicking({});
+            if (d !== "talk") typedAsk.current = true; // a click: he never opens the mic for it
+            if (d === "snap") return setPicking({ solve: true });
             hover(false);
             if (d === "look") void handleThis("handle this");
-            else if (d === "talk") talk();
+            else if (d === "talk") closeTalk("card") ? (pendingRef.current && cancelPending(), setBubble(null)) : talk();
             else void window.milo.home.open();
           }}
         />
@@ -8967,7 +9035,7 @@ export default function App() {
           onClose={closeWriting}
         />
       )}
-      {picking && <AreaPicker onDone={areaPicked} onCancel={() => (setPicking(null), hover(false))} hover={hover} />}
+      {picking && <AreaPicker onDone={areaPicked} onCancel={() => (picking.fromHome && void window.milo.home.open(), setPicking(null), hover(false))} hover={hover} />}
       {areaFlash && !picking && <AreaFlash key={areaFlash.id} box={areaFlash.box} label={areaFlash.label} />}
       {chatOpen && (
         <div className="mc" style={chatTucked ? { ...chatStyle, visibility: "hidden", pointerEvents: "none" } : chatStyle} aria-hidden={chatTucked || undefined} data-tucked={chatTucked || undefined} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>

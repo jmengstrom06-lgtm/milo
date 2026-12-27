@@ -361,3 +361,12 @@ log shows `barge_dropped`, no `lesson_line`).
   same chat and in Library, up to 3 sources open in Chrome. Open 2 sources and check a claim in each. 2) "open a chrome tab and look up ...":
   Google opens and the answer is in the chat. 3) Stop one halfway. 4) A long page: "go to <site> and tell me ...": the log shows `helper_wait` ok,
   then `web_mode`. 5) A screen-only app that needs scrolling: no "I got stuck repeating myself".
+
+### The mic, Snap and Solve, and apps (Dec 26, after Jake's 11:25 pm session)
+- **Tests:** `tests/dec26Session.test.ts`: each thing that went wrong, from the log. No AI, no network.
+- **Rules:** Milo never opens the mic by himself after a typed or clicked request, after they stopped it, or 3 minutes after their last press
+  (a lesson excepted). Cancel, Esc and every Stop close a mic opened for one request. One press lasts 60 s at most; the line being said is
+  finished. His "want me to send it?" is open for 2 minutes and dies when they ask something else. Turning in graded work never changes.
+- **On the Mac:** 1) press talk, then Stop in the top bar of Home: the orange dot goes away. 2) Press talk, ask something, press Cancel: dot
+  gone. 3) Type "open chatgpt and have it make me an image of a pizza": one ChatGPT, no "send it?", no dot. 4) Snap and Solve on a problem:
+  Home steps aside, drag a box, he solves it; Cancel brings Home back. 5) Talk with a friend after pressing talk: he stops listening.

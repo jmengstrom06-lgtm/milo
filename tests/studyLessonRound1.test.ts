@@ -663,6 +663,8 @@ describe("Home base reaches a lesson as every door does", () => {
     const env = {
       runTool,
       homeQuietUntil: { current: 0 },
+      typedAsk: { current: false },
+      micStopped: { current: false },
       toolHost: { current: { study: rec("study") } },
       kitRef: { current: { lesson: rec("lesson"), today: rec("today"), open: rec("open") } },
       bb: rec("mark"),

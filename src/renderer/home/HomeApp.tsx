@@ -306,6 +306,8 @@ export default function HomeApp() {
           if (text) appendToChat({ role: "milo", text, at: Date.now() });
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
+        } else if (e.kind === "mic") {
+          setMic(String((e.payload as { as?: string } | null)?.as ?? ""));
         } else if (e.kind === "progress") {
           const t = String(e.payload ?? ""); // "" = it's over
           setSteps((s) => (t ? (s.length ? s : [{ text: t, at: Date.now(), state: "doing", wait: true }]) : s.filter((x) => !x.wait)));
@@ -381,6 +383,7 @@ export default function HomeApp() {
   const working = !!(paper || lecture || (job && ["planning", "running", "checking"].includes(job.status)) || steps.some((s) => s.state === "doing" && now - s.at < 45e3));
 
   // ---------------- chats ----------------
+  const [mic, setMic] = useState(""); // his mic is on: "talk" (one request), "handsfree", "class"
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
   const chatIdRef = useRef<string | null>(null);
@@ -870,6 +873,11 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             <div className="bx-crumb">{place === "chat" ? <b>{chat?.title ?? "New chat"}</b> : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : null}</div>
+            {mic && (
+              <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
+                <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>
+              </button>
+            )}
             <span className={`bx-state ${school === "School connected" ? "ok" : ""}`}>{school}</span>
           </header>
           {place === "home" ? (

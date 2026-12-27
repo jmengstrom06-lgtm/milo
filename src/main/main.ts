@@ -48,7 +48,7 @@ import { loadIndex } from "./classFiles";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
 import { registerOwnVoice } from "./ownVoiceIpc";
-import { END_OF_PAGE, helperSoon, noteLine, Repeats, sameScreen, thumb as screenThumb, type Thumb } from "./taskLoop";
+import { appRoad, END_OF_PAGE, WEBBY, helperSoon, noteLine, Repeats, sameScreen, thumb as screenThumb, type Thumb } from "./taskLoop";
 import { runReport } from "./reportRun";
 import { reportText } from "./report";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
@@ -2406,7 +2406,8 @@ async function doTask(task: string) {
   let webTried = false;
   try {
     // 2) Web tasks with the Chrome extension: read the page and use real elements (fast, no screenshots).
-    const webby = /\b(chrome|browser|website|site|tab|search|google|youtube|chatgpt|chat gpt|gmail|amazon|reddit|wikipedia|online|web|internet|d2l|canvas|quizlet|espn)\b|\.(com|org|edu|net|io|ai)\b/i.test(task);
+    const inApp = appRoad(task); // "Opened the ChatGPT app", and the rest is about that app: not a second copy in the browser
+    const webby = !inApp && WEBBY.test(task);
     /** The browser road: null = it isn't the way (or no longer), so the screen road goes on. */
     const web = async (late = false): Promise<{ ok: boolean; status?: string; text: string; replayed?: boolean; unsure?: boolean } | null> => {
       webTried = true; // once per task: a page he can't read there is the screen's from then on

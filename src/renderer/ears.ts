@@ -31,6 +31,8 @@
 import { afterWakeQuietMs } from "./endOfTurn";
 
 export type EarMode = "off" | "once" | "always";
+/** After one press the mic takes requests for this long; the line being said is always finished first. */
+export const TALK_MAX_MS = 60_000;
 export type EarState = "off" | "waiting" | "hearing" | "timeout";
 
 const RATE = 16000;
@@ -694,6 +696,7 @@ export class Ears {
       return;
     }
     this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), woke, line);
+    this.capTalk(); // (after the line is handed over: it was said on an open mic)
   }
 
   /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
@@ -701,6 +704,17 @@ export class Ears {
   /** The mic is open in "once" mode because Milo reopened it himself (after "Your turn", after a graded answer, after
    *  his give-up line), not because the student pressed it (W2 round 9): what it hears is not push-to-talk. */
   private autoOnce = false;
+  private pressedAt = 0; // when this turn of the mic began
+  /** its minute was up: it isn't opened again for them until they press it or say "Milo" */
+  timeUp = false;
+  /** The room keeps talking after the request: a press is for one request, not for the whole evening. */
+  private capTalk() {
+    if (this.mode !== "once" || Date.now() - this.pressedAt <= TALK_MAX_MS) return;
+    this.timeUp = true;
+    this.onDebug("talk_time_up", { seconds: Math.round((Date.now() - this.pressedAt) / 1000) });
+    void this.setMode("off");
+    this.onState("timeout"); // ("off" comes last, once the mic is let go)
+  }
   /** The student pressed the mic for this turn (claim()). An auto reopen never takes that back (W2 round 10): it
    *  lasts until the next line ends, or the mic goes off, or the once-timeout (7 s) after the press passes with no
    *  line begun (W2 round 11: a press is never a standing pass for the room's later lines). */
@@ -716,6 +730,7 @@ export class Ears {
     if (this.mode !== "once") return;
     this.autoOnce = false;
     this.claimed = true;
+    this.pressedAt = Date.now();
     if (this.claimTimer) clearTimeout(this.claimTimer);
     // 7 s after the press it is gone, except that a line already under way keeps it to that line's end (only that
     // line: every line's end, kept or dropped, resets the utterance and so moves uttId on)
@@ -731,6 +746,7 @@ export class Ears {
   async setMode(mode: EarMode, opts: { auto?: boolean } = {}) {
     this.mode = mode;
     this.autoOnce = mode === "once" && !!opts.auto;
+    if (mode === "once") this.pressedAt = Date.now();
     if (mode !== "once") this.claimed = false; // (the mic off, or hands-free: no claim carries over)
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
@@ -1678,6 +1694,7 @@ export class Ears {
       return;
     }
     this.onUtterance(wav, ptt, forced, gate === "open", line);
+    this.capTalk();
   }
 }
 

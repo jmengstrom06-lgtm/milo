@@ -163,7 +163,7 @@ const BUILD =
 type Ctx = {
   inLesson: boolean;
   awaitingAnswer: boolean;
-  pendingAsk?: boolean;
+  pendingAsk?: boolean | string;
   /** his check question and the lesson's answer, while he waits on it: an answer then needs a real signal (W2 round 2) */
   answerKey?: string;
   /** the open problem's printed text (its words count as a signal for an answer) */
@@ -308,6 +308,9 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     // A bare yes/no answers his question. "No, close the whole thing" is a NEW command, not a "no".
     const short = t.replace(/[^a-z' ]+/g, " ").trim().split(/\s+/).length <= 4;
     if (short && /^(yes|yeah|yep|yup|sure|go ahead|do it|ok|okay|send it|please do|go for it|confirm)\b/.test(t)) return { kind: "yes" };
+    // the very word he asked about ("Want me to send it?" "send"), never another one
+    const verb = t.replace(/[^a-z ]+/g, "").trim().match(/^(?:just )?(send|save|post|submit|add)(?: it)?(?: now| please)?$/)?.[1];
+    if (verb && typeof ctx.pendingAsk === "string" && new RegExp(`\\b${verb}\\b`, "i").test(ctx.pendingAsk)) return { kind: "yes" };
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
 

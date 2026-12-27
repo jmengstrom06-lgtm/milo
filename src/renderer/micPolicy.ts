@@ -64,3 +64,7 @@ export function expectMsFor(s: { now: number; ms: number; lastTrustedAt: number;
   if (s.mode !== "always") return s.ms;
   return Math.max(0, Math.min(s.ms, s.lastTrustedAt + FOLLOW_CHAIN_MS - s.now));
 }
+
+/** The speech service marks a second voice cutting in with " -- ". A long line with two or more of those is a conversation in
+ *  the room, not a request (Dec 26: one that mentioned "a math problem" started the homework run). Pure. */
+export const roomTalk = (text: string): boolean => text.split(/\s+/).length > 35 && (text.match(/ -- /g) ?? []).length >= 2;

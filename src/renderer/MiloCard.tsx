@@ -11,7 +11,7 @@ export const DOORS: { id: CardDoor; name: string; does: string; d: string }[] = 
   { id: "home", name: "Home", does: "Your classes, tools and saved work", d: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" },
 ];
 
-export default function MiloCard({ style, note, draft, hover, onAsk, onDoor, onClose }: { style: CSSProperties; /** something he says while the card is open */ note?: string | null; /** what was typed, if the card had to step aside */ draft: MutableRefObject<string>; hover: (on: boolean) => void; onAsk: (text: string) => void; onDoor: (d: CardDoor) => void; onClose: () => void }) {
+export default function MiloCard({ style, note, listening, draft, hover, onAsk, onDoor, onClose }: { style: CSSProperties; /** his mic is open for a request: Talk turns it off */ listening?: boolean; /** something he says while the card is open */ note?: string | null; /** what was typed, if the card had to step aside */ draft: MutableRefObject<string>; hover: (on: boolean) => void; onAsk: (text: string) => void; onDoor: (d: CardDoor) => void; onClose: () => void }) {
   const [text, setText] = useState(draft.current);
   draft.current = text;
   const [tip, setTip] = useState<CardDoor | null>(null);
@@ -61,15 +61,15 @@ export default function MiloCard({ style, note, draft, hover, onAsk, onDoor, onC
       </form>
       <div className="mcard__doors">
         {DOORS.map((d) => (
-          <button key={d.id} type="button" aria-label={`${d.name}: ${d.does}`} onMouseEnter={() => setTip(d.id)} onMouseLeave={() => setTip(null)} onFocus={() => setTip(d.id)} onBlur={() => setTip(null)} onClick={() => onDoor(d.id)}>
+          <button key={d.id} type="button" aria-label={d.id === "talk" && listening ? "Stop listening" : `${d.name}: ${d.does}`} data-on={d.id === "talk" && listening ? "" : undefined} onMouseEnter={() => setTip(d.id)} onMouseLeave={() => setTip(null)} onFocus={() => setTip(d.id)} onBlur={() => setTip(null)} onClick={() => onDoor(d.id)}>
             <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
               <path d={d.d} />
             </svg>
-            {d.name}
+            {d.id === "talk" && listening ? "Stop" : d.name}
           </button>
         ))}
       </div>
-      <p className="mcard__tip" role={note ? "status" : undefined} aria-hidden={note ? undefined : true}>{note ?? DOORS.find((d) => d.id === tip)?.does ?? "Or drop a file on me"}</p>
+      <p className="mcard__tip" role={note ? "status" : undefined} aria-hidden={note ? undefined : true}>{note ?? (tip === "talk" && listening ? "Turn my mic off" : null) ?? DOORS.find((d) => d.id === tip)?.does ?? "Or drop a file on me"}</p>
     </div>
   );
 }

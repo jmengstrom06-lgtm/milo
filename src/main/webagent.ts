@@ -8,7 +8,7 @@ import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
 import { noteLine, wantsAnswer } from "./taskLoop";
-import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { chatbotSend, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -145,7 +145,7 @@ export async function runWebTask(
         return { status: "ask", text: TURN_IN_LINE };
       }
       // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
-      const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
+      const commit = a.action === "click" && el && !APPROVED.test(task) && !chatbotSend(el.label, snap.url, task) ? needsYes(el.label, snap.url) : null;
       if (commit) {
         bb("web", "held_for_yes", { label: el!.label, url: snap.url });
         const what = commit === "send" ? "send it" : commit === "save" || commit === "add" || commit === "create" || commit === "schedule" ? "save it" : `click "${el!.label.slice(0, 30)}"`;
@@ -153,11 +153,29 @@ export async function runWebTask(
       }
       onStep({ say: a.say, action: a.action === "type" ? "typing" : a.action, screenPt: screenPoint(snap, el?.rect) });
 
+      /** Busy pages (ChatGPT) redraw their boxes between the look and the click. The very same thing, by what it is, is found
+       *  once more; two that look alike, or none, and he looks at the page again as before. */
+      const again = async <T,>(what: string, args: { id?: string } & Record<string, unknown>, ms: number): Promise<T> => {
+        try {
+          return await call<T>(what, { tabId: snap.tabId, ...args }, ms);
+        } catch (e) {
+          if (!el || !el.label?.trim() || !/isn.t on the page/i.test((e as Error).message)) throw e;
+          const now = await call<Snap>("snapshot", {}, 8000);
+          const same = now.tabId === snap.tabId && now.url === snap.url ? findEl(now.elements, describeEl(el)) : null;
+          if (same && now.elements.filter((x) => x.tag === same.tag && x.label === same.label).length > 1) throw e; // (two alike: he looks again)
+          if (!same || aborted()) throw e;
+          bb("web", "found_again", { action: what });
+          snap = now; // (what this plan does next uses these numbers: it ends below)
+          moved = true;
+          return await call<T>(what, { tabId: now.tabId, ...args, id: same.id }, ms);
+        }
+      };
+      let moved = false;
       let newPage = false;
       try {
         switch (a.action) {
           case "click": {
-            const res = await call<{ navigates?: boolean }>("click", { tabId: snap.tabId, id: a.id }, 12000);
+            const res = await again<{ navigates?: boolean }>("click", { id: a.id }, 12000);
             history.push(`Clicked [${a.id}] "${el?.label ?? ""}"`);
             if (el) trace.push({ action: "click", el: describeEl(el) });
             else traceOk = false;
@@ -165,7 +183,7 @@ export async function runWebTask(
             break;
           }
           case "type": {
-            const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
+            const res = await again<{ value?: string }>("type", { id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
             if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
             else traceOk = false;
@@ -244,7 +262,7 @@ export async function runWebTask(
         bb("web", "action_failed", { action: a.action, error: (e as Error).message });
         break; // re-read the page before trying anything else
       }
-      if (newPage) break; // element ids belong to the old page: read it again
+      if (newPage || (moved && a.action !== "type")) break; // element ids belong to the old page: read it again
     }
     await sleep(150);
   }
