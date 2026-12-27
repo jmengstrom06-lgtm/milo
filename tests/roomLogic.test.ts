@@ -137,6 +137,7 @@ describe("what the review found", () => {
     const old = thing(true, { about: true, strong: ["a"] }), now = thing(true, { about: true, strong: ["b"] });
     expect(leftOver([old, now], 0)).toBe(old.id);
     expect(leftOver([now], 0)).toBeNull();
+    expect(leftOver([old, now], 0, new Set([old.id]))).toBeNull(); // one that failed never holds up the rest
     const e = thing(true, { explain: "gone", text: "E" }), t = thing(true, { timer: true, until: new Date(1000).toISOString() });
     expect([leftOver([e], 0), leftOver([t], 999), leftOver([t], 1001), leftOver([thing(false, { explain: "gone" })], 0)]).toEqual([e.id, null, t.id, null]);
   });

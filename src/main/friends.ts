@@ -49,7 +49,7 @@ export type RoomKind = "guide" | "cards" | "quiz" | "problem";
 export type RoomLine = { id: string; who: "me" | "friend" | "milo"; name: string; body: string; at: string };
 /** What a friend's app sent, as plain data: words, numbers, lists. Nothing that can break the page that shows it. (pure) */
 export function tame(v: unknown, deep = 0): unknown {
-  if (typeof v === "string") return v.slice(0, 20_000);
+  if (typeof v === "string") return v.slice(0, 100_000);
   if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) return v;
   if (!v || typeof v !== "object" || deep > 5) return null;
   if (Array.isArray(v)) return v.slice(0, 200).map((x) => tame(x, deep + 1));

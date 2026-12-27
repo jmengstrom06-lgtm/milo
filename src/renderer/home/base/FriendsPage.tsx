@@ -43,7 +43,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     return (
       <>
         {practice && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
-        <RoomGuard key={at} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then(() => (forget(at), setAt(null)))}>
+        <RoomGuard key={at} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then((x) => (x.ok ? forget(at) : setNote(x.text), setAt(null)), () => setAt(null))}>
         <Room M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
         </RoomGuard>
       </>

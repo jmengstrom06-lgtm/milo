@@ -61,8 +61,9 @@ export function splitOn(t: Pick<RoomThing, "kind" | "data" | "shown" | "myAnswer
 }
 /** The timer both of them see, or null. */
 export function timerEnd(things: Thing[], now: number): { id: string; mine: boolean; left: number } | null {
-  const t = things.filter((x) => flag(x, "timer")).at(-1), end = Date.parse(word(t?.data.until, 40));
-  return t && Number.isFinite(end) && end > now && end - now <= 91 * 60_000 ? { id: t.id, mine: t.mine, left: end - now } : null;
+  const left = (x: Thing) => Date.parse(word(x.data.until, 40)) - now;
+  const t = things.filter((x) => flag(x, "timer") && left(x) > 0 && left(x) <= 91 * 60_000).at(-1); // (91: no timer here is longer)
+  return t ? { id: t.id, mine: t.mine, left: left(t) } : null;
 }
 /** Both pressed Start at the same moment: two of the same. Both screens open the older one that is still going. */
 const twinKey = (t: Thing, things: Thing[]): string | null =>
@@ -72,7 +73,7 @@ export function twinOf<T extends Thing>(t: T, things: T[]): T {
   return (k && things.find((x) => twinKey(x, things) === k)) || t;
 }
 /** Something small of mine that nobody needs any more, to take off quietly: a room holds only so many things. */
-export function leftOver(things: (Thing & { myAnswer?: unknown })[], now: number): string | null {
+export function leftOver(things: (Thing & { myAnswer?: unknown })[], now: number, tried: ReadonlySet<string> = new Set()): string | null {
   const newest = things.filter((t) => t.mine && flag(t, "about")).at(-1), here = new Set(things.map((t) => t.id));
   const old = (t: Thing & { myAnswer?: unknown }) => {
     const of = t.data.explain ?? t.data.back;
@@ -81,7 +82,7 @@ export function leftOver(things: (Thing & { myAnswer?: unknown })[], now: number
     if (flag(t, "timer")) return !(Date.parse(word(t.data.until, 40)) > now);
     return twinOf(t, things) !== t && t.myAnswer === undefined && !things.some((x) => x.data.explain === t.id);
   };
-  return things.find((t) => t.mine && old(t))?.id ?? null;
+  return things.find((t) => t.mine && !tried.has(t.id) && old(t))?.id ?? null;
 }
 /** Is it my turn on this one? */
 export function myTurn(t: RoomThing, things: RoomThing[]): boolean {

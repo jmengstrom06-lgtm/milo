@@ -380,6 +380,11 @@ log shows `barge_dropped`, no `lesson_line`).
   problems (he asks how to go through them), and one with parts a, b, c.
 
 ### Friends (Dec 27, new Home base only; the server is NOT switched on)
+- **The room (Dec 27, later):** one shared screen, tools on top, talk beside it, one bar for friend or Milo. The rules are in
+  `src/renderer/home/base/roomLogic.ts` (`tests/roomLogic.test.ts`). In a browser: two students, wide and 820 px, both press
+  Start at once (one round), unsent words survive a switch, the split question comes back alone.
+- **Save to class:** a finished Snap offers "Save to <class>" only for the class page it was pressed on; a cancelled box or a
+  snap from elsewhere offers "Save to a class". Nothing is saved without the click.
 - **Tests:** `tests/friendsTwo.test.ts` (two pretend students on the real rules, a throwaway Postgres; a third who tries to get in),
   `tests/roomServer.test.ts` (the server's own Milo code, run on those rules with a fake AI),
   `tests/friends.test.ts` (no server: addresses, errors, what Milo is told, the practice room), `tests/studyRoomsSql.test.ts` (the rules).
