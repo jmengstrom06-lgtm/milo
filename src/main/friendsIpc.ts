@@ -41,7 +41,9 @@ const deps: ActDeps = {
         tool_choice: { type: "auto" },
         messages: [{ role: "user", content: `Class: ${className}\nOn: ${about}` }],
       },
-      MAKE.name
+      MAKE.name,
+      undefined,
+      AbortSignal.timeout(60_000)
     ),
   mine: () => [
     ...listItems({ app: "study" }).filter((i) => sharedSet(i.data)).slice(0, 30).map((i) => ({ id: `s:${i.id}`, title: i.title, what: "Flashcards" })),
@@ -60,7 +62,7 @@ const deps: ActDeps = {
 export function registerFriends(on: () => boolean) {
   const practice = makePracticeRoom({
     milo: async (seen, how, item) => {
-      const r = await callClaude({ model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) });
+      const r = await callClaude({ model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) }, AbortSignal.timeout(60_000));
       return r.ok ? roomLine(r.data) : "";
     },
   });

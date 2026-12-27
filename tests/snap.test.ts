@@ -79,12 +79,15 @@ describe("what is asked of the AI", () => {
     vi.unstubAllEnvs();
     return JSON.parse((f.mock.calls[0] as unknown as [string, { body: string }])[1].body);
   };
-  it("every streamed tool is sent on as it is written (without the flag the API held all the lines until the last)", async () => {
-    const b = await sent(() => streamTool({ tools: [{ name: "a", input_schema: {} }, { name: "b", input_schema: {} }], messages: [] }, "b", () => {}));
+  it("a streamed lesson is sent on as it is written (without the flag the API held all the lines until the last)", async () => {
+    const b = await sent(() => streamTool({ tools: [{ name: "a", input_schema: {} }, { name: "b", input_schema: {} }], messages: [] }, "b", () => {}, undefined, { eager: true }));
     expect(b.tools.map((t: { eager_input_streaming?: boolean }) => !!t.eager_input_streaming)).toEqual([false, true]);
+    const doc = await sent(() => streamTool({ tools: [{ name: "b", input_schema: {} }], messages: [] }, "b", () => {}));
+    expect(doc.tools[0]).not.toHaveProperty("eager_input_streaming"); // (edits to a document go in as they always did)
   });
   it("a snap thinks briefly; a lesson he looks for himself is as before", async () => {
     const snap = await sent(() => streamLesson("x", { width: 9, height: 9 }, "do", "solve", { snap: true }, () => {}));
+    expect(snap.tools[0].eager_input_streaming).toBe(true);
     expect(snap.output_config).toEqual({ effort: "low" });
     expect(snap).not.toHaveProperty("pace");
     expect(JSON.stringify(snap.system)).toContain("drew a box around");
@@ -127,6 +130,7 @@ describe("the piece of the screen that is sent", () => {
 
 it("the button is wired to it: do it for me, their box, no search", () => {
   const app = readFileSync(new URL("../src/renderer/App.tsx", import.meta.url), "utf8");
-  expect(app).toContain('look("do", "Solve what is in the box I picked, one step at a time, with the answer.", null, false, { snap: true })');
+  expect(app).toContain('if (solve) return void look("do", SNAP_ASK, null, false, { snap: true });');
+  expect(app).toContain(".run !== id) return; // another look's"); // two boxes picked quickly: the first one's lines never land under the second
   expect(readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8")).toMatch(/const snap = opts\?\.snap === true && !focus && !again \? snapPrep\([^\n]*\n\s*if \(snap\) return lookStreamed\(snap,/);
 });

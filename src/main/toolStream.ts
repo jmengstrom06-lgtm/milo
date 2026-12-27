@@ -72,7 +72,7 @@ export function arrayClosed(partial: string, key: string): boolean {
 }
 
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
-export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
+export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal, o: { /** hand every field over while it is being written */ eager?: boolean } = {}): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;
   // auto, not a forced tool choice: the newest models refuse a forced one with a 400 (Dec 3 2026)
   const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
@@ -81,7 +81,7 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
     // Without this flag the API holds every field back until it is whole: the lesson's "steps" is one field, so the first line
     // came with the last one (Dec 8 to 27: 12 to 17 s to a line that was written after 3). No check on its side then: the
     // finished text is parsed below, and a broken one is a failure as before.
-    const tools = (body.tools as Record<string, unknown>[] | undefined)?.map((t) => (t.name === toolName ? { ...t, eager_input_streaming: true } : t));
+    const tools = (body.tools as Record<string, unknown>[] | undefined)?.map((t) => (o.eager && t.name === toolName ? { ...t, eager_input_streaming: true } : t));
     res = await anthropic({ ...body, ...(tools ? { tools } : {}), system, stream: true, tool_choice: { type: "auto" } }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };

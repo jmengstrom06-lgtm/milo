@@ -27,7 +27,7 @@ export function sharedSet(data: unknown): Record<string, unknown> | null {
   return madeData("cards", { cards: (Array.isArray(items) ? items : []).map((i) => ({ front: i?.prompt ?? i?.front ?? i?.q, back: i?.answer ?? i?.back ?? i?.a })) });
 }
 
-export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean };
+export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number };
 
 
 export type ActDeps = {
@@ -70,7 +70,7 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
       // one part of the project they build together, or a problem for both to try
       const text = String(a.text ?? "").trim();
       if (!text) return no("empty");
-      return a.kind === "problem" ? f.put(room, "problem", str(a.title, 200) || "A problem to try", { text }) : f.put(room, "guide", str(a.title, 200) || "Untitled", { piece: true, text });
+      return a.kind === "problem" ? f.put(room, "problem", str(a.title, 200) || "A problem to try", { text }) : f.put(room, "guide", str(a.title, 200) || "Untitled", { piece: true, text, n: Number.isFinite(a.n) ? Number(a.n) : 0 });
     }
     case "make": {
       if (d.paused()) return no("paused");

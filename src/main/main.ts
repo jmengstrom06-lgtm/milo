@@ -948,10 +948,11 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   if (v.status === "unchecked") steps.push({ say: mode === "do" ? "I couldn't double-check that one with my calculator, so check the last number yourself." : "I couldn't double-check this part with my calculator, so check your last step.", write: "" });
   return { ok: true as const, steps, answer };
 });
-ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean; snap?: boolean } | null) => {
+ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean; snap?: boolean; run?: number } | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
-  const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", ev);
+  const run = Number(opts?.run) || 0; // whose progress it is: two boxes picked quickly must never mix
+  const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", { ...ev, run });
   const prep = opts?.stream === true && !focus && !again ? await takePrepared(String(request ?? "")) : null;
   if (prep) lastShot = prep.shot;
   const cap = prep ? { ok: true as const, shot: prep.shot, early: true } : await freshShot();
@@ -1080,9 +1081,12 @@ function snapPrep(shot: Shot, request: string): Prep | null {
 }
 
 /** The fast look: one small call finds the problem (the box goes up at once), the lesson streams beside it. */
+let liveLook: AbortController | null = null;
 async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: Mode, request: string, send: (ev: Record<string, unknown>) => void, snap = false): Promise<LookResult> {
   const { shot, small, m, pointer } = prep;
   const ctl = new AbortController();
+  liveLook?.abort(); // a new look: the last one is no longer read by anyone, so it isn't written (or paid for) to the end
+  liveLook = ctl;
   const { result, live } = await runFastLook<LookResult>({
     emit: (ev) => {
       // the box is up: start following the problem now (not only when the lesson ends)
@@ -1097,7 +1101,8 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       return r.ok ? r.data : null;
     },
     abort: () => ctl.abort(),
-    full: (why) => {
+    full: async (why) => {
+      if (liveLook !== ctl) return ASKED; // (replaced by a newer look: nothing more to say here)
       bb("cost", "extra_call", { why, call: "lesson" }); // (one extra lesson call at most)
       return lookFull(shot, cursor, mode, request, null, null);
     },

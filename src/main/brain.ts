@@ -1003,7 +1003,8 @@ If there is nothing to help with, set found=false.`;
     },
     tool.name,
     onPartial,
-    signal
+    signal,
+    { eager: true }
   );
   if (!r.ok) return r;
   const out = unwrapJsonFields(r.data ?? ({} as TeachResult), tool.input_schema);

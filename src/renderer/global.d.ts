@@ -310,7 +310,7 @@ declare global {
         /** A new discussion ask while a draft is open: the question to ask first, or null. */
         draftGuard: (ask: string) => Promise<string | null>;
       };
-      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null, opts?: { stream?: boolean; snap?: boolean } | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string; cached?: boolean; streamed?: boolean } | Err>;
+      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null, opts?: { stream?: boolean; snap?: boolean; run?: number } | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string; cached?: boolean; streamed?: boolean } | Err>;
       /** Take the screenshot now (quietly), for a look that is about to start. */
       precapture: () => Promise<{ ok: boolean }>;
       /** Forget reusable lessons ("explain it differently"). */

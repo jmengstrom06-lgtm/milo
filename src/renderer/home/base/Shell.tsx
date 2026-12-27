@@ -50,6 +50,8 @@ export function Side(p: {
   /** what a class has due next, in a word ("Friday"), or "" */
   dueIn: (id: string) => string;
   dueCount: number | null;
+  /** someone is waiting to be let into a room */
+  knock: boolean;
   chats: { id: string; title: string }[];
   name: string;
   under: string;
@@ -77,7 +79,7 @@ export function Side(p: {
         {row("find", "Search", false, p.onFind, <kbd>⌘K</kbd>)}
         {row("home", "Home", p.place === "home" || p.place === "tools", () => p.onGo("home"))}
         {row("week", "My week", p.place === "today", () => p.onGo("today"), p.dueCount ? <i>{p.dueCount} due</i> : null)}
-        {row("duo", "Friends", p.place === "friends", () => p.onGo("friends"))}
+        {row("duo", "Friends", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
         {row("lib", "Library", p.place === "library", () => p.onGo("library"))}
         {row("did", "What Milo did", p.place === "did", () => p.onGo("did"))}
       </nav>

@@ -251,6 +251,8 @@ async function stepTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
   return speedLine(from, to, dir);
 }
 
+const SNAP_ASK = "Solve what is in the box I picked, one step at a time, with the answer.";
+
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
   // a file dropped anywhere else on the see-through window must never replace the window with the file
@@ -1632,7 +1634,7 @@ export default function App() {
       setLessonMode(m);
       setBusy(false);
       const perch = { x: box.x + box.width - MILO_W * 0.55, y: box.y - MILO_H + 22 >= MARGIN ? box.y - MILO_H + 22 : box.y + box.height - 30 };
-      const line = locateLine(lv.plan);
+      const line = snap ? "Got it." : locateLine(lv.plan);
       if (voiceRef.current) tts.prefetch(line, true);
       await moveTo(perch, "jump");
       if (id !== runId.current || dropped) return;
@@ -1640,7 +1642,7 @@ export default function App() {
       setMood("pointing");
       spoke = true;
       const said = say(line);
-      await Promise.all([said, firstStepP]);
+      await Promise.all([snap ? null : said, firstStepP]); // (a snap: the first line never waits for his voice)
       if (id !== runId.current || dropped || !lv.steps.length) return;
       // 2) the notebook and the parts, while the rest is still being written
       liveL = { found: true, target: null, topic: liveL?.topic ?? "", intro: line, steps: lv.steps, answer: "", check_question: "", summary: "", ...(liveL ?? {}) } as MiloLesson;
@@ -1648,6 +1650,7 @@ export default function App() {
       await speakLesson(id, m, request, byVoice, {}, liveL, lv.plan, box, perch, (p, k) => lv.waitFor(p, k));
     };
     const off = window.milo.onLookProgress((ev) => {
+      if ((ev as { run?: number }).run !== undefined && (ev as { run?: number }).run !== id) return; // another look's
       // (after a skip ahead on this lesson, its last lines still come in, so the whole lesson shows; nothing else)
       if (id !== runId.current && !(skippedOnly(id) && (ev.kind === "step" || ev.kind === "steps_done" || ev.kind === "done"))) return;
       if (ev.kind === "captured") sw.mark("capture_done");
@@ -1674,14 +1677,15 @@ export default function App() {
         } else if (snap && id === runId.current) setRevealed((n) => (n ? live!.steps.length : n)); // (the notebook is up: the line shows as it is written)
       } else if (ev.kind === "restart") {
         bb("look_live_dropped", { why: ev.why });
-        if (ev.why === "several") (drop(), startProgress(request)); // (not his mistake: they boxed more than one, he asks next)
+        if (snap && ev.why === "several") (drop(), void say("There are a few in here. Let me read them all.")); // (not his mistake: they boxed more than one, he asks next)
+        else if (snap && ev.why === "nothing_there") drop();
         else drop(true);
       } else if (ev.kind === "steps_done") live?.endLines();
       else if (ev.kind === "done") live?.finish();
     });
     let r: LookResultR;
     try {
-      r = await window.milo.look(m, request, null, null, { stream: true, ...(snap ? { snap } : {}) });
+      r = await window.milo.look(m, request, null, null, { stream: true, run: id, ...(snap ? { snap } : {}) });
     } catch {
       r = { ok: false, text: "I couldn't look at that one. Try again?" };
     } finally {
@@ -7947,7 +7951,7 @@ export default function App() {
     void window.milo.areaSet(b).then(() => {
       setAreaFlash({ box: b, id: Date.now() });
       if (then) return routeRef.current(then, false);
-      if (solve) return void look("do", "Solve what is in the box I picked, one step at a time, with the answer.", null, false, { snap: true });
+      if (solve) return void look("do", SNAP_ASK, null, false, { snap: true });
       // no request yet: ask what to do with it
       setOffer({
         seen: "Got it. What should I do here?",
@@ -8646,6 +8650,8 @@ export default function App() {
           plan={plan}
           onSwitchMode={(m) => {
             setMode(m);
+            // their own box: the same fast road, in the other mode
+            if (showWritten.current === runId.current && areaOn.current) return void look(m, m === "do" ? SNAP_ASK : "Help me with what is in the box I picked.", null, false, { snap: true });
             look(m, lastRequest.current, wholeBox.current ?? box);
           }}
           onFeedback={onFeedback}

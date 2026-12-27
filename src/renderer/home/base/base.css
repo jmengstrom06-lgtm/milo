@@ -269,8 +269,8 @@
 .bx-code strong { display: block; margin: 6px 0 10px; font-size: 44px; font-weight: 550; letter-spacing: 0.1em; color: #fff; user-select: all; }
 .bx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; }
 
-.hb--base[data-room] .hb-scroll { overflow: hidden; display: flex; flex-direction: column; }
-.hb--base[data-room] .bx-scene { opacity: 0.35; }
+.hb--base[data-room] .hb-scroll { overflow: hidden; display: flex; flex-direction: column; -webkit-mask: none !important; mask: none !important; }
+.hb--base[data-room] .bx-scene { visibility: hidden; } /* in a room he is in the talk, for both of them */
 .bx-inroom { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: none; padding: 6px 28px 20px; box-sizing: border-box; }
 .bx-roomtop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .bx-roomtop div { flex: 1 1 220px; min-width: 0; }

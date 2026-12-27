@@ -385,6 +385,20 @@ export default function HomeApp() {
 
   // ---------------- chats ----------------
   const [withFriend, setWithFriend] = useState<string | null>(null); // "Study with a friend" was pressed in this class
+  const [knock, setKnock] = useState(false);
+  useEffect(() => {
+    if (!base) return;
+    let t = 0, over = false;
+    const look = async () => {
+      const r = document.hidden ? null : await M.friends<{ rooms: { knock: string }[] }>({ do: "list" }).catch(() => null);
+      if (over) return;
+      if (r?.ok) setKnock(r.rooms.some((x) => x.knock));
+      // (not switched on, or no room yet: hardly ever)
+      t = window.setTimeout(() => void look(), r && (!r.ok || !r.rooms.length) ? 120_000 : 15_000);
+    };
+    void look();
+    return () => ((over = true), window.clearTimeout(t));
+  }, [base]);
   const [inRoom, setInRoom] = useState(false); // a room is open: it gets the whole width
   const [mic, setMic] = useState(""); // his mic is on: "talk" (one request), "handsfree", "class"
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
@@ -844,6 +858,7 @@ export default function HomeApp() {
           classes={classes}
           gradeOf={gradeOf}
           dueIn={dueIn}
+          knock={knock}
           dueCount={duePending === 0 && due ? thisWeek.length : null}
           chats={chats}
           name={name}

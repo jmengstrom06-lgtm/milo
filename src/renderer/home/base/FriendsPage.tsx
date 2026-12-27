@@ -13,11 +13,17 @@ export function left(until: string, now: number): string {
   const s = Math.floor((Date.parse(until) - now) / 1000);
   return Number.isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
 }
+const orderOf = (t: Pick<RoomThing, "data">) => (typeof t.data.n === "number" ? t.data.n : 0);
+/** The parts of the project, in order: one that was changed keeps its place. (pure) */
+export const projectParts = <T extends Pick<RoomThing, "kind" | "data">>(things: T[]): T[] => things.filter((t) => t.kind === "guide" && t.data.piece === true).sort((a, b) => orderOf(a) - orderOf(b));
 /** The project as one text, to keep or copy. (pure) */
 export const projectText = (things: Pick<RoomThing, "kind" | "title" | "data">[]) =>
-  things.filter((t) => t.kind === "guide" && t.data.piece === true).map((t) => `${t.title}\n${String(t.data.text ?? "")}`).join("\n\n");
+  projectParts(things).map((t) => `${t.title}\n${String(t.data.text ?? "")}`).join("\n\n");
 const picksOf = (a: unknown): number[] => (Array.isArray((a as { picks?: unknown })?.picks) ? (a as { picks: unknown[] }).picks.map(Number) : []);
 const textOf = (a: unknown): string => (typeof (a as { text?: unknown })?.text === "string" ? (a as { text: string }).text : "");
+/** What they were writing in each room, if they step out to the list and back (this window only). */
+type Piece = { title: string; text: string; from?: string; n?: number };
+const drafts = new Map<string, { draft: string; piece: Piece | null }>();
 const KINDS: Record<string, string> = { guide: "Study guide", cards: "Flashcards", quiz: "Quiz", problem: "Problem" };
 
 function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
@@ -51,9 +57,9 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
             <span>Works once. Good for {time}.</span>
           </footer>
         </>
-      ) : c ? (
+      ) : c || why ? (
         <button className="bx-go" onClick={() => void get()}>
-          That code ran out. Get a new one
+          {c ? "That code ran out. Get a new one" : "Try again"}
         </button>
       ) : null}
       {why && <p className="bx-problem" role="alert">{why}</p>}
@@ -61,7 +67,7 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
   );
 }
 
-function Quiz({ t, friend, busy, onAnswer, onOver }: { t: RoomThing; friend: string; busy: boolean; onAnswer: (a: unknown) => void; onOver: () => void }) {
+function Quiz({ t, friend, busy, thinking, paused, onAnswer, onOver }: { t: RoomThing; friend: string; busy: boolean; thinking: boolean; paused: boolean; onAnswer: (a: unknown) => void; onOver: () => void }) {
   const qs = (Array.isArray(t.data.questions) ? t.data.questions : []) as { q?: unknown; options?: unknown }[];
   const mine = picksOf(t.myAnswer), theirs = picksOf(t.theirAnswer);
   const [picks, setPicks] = useState<Record<number, number>>(() => Object.fromEntries(mine.map((p, i) => [i, p])));
@@ -103,7 +109,7 @@ function Quiz({ t, friend, busy, onAnswer, onOver }: { t: RoomThing; friend: str
       )}
       <footer>
         {both ? (
-          <button className="bx-go" disabled={busy} onClick={onOver}>{busy ? "Milo is thinking" : "Milo, go over it with us"}</button>
+          <button className="bx-go" disabled={thinking || paused} onClick={onOver}>{thinking ? "Milo is thinking" : "Milo, go over it with us"}</button>
         ) : (
           <button className="bx-go" disabled={!ready || busy || same} onClick={() => onAnswer(problem ? { text: own.trim() } : { picks: qs.map((_, i) => picks[i]) })}>{t.myAnswer !== undefined ? "Change my answer" : "Lock it in"}</button>
         )}
@@ -140,15 +146,16 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
   const [waiting, setWaiting] = useState(false);
   const [note, setNote] = useState("");
   const [lost, setLost] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState("");
+  const [draft, setDraft] = useState(drafts.get(id)?.draft ?? "");
+  const [now, setNow] = useState<Set<string>>(new Set()); // what is on its way. Milo thinking never stops the two of them.
   const [tab, setTab] = useState<"project" | "table">("project");
   const [open, setOpen] = useState<string | null>(null);
   const [code, setCode] = useState(false);
   const [add, setAdd] = useState<null | "pick" | "quiz" | "cards" | "guide" | "problem" | "mine">(null);
   const [about, setAbout] = useState("");
   const [own, setOwn] = useState<{ id: string; title: string; what: string }[]>([]);
-  const [piece, setPiece] = useState<{ title: string; text: string; from?: string } | null>(null);
+  const [piece, setPiece] = useState<Piece | null>(drafts.get(id)?.piece ?? null);
+  useEffect(() => void drafts.set(id, { draft, piece }), [id, draft, piece]);
   const [kept, setKept] = useState(false);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -174,28 +181,31 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
   }, [M, id]);
   useEffect(() => {
     live.current = true;
-    let t = 0;
+    let t = 0, over = false; // (its own flag: a look still on its way must not start this loop again after it ended)
     const loop = () =>
       void look().finally(() => {
         window.clearTimeout(t); // (never two loops)
-        if (live.current) t = window.setTimeout(loop, document.hidden ? HIDDEN : EVERY);
+        if (!over) t = window.setTimeout(loop, document.hidden ? HIDDEN : EVERY);
       });
     loop();
     const back = () => !document.hidden && (window.clearTimeout(t), loop());
     document.addEventListener("visibilitychange", back);
-    return () => ((live.current = false), window.clearTimeout(t), document.removeEventListener("visibilitychange", back));
+    return () => ((over = true), (live.current = false), window.clearTimeout(t), document.removeEventListener("visibilitychange", back));
   }, [look]);
 
+  const doing = useRef(new Set<string>());
   /** One click. True when it really happened. */
   const act = async (what: string, a: { do: Parameters<Milo["friends"]>[0]["do"] } & Record<string, unknown>): Promise<boolean> => {
-    if (busy) return false;
-    setBusy(what);
+    if (doing.current.has(what)) return false;
+    doing.current.add(what);
+    setNow(new Set(doing.current));
     setNote("");
     const x: Out<object> | null = await M.friends({ room: id, ...a }).catch(() => null);
-    if (!live.current) return false;
+    if (!live.current) return (doing.current.delete(what), !!x?.ok);
     if (!x?.ok) setNote(x?.text ?? "That didn't work. Try again.");
     await look();
-    if (live.current) setBusy("");
+    doing.current.delete(what);
+    if (live.current) setNow(new Set(doing.current));
     return !!x?.ok;
   };
 
@@ -204,7 +214,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
   useEffect(() => {
     const el = talk.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight; // (reading further up: it stays where they are)
-  }, [n, busy]);
+  }, [n, now]);
 
   if (waiting)
     return (
@@ -221,23 +231,24 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
 
   const send = async (toMilo: boolean) => {
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || now.has("say")) return;
     atEnd.current = true;
     if (!(await act("say", { do: "say", text }))) return;
     setDraft((d) => (d.trim() === text ? "" : d)); // (what they typed since stays)
     if (toMilo) await act("milo", { do: "milo", how: "ask" });
   };
   const milo = (how: string, item?: string) => (atEnd.current = true, void act("milo", { do: "milo", how, ...(item ? { item } : {}) }));
-  const pieces = r.things.filter((t) => t.kind === "guide" && t.data.piece === true), table = r.things.filter((t) => !(t.kind === "guide" && t.data.piece === true));
+  const pieces = projectParts(r.things), table = r.things.filter((t) => !(t.kind === "guide" && t.data.piece === true));
   const friend = r.friend, them = friend || "your friend";
-  const miloOff = !!busy || paused;
+  const thinking = now.has("milo"), adding = now.has("add"), miloOff = thinking || paused;
+  const left2 = !friend && !r.waiting && (r.lines.some((l) => l.who === "friend") || r.things.some((t) => !t.mine)); // they were here, and left
   const put = async () => {
     const ok = add === "problem" ? await act("add", { do: "piece", kind: "problem", title: "", text: about }) : await act("add", { do: "make", kind: add, text: about, className: r.className, topic: r.topic });
     if (ok) (setAdd(null), setAbout(""));
   };
   const savePiece = async () => {
     if (!piece) return;
-    if (!(await act("add", { do: "piece", title: piece.title, text: piece.text }))) return;
+    if (!(await act("add", { do: "piece", title: piece.title, text: piece.text, n: piece.n ?? Math.max(0, ...pieces.map(orderOf)) + 1 }))) return;
     if (piece.from) await act("add", { do: "take", item: piece.from }); // the old one goes only once the new one is there
     setPiece(null);
   };
@@ -247,28 +258,31 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
         <button className="bx-link" onClick={onList}><Icon k="back" size={16} /> Friends</button>
         <div>
           <h1>{r.className}</h1>
-          <p className="bx-sub">{[r.topic, friend ? `You and ${friend}` : "Just you so far"].filter(Boolean).join(" · ")}</p>
+          <p className="bx-sub">{[r.topic, friend ? `You and ${friend}` : left2 ? "Your friend left" : "Just you so far"].filter(Boolean).join(" · ")}</p>
         </div>
-        {!r.full && <button className="bx-quiet" aria-expanded={code} onClick={() => setCode((c) => !c)}>{code ? "Hide the code" : "Invite a friend"}</button>}
+        {!r.full && !left2 && <button className="bx-quiet" aria-expanded={code} onClick={() => setCode((c) => !c)}>{code ? "Hide the code" : "Invite a friend"}</button>}
         <button
           className="bx-link"
           onClick={() => {
-            const last = !friend, all = r.creator && !!friend;
-            if (window.confirm(last ? "Leave this room? Everything in it is deleted." : `Leave this room? ${friend} keeps it, and you can't come back in.`)) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
-            else if (all && window.confirm("Delete the room for both of you instead?")) void act("leave", { do: "close" }).then((ok) => ok && gone.current(""));
+            if (window.confirm(friend ? `Leave this room? ${friend} keeps it, and you can't come back in.` : "Leave this room? Everything in it is deleted.")) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
           }}
         >
           Leave
         </button>
+        {r.creator && friend && (
+          <button className="bx-link" onClick={() => window.confirm(`Delete this room for you and ${friend}? This can't be undone.`) && void act("leave", { do: "close" }).then((ok) => ok && gone.current(""))}>
+            Delete room
+          </button>
+        )}
       </header>
       {r.waiting && (
         <section className="bx-knock" role="alert">
           <span><b>{r.waiting.name}</b> wants to come in. Is that your friend?</span>
-          <button className="bx-go" disabled={!!busy} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: true }).then((ok) => ok && setCode(false))}>Let them in</button>
-          <button className="bx-link" disabled={!!busy} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: false })}>No</button>
+          <button className="bx-go" disabled={now.has("let")} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: true }).then((ok) => ok && setCode(false))}>Let them in</button>
+          <button className="bx-link" disabled={now.has("let")} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: false })}>No</button>
         </section>
       )}
-      {code && !r.full && <Code M={M} room={id} friend="" />}
+      {code && !r.full && !left2 && <Code M={M} room={id} friend="" />}
       {(note || lost) && <p className="bx-problem" role="alert">{note || "I can't reach the room. Trying again."}</p>}
       <div className="bx-two">
         <section className="bx-talkside" aria-label="Talk">
@@ -281,12 +295,12 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                 {l.who === "milo" && <button className="bx-link" onClick={() => (setTab("project"), setPiece({ title: "", text: l.body }))}>Add to our project</button>}
               </div>
             ))}
-            {busy === "milo" && <p className="bx-sub" role="status">Milo is thinking</p>}
+            {thinking && <p className="bx-sub" role="status">Milo is thinking</p>}
           </div>
           <div className="bx-jobs" role="group" aria-label="Milo">
             <button className="bx-quiet" disabled={miloOff} onClick={() => milo("teach")}>Teach us</button>
             <button className="bx-quiet" disabled={miloOff} onClick={() => milo("stuck")}>We're stuck</button>
-            <button className="bx-quiet" disabled={!!busy} onClick={() => (setTab("table"), setAdd("quiz"))}>Quiz us</button>
+            <button className="bx-quiet" onClick={() => (setTab("table"), setAdd("quiz"))}>Quiz us</button>
           </div>
           <form className="bx-saybox" onSubmit={(e: FormEvent) => (e.preventDefault(), void send(false))}>
             <label htmlFor="bx-roomsay" className="hb-sr">Write to {them}</label>
@@ -302,7 +316,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
               }}
             />
             <button type="button" className="bx-quiet" disabled={!draft.trim() || miloOff} onClick={() => void send(true)}>Ask Milo</button>
-            <button type="submit" className="bx-go" disabled={!draft.trim() || !!busy}>Send</button>
+            <button type="submit" className="bx-go" disabled={!draft.trim() || now.has("say")}>Send</button>
           </form>
         </section>
 
@@ -319,8 +333,8 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                   <p className="bx-said"><MathText text={String(t.data.text ?? "")} /></p>
                   <footer>
                     <span>{t.mine ? "You" : t.by}</span>
-                    {t.mine && <button className="bx-link" onClick={() => setPiece({ title: t.title === "Untitled" ? "" : t.title, text: String(t.data.text ?? ""), from: t.id })}>Change</button>}
-                    {t.mine && <button className="bx-link" disabled={!!busy} onClick={() => window.confirm("Take this part out?") && void act("take", { do: "take", item: t.id })}>Take out</button>}
+                    {t.mine && <button className="bx-link" onClick={() => setPiece({ title: t.title === "Untitled" ? "" : t.title, text: String(t.data.text ?? ""), from: t.id, n: orderOf(t) })}>Change</button>}
+                    {t.mine && <button className="bx-link" disabled={now.has("take")} onClick={() => window.confirm("Take this part out?") && void act("take", { do: "take", item: t.id })}>Take out</button>}
                   </footer>
                 </article>
               ))}
@@ -332,7 +346,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                   <label htmlFor="bx-pb" className="hb-sr">This part</label>
                   <textarea id="bx-pb" rows={8} value={piece.text} maxLength={20000} placeholder="Write it here" onChange={(e) => setPiece({ ...piece, text: e.target.value })} />
                   <footer>
-                    <button className="bx-go" disabled={!piece.text.trim() || !!busy} onClick={() => void savePiece()}>{piece.from ? "Save it" : "Add it"}</button>
+                    <button className="bx-go" disabled={!piece.text.trim() || adding} onClick={() => void savePiece()}>{piece.from ? "Save it" : "Add it"}</button>
                     <button className="bx-link" onClick={() => setPiece(null)}>Cancel</button>
                   </footer>
                 </div>
@@ -340,7 +354,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                 <footer className="bx-foot">
                   <button className="bx-go" onClick={() => setPiece({ title: "", text: "" })}>Add a part</button>
                   {pieces.length > 0 && (
-                    <button className="bx-quiet" disabled={!!busy} onClick={() => void act("keep", { do: "keep", title: `${r.topic || r.className}: our project`, className: r.className, text: projectText(r.things) }).then((ok) => ok && (setKept(true), window.setTimeout(() => setKept(false), 2500)))}>
+                    <button className="bx-quiet" disabled={now.has("keep")} onClick={() => void act("keep", { do: "keep", title: `${r.topic || r.className}: our project`, className: r.className, text: projectText(r.things) }).then((ok) => ok && (setKept(true), window.setTimeout(() => setKept(false), 2500)))}>
                       {kept ? "Saved to your Library" : "Keep a copy"}
                     </button>
                   )}
@@ -361,13 +375,13 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                   {open === t.id && (
                     <>
                       {t.kind === "quiz" || t.kind === "problem" ? (
-                        <Quiz key={`${t.id}${t.shown}`} t={t} friend={friend} busy={!!busy || paused} onAnswer={(a) => void act("answer", { do: "answer", item: t.id, answer: a })} onOver={() => milo("over", t.id)} />
+                        <Quiz key={`${t.id}${t.shown}`} t={t} friend={friend} busy={now.has("answer")} thinking={thinking} paused={paused} onAnswer={(a) => void act("answer", { do: "answer", item: t.id, answer: a })} onOver={() => milo("over", t.id)} />
                       ) : t.kind === "cards" ? (
                         <Cards data={t.data} />
                       ) : (
                         <p className="bx-said"><MathText text={String(t.data.text ?? "")} /></p>
                       )}
-                      {t.mine && <button className="bx-link" disabled={!!busy} onClick={() => window.confirm("Take this off the table for both of you?") && void act("take", { do: "take", item: t.id })}>Take it off</button>}
+                      {t.mine && <button className="bx-link" disabled={now.has("take")} onClick={() => window.confirm("Take this off the table for both of you?") && void act("take", { do: "take", item: t.id })}>Take it off</button>}
                     </>
                   )}
                 </article>
@@ -387,7 +401,7 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
                 <div className="bx-addlist">
                   <p className="bx-sub">{own.length ? "Pick one. They'll see all of it." : "Nothing in your Library yet."}</p>
                   {own.map((o) => (
-                    <button key={o.id} disabled={!!busy} onClick={() => void act("add", { do: "share", id: o.id }).then((ok) => ok && setAdd(null))}>
+                    <button key={o.id} disabled={adding} onClick={() => void act("add", { do: "share", id: o.id }).then((ok) => ok && setAdd(null))}>
                       <b>{o.title}</b>
                       <small>{o.what}</small>
                     </button>
@@ -397,9 +411,9 @@ function Room({ M, id, paused, onGone, onList }: { M: Milo; id: string; paused: 
               ) : add ? (
                 <div className="bx-form">
                   <label htmlFor="bx-about">{add === "problem" ? "Type or paste the problem" : `${KINDS[add]} on what?`}</label>
-                  {add === "problem" ? <textarea id="bx-about" autoFocus rows={5} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !miloOff && void put()} />}
+                  {add === "problem" ? <textarea id="bx-about" autoFocus rows={5} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !adding && !paused && void put()} />}
                   <footer>
-                    <button className="bx-go" disabled={!!busy || (add === "problem" ? !about.trim() : paused)} onClick={() => void put()}>{busy === "add" ? (add === "problem" ? "Adding" : "Milo is making it") : add === "problem" ? "Put it on the table" : "Make it"}</button>
+                    <button className="bx-go" disabled={adding || (add === "problem" ? !about.trim() : paused)} onClick={() => void put()}>{adding ? (add === "problem" ? "Adding" : "Milo is making it") : add === "problem" ? "Put it on the table" : "Make it"}</button>
                     <button className="bx-link" onClick={() => setAdd(null)}>Cancel</button>
                   </footer>
                 </div>
@@ -436,11 +450,13 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   const list = useCallback(async () => {
     const r = await M.friends<{ rooms: RoomRow[]; practice: boolean }>({ do: "list" }).catch(() => null);
     if (r?.ok) (setRooms(r.rooms), setPractice(r.practice), setOff(false));
-    else (setRooms([]), setOff(r?.code === "off"), r?.code !== "off" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
+    else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
   }, [M]);
   useEffect(() => {
     if (!at) void list();
     wide(!!at);
+    const t = at ? 0 : window.setInterval(() => !document.hidden && void list(), 5000); // (someone may be knocking)
+    return () => window.clearInterval(t);
   }, [at, list, wide]);
   useEffect(() => () => wide(false), [wide]);
 
@@ -553,7 +569,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
                 <button key={r.id} onClick={() => setAt(r.id)}>
                   <b>{r.className}</b>
                   <span>{r.topic || "No topic yet"}</span>
-                  <em>{r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Just you"}</em>
+                  <em>{r.knock ? `${r.knock} wants to come in` : r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Just you"}</em>
                 </button>
               ))}
             </section>

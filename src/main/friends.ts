@@ -49,7 +49,7 @@ export type RoomKind = "guide" | "cards" | "quiz" | "problem";
 export type RoomLine = { id: string; who: "me" | "friend" | "milo"; name: string; body: string; at: string };
 export type RoomThing = { id: string; kind: RoomKind; title: string; data: Record<string, unknown>; mine: boolean; by: string; at: string; shown: boolean; myAnswer?: unknown; theirAnswer?: unknown };
 export type RoomView = { id: string; className: string; topic: string; myName: string; friend: string; waiting: { id: string; name: string } | null; creator: boolean; full: boolean; lines: RoomLine[]; things: RoomThing[] };
-export type RoomRow = { id: string; className: string; topic: string; friend: string; waiting: boolean; at: string };
+export type RoomRow = { id: string; className: string; topic: string; friend: string; waiting: boolean; /** someone with my code wants to come in */ knock: string; at: string };
 export type Out<T> = ({ ok: true } & T) | { ok: false; code: string; text: string };
 
 /** The server's words, in Milo's. */
@@ -63,7 +63,7 @@ export const SAYS: Record<string, string> = {
   already_in_room: "You're already in that room.",
   too_many_rooms: "You're in 10 rooms already. Leave one first.",
   name_taken: "Your friend has the same name. Add an initial to yours.",
-  bad_name: "I need a name with at least one letter, up to 40. Not an email.",
+  bad_name: "I need a name with letters in it, up to 40. No emoji or email, and not Milo.",
   bad_text: "That has a character I can't use, or it's too long.",
   someone_left: "Someone left this room, so nobody new can come in. Start a new one.",
   room_full: "This room is full.",
@@ -102,7 +102,8 @@ export function makeFriends(server: () => RoomServer) {
   // what this Mac already has of each room (memory only): a look every few seconds asks for what is new
   const kept = new Map<string, Kept>();
   const seenWaiting = new Map<string, { className: string; topic: string; friend: string }>(); // a room I wait at shows me nothing yet: from its preview
-  const forget = (id: string) => (kept.delete(id), void seenWaiting.delete(id));
+  const codes = new Map<string, { code: string; until: string }>(); // the code I already sent: asking again for a new one would kill it
+  const forget = (id: string) => (kept.delete(id), codes.delete(id), void seenWaiting.delete(id));
 
   async function out<T extends object>(f: (s: RoomServer, me: string) => Promise<T>): Promise<Out<T>> {
     try {
@@ -132,15 +133,18 @@ export function makeFriends(server: () => RoomServer) {
         const rows: RoomRow[] = mine.map((m) => {
           const id = str(m.room_id), r = rooms.find((x) => x.id === id), w = seenWaiting.get(id);
           const friend = people.find((p) => p.room_id === id && p.user_id !== me && p.status === "active");
-          return { id, className: str(r?.class_name) || w?.className || "A room", topic: str(r?.topic) || w?.topic || "", friend: str(friend?.display_name) || w?.friend || "", waiting: m.status === "waiting", at: str(m.joined_at) };
+          return { id, className: str(r?.class_name) || w?.className || "A room", topic: str(r?.topic) || w?.topic || "", friend: str(friend?.display_name) || w?.friend || "", waiting: m.status === "waiting", knock: str(people.find((p) => p.room_id === id && p.status === "waiting")?.display_name), at: str(m.joined_at) };
         });
         return { rooms: rows.sort((a, b) => (a.at < b.at ? 1 : -1)) };
       }),
     create: (className: string, topic: string, name: string) => out(async (s) => ({ id: str(await s.rpc("study_room_create", { p_class_name: className, p_topic: topic, p_display_name: name })) })),
     invite: (room: string) =>
       out(async (s) => {
-        const r = good(await s.rpc("study_room_invite", { p_room: room }));
-        return { code: str(r.code), until: str(r.expires_at) };
+        const had = codes.get(room);
+        if (had && Date.parse(had.until) - Date.now() > 60_000) return had;
+        const r = good(await s.rpc("study_room_invite", { p_room: room })), c = { code: str(r.code), until: str(r.expires_at) };
+        codes.set(room, c);
+        return c;
       }),
     /** Whose code is it? Nothing is joined yet. */
     preview: (typed: string) =>
@@ -158,7 +162,7 @@ export function makeFriends(server: () => RoomServer) {
         seenWaiting.set(id, { className: str(seen?.className).slice(0, 120), topic: str(seen?.topic).slice(0, 200), friend: str(seen?.friend).slice(0, 40) });
         return { id };
       }),
-    letIn: (room: string, user: string, yes: boolean) => out(async (s) => (await s.rpc(yes ? "study_room_accept" : "study_room_decline", { p_room: room, p_user: user }), {})),
+    letIn: (room: string, user: string, yes: boolean) => out(async (s) => (codes.delete(room), await s.rpc(yes ? "study_room_accept" : "study_room_decline", { p_room: room, p_user: user }), {})),
     leave: (room: string) => out(async (s) => (await s.rpc("study_room_leave", { p_room: room }), forget(room), {})),
     close: (room: string) => out(async (s) => (await s.rpc("study_room_close", { p_room: room }), forget(room), {})),
     say: (room: string, body: string) =>
@@ -185,6 +189,7 @@ export function makeFriends(server: () => RoomServer) {
       out(async (s, me): Promise<{ room: RoomView | null; waiting?: true }> => {
         const [rooms, people] = await Promise.all([s.select("study_rooms", { cols: COLS.room, eq: { id } }), s.select("study_room_members", { cols: COLS.member, eq: { room_id: id } })]);
         const mine = people.find((p) => p.user_id === me), r = rooms[0];
+        if (people.length > 1) codes.delete(id); // (used: it works once)
         if (mine?.status === "waiting") return { room: null, waiting: true };
         if (!mine || !r) throw (forget(id), new RoomError("not_in_room"));
         const k: Kept = kept.get(id) ?? { lines: new Map(), last: "", items: new Map(), answers: new Map() };

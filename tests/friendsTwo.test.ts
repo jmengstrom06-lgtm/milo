@@ -39,6 +39,7 @@ describe.runIf(has)("two students in one room", () => {
   it("the code: seen first, waits to be let in, works once, and wrong ones say so", async () => {
     const room = String((await ok(ann, { do: "create", className: "Microeconomics", topic: "Exam 2", name: "Ann" })).id);
     const { code } = (await ok(ann, { do: "invite", room })) as { code?: string } & object;
+    expect((await ok(ann, { do: "invite", room })).code).toBe(code); // looked at again: the code she already sent still works
     const typed = `${String(code).slice(0, 3)}-${String(code).slice(3)} `.toLowerCase();
     expect(await act(ben, { do: "preview", code: "nope" })).toMatchObject({ code: "bad_code" });
     expect(await act(ben, { do: "preview", code: "ZZZ-ZZZ" })).toMatchObject({ code: "bad_code", text: expect.stringContaining("Ask for a new one") });
@@ -51,6 +52,7 @@ describe.runIf(has)("two students in one room", () => {
     expect((await ok(ben, { do: "list" })).rooms).toMatchObject([{ className: "Microeconomics", friend: "Ann", waiting: true }]);
     expect(await act(ben, { do: "say", room, text: "hi" })).toMatchObject({ ok: false });
     expect(await act(cat, { do: "join", code: typed, name: "Cat" })).toMatchObject({ code: "bad_code" }); // used
+    expect((await ok(ann, { do: "list" })).rooms).toMatchObject([{ knock: "Ben" }]); // seen from outside the room too
     expect((await see(ann, room)).waiting).toEqual({ id: uid("b"), name: "Ben" });
     await ok(ann, { do: "let_in", room, id: uid("b"), yes: true });
     expect(await see(ben, room)).toMatchObject({ className: "Microeconomics", topic: "Exam 2", friend: "Ann", myName: "Ben", creator: false, waiting: null, full: true });
@@ -63,6 +65,7 @@ describe.runIf(has)("two students in one room", () => {
     await ok(ben, { do: "join", code: String(code), name: "Ben" });
     await ok(ann, { do: "let_in", room, id: uid("b"), yes: false });
     expect(await act(ben, { do: "room", room })).toMatchObject({ code: "not_in_room" });
+    expect((await ok(ann, { do: "invite", room })).code).not.toBe(code); // (that one was used)
     await clear();
   });
   it("they talk: each sees who said it, in order, once, however often they look", async () => {

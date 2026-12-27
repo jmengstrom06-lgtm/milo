@@ -370,3 +370,20 @@ log shows `barge_dropped`, no `lesson_line`).
 - **On the Mac:** 1) press talk, then Stop in the top bar of Home: the orange dot goes away. 2) Press talk, ask something, press Cancel: dot
   gone. 3) Type "open chatgpt and have it make me an image of a pizza": one ChatGPT, no "send it?", no dot. 4) Snap and Solve on a problem:
   Home steps aside, drag a box, he solves it; Cancel brings Home back. 5) Talk with a friend after pressing talk: he stops listening.
+
+### Snap and Solve's speed (Dec 27: 17 s from the box to the first line)
+- **Tests:** `tests/snap.test.ts` (each cause), `tests/lookFast.test.ts`. No AI, no network.
+- **Rules:** every streamed tool is sent with `eager_input_streaming` (without it the API holds a whole field back until it is finished).
+  `pace: "quick"` (gateway.ts) is for a student who is watching and waiting: it asks for brief thinking. A picked box needs no call to find
+  the problem and sends only what is in it. The calculator check never holds a line back. Snap and Solve runs in "Do it for me".
+- **On the Mac:** box a problem. The log's `lat` lines give the times: `look_go` to `first_step_ready` should be under 6 s. Also box two
+  problems (he asks how to go through them), and one with parts a, b, c.
+
+### Friends (Dec 27, new Home base only; the server is NOT switched on)
+- **Tests:** `tests/friendsTwo.test.ts` (two pretend students on the real rules, a throwaway Postgres; a third who tries to get in),
+  `tests/friends.test.ts` (no server: addresses, errors, what Milo is told, the practice room), `tests/studyRoomsSql.test.ts` (the rules).
+- **Rules:** one channel, `milo:friends`. A room gets the class name, the topic and the name they typed, what they write, and what they put on
+  the table with their own click: nothing else, ever. The other one's words are shown as plain text. `backend/milo/roomMilo.ts` is a copy of
+  `src/main/roomMilo.ts` (a test keeps them the same). Only the server writes as Milo.
+- **Switching it on (Jake's call, together):** the migration `20261226000000_study_rooms.sql`, then the `milo` function with the `room` route,
+  on the test copy first. Until then the page offers a practice room with Sam, who is pretend.
