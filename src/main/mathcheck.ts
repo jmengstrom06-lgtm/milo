@@ -270,6 +270,7 @@ function latex(text: string): string {
     .replace(/\\[,;:!]/g, "")
     .replace(/\\ /g, " ")
     .replace(/\\(?:times|cdot)(?![A-Za-z])/g, " × ")
+    .replace(/\\div(?![A-Za-z])/g, " ÷ ")
     .replace(/\\approx(?![A-Za-z])/g, " ≈ ")
     .replace(/\\(?:to|rightarrow|Rightarrow|implies)(?![A-Za-z])/g, " → ")
     .replace(/\\%/g, "%")

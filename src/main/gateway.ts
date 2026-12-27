@@ -14,6 +14,14 @@ export const models = {
 };
 
 type Body = Record<string, unknown>;
+
+/** `pace: "quick"` on a request: the student is watching and waiting, so think briefly, not deeply. (The newest models think
+ *  before they answer, on "high", unless told otherwise: seconds of silence before the first word.) Never sent as is: it
+ *  becomes the setting of the model that really takes the call, and nothing at all for a model it isn't known to work with. (pure) */
+export function paced(body: Body): Body {
+  const { pace, ...rest } = body;
+  return pace === "quick" && /^claude-(?:sonnet|haiku)-5-5\b/.test(String(rest.model)) ? { ...rest, output_config: { ...(rest.output_config as object | undefined), effort: "low" } } : rest;
+}
 type Block = Record<string, unknown>;
 
 /**
@@ -117,7 +125,8 @@ export class NoBrainError extends Error {}
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
-  const full = withCache(safeToolChoice({ model: models.smart(), ...body }));
+  const asked = withCache(safeToolChoice({ model: models.smart(), ...body }));
+  let full = paced(asked);
   let payload = JSON.stringify(full);
   // Cost guardrails: over today's soft budget the small model takes anything without a picture;
   // over the hard budget, no new heavy work today.
@@ -125,7 +134,7 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
   const g = guard(String(full.model), hasImage, full.tools ? "work" : "chat");
   if (g.refuse) return new Response(JSON.stringify({ error: "limit", text: g.refuse }), { status: 429, headers: { "content-type": "application/json" } });
   if (g.model !== full.model) {
-    full.model = g.model;
+    full = paced({ ...asked, model: g.model });
     payload = JSON.stringify(full);
   }
   const res = await send(payload, signal);

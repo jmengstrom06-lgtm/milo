@@ -10,9 +10,9 @@ import type { PBox, PStep, RawPart } from "./lessonParts";
 
 /** What the fast locate call found (boxes in overlay points). which = the "Which one?" question (two windows
  *  could hold the problem): nothing is shown, the student picks. */
-export type Located = { found: boolean; box: PBox | null; label: string; problemText: string; parts: RawPart[]; which?: unknown };
+export type Located = { found: boolean; box: PBox | null; label: string; problemText: string; parts: RawPart[]; which?: unknown; /** the student drew this box: it is the place, whatever the lesson says */ sure?: boolean };
 /** The first fields of the streamed lesson, as soon as the lines begin. */
-export type Head = { found?: boolean; target?: PBox | null; label?: string; parts?: RawPart[] };
+export type Head = { found?: boolean; target?: PBox | null; label?: string; parts?: RawPart[]; /** other questions in the box they drew (Snap: written before the lines) */ others?: number };
 
 export type LookEvent =
   | { kind: "located"; box: PBox; label: string; problemText: string; parts: RawPart[]; from: "locate" | "lesson" }
@@ -111,6 +111,12 @@ export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: 
   // the box and the lesson must be about the SAME problem before a single line is spoken
   const verify = () => {
     if (checked || restarted || !head || !locateDone) return;
+    if (located?.sure) {
+      if (head.found === false) return restart("nothing_there");
+      if (head.others) return restart("several"); // (the app asks: all of them, or one at a time)
+      checked = true;
+      return flush();
+    }
     if (located?.box) {
       if (!sameProblem(head, located)) return restart(head.label && located.label ? "label_mismatch" : "box_mismatch");
       checked = true;
@@ -224,7 +230,8 @@ export class StepReader {
       const stepsStarted = /"steps"\s*:\s*\[/.test(partial);
       if (stepsStarted || (label !== undefined && target)) {
         this.headSent = true;
-        this.onHead({ found: foundM ? foundM[1] === "true" : undefined, target: target ?? null, label: label ?? "" });
+        const others = stepsStarted ? completedItems(partial.slice(0, partial.search(/"steps"\s*:\s*\[/)), "others").length : 0;
+        this.onHead({ ...(others ? { others } : {}), found: foundM ? foundM[1] === "true" : undefined, target: target ?? null, label: label ?? "" });
       }
     }
     if (!this.partsChecked && /"steps"\s*:\s*\[/.test(partial)) {

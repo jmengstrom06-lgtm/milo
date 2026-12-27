@@ -949,30 +949,39 @@ export const STREAM_DO_TOOL = (() => {
   return { ...STREAM_TEACH_TOOL, input_schema: { ...STREAM_TEACH_TOOL.input_schema, properties: { found, target_label, target, topic, steps, parts, ...rest } } };
 })();
 
+/** Snap and Solve: the picture IS the box they drew, so there is no place to find. The other questions in it come before the
+ *  lines: with several in there, he asks how to go through them before a line is shown. */
+export const STREAM_SNAP_TOOL = (() => {
+  const { target: _t, intro: _i, others, found, target_label, topic, parts, steps, ...rest } = STREAM_TEACH_TOOL.input_schema.properties;
+  const other = { ...others, description: "Every OTHER separate question in the picture (not the sub-parts of the first one), in printed order. An empty list when there is only one." };
+  return { ...STREAM_TEACH_TOOL, input_schema: { ...STREAM_TEACH_TOOL.input_schema, properties: { found, target_label, topic, others: other, steps, parts, ...rest }, required: ["found", "target_label", "topic", "others", "steps", "answer", "check_question", "summary"] } };
+})();
+
 /** The lesson, streamed: onPartial gets the tool input's JSON as it grows (lookFast.StepReader reads it). */
 export async function streamLesson(
   jpegBase64: string,
   size: { width: number; height: number },
   mode: Mode,
   request: string,
-  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number } },
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; snap?: boolean },
   onPartial: (json: string) => void,
   signal?: AbortSignal,
   stream: typeof streamTool = streamTool
 ): Promise<ApiOk<TeachResult> | ApiErr> {
-  const tool = mode === "do" ? STREAM_DO_TOOL : STREAM_TEACH_TOOL;
+  const tool = hints.snap ? STREAM_SNAP_TOOL : mode === "do" ? STREAM_DO_TOOL : STREAM_TEACH_TOOL;
   const system = `${persona()}
-You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
+${hints.snap ? "You are looking at the piece of their screen the student just drew a box around. All of the problem you get is in it." : "You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome."}
 Never say you can't type, click or fill things in: Milo can. This view explains ONE problem: if they asked for several, do the FIRST one, and never promise to go on or wait.
-Choosing the target question: a FOCUS box if given; else the one they name (a number like "4" or "number four", a letter, a topic); "this one" = under or nearest the POINTER; else the most prominent unanswered question.
+${hints.snap ? "The target question: the FIRST one in the picture, in printed order. If the picture cuts off something the answer needs, say so in the first step, never guess it." : `Choosing the target question: a FOCUS box if given; else the one they name (a number like "4" or "number four", a letter, a topic); "this one" = under or nearest the POINTER; else the most prominent unanswered question.`}
 ${MODE_RULES[mode]}
 ${PARTS_RULES}
-${mode === "do" ? `Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest.` : `Write the fields in this order: found, target_label, target, topic, then "parts" (every printed part with its box; an empty list if the problem has none), then the steps one by one in speaking order (part a's steps first), then the rest.`} Milo already said which problem it is: leave "intro" empty and start right in on the first step.
+${hints.snap ? `Write the fields in this order: found, target_label, topic, others, then the steps one by one in speaking order (part a's steps first), then the rest.` : mode === "do" ? `Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest.` : `Write the fields in this order: found, target_label, target, topic, then "parts" (every printed part with its box; an empty list if the problem has none), then the steps one by one in speaking order (part a's steps first), then the rest.`} Milo already said which problem it is: leave "intro" empty and start right in on the first step.
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
 If there is nothing to help with, set found=false.`;
   const r = await stream<TeachResult>(
     {
       max_tokens: 4000,
+      ...(hints.snap ? { pace: "quick" } : {}),
       system,
       tools: [tool],
       messages: [

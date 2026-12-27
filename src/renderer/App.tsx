@@ -1099,7 +1099,7 @@ export default function App() {
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
   useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
   const look = useCallback(
-    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean } = {}) => {
+    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean; /** their own box: straight to its answer */ snap?: boolean } = {}) => {
       keepNow(); // (whatever comes next, the lines of the lesson that is up are not lost)
       // A lesson is never replaced by a request for one of its own parts. Dec 7, Jake's Mac: "teach me part A"
       // and "move to part C" each started a new one-part lesson, and "next" / "go back" then had nothing to say.
@@ -1145,8 +1145,8 @@ export default function App() {
 
       // A plain ask for one problem: the fast look (the box as soon as the problem is found, part A spoken while
       // the rest is written). Sets, picked areas, retries and hovered boxes go the usual way.
-      const streamable = !opts.preset && !opts.inQueue && !opts.all && !opts.retry && !focus && !areaOn.current && !wantsAll(request) && !wantedRange(request);
-      const r = opts.preset ?? (streamable ? await lookLive(id, m, request, byVoice) : await window.milo.look(m, request, focus));
+      const streamable = !!opts.snap || (!opts.preset && !opts.inQueue && !opts.all && !opts.retry && !focus && !areaOn.current && !wantsAll(request) && !wantedRange(request));
+      const r = opts.preset ?? (streamable ? await lookLive(id, m, request, byVoice, !!opts.snap) : await window.milo.look(m, request, focus));
       if (r === LIVE_DONE) return; // the fast look showed and taught it
       if (id !== runId.current) return;
       // A lesson made earlier (one of a set, a retry): main never looked just now, so tell it which problem is up,
@@ -1406,7 +1406,7 @@ export default function App() {
         flow: () => !!(opts.inQueue && problemQ.current?.nonstop),
         onStep: (i) => {
           stepAt = i;
-          setRevealed(plan.order.indexOf(i) + 1);
+          setRevealed(showWritten.current === id ? L.steps.length : plan.order.indexOf(i) + 1);
           setMood("writing");
         },
         onPart: (pi, bx) => {
@@ -1584,6 +1584,8 @@ export default function App() {
       await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
   };
 
+  /** Snap and Solve: the look whose notebook shows every line as it is written, ahead of his voice */
+  const showWritten = useRef(-1);
   /**
    * The fast look (src/main/lookFast.ts). The box goes up the moment the problem is found, with one short line
    * ("Problem 37, three parts."), and he starts part A as soon as its first line is written, while B and C are
@@ -1591,7 +1593,8 @@ export default function App() {
    * (the two calls disagree on the problem, the stream fails), what was shown is dropped and the finished result
    * is shown the usual way. Returns LIVE_DONE when it taught the lesson itself, else the result for look().
    */
-  const lookLive = async (id: number, m: MiloMode, request: string, byVoice: boolean): Promise<LookResultR | typeof LIVE_DONE> => {
+  const lookLive = async (id: number, m: MiloMode, request: string, byVoice: boolean, snap = false): Promise<LookResultR | typeof LIVE_DONE> => {
+    showWritten.current = snap ? id : -1;
     let live: LiveLesson | null = null;
     let liveL: MiloLesson | null = null;
     let liveText = "";
@@ -1668,16 +1671,17 @@ export default function App() {
         if (live.steps.length === 1) {
           sw.mark("first_step_ready");
           firstStep();
-        }
+        } else if (snap && id === runId.current) setRevealed((n) => (n ? live!.steps.length : n)); // (the notebook is up: the line shows as it is written)
       } else if (ev.kind === "restart") {
         bb("look_live_dropped", { why: ev.why });
-        drop(true);
+        if (ev.why === "several") (drop(), startProgress(request)); // (not his mistake: they boxed more than one, he asks next)
+        else drop(true);
       } else if (ev.kind === "steps_done") live?.endLines();
       else if (ev.kind === "done") live?.finish();
     });
     let r: LookResultR;
     try {
-      r = await window.milo.look(m, request, null, null, { stream: true });
+      r = await window.milo.look(m, request, null, null, { stream: true, ...(snap ? { snap } : {}) });
     } catch {
       r = { ok: false, text: "I couldn't look at that one. Try again?" };
     } finally {
@@ -7943,7 +7947,7 @@ export default function App() {
     void window.milo.areaSet(b).then(() => {
       setAreaFlash({ box: b, id: Date.now() });
       if (then) return routeRef.current(then, false);
-      if (solve) return void look(mode, "Solve what is in the box I picked, one step at a time, with the answer.");
+      if (solve) return void look("do", "Solve what is in the box I picked, one step at a time, with the answer.", null, false, { snap: true });
       // no request yet: ask what to do with it
       setOffer({
         seen: "Got it. What should I do here?",

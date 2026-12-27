@@ -78,7 +78,11 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
   const system = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   try {
-    res = await anthropic({ ...body, system, stream: true, tool_choice: { type: "auto" } }, signal);
+    // Without this flag the API holds every field back until it is whole: the lesson's "steps" is one field, so the first line
+    // came with the last one (Dec 8 to 27: 12 to 17 s to a line that was written after 3). No check on its side then: the
+    // finished text is parsed below, and a broken one is a failure as before.
+    const tools = (body.tools as Record<string, unknown>[] | undefined)?.map((t) => (t.name === toolName ? { ...t, eager_input_streaming: true } : t));
+    res = await anthropic({ ...body, ...(tools ? { tools } : {}), system, stream: true, tool_choice: { type: "auto" } }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };
   }

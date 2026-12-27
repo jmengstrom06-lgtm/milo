@@ -1,4 +1,5 @@
 // First: smoke mode (only when MILO_SMOKE=1) must be set up before anything else reads the environment.
+import { snapCrop, snapToPt } from "./snap";
 import { smokeFakeMic, smokeOn } from "./smoke";
 import {
   app,
@@ -946,7 +947,7 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   if (v.status === "unchecked") steps.push({ say: mode === "do" ? "I couldn't double-check that one with my calculator, so check the last number yourself." : "I couldn't double-check this part with my calculator, so check your last step.", write: "" });
   return { ok: true as const, steps, answer };
 });
-ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {
+ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean; snap?: boolean } | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
   const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", ev);
@@ -967,6 +968,8 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
       return { ...hit, cached: true };
     }
   }
+  const snap = opts?.snap === true && !focus && !again ? snapPrep(shot, String(request ?? "")) : null;
+  if (snap) return lookStreamed(snap, cursor, mode, String(request ?? ""), send, true);
   const r: LookResult = plain && opts?.stream === true ? await lookStreamed(prep ?? (await startLocate(shot, cursor, String(request ?? ""))), cursor, mode, String(request ?? ""), send) : await lookFull(shot, cursor, mode, request, focus, again ?? null);
   if (plain && r.ok && r.lesson.found && r.box && !r.area) lookCache.put(key, r.box, regionPrint(shot, r.box), { ...r, cached: undefined, streamed: undefined });
   return r;
@@ -1064,8 +1067,19 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
   return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12), plan };
 }
 
+/** Snap and Solve: the box they drew is the place, and the picture is only what is in it. No call to find anything. */
+function snapPrep(shot: Shot, request: string): Prep | null {
+  const area = pickedArea?.box;
+  const crop = area && snapCrop(area, shot.bounds, shot.pxPerPt, shot.full.getSize());
+  if (!area || !crop) return null;
+  const small = toJpeg(shot.full.crop(crop), 1400);
+  const m = { ...pxMap(shot, small.k), toPt: (b: Box) => snapToPt(b, crop, small.k, shot.pxPerPt, shot.bounds, shot.workArea) };
+  bb("area", "focus", { how: "snap" });
+  return { request, shot, small, m, at: Date.now(), locP: Promise.resolve({ found: true, sure: true, box: screenToOverlay(area, shot.workArea), label: "", problemText: "", parts: [] }) };
+}
+
 /** The fast look: one small call finds the problem (the box goes up at once), the lesson streams beside it. */
-async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: Mode, request: string, send: (ev: Record<string, unknown>) => void): Promise<LookResult> {
+async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: Mode, request: string, send: (ev: Record<string, unknown>) => void, snap = false): Promise<LookResult> {
   const { shot, small, m, pointer } = prep;
   const ctl = new AbortController();
   const { result, live } = await runFastLook<LookResult>({
@@ -1077,7 +1091,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
     locate: () => prep.locP,
     stream: async (onHead, onStep, onStepsEnd) => {
       const reader = new StepReader((h) => onHead({ ...h, ...("target" in h ? { target: goodBox(h.target) ? m.toPt(h.target) : null } : {}), ...(h.parts && h.parts.every((p) => goodBox(p.box)) ? { parts: h.parts.map((p) => ({ ...p, box: m.toPt(p.box!) })) } : { parts: undefined }) }), onStep, onStepsEnd);
-      const r = await streamLesson(small.b64, small.size, mode, request, { pointer }, (json) => reader.feed(json), ctl.signal);
+      const r = await streamLesson(small.b64, small.size, mode, request, { pointer, snap }, (json) => reader.feed(json), ctl.signal);
       if (!r.ok) bb("lesson", "stream_failed", { why: ctl.signal.aborted ? "stopped" : r.text.slice(0, 80) });
       return r.ok ? r.data : null;
     },
@@ -1115,7 +1129,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       }
       const own = L.found && goodBox(L.target) ? m.toPt(L.target) : null;
       // the lesson is about the problem the box is on: the same printed label, or (no label) the same place
-      const agree = !located?.box || sameProblem({ label: L.target_label, target: own }, located);
+      const agree = !located?.box || sameProblem({ label: L.target_label, target: own }, located) || !!located.sure;
       const box = agree && located?.box ? located.box : own;
       const others = (L.others ?? []).filter((o) => o && o.width > 4 && o.height > 4).slice(0, 30).map((o) => ({ label: String(o.label).slice(0, 12), box: m.toPt(o) }));
       const plan = box ? planLesson(L, box, (Array.isArray(L.parts) ? L.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: m.toPt(p) }))) : null;
@@ -1123,7 +1137,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       const intro = L.intro?.trim() || (plan ? locateLine(plan) : "");
       setRegion(shot, box, String(L.target_label ?? "").slice(0, 12), request);
       if (plan) bb("lesson", "parts", { claimed: L.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: false });
-      return { result: { ok: true as const, lesson: { ...L, intro, steps }, box, others, area: false, label: String(L.target_label ?? "").slice(0, 12), plan }, extra, agree };
+      return { result: { ok: true as const, lesson: { ...L, intro, steps }, box, others, area: snap, label: String(L.target_label ?? "").slice(0, 12), plan }, extra, agree };
     },
     log: (ev, d) => bb("lesson", ev, d),
   });

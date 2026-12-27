@@ -87,7 +87,7 @@ describe("apps", () => {
 });
 describe("Snap and Solve", () => {
   it("solves what is in the box, and Cancel brings Home base back", () => {
-    expect(body("const areaPicked = (b: MiloRect) => {", "setOffer({")).toMatch(/if \(solve\) return void look\(mode, "Solve what is in the box/);
+    expect(body("const areaPicked = (b: MiloRect) => {", "setOffer({")).toMatch(/if \(solve\) return void look\("do", "Solve what is in the box/);
     expect(body("{picking && <AreaPicker", "/>}")).toContain("window.milo.home.open()");
     expect(body("if (PICK_AREA.test(text.trim())) {", "return;")).toContain("progress.current.answered()");
   });
