@@ -48,6 +48,7 @@ import { listItems, registerLibrary } from "./library";
 import { loadIndex } from "./classFiles";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
+import { registerFriends } from "./friendsIpc";
 import { registerOwnVoice } from "./ownVoiceIpc";
 import { appRoad, END_OF_PAGE, WEBBY, helperSoon, noteLine, Repeats, sameScreen, thumb as screenThumb, type Thumb } from "./taskLoop";
 import { runReport } from "./reportRun";
@@ -3513,6 +3514,7 @@ setClassMemo((text) => {
   return k ? classLines(k.id) : "";
 });
 registerOwnVoice(() => withEnv(prefs()).newHome === true);
+registerFriends(() => withEnv(prefs()).newHome === true);
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes

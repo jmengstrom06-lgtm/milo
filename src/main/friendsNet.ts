@@ -1,0 +1,28 @@
+// The room's real server: Supabase, as the signed-in student (row-level security decides everything).
+import { restAs, backend, userId } from "./account";
+import { askPath, RoomError, roomCode, type RoomServer } from "./friends";
+import { ROOM_HOWS } from "./roomMilo";
+
+async function call(path: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<unknown> {
+  const r = await restAs(path, init);
+  if (r.status < 200 || r.status > 299) throw new RoomError(roomCode(r.status, r.data));
+  return r.data;
+}
+export const realRooms: RoomServer = {
+  me: userId,
+  rpc: (name, args) => call(`rpc/${name}`, { method: "POST", body: args }),
+  select: async (t, a) => {
+    const r = await call(askPath(t, a));
+    return Array.isArray(r) ? r : [];
+  },
+  insert: async (t, row) => void (await call(t, { method: "POST", body: row, prefer: "return=minimal" })),
+  remove: async (id) => void (await call(`study_room_items?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" })),
+  milo: async (room, how, item) => {
+    if (!ROOM_HOWS.includes(how)) throw new RoomError("milo_failed");
+    const res = await backend("room", { body: JSON.stringify({ room_id: room, how, ...(item ? { item_id: item } : {}) }), signal: AbortSignal.timeout(60_000) }).catch(() => null);
+    if (!res) throw new RoomError("offline");
+    if (res.ok) return;
+    const e = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "";
+    throw new RoomError(e === "no_route" ? "milo_off" : e === "limit" ? "milo_limit" : ["not_in_room", "too_many_messages", "not_ready"].includes(e) ? e : "milo_failed");
+  },
+};

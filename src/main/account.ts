@@ -335,3 +335,28 @@ export async function rest(pathAndQuery: string, init: { method?: string; body?:
   const text = await res.text();
   return text ? JSON.parse(text) : true;
 }
+
+/** Like rest(), but says what went wrong: the status (0 = no connection) and the server's own answer. */
+export async function restAs(pathAndQuery: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<{ status: number; data: unknown }> {
+  const token = await accessToken().catch(() => null);
+  if (!token) return { status: session ? 0 : 401, data: null };
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+      method: init.method ?? "GET",
+      signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json", ...(init.prefer ? { Prefer: init.prefer } : {}) },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      /* not JSON (a proxy's page): the status says enough */
+    }
+    if (!res.ok) bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
+    return { status: res.status, data };
+  } catch {
+    return { status: 0, data: null };
+  }
+}

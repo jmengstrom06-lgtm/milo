@@ -21,6 +21,7 @@ import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type Too
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import type { ClassMemory } from "../../main/classMemory";
 import Rich, { isRich } from "./base/Rich";
+import FriendsPage from "./base/FriendsPage";
 import VoicePage from "./base/VoicePage";
 import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
@@ -36,7 +37,7 @@ type Grade = { name: string; grade: number | null };
 type Msg = { role: "user" | "milo" | "work"; text: string; at: number };
 type Chat = { id: string; title: string; classId: string | null; at: number; messages: Msg[] };
 type Step = { text: string; at: number; state: "done" | "doing"; /** only "Thinking it over": gone the moment he answers */ wait?: true };
-type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice";
+type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice" | "friends";
 
 const DAY = 86400e3;
 const mono = "ui-monospace, 'SF Mono', Menlo, monospace";
@@ -383,6 +384,8 @@ export default function HomeApp() {
   const working = !!(paper || lecture || (job && ["planning", "running", "checking"].includes(job.status)) || steps.some((s) => s.state === "doing" && now - s.at < 45e3));
 
   // ---------------- chats ----------------
+  const [withFriend, setWithFriend] = useState<string | null>(null); // "Study with a friend" was pressed in this class
+  const [inRoom, setInRoom] = useState(false); // a room is open: it gets the whole width
   const [mic, setMic] = useState(""); // his mic is on: "talk" (one request), "handsfree", "class"
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
@@ -832,7 +835,7 @@ export default function HomeApp() {
     const rooms = <Rooms open={room} onOpen={setRoom} onUse={use} onLight={setLitTool} onAll={(g) => (setRoom(null), setToolCourse(place === "class" && cls ? cls.name : null), setToolGroup(g), setView("tools"))} />;
     const name = localStorage.getItem("milo.name") || "You";
     return (
-      <div className="hb hb--base" data-place={place} data-deploy={deploying && place === "home" ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
+      <div className="hb hb--base" data-place={place} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && place === "home" ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
         <Side
           open={sideOpen}
           place={place}
@@ -899,6 +902,7 @@ export default function HomeApp() {
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
+                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} wide={setInRoom} />}
                 {place === "library" && <LibraryPage onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}
@@ -911,7 +915,7 @@ export default function HomeApp() {
   }
 
   // ---------------- what both looks share: the pages, and what lies over them ----------------
-  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
+  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   const pages = (
     <>
       {DEMO && (
@@ -2665,7 +2669,7 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
 }
 
 /** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
-function ClassPage({ tools, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+function ClassPage({ tools, onFriend, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onFriend?: () => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
@@ -2735,6 +2739,12 @@ function ClassPage({ tools, cls, grade, due, checking = 0, chats, onAsk, onChat 
       {!tools && <RulesCard cls={cls} />}
       {tools && dueCard}
       {tools}
+      {tools && onFriend && (
+        <button className="bx-withfriend" onClick={onFriend}>
+          <b>Study with a friend</b>
+          <small>Send a code. You two and Milo, in one room</small>
+        </button>
+      )}
       {about && (about.weak.length > 0 || about.strong.length > 0) && (
         <section className="hb-card bx-knows" aria-label="What Milo knows about you in this class">
           <div className="hb-cardhead">

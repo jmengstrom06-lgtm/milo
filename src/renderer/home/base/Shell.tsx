@@ -23,6 +23,7 @@ const P: Record<string, ReactNode> = {
   mic: (<><rect x="9" y="3.500" width="6" height="10.500" rx="3" /><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v2.500" /></>),
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   back: <path d="M15 5l-7 7 7 7" />,
+  duo: (<><circle cx="8.500" cy="9" r="3" /><circle cx="16.500" cy="10" r="2.400" /><path d="M3.500 19c.5-3.500 2.300-5 5-5s4.500 1.500 5 5M15.500 14.600c2.700-.4 4.500 1 5 4.400" /></>),
 };
 export const Icon = ({ k, size = 18 }: { k: keyof typeof P; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -38,7 +39,7 @@ const Mark = () => (
 );
 
 // ---------- sidebar ----------
-export type Place = "home" | "today" | "library" | "did" | "settings" | "chat" | "class" | "tools" | "milo" | "voice";
+export type Place = "home" | "today" | "library" | "did" | "settings" | "chat" | "class" | "tools" | "milo" | "voice" | "friends";
 export function Side(p: {
   open: boolean;
   place: Place;
@@ -54,7 +55,7 @@ export function Side(p: {
   under: string;
   onNew: () => void;
   onFind: () => void;
-  onGo: (v: "home" | "today" | "library" | "did" | "settings") => void;
+  onGo: (v: "home" | "today" | "library" | "did" | "friends" | "settings") => void;
   onClass: (id: string) => void;
   onChat: (id: string) => void;
 }) {
@@ -76,6 +77,7 @@ export function Side(p: {
         {row("find", "Search", false, p.onFind, <kbd>⌘K</kbd>)}
         {row("home", "Home", p.place === "home" || p.place === "tools", () => p.onGo("home"))}
         {row("week", "My week", p.place === "today", () => p.onGo("today"), p.dueCount ? <i>{p.dueCount} due</i> : null)}
+        {row("duo", "Friends", p.place === "friends", () => p.onGo("friends"))}
         {row("lib", "Library", p.place === "library", () => p.onGo("library"))}
         {row("did", "What Milo did", p.place === "did", () => p.onGo("did"))}
       </nav>

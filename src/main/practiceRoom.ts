@@ -1,0 +1,157 @@
+// A room to try Friends in, on this Mac only, with a pretend friend named Sam. Nothing goes to a server and nobody else is
+// in it. It keeps the same rules the real one has for what you can see here (wait to be let in, answers hidden until both
+// have answered). Only offered while Friends isn't switched on.
+import { randomUUID } from "node:crypto";
+import { RoomError, type RoomServer } from "./friends";
+import { ROOM_CODE_LETTERS } from "./roomCode";
+import type { RoomHow, RoomSeen } from "./roomMilo";
+
+const ME = "you", SAM = "sam";
+/** Sam's own code, to try the other way in. */
+export const SAMS_CODE = "SAM222";
+type Row = Record<string, unknown>;
+type Room = { room: Row; people: Row[]; lines: Row[]; items: Row[]; answers: Row[]; code: string };
+
+const HELLO = ["Hey! Ready when you are.", "Okay, that makes sense. Can you put it in your own words? I'll do the next one.", "Wait, how did you get that part?", "Let's quiz each other on it.", "Got it. Your turn."];
+
+export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?: string) => Promise<string>; later?: (f: () => void, ms: number) => void; now?: () => number }): RoomServer {
+  const rooms = new Map<string, Room>();
+  const later = o.later ?? ((f, ms) => void setTimeout(f, ms));
+  let tick = 0;
+  const stamp = () => new Date((o.now ?? Date.now)()).toISOString().replace("Z", String(tick++ % 1000).padStart(3, "0") + "Z"); // always later than the one before
+  const person = (id: string, u: string, name: string, status: string): Row => ({ room_id: id, user_id: u, display_name: name, status, joined_at: stamp() });
+  const active = (r: Room, u: string) => r.people.some((p) => p.user_id === u && p.status === "active");
+  const mine = (id: unknown) => {
+    const r = rooms.get(String(id));
+    if (!r || !active(r, ME)) throw new RoomError("not_in_room");
+    return r;
+  };
+  const make = (cls: string, topic: string) => {
+    const id = randomUUID();
+    const r: Room = { room: { id, class_name: cls, topic: topic || null, created_by: ME, created_at: stamp() }, people: [], lines: [], items: [], answers: [], code: "" };
+    rooms.set(id, r);
+    return r;
+  };
+  const line = (r: Room, kind: "student" | "milo", u: string | null, name: string, body: string) => void r.lines.push({ id: randomUUID(), room_id: r.room.id, author_id: u, author_name: name, kind, body, created_at: stamp() });
+  const sam = (r: Room, body: string, ms: number) => later(() => rooms.has(String(r.room.id)) && active(r, SAM) && active(r, ME) && line(r, "student", SAM, "Sam", body), ms);
+  const show = (r: Room, item: Row) => {
+    const who = r.people.filter((p) => p.status === "active").map((p) => p.user_id);
+    if (who.length > 1 && who.every((u) => r.answers.some((a) => a.item_id === item.id && a.user_id === u))) item.revealed_at ??= stamp();
+  };
+  const samAnswers = (r: Room, item: Row) =>
+    later(() => {
+      if (!r.items.includes(item) || !active(r, SAM) || r.answers.some((a) => a.item_id === item.id && a.user_id === SAM)) return;
+      const qs = (item.data as { questions?: { options?: unknown[] }[] }).questions;
+      r.answers.push({ item_id: item.id, user_id: SAM, answer: Array.isArray(qs) ? { picks: qs.map((q, i) => (i * 2 + 1) % Math.max(1, q.options?.length ?? 1)) } : { text: "I got as far as setting it up, but I'm not sure about the last step." } });
+      show(r, item);
+    }, 6000);
+
+  const rpc: Record<string, (a: Record<string, string>) => unknown> = {
+    study_room_create: (a) => {
+      const r = make(a.p_class_name, a.p_topic);
+      r.people.push(person(String(r.room.id), ME, a.p_display_name, "active"));
+      return r.room.id;
+    },
+    study_room_invite: (a) => {
+      const r = mine(a.p_room);
+      if (r.people.length > 1) throw new RoomError("room_full");
+      const code = Array.from({ length: 6 }, () => ROOM_CODE_LETTERS[Math.floor(Math.random() * ROOM_CODE_LETTERS.length)]).join("");
+      r.code = code;
+      later(() => rooms.has(String(r.room.id)) && r.code === code && r.people.length < 2 && void (r.code = "", r.people.push(person(String(r.room.id), SAM, "Sam", "waiting"))), 5000); // Sam "types it in"
+      return { code, expires_at: new Date((o.now ?? Date.now)() + 15 * 60_000).toISOString() };
+    },
+    study_room_preview: (a) => (a.p_code === SAMS_CODE ? { ok: true, class_name: "Practice class", topic: "Supply and demand", inviter_name: "Sam" } : { ok: false, error: "bad_code" }),
+    study_room_join: (a) => {
+      if (a.p_code !== SAMS_CODE) return { ok: false, error: "bad_code" };
+      const r = make("Practice class", "Supply and demand"), id = String(r.room.id);
+      r.room.created_by = SAM;
+      r.people.push(person(id, SAM, "Sam", "active"), person(id, ME, a.p_display_name, "waiting"));
+      later(() => {
+        const p = r.people.find((x) => x.user_id === ME);
+        if (!p) return;
+        p.status = "active";
+        sam(r, HELLO[0], 1500);
+      }, 4000);
+      return { ok: true, room_id: id, status: "waiting" };
+    },
+    study_room_accept: (a) => {
+      const r = mine(a.p_room), p = r.people.find((x) => x.user_id === a.p_user && x.status === "waiting");
+      if (!p) throw new RoomError("not_waiting");
+      p.status = "active";
+      sam(r, HELLO[0], 1500);
+      for (const i of r.items) if (i.kind === "quiz" || i.kind === "problem") samAnswers(r, i);
+      return null;
+    },
+    study_room_decline: (a) => {
+      const r = mine(a.p_room), n = r.people.length;
+      r.people = r.people.filter((x) => !(x.user_id === a.p_user && x.status === "waiting"));
+      if (r.people.length === n) throw new RoomError("not_waiting");
+      return null;
+    },
+    study_room_leave: (a) => (rooms.delete(a.p_room), null),
+    study_room_close: (a) => {
+      if (mine(a.p_room).room.created_by !== ME) throw new RoomError("not_creator");
+      return rooms.delete(a.p_room), null;
+    },
+    study_room_answer: (a) => {
+      const r = [...rooms.values()].find((x) => x.items.some((i) => i.id === a.p_item)), item = r?.items.find((i) => i.id === a.p_item);
+      if (!r || !item || !active(r, ME)) throw new RoomError("not_in_room");
+      const had = r.answers.find((x) => x.item_id === item.id && x.user_id === ME);
+      if (item.revealed_at && had) throw new RoomError("already_revealed");
+      if (had) had.answer = a.p_answer;
+      else r.answers.push({ item_id: item.id, user_id: ME, answer: a.p_answer });
+      show(r, item);
+      return !!item.revealed_at;
+    },
+  };
+  /** What row-level security would let you read. */
+  const readable = (t: string): Row[] => {
+    const all = [...rooms.values()], open = all.filter((r) => active(r, ME));
+    if (t === "study_rooms") return open.map((r) => r.room);
+    if (t === "study_room_members") return all.flatMap((r) => (active(r, ME) ? r.people : r.people.filter((p) => p.user_id === ME)));
+    if (t === "study_room_messages") return open.flatMap((r) => r.lines);
+    if (t === "study_room_items") return open.flatMap((r) => r.items);
+    return open.flatMap((r) => r.answers.filter((a) => a.user_id === ME || (r.items.find((i) => i.id === a.item_id)?.revealed_at && r.answers.some((x) => x.item_id === a.item_id && x.user_id === ME))));
+  };
+  return {
+    me: () => ME,
+    rpc: async (name, args) => rpc[name](args as Record<string, string>),
+    select: async (t, q) => {
+      let l = readable(t).filter((x) => Object.entries(q.eq ?? {}).every(([k, v]) => x[k] === v) && Object.entries(q.in ?? {}).every(([k, v]) => v.includes(String(x[k]))) && Object.entries(q.gte ?? {}).every(([k, v]) => String(x[k]) >= v));
+      if (q.order) l = [...l].sort((a, b) => (String(a[q.order!]) < String(b[q.order!]) ? -1 : 1) * (q.desc ? -1 : 1));
+      return l.slice(0, q.limit ?? l.length).map((x) => ({ ...x }));
+    },
+    insert: async (t, row) => {
+      const r = mine(row.room_id), name = String(r.people.find((p) => p.user_id === ME)!.display_name);
+      if (t === "study_room_messages") {
+        line(r, "student", ME, name, String(row.body));
+        if (!/\bmilo\b/i.test(String(row.body))) sam(r, HELLO[1 + (r.lines.filter((l) => l.author_id === ME).length % (HELLO.length - 1))], 3500);
+      } else {
+        const item: Row = { id: randomUUID(), added_by: ME, added_by_name: name, created_at: stamp(), revealed_at: null, ...row };
+        r.items.push(item);
+        if ((item.kind === "quiz" || item.kind === "problem") && active(r, SAM)) samAnswers(r, item);
+      }
+    },
+    remove: async (id) => {
+      for (const r of rooms.values()) if (active(r, ME)) r.items = r.items.filter((i) => i.id !== id || i.added_by !== ME);
+    },
+    milo: async (id, how, itemId) => {
+      const r = mine(id), item = r.items.find((i) => i.id === itemId);
+      const names = r.people.filter((p) => p.status === "active").map((p) => String(p.display_name));
+      const text = await o.milo(
+        {
+          className: String(r.room.class_name),
+          topic: String(r.room.topic ?? ""),
+          names,
+          lines: r.lines.slice(-40).map((l) => ({ by: String(l.author_name), milo: l.kind === "milo", body: String(l.body) })),
+          things: r.items.map((i) => ({ id: String(i.id), by: String(i.added_by_name), kind: String(i.kind), title: String(i.title), data: i.data })),
+          answers: item?.revealed_at ? r.answers.filter((a) => a.item_id === itemId).map((a) => ({ by: String(r.people.find((p) => p.user_id === a.user_id)?.display_name), answer: a.answer })) : [],
+        },
+        how,
+        itemId
+      );
+      if (!text) throw new RoomError("milo_failed");
+      if (rooms.has(id)) line(r, "milo", null, "Milo", text);
+    },
+  };
+}

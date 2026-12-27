@@ -472,6 +472,8 @@ declare global {
       /** what Milo knows about one class, read from this Mac (src/main/classMemory.ts) */
       classAbout: (id: string) => Promise<import("../main/classMemory").ClassMemory | null>;
       /** Write Like Me: everything stays in one file on this Mac; the recorded answers are never kept */
+      /** Friends (src/main/friendsIpc.ts) */
+      friends: <T = object>(a: { do: "practice" | "list" | "create" | "invite" | "preview" | "join" | "let_in" | "room" | "say" | "milo" | "answer" | "take" | "piece" | "make" | "mine" | "share" | "keep" | "leave" | "close" } & Record<string, unknown>) => Promise<import("../main/friends").Out<T>>;
       ownVoice: {
         ask: <T = { state: import("../main/ownVoice").VoiceState; problems: { name: string; why: string }[] }>(a: { do: "ears" | "get" | "files" | "paste" | "talk" | "remove" | "set" | "forget" | "learn" | "rewrite"; id?: string; text?: string; title?: string; card?: string[]; on?: boolean }) => Promise<T>;
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;

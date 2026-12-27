@@ -391,6 +391,7 @@ const CHANNELS_TODAY = [
   "milo:focus-stop",
   "milo:forecast",
   "milo:forget-all",
+  "milo:friends",
   "milo:frog-rect",
   "milo:gameplan",
   "milo:google-calendar",

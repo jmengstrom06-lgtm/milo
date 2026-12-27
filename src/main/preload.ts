@@ -220,6 +220,8 @@ contextBridge.exposeInMainWorld("milo", {
   },
   /** what Milo knows about one class (src/main/classMemory.ts) */
   classAbout: (id: string) => ipcRenderer.invoke("milo:class-about", id),
+  /** Friends: a room two students share (src/main/friendsIpc.ts) */
+  friends: (a: unknown) => ipcRenderer.invoke("milo:friends", a),
   /** Write Like Me (src/main/ownVoiceIpc.ts) */
   ownVoice: {
     ask: (a: unknown) => ipcRenderer.invoke("milo:own-voice", a),
