@@ -20,6 +20,7 @@ import type { Moment as MiloMoment } from "../newmilo/moments";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import type { ClassMemory } from "../../main/classMemory";
+import Rich, { isRich } from "./base/Rich";
 import VoicePage from "./base/VoicePage";
 import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
@@ -34,7 +35,7 @@ type Klass = { id: string; name: string; code: string; subject: string; color: s
 type Grade = { name: string; grade: number | null };
 type Msg = { role: "user" | "milo" | "work"; text: string; at: number };
 type Chat = { id: string; title: string; classId: string | null; at: number; messages: Msg[] };
-type Step = { text: string; at: number; state: "done" | "doing" };
+type Step = { text: string; at: number; state: "done" | "doing"; /** only "Thinking it over": gone the moment he answers */ wait?: true };
 type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice";
 
 const DAY = 86400e3;
@@ -303,9 +304,25 @@ export default function HomeApp() {
         if (e.kind === "said") {
           const text = String(e.payload ?? "");
           if (text) appendToChat({ role: "milo", text, at: Date.now() });
+          setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
+        } else if (e.kind === "progress") {
+          const t = String(e.payload ?? ""); // "" = it's over
+          setSteps((s) => (t ? (s.length ? s : [{ text: t, at: Date.now(), state: "doing", wait: true }]) : s.filter((x) => !x.wait)));
+        } else if (e.kind === "step") {
+          addStep(String(e.payload ?? ""));
+        } else if (e.kind === "ended") {
+          const p = e.payload as { how?: string; research?: boolean } | null;
+          finishSteps(p?.how || "Done", p?.research ? researchIn.current : askedIn.current); // every task closes its steps, however it went
+        } else if (e.kind === "research") {
+          researchIn.current = askedIn.current;
+          localStorage.setItem("milo.researchIn", askedIn.current ?? ""); // (Home base closed and opened again meanwhile)
+          // it takes a minute: its report goes where it was asked, wherever they are by then
+        } else if (e.kind === "report") {
+          appendToChat({ role: "milo", text: String(e.payload ?? ""), at: Date.now() }, researchIn.current);
         } else if (e.kind === "heard") {
           const text = String(e.payload ?? "");
+          askedIn.current = null; // said out loud: whatever chat is open
           setVoiceLines((v) => [...v.slice(-4), { who: "you", text }]);
           if (document.hasFocus()) appendToChat({ role: "user", text, at: Date.now() });
         } else if (e.kind === "week") {
@@ -351,21 +368,27 @@ export default function HomeApp() {
     setSteps((s) => {
       const t = text.trim().replace(/…$/, "");
       if (!t || s[s.length - 1]?.text === t) return s;
-      return [...s.map((x) => ({ ...x, state: "done" as const })), { text: t, at: Date.now(), state: "doing" as const }].slice(-12);
+      return (stepsRef.current = [...s.filter((x) => !x.wait).map((x) => ({ ...x, state: "done" as const })), { text: t, at: Date.now(), state: "doing" as const }].slice(-12));
     });
-  const finishSteps = (summary: string) =>
-    setSteps((s) => {
-      if (s.length) appendToChat({ role: "work", text: `${s.length} step${s.length > 1 ? "s" : ""} · ${summary}`, at: Date.now() });
-      return [];
-    });
+  const stepsRef = useRef<Step[]>([]);
+  stepsRef.current = steps;
+  const finishSteps = (summary: string, into: string | null = askedIn.current) => {
+    const n = stepsRef.current.filter((x) => !x.wait).length; // (read once: React may run a state update twice)
+    stepsRef.current = [];
+    setSteps([]);
+    if (n) appendToChat({ role: "work", text: `${n} step${n > 1 ? "s" : ""} · ${summary}`, at: Date.now() }, into);
+  };
   const working = !!(paper || lecture || (job && ["planning", "running", "checking"].includes(job.status)) || steps.some((s) => s.state === "doing" && now - s.at < 45e3));
 
   // ---------------- chats ----------------
+  const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
+  const askedIn = useRef<string | null>(null); // the chat the last request was typed in
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
-  const appendToChat = (m: Msg) => {
+  /** `into`: the chat this belongs to, when it was asked a while ago and they may be in another one by now. */
+  const appendToChat = (m: Msg, into?: string | null) => {
     // Pick the chat first (outside the state update, which React may run twice)
-    let id = chatIdRef.current;
+    let id = into && loadChats().some((c) => c.id === into) ? into : chatIdRef.current;
     let fresh: Chat | null = null;
     if (!id) {
       if (m.role !== "user") return; // Milo talking to the frog, with no Home chat open: not a new chat
@@ -405,6 +428,7 @@ export default function HomeApp() {
     setView("chat");
     setOverlay(null);
     appendToChat({ role: "user", text, at: Date.now() });
+    askedIn.current = chatIdRef.current;
     setSteps([]);
     M.home.route(text);
   };
@@ -668,7 +692,7 @@ export default function HomeApp() {
   const [asked, setAsked] = useState(0);
   const [recording, setRecording] = useState(false); // Write Like Me has the mic
   useEffect(() => {
-    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording });
+    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording, open: win.seen });
   }, [base, win, gone, reads, screenOut, recording, asked]);
   const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
   const [toolCourse, setToolCourse] = useState<string | null>(null);
@@ -698,10 +722,12 @@ export default function HomeApp() {
     setChatId(null);
     chatIdRef.current = null;
     appendToChat({ role: "user", text: kind === "together" ? `Help me do ${next.title}` : kind === "teach" ? `Teach me what I need for ${next.title}` : `Do ${next.title} for me`, at: Date.now() });
+    askedIn.current = chatIdRef.current;
     setSteps([]);
     M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due } });
   };
   const stopAll = () => {
+    M.stopResearch();
     M.stopTask();
     void M.jobStop();
     void M.paperStop();
@@ -865,7 +891,7 @@ export default function HomeApp() {
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
-                {place === "library" && <LibraryPage work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
+                {place === "library" && <LibraryPage onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}
             </>
@@ -1279,7 +1305,7 @@ export default function HomeApp() {
                     <MiloFrog size={34} mood="happy" outfit={outfit} />
                   </div>
                   <div className="hb-mtext">
-                    <p>{m.text}</p>
+                    {base && isRich(m.text) ? <Rich text={m.text} onLink={(u) => M.openUrl(u)} /> : <p>{m.text}</p>}
                     <div className="hb-tools">
                       <button className="hb-ico" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(m.text)}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">

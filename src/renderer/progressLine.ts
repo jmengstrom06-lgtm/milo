@@ -55,6 +55,8 @@ export type ProgressDeps = {
   show: (line: string) => void;
   /** true = not now (a wake is being checked on this Mac, or the student is mid-line): the line is skipped */
   hold?: () => boolean;
+  /** the line that is showing is over: something real was said or shown */
+  over?: () => void;
   /** the line was skipped because of hold() (a label for the log) */
   skipped?: (line: string) => void;
 };
@@ -71,12 +73,15 @@ export function mayInterject(s: { wakePending?: boolean; midLine?: boolean; goAh
 export class ProgressWatch {
   private timer: unknown = null;
   private run = 0;
+  /** how many requests began: a number while this one has had no answer, else null */
+  private asked = 0;
   /** the line that went out for the current request, or "" */
   said = "";
   constructor(private d: ProgressDeps, private ms = PROGRESS_MS) {}
   /** Work began on a request. line() is asked at fire time (the route may be known by then). */
   start(line: () => string) {
     this.stop();
+    this.asked++;
     const run = ++this.run;
     this.said = "";
     this.timer = this.d.setTimer(() => {
@@ -96,11 +101,16 @@ export class ProgressWatch {
   /** Something was said or shown for this request: no line now. */
   answered() {
     this.stop();
+    if (this.said) this.d.over?.();
+    this.said = "";
   }
   stop() {
     this.run++;
     if (this.timer !== null) this.d.clearTimer(this.timer);
     this.timer = null;
+  }
+  get unanswered(): number | null {
+    return this.waiting || this.said ? this.asked : null;
   }
   get waiting() {
     return this.timer !== null;

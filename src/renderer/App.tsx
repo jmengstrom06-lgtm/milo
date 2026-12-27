@@ -74,6 +74,8 @@ import { stripMath } from "./MathText";
 import MiloCard from "./MiloCard";
 import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
+import { findingOf } from "../main/findings";
+import { linkable } from "../main/report";
 import { bubbleOnScreen, drawnOnScreen, NOT_HOME, readWhere, screenNeeds, spotFor, type HomeWhere } from "./oneMilo";
 
 type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
@@ -544,6 +546,8 @@ export default function App() {
   const inClassRef = useRef(false);
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
   const fromHome = useRef(false);
+  const newBaseRef = useRef(false);
+  const homeOpen = useRef(false); // Home base is open and can be seen
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
   const [lectureLevel, setLectureLevel] = useState(0);
   const [lectureWarn, setLectureWarn] = useState<string | null>(null);
@@ -681,9 +685,28 @@ export default function App() {
       clearTimer: (t) => window.clearTimeout(t as number),
       show: (line) => progressSay.current(line),
       hold: () => !canInterject(),
+      over: () => window.milo.home.echo("progress", ""),
       skipped: () => bb("progress_line_skipped", { why: "wake_or_talking" }),
     })
   );
+  const showing = useRef(false);
+  // Something broke behind a request that has had no answer: say so, never leave them watching "Reading the problem".
+  // (12 s first: the crash may be about something else, and the answer still on its way)
+  useEffect(() => {
+    const broke = () => {
+      const n = progress.current.unanswered;
+      if (n === null) return;
+      window.setTimeout(() => {
+        if (progress.current.unanswered !== n || showing.current) return; // (answered, or something of his is up and busy)
+        bb("request_broke", {});
+        endedAtHome("Couldn't finish");
+        void say("Something broke on my side. Try that again.").then(() => setBubble(null));
+      }, 20e3);
+    };
+    window.addEventListener("unhandledrejection", broke);
+    return () => window.removeEventListener("unhandledrejection", broke);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const messagesRef = useRef<Msg[]>([]);
   const sayTok = useRef(0); // the newest say(): only it may unmute the mic when it ends
   const hushRun = useRef(0); // bumped by any hush() (mute, push-to-talk, closing an app): his voice stays quiet
@@ -923,6 +946,7 @@ export default function App() {
 
   // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
   const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
+  showing.current = !!(lesson || busy || working || researchQ || kitApp || cardUp || sweep);
   useEffect(() => {
     if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
@@ -949,7 +973,7 @@ export default function App() {
     // Home base sees everything Milo says (it's the same Milo)
     sentHome.current = text;
     try {
-      window.milo.home.echo("said", text);
+      window.milo.home.echo(opts.progress ? "progress" : "said", text);
     } catch {
       /* preload not ready */
     }
@@ -2009,10 +2033,11 @@ export default function App() {
       // You just rephrased: tell the planner the last try failed, so it picks a different, more direct way.
       const hint = retryHint.current && Date.now() - retryHint.current.at < 60000 ? retryHint.current : null;
       retryHint.current = null;
-      const r = await window.milo.task(
+      const r: Awaited<ReturnType<typeof window.milo.task>> = await window.milo.task(
         hint ? `${task}\n(The student is repeating themselves: the last try at "${hint.was}" didn't do what they wanted. Do it a different, more direct way this time. For a whole app, quit or open the app itself instead of pressing keys inside a page.)` : task
       );
       setWorking(false);
+      endedAtHome(!r.ok ? "Couldn't finish" : r.status === "stopped" ? "Stopped" : r.status === "ask" || r.status === "blocked" ? "Needs you" : r.status === "done" && r.unsure ? "Take a look" : "Done");
       // Done working: hop back to his spot first (bottom right by default), THEN say what he did.
       await moveTo(home(), "jump");
       if (!r.ok) {
@@ -2053,6 +2078,7 @@ export default function App() {
         // Instant command (open an app, new tab…) already happened. Anything left gets routed:
         // homework ("…and solve the problem") or more computer work ("…and write a poem").
         setMood("happy");
+        if (!r.rest && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", "Done."); // (typed at home: never a silent end)
         if (r.rest) {
           const intent = parse(r.rest, { inLesson: false, awaitingAnswer: false });
           if (intent.kind === "look" && !partOfChain) {
@@ -2069,12 +2095,12 @@ export default function App() {
       // Finished.
       if (partOfChain) {
         setMood("happy");
-        await say(shortLine(r.text || "Found it."));
+        await say((r.text || "Found it.").trim());
         setBubble(null);
         return true;
       }
       setMood("happy");
-      await say(shortLine(r.text));
+      await say((r.text || "Done.").trim()); // all of it: what he found is the point (out loud only its start)
       setBubble(null);
       if (byVoice) listen();
       return true;
@@ -2323,6 +2349,8 @@ export default function App() {
   );
   /** Do a computer task: a long, multi-part one becomes a job (planned, checked, finished); a quick one just runs. */
   const work = async (task: string, spoken: boolean) => {
+    const find = findingOf(task); // wanting to know something is research, whatever window they named
+    if (find) return void startResearch(find.question, spoken, false, find);
     // writing on a document is the doc agent's job, never screen clicks
     const low = task.toLowerCase();
     if (WRITING_WORK.test(low) && WRITING_VERB.test(low) && !/\b(open|go to|close|share|download|print|email|send|submit|upload|rename)\b/.test(low.split(/[.!?]/)[0])) {
@@ -4911,7 +4939,65 @@ export default function App() {
   };
 
   // ---- research panel -------------------------------------------------------------
-  const startResearch = (q: string, spoken = true, followUp = false) => {
+  /** Asked for in Home base: his research runs with no box on the screen, and all of it lands in that chat. */
+  const homeResearch = useRef<{ q: string; sources: { url: string; title: string }[] } | null>(null);
+  const endedAtHome = (how: string, research = false) => window.milo.home.echo("ended", { how, research });
+  useEffect(
+    () =>
+      window.milo.onResearch((ev) => {
+        const h = homeResearch.current;
+        if (!h) return; // (a box on the screen shows its own)
+        if (ev.type === "status") window.milo.home.echo("step", ev.text);
+        else if (ev.type === "query") window.milo.home.echo("step", `Searching: ${ev.text}`);
+        else if (ev.type === "sources") h.sources.push(...ev.items.filter((x) => !h.sources.some((y) => y.url === x.url)));
+        else if (ev.type === "error" || ev.type === "done") {
+          homeResearch.current = null;
+          setMood(ev.type === "done" ? "happy" : "thinking");
+          endedAtHome(ev.type === "done" ? "Done" : "Couldn't finish", true);
+          if (ev.type === "error") return void say(ev.text).then(() => setBubble(null));
+          researchTop.current = ev.top;
+          researchThread.current = [...researchThread.current, { q: h.q, a: ev.report?.text ?? ev.answer }].slice(-6);
+          const src = h.sources.slice(0, 5);
+          const quick = `${ev.answer.trim()}${src.length ? `\n\n### Sources\n${src.map((x, i) => `${i + 1}. [${x.title.replace(/[[\]]/g, "")}](${linkable(x.url)})`).join("\n")}` : ""}`;
+          const text = ev.report ? `${ev.report.text}${ev.report.saved ? `\n\nSaved in your Library${ev.report.course ? ` under ${ev.report.course}` : ""}.` : "\n\nI couldn't save this one, so copy it if you want to keep it."}` : quick;
+          setMessages((m) => [...m, { role: "user", content: h.q, at: Date.now() }, { role: "assistant", content: text.slice(0, 6000), at: Date.now(), feature: "research" }]);
+          window.milo.home.echo("report", text);
+          turns.current = noteReply(turns.current, ev.answer, Date.now(), "research", false);
+          if (!homeOpen.current) void say(ev.report?.saved ? "Your research is done. It's in your Library." : "Your research is done.").then(() => setBubble(null)); // home was closed or put away meanwhile
+          setBubble(null);
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const startResearch = (q: string, spoken = true, followUp = false, how?: { report: boolean; chrome: boolean; course: string }) => {
+    if (newBaseRef.current && Date.now() < homeQuietUntil.current) { // (typed there, so it is open)
+      progress.current.answered();
+      hush();
+      runId.current++;
+      setChatOpen(false);
+      setMood("looking");
+      setBubble(null);
+      setResearchQ(null); // (a box left open would show this one's steps as its own)
+      const mine = (homeResearch.current = { q, sources: [] });
+      window.milo.home.echo("research", {});
+      window.milo.home.echo("step", how?.report ? "Starting your research" : "Looking it up");
+      const over = (how: string, line: string) => {
+        if (homeResearch.current !== mine) return; // it ended by itself, or a newer one took its place
+        homeResearch.current = null;
+        endedAtHome(how, true);
+        setMood("idle");
+        void say(line).then(() => setBubble(null));
+      };
+      // it always ends: with its report or its error (above), or here when it was stopped, whoever stopped it
+      window.milo.research(q, followUp ? researchThread.current.slice(-4) : [], how).then(
+        () => window.setTimeout(() => over("Stopped", "Stopped!"), 300),
+        () => over("Couldn't finish", "I couldn't finish that research. Try again in a moment.")
+      );
+      return;
+    }
+    if (homeResearch.current) endedAtHome("Stopped", true); // this one takes its place
+    homeResearch.current = null;
     progress.current.answered(); // (something shows right away: no progress line)
     kitRef.current?.close();
     if (!followUp || !researchQ) {
@@ -4932,7 +5018,7 @@ export default function App() {
     researchSpoken.current = spoken;
     // Let the panel mount (and start listening for events) before research begins.
     const history = researchThread.current.slice(-4);
-    setTimeout(() => window.milo.research(q, history), 60);
+    setTimeout(() => window.milo.research(q, history, how), 60);
     researchStart.current = { q, at: Date.now() };
   };
   startResearchRef.current = startResearch;
@@ -5788,6 +5874,12 @@ export default function App() {
      *  only from a sure line. With no name, "do number 5 for me" with the router down became a goto in do mode, and
      *  the router's "look" in do mode went the same way (W2 round 8). */
     const doLookNoName = (m: string | undefined) => !!lessonRef.current && !sureTurn && m === "do";
+    // "Research X and report back", "5 sources on X", "open a tab and look up X": his research, never screen clicks
+    if (!inLesson && !researchQ && sureTurn && ["chat", "task", "research", "chain"].includes(intent.kind) && findingOf(text)) {
+      bb("route_instant", { text: text.slice(0, 160), kind: "research", report: findingOf(text)!.report });
+      lastFeature.current = "research";
+      return void work(text, spoken);
+    }
     // Unmistakable commands run right away. Everything else: the router decides, knowing what's open.
     if (!isSure(intent, text, inLesson)) {
       setMood("thinking");
@@ -5832,13 +5924,22 @@ export default function App() {
         void window.milo.paperStop();
         sweepStop.current = true;
         window.milo.stopTask();
+        progress.current.answered(); // ("Thinking it over" after "stop" made no sense)
+        {
+          const had = !!homeResearch.current;
+          window.milo.stopResearch();
+          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", "Okay, I stopped."); // (a computer task and research say it themselves)
+        }
         setBubble(null);
         return;
       case "task":
         void work(intent.task, spoken);
         return;
       case "research":
-        startResearch(intent.question, spoken);
+        {
+          const find = findingOf(text);
+          startResearch(find?.question ?? intent.question, spoken, false, find ?? undefined);
+        }
         return;
       case "sweep":
         if (areaAll(text)) return;
@@ -6244,6 +6345,7 @@ export default function App() {
         if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
         return void startEdit(text);
       case "cite":
+        if (findingOf(text)) return void work(text, spoken); // sources on a topic, not for a paper of theirs
         return void (/\b(this|that) (page|article|site|website)\b|^cite this\b/i.test(text) ? startCitePage(text) : startEdit(text));
       case "discussion":
         return void startDiscussion(text);
@@ -6329,7 +6431,10 @@ export default function App() {
         return;
       }
       case "research":
-        startResearch(rt.question?.trim() || text, spoken, !!researchQ && rt.followUp === true);
+        {
+          const find = findingOf(text);
+          startResearch(find?.question ?? (rt.question?.trim() || text), spoken, !!researchQ && rt.followUp === true, find ?? undefined);
+        }
         return;
       case "task":
         if (local.kind === "chain") runChain(local.steps, spoken, sureLine);
@@ -6486,8 +6591,10 @@ export default function App() {
   }, [sweepOn, sweepHas, sweepAll]);
   // One Milo (src/renderer/oneMilo.ts): he is in Home base or on this screen, never both. His body only.
   const newBase = useBase();
+  newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
   const homeNow = newBase ? homeSays : NOT_HOME;
+  homeOpen.current = homeNow.open;
   useEffect(() => ears.current?.setDeaf(homeNow.rec), [homeNow.rec]); // (off with the new Home base: never stuck)
   const needed = screenNeeds(
     {
@@ -6573,6 +6680,7 @@ export default function App() {
   toolHost.current = { study: (a) => openKit("study", typeof a.request === "string" ? a.request : "") };
   /** A door into Milo's apps. Study goes through the one shared call (runTool); the other apps open as before. */
   const openKitVia = (app: KitApp, request: string, ctx: RunCtx) => {
+    if (newBaseRef.current && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", `It's open on your screen, in ${app === "sheet" ? "Sheet" : app === "pocket" ? "my pocket" : app[0].toUpperCase() + app.slice(1)}.`); // (typed at home: the chat says where it went)
     if (app === "study") runTool(toolHost.current, "study", { app: "study", request }, ctx, (n, d) => bb(n, d));
     else openKit(app, request);
   };

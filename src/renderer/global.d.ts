@@ -142,7 +142,7 @@ declare global {
     | { type: "reset" }
     | { type: "text"; delta: string }
     | { type: "cite"; url: string; title: string }
-    | { type: "done"; answer: string; top: string | null; live: boolean }
+    | { type: "done"; answer: string; top: string | null; live: boolean; report?: { text: string; course: string; saved: boolean; sources: number; opened: number } }
     | { type: "error"; text: string };
 
   // Electron <webview> (live web pages inside the research panel)
@@ -362,7 +362,7 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
+        action: (a: { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
@@ -529,11 +529,11 @@ declare global {
       onFocusState: (cb: (s: MiloFocusState) => void) => () => void;
       forgetAll: () => Promise<boolean>;
       reportError: (err: { name?: string; message?: string; stack?: string }) => void;
-      task: (task: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; replayed?: boolean } | Err>;
+      task: (task: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; unsure?: boolean; replayed?: boolean } | Err>;
       stopTask: () => void;
       handsAccess: () => Promise<boolean>;
       onTaskStep: (cb: (step: { say: string; action: string; point?: { x: number; y: number } | null }) => void) => () => void;
-      research: (q: string, history?: { q: string; a: string }[]) => Promise<boolean>;
+      research: (q: string, history?: { q: string; a: string }[], how?: { report?: boolean; chrome?: boolean; course?: string }) => Promise<boolean>;
       stopResearch: () => void;
       openUrl: (url: string) => void;
       onResearch: (cb: (ev: ResearchEvent) => void) => () => void;

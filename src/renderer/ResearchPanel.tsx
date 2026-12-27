@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import Rich from "./home/base/Rich";
 import { ON_SCREEN } from "./onScreen";
 
 export type PanelSize = "compact" | "half" | "full";
@@ -61,6 +62,7 @@ export default function ResearchPanel({
   const [phase, setPhase] = useState<"working" | "done" | "error">("working");
   const [live, setLive] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState("");
   const started = useRef(Date.now());
   const [elapsed, setElapsed] = useState(0);
 
@@ -87,7 +89,8 @@ export default function ResearchPanel({
           setAnswer((a) => a + ev.delta);
           break;
         case "done":
-          setAnswer(ev.answer || "");
+          setAnswer(ev.report?.text ?? (ev.answer || ""));
+          setSaved(ev.report?.saved ? `Saved in your Library${ev.report.course ? ` under ${ev.report.course}` : ""}.` : "");
           setTop(ev.top);
           setLive(ev.live);
           setPhase("done");
@@ -192,7 +195,8 @@ export default function ResearchPanel({
           )}
 
           {/* answer */}
-          {(answer || phase === "done") && <Answer text={answer} streaming={working} />}
+          {(answer || phase === "done") && (answer.startsWith("## ") ? <Rich text={answer} onLink={(u) => window.milo.openUrl(u)} /> : <Answer text={answer} streaming={working} />)}
+          {saved && <div className="rp-note">{saved}</div>}
           {phase === "error" && <div className="rp-error">{status}</div>}
           {phase === "done" && !live && <div className="rp-note">Answered from memory: turn on web search in the Anthropic Console for live results.</div>}
 

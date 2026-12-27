@@ -350,3 +350,14 @@ log shows `barge_dropped`, no `lesson_line`).
   page is left, the window is covered or hidden, or Milo is paused. With hands-free on, say "OK Milo" inside an answer: he must not react, and the log
   has no `milo:stt` or `flux` line for it. The words appear with wifi off. `voice.json` is the only file it leaves.
 - Then add 3 real papers, learn, rewrite a real draft: read every change against the original.
+
+### Milo's work on the screen and research (Dec 26, after Jake's two failed research runs)
+- **Tests:** `tests/taskLoop.test.ts` (his two runs, step by step), `tests/findings.test.ts` (which requests are research), `tests/report.test.ts`
+  (reading pages, made-up sources, quotes, addresses inside the house, pages made to be slow). No AI, no network.
+- **Rules:** scrolling on is never "repeating"; the third try at the end of a page is. His Chrome helper is looked for again after Chrome opens
+  and between looks. A request to find something out goes to research even when it names Chrome. Every request typed in Home ends with one
+  answer and closes its steps: done, needs you, stopped or couldn't finish. "Stop" always answers.
+- **On the Mac:** 1) ask for research on a debate for a class, with "use chrome": steps show in Home, a report with numbered sources lands in the
+  same chat and in Library, up to 3 sources open in Chrome. Open 2 sources and check a claim in each. 2) "open a chrome tab and look up ...":
+  Google opens and the answer is in the chat. 3) Stop one halfway. 4) A long page: "go to <site> and tell me ...": the log shows `helper_wait` ok,
+  then `web_mode`. 5) A screen-only app that needs scrolling: no "I got stuck repeating myself".

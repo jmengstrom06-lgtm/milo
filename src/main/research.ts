@@ -9,7 +9,7 @@ export type ResearchEvent =
   | { type: "reset" } // new search started: clear any half-written answer
   | { type: "text"; delta: string }
   | { type: "cite"; url: string; title: string }
-  | { type: "done"; answer: string; top: string | null; live: boolean }
+  | { type: "done"; answer: string; top: string | null; live: boolean; report?: { text: string; course: string; saved: boolean; sources: number; opened: number } }
   | { type: "error"; text: string };
 
 const SYSTEM = `You are Milo, a friendly study companion doing live research for a college student.

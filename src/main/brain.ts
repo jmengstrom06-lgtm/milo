@@ -1084,6 +1084,7 @@ export type Action = {
   app?: string;
   url?: string;
   direction?: "up" | "down";
+  note?: string;
   say: string;
 };
 
@@ -1096,7 +1097,11 @@ const STEP_PROPS = {
   y: { type: "number", description: "For click/double_click: pixel y in the screenshot." },
   text: {
     type: "string",
-    description: "For type: the exact text to type. For ask: a short question for the student. For done: what you did in 8 words or fewer, e.g. 'Done. Story's pasted in ChatGPT.'",
+    description: "For type: the exact text to type. For ask: a short question for the student. For done: what you did in 8 words or fewer, e.g. 'Done. Story's pasted in ChatGPT.' If the request was to read, find, check or report something, put the answer itself instead: full sentences, up to 60 words.",
+  },
+  note: {
+    type: "string",
+    description: "Facts on THIS screen that the request needs, copied down before you scroll or leave (names, numbers, dates, what it says; under 60 words). You only ever see one screen at a time, so anything not noted is forgotten.",
   },
   keys: { type: "string", description: 'For key: a combo like "cmd+a", "cmd+c", "cmd+v", "cmd+t", "cmd+w", "enter", "tab", "escape", "cmd+l".' },
   app: { type: "string", description: 'For open_app: exact macOS app name, e.g. "Claude", "Google Chrome", "Notes", "Safari".' },
@@ -1146,7 +1151,8 @@ How to work:
 - Graded schoolwork (D2L, Canvas, any class site: assignments, quizzes, exams, problem sets) is NEVER turned in by you, even if the student said yes or asked you to: never click Submit, Turn in, Submit quiz, Finish attempt or Save and submit there. Stop with "done" and say it's ready for them to submit.
 - Never type passwords or payment details. If a login is needed, use "ask".
 ${profileText()}
-- Finish with "done" and a summary of 8 words or fewer.`;
+- Reading something: write a "note" on a step before you scroll on or leave. One screen at a time: scroll once, then look again.
+- Finish with "done" and a summary of 8 words or fewer. If they asked to read, find, check or report something, the done text IS the answer: full sentences, up to 60 words, from your notes and the screen.`;
 
   const log = history.length ? history.map((h, i) => `${i + 1}. ${h}`).join("\n") : "(nothing yet)";
   const r = await callTool<{ steps: Action[] }>(
@@ -1220,8 +1226,8 @@ const ROUTE_TOOL = {
         description: [
           "lesson = ONLY when a homework lesson is OPEN (see 'Right now'), and what they said is about that lesson or its problem, in any words. Set lesson_action: question = they ask about the problem, a step, a word or why something is done ('why do we divide', 'wait, where did 1.96 come from', 'what's a point estimate') - Milo answers about the part he is on and the lesson stays open; next / back = move one part; part = go to a part they name (set part to its letter or number: 'take me to c', 'let's see the second one'); repeat = say it again; explain_again = they didn't get it and want it another way; do_it = they want him to just solve it or give the answer for the part or the problem ('do part b for me', 'just give me the answer', 'solve it'); restart = start this same problem over from the top ('teach me problem 38' when 38 IS the open lesson, 'start over'); stop = stop talking / be quiet / hold on. A lesson that is open is never left for something that is about it: prefer lesson over look, chat, in_app, kit and ask. NOT lesson: a DIFFERENT problem or page (look), closing the lesson (close), and anything that has nothing to do with it (research, task, move, classes...).",
           "in_app = ONLY when one of Milo's apps is open (see 'Right now'): the request is something to do INSIDE that open app. Sheet: change the data or chart ('make it a box plot', 'add a z-score column', 'sort by score', 'who's above average', 'more bins', 'make another example'). Study: answer the problem, next, hint, another one, harder, explain. Sketch: change the drawing/graph ('shade above 80', 'add labels'). Notes: add to / ask about / quiz on the open note. Planner: change the plan. NOT in_app: closing it, opening a different app, anything outside the app (Chrome, moving, research).",
-          "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') when the student did NOT ask for Chrome / a browser / a tab / a website. Shown in Milo's own research box.",
-          "task = the student wants the computer operated: open an app, Chrome, a browser tab or a website, click, type or write something somewhere (Google Docs, ChatGPT, Notes...), navigate, download. If they say Chrome, browser, tab, Google it, or name a website, it's a task even if they want information. EXCEPTION: reading something ALREADY open on their screen ('look at my screen', 'it has D2L open, find my next exam') is screen_question, even if they mention Chrome.",
+          "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') or for a report or sources on a topic ('research X and report back', 'find me 5 scholarly sources on X'), even if they say to use Chrome or a browser for it. Shown in Milo's own research tool.",
+          "task = the student wants the computer operated: open an app, Chrome, a browser tab or a website, click, type or write something somewhere (Google Docs, ChatGPT, Notes...), navigate, download. If they name a website, it's a task. Wanting to find something out about a topic is research, even when they mention Chrome. EXCEPTION: reading something ALREADY open on their screen ('look at my screen', 'it has D2L open, find my next exam') is screen_question, even if they mention Chrome.",
           "look = help with homework that is on the screen (teach / hint / do it).",
           "kit = open one of Milo's OWN apps (set app): study (lessons: 'teach me z-scores', 'help me learn derivatives', 'I don't get photosynthesis' = study with a short animated lesson + practice; practice problems, a worked example solved step by step, flashcards, practice tests: 'make me a stats problem and solve it', 'quiz me on this', 'flashcards for bio', 'open your notes and make a problem so I can study'), sketch (draw/graph/show what something looks like: 'graph y=x^2', 'show me the normal curve for this', 'what does a mitochondria look like'), notes (Milo's notes: 'make notes on this page', 'add to my notes ...', 'open your notes', 'what did I write about z-scores?', 'quiz me on my stats notes'), sheet (tables, data and charts: 'put these scores in a table', 'find the mean of these', 'make me a histogram', 'make an example histogram', 'box plot of these numbers', 'pie chart of my budget', 'make a chart of the numbers I copied'), planner (study plan / what to study when: 'plan my week for the exam'), pocket (what Milo is holding). These are Milo's own apps, NOT Apple Notes, Excel or Google Sheets unless the student names those exact products ('Google Sheets', 'Microsoft Excel', 'Apple Notes', 'Google Docs'). A bare 'sheets', 'the sheet', 'spreadsheet', 'notes', 'sketch', 'study', 'planner' means MILO'S app (kit), even without 'your'. 'Your notes', 'your sketch', 'your planner' etc. ALWAYS mean Milo's apps. A QUESTION about what an app is or does ('what is the pocket used for?', 'what features are in your sheet?', 'what can your notes do?') is chat: answer it, don't open the app. Pick the app by what they want done, not the first app they name: 'open your notes and make a stats problem and solve it' = study (they want a problem solved); 'open your notes and write down X' = notes.",
           "Browsing saved work is kit too: everything Milo makes is saved in a folder per class. 'show my math drawings', 'open my bio folder', 'what did I save for stats', 'open my last sketch' = kit with app = the kind of thing (sketch, sheet, study for flashcards/problems, notes, planner; study if unclear) and request = what they said. 'save this to bio' / 'move it to my stats class' while an app is open = in_app. A real library or anything on the internet ('the TCU library website', 'library hours', 'go to the library site') is NOT saved work: that's task (or research for a question).",
@@ -1236,7 +1242,7 @@ const ROUTE_TOOL = {
           "chat = conversation, or a quick question about a concept ('what is a derivative?'). But 'teach me X' / 'help me learn X' / 'I don't understand X' = kit study (a real lesson with practice).",
           "undo = take back something MILO himself just did (his edits to a paper, citations he added, a calendar event, a post): 'undo that', 'undo the changes you made to my paper', 'put it back how it was', 'remove the sources you added'. Milo undoes it himself, exactly; NEVER task (pressing Cmd+Z in an app could undo the student's own typing).",
           "edit_paper = ANYTHING about the student's OWN paper/essay/doc that's open in Google Docs: edit, proofread, fix grammar or wording, ADD a section/paragraph/conclusion/counterargument/heading, write more of it, delete or move parts, reformat, cut to N words, edit against a rubric, or a QUESTION about it ('what's my thesis', 'is my intro good', 'how many words is it'). Not 'write a new paper on X' (that's a new paper), not sources/citations (cite).",
-          "cite = real sources or citations for the student's paper: 'find sources for my essay', 'I need 5 scholarly sources', 'add citations', 'make my works cited', 'cite this page in APA'.",
+          "cite = real sources or citations for the student's paper: 'find sources for my essay', 'add citations' (sources on a topic, with no paper of theirs named = research), 'make my works cited', 'cite this page in APA'.",
           "discussion = WRITE a D2L discussion board post or replies to classmates: 'do my discussion post for bio', 'I have to reply to two classmates in psych', 'reply to Sarah's post', 'answer this week's discussion'.",
           "classes = a question about their OWN classes' data in D2L, or to see it: grades and scores ('what's my grade in stats', 'what did I get on exam 2', 'am I passing bio', 'what's my worst class', 'any new grades?', 'what did my professor say on my essay'), quizzes ('when's my next quiz', 'how long is the bio quiz', 'how many attempts do I get'), discussions ('did I post in psych this week', 'which discussions haven't I done'), turn-ins ('did I submit the lab', 'am I missing anything'), 'pull up my stats grades', 'help me get ready for my bio quiz' (practice quiz from the class files), and what a class's syllabus says ('what's the late policy in geology', 'read the syllabus and tell me the attendance rule'; Milo reads the syllabus from D2L). Not 'what's due' in general (brief), not 'what do I need on the final for a B' alone (that's fine here too), not something visible on screen they want read (screen_question).",
           "reading = turn a reading (PDF, chapter, article, slides) into notes, flashcards and a quiz: 'read this chapter', 'summarize this article for me', 'I have 60 pages to read for history', 'make notes from this reading'.",
@@ -1291,7 +1297,7 @@ function routeSystem(ctx: RouteCtx) {
   if (ctx.convo) now.push(`${ctx.convo.slice(0, 600)} A question about what Milo just did ('did you do it?', 'what did you put?') is chat, not doing it again.`);
   return [
     "You route requests for Milo, a desktop study companion (an animated frog that lives on the student's screen).",
-    "Milo can: research things in his own research box, see and teach homework on screen, operate the computer (apps, sites, typing), move himself around the screen, build small tools, quiz, check work, and read what's due.",
+    "Milo can: research things in his own research tool, see and teach homework on screen, operate the computer (apps, sites, typing), move himself around the screen, build small tools, quiz, check work, and read what's due.",
     now.length ? "Right now: " + now.join(" ") : "Right now nothing is open.",
     "Decide what the student wants from what they actually said, not from keywords. Ignore filler at the start ('uh', 'cool', 'okay', 'so', 'can you'). Commands about Milo's own position are 'move' even when a box is open. Speech often has filler and self-corrections ('um', 'actually no, do X instead'): go with their final intent. Always answer by calling the route tool.",
   ].join("\n");
@@ -1639,6 +1645,7 @@ export type WebAction = {
   url?: string;
   tab?: number;
   direction?: "up" | "down" | "top" | "bottom";
+  note?: string;
   say: string;
 };
 
@@ -1658,6 +1665,7 @@ const WEB_STEP = {
     url: { type: "string", description: "For navigate / new_tab: full https URL." },
     tab: { type: "number", description: "For switch_tab." },
     direction: { type: "string", enum: ["up", "down", "top", "bottom"] },
+    note: { type: "string", description: "Facts on THIS page that the request needs, copied down before you scroll or leave it (under 60 words). A page you left is forgotten." },
     say: { type: "string", description: "Tiny status, 2-5 words: 'Searching TCU hoops'." },
   },
   required: ["action", "say"],

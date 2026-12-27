@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
 import type { LibItem, Note } from "../../kit/types";
+import Rich, { isRich } from "./Rich";
 import { findTools, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
@@ -345,7 +346,7 @@ export function ToolsPage({ first, onUse, onLight, onBack }: { first: ToolGroup 
 
 // ---------- library ----------
 const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-export function LibraryPage({ work, notes, sets, classes, openId, onOpen, onRemove, onSay }: { work: WorkItem[]; notes: Note[]; sets: LibItem[]; classes: Cls[]; openId: string | null; onOpen: (id: string | null) => void; onRemove: (id: string) => void; onSay: (t: string) => void }) {
+export function LibraryPage({ onLink, work, notes, sets, classes, openId, onOpen, onRemove, onSay }: { onLink: (url: string) => void; work: WorkItem[]; notes: Note[]; sets: LibItem[]; classes: Cls[]; openId: string | null; onOpen: (id: string | null) => void; onRemove: (id: string) => void; onSay: (t: string) => void }) {
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -384,7 +385,7 @@ export function LibraryPage({ work, notes, sets, classes, openId, onOpen, onRemo
         <article className="bx-note">
           <h1>{note.title}</h1>
           <p className="bx-sub">{[note.course, day(note.updated)].filter(Boolean).join(", ")}</p>
-          <div>{note.body}</div>
+          {isRich(note.body) ? <Rich text={note.body} onLink={onLink} /> : <div>{note.body}</div>}
           <button className="bx-go" onClick={() => onSay(`Quiz me on my notes: ${note.title}`)}>
             Quiz me on this
           </button>

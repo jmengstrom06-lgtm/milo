@@ -40,7 +40,7 @@ import { SimDoc } from "./docSim";
 import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
-import { allNotes, registerKit } from "./kitipc";
+import { addNote, allNotes, registerKit } from "./kitipc";
 import { prebuild } from "./studyToday";
 import { screenSeen, seenFromLocate } from "./taskClass";
 import { listItems, registerLibrary } from "./library";
@@ -48,6 +48,9 @@ import { loadIndex } from "./classFiles";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
 import { registerOwnVoice } from "./ownVoiceIpc";
+import { END_OF_PAGE, helperSoon, noteLine, Repeats, sameScreen, thumb as screenThumb, type Thumb } from "./taskLoop";
+import { runReport } from "./reportRun";
+import { reportText } from "./report";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
 import { makeGamePlan } from "./homework";
@@ -117,7 +120,7 @@ import { isBrowser, planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
-import { research } from "./research";
+import { type ResearchEvent, research } from "./research";
 import { buildTool } from "./builder";
 import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
 import { teachSection, type Want } from "./studySection";
@@ -2296,6 +2299,8 @@ ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
 });
 /** One computer task, start to finish (instant commands, then the web helper, then screen mode).
  *  The job engine (jobs.ts) calls this for each step of a long task. */
+let helperMissing = false; // Chrome was open and his helper never came: don't wait for it on every task (it connecting clears this)
+onExtensionConnected(() => (helperMissing = false));
 async function doTask(task: string) {
   if (taskRunning) {
     // A new command replaces the old one (like a person would): stop it, then do this.
@@ -2396,17 +2401,15 @@ async function doTask(task: string) {
 
   let lastClick: { x: number; y: number } | null = null; // screen point of the previous action if it was a click
   let typeTarget: { x: number; y: number } | null = null; // last place he clicked (to refocus before typing)
-  let lastSig = ""; // the previous action, to catch loops ("open Chrome", "open Chrome", "open Chrome"...)
-  let stuck = 0;
+  const repeats = new Repeats(); // catches loops ("open Chrome", "open Chrome", "open Chrome"...); reading on is not one
+  let scrolledFrom: Thumb | null = null; // the screen before his last scroll
+  let webTried = false;
   try {
     // 2) Web tasks with the Chrome extension: read the page and use real elements (fast, no screenshots).
-    const front = await frontApp().catch(() => "");
     const webby = /\b(chrome|browser|website|site|tab|search|google|youtube|chatgpt|chat gpt|gmail|amazon|reddit|wikipedia|online|web|internet|d2l|canvas|quizlet|espn)\b|\.(com|org|edu|net|io|ai)\b/i.test(task);
-    if (bridgeConnected() && (/Google Chrome/i.test(front) || webby)) {
-      if (!/Google Chrome/i.test(front)) {
-        await openApp("Google Chrome");
-        history.push("Opened Google Chrome");
-      }
+    /** The browser road: null = it isn't the way (or no longer), so the screen road goes on. */
+    const web = async (late = false): Promise<{ ok: boolean; status?: string; text: string; replayed?: boolean; unsure?: boolean } | null> => {
+      webTried = true; // once per task: a page he can't read there is the screen's from then on
       const wa = screen.getPrimaryDisplay().workArea;
       bb("task", "web_mode", { task });
       const w = await runWebTask(
@@ -2414,21 +2417,55 @@ async function doTask(task: string) {
         history,
         (st) => sendStep({ say: st.say, action: st.action, point: st.screenPt ? { x: st.screenPt.x - wa.x, y: st.screenPt.y - wa.y } : null }),
         () => taskAbort,
-        pressKeys
+        pressKeys,
+        late
       );
-      if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false };
+      if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false, ...("unsure" in w && w.unsure ? { unsure: true } : {}) };
       // a sign-in, 2-step code or "are you human" check: the student's part
       if (w.status === "blocked") return { ok: true, status: "blocked", text: w.text };
       if (w.status === "error") return { ok: false, text: w.text };
+      if (w.status === "need_screen" && w.history !== history) history.splice(0, history.length, ...w.history); // what he learned there goes on here
       bb("task", "web_mode_handoff_to_screen", { why: w.text });
+      return null;
+    };
+    const front = await frontApp().catch(() => "");
+    let inChrome = /Google Chrome/i.test(front);
+    if (webby && !inChrome && (bridgeConnected() || !helperMissing)) {
+      sendStep({ say: "Opening Chrome", action: "open_app", point: null });
+      try {
+        await openApp("Google Chrome");
+        history.push("Opened Google Chrome");
+        inChrome = true;
+      } catch {
+        helperMissing = true; // no Chrome on this Mac: the screen road works with any browser
+      }
+    }
+    if (inChrome && webby && !bridgeConnected() && !helperMissing) {
+      // Chrome wakes his helper a moment after it opens: look again before taking the slow road
+      const t0 = Date.now();
+      await helperSoon(() => bridgeConnected() || taskAbort);
+      if (!taskAbort) helperMissing = !bridgeConnected();
+      bb("task", "helper_wait", { ok: !helperMissing, ms: Date.now() - t0 });
+    }
+    if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
+    if (bridgeConnected() && inChrome) {
+      const w = await web();
+      if (w) return w;
     }
 
     // 3) Screen mode: look at a screenshot, plan several steps, do them back to back, look again.
-    for (let round = 0; round < 10; round++) {
+    for (let round = 0; round < 16; round++) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
+      if (webby && !webTried && round && bridgeConnected() && /Google Chrome/i.test(await frontApp().catch(() => ""))) {
+        const w = await web(true); // his helper woke up late: the fast road from here on
+        if (w) return w;
+      }
       const cap = await captureScreen();
       if (!cap.ok) return cap;
       const { shot } = cap;
+      const now = screenThumb(shot.full);
+      const still = sameScreen(scrolledFrom, now); // his last scroll moved nothing
+      scrolledFrom = null;
       const small = toJpeg(shot.full, 1568);
       const k = small.k * shot.pxPerPt; // screenshot px per screen point
       const r = await nextActions(small.b64, small.size, task, history);
@@ -2444,18 +2481,22 @@ async function doTask(task: string) {
           a.x !== undefined && a.y !== undefined ? { x: shot.bounds.x + a.x / k, y: shot.bounds.y + a.y / k } : null;
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
+        const noted = noteLine(a.note);
+        if (noted) history.push(noted);
         if (a.action === "done") return { ok: true, status: "done", text: a.text || a.say || "Done." };
         if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
 
-        // Don't repeat the exact same non-click action from the last round: it already happened.
-        const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;
-        if (a.action !== "click" && a.action !== "double_click" && a.action !== "wait" && a.action !== "key" && sig === lastSig) {
-          stuck++;
-          history.push(`(You just did "${a.action}${a.app ? " " + a.app : ""}" already and it worked. Don't repeat it; do the next step or a different approach.)`);
-          if (stuck >= 3) return { ok: false, text: "I got stuck repeating myself, so I stopped. Can you say it a bit differently?" };
+        // Don't repeat the exact same action from the last round: it already happened. (Reading on down a page is fine.)
+        const turn = repeats.next(a, still);
+        if (turn === "stuck") return { ok: false, text: "I got stuck repeating myself, so I stopped. Can you say it a bit differently?" };
+        if (turn === "end") {
+          history.push(END_OF_PAGE);
           break;
         }
-        lastSig = sig;
+        if (turn === "skip") {
+          history.push(`(You just did "${a.action}${a.app ? " " + a.app : ""}" already and it worked. Don't repeat it; do the next step or a different approach.)`);
+          break;
+        }
 
         // Don't click the same spot twice in a row: the first click already worked.
         if ((a.action === "click" || a.action === "double_click") && screenPt && lastClick &&
@@ -2512,6 +2553,7 @@ async function doTask(task: string) {
             break;
           case "scroll":
             await pressKeys(a.direction === "up" ? "pageup" : "pagedown");
+            scrolledFrom = now;
             history.push(`Scrolled ${a.direction ?? "down"}`);
             changesScreen = true;
             break;
@@ -3287,11 +3329,28 @@ ipcMain.handle("milo:brief", async (_e, dataUrl: string, pageText?: string) => {
 
 // ---------- research ----------------------------------------------------------------
 let researchAbort: AbortController | null = null;
-ipcMain.handle("milo:research", async (_e, question: string, history?: { q: string; a: string }[]) => {
+/** report: a written report with sources, saved in the library under its class. chrome: they named Chrome, so the pages open there. */
+ipcMain.handle("milo:research", async (_e, question: string, history?: { q: string; a: string }[], how?: { report?: boolean; chrome?: boolean; course?: string }) => {
   researchAbort?.abort();
-  researchAbort = new AbortController();
+  const mine = (researchAbort = new AbortController());
+  if (how?.report) {
+    const tell = (ev: ResearchEvent) => researchAbort === mine && overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:research-event", ev);
+    const q = String(question ?? "").slice(0, 1500);
+    const klass = (how.course ? classNamed(String(how.course)) : null) ?? classNamed(q);
+    const r = await runReport(q, klass?.name ?? "", (s) => tell("step" in s ? { type: "status", text: s.step } : { type: "sources", items: s.sources }), mine.signal);
+    if (!r) return true; // stopped: whoever stopped it has said so
+    if ("error" in r) return tell({ type: "error", text: r.error }), true;
+    const text = reportText(r);
+    const note = addNote({ title: r.title, course: klass?.name ?? "", body: text });
+    const saved = allNotes().some((n) => n.id === note.id);
+    if (how.chrome) for (const s of r.sources.filter((x) => x.opened).slice(0, 3)) if (!mine.signal.aborted) await openUrl(s.url).catch(() => {});
+    if (mine.signal.aborted) return true;
+    tell({ type: "done", answer: r.lead, top: r.sources[0]?.url ?? null, live: true, report: { text, course: klass?.name ?? "", saved, sources: r.sources.length, opened: r.opened } });
+    return true;
+  }
+  if (how?.chrome) void openUrl(`https://www.google.com/search?q=${encodeURIComponent(String(question ?? "").slice(0, 300))}`).catch(() => {});
   const h = Array.isArray(history) ? history.filter((t) => t && typeof t.q === "string").map((t) => ({ q: String(t.q).slice(0, 2000), a: String(t.a ?? "").slice(0, 4000) })) : [];
-  await research(question, (ev) => overlay?.webContents.send("milo:research-event", ev), researchAbort.signal, h);
+  await research(question, (ev) => overlay?.webContents.send("milo:research-event", ev), mine.signal, h);
   return true;
 });
 ipcMain.on("milo:research-stop", () => researchAbort?.abort());

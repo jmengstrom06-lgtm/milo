@@ -7,6 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
+import { noteLine, wantsAnswer } from "./taskLoop";
 import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
@@ -69,7 +70,9 @@ export async function runWebTask(
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  /** he already did part of it on the screen: nothing is replayed from memory, and what is left is not learned as the whole */
+  late = false
 ): Promise<WebResult> {
   if (!bridgeConnected()) return { status: "need_screen", text: "extension not connected", history };
   let lastSig = "";
@@ -79,7 +82,9 @@ export async function runWebTask(
   let traceOk = true;
 
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
-  const mem = recipeFor(task);
+  // (a question is never answered from memory: "Done." says nothing, and the answer may have changed)
+  const asks = wantsAnswer(task);
+  const mem = asks || late ? null : recipeFor(task);
   if (mem) {
     const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
@@ -115,15 +120,18 @@ export async function runWebTask(
 
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
+      const noted = noteLine(a.note);
+      if (noted) history.push(noted);
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
-        if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
+        if (!asks && !late && traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
         return { status: "done", text: a.text || a.say || "Done." };
       }
       if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
       const sig = `${a.action}|${a.id ?? ""}|${a.text ?? ""}|${a.url ?? ""}|${a.keys ?? ""}`;
+      if (sig !== lastSig) repeats = 0; // he moved on
       if (sig === lastSig && a.action !== "scroll" && a.action !== "wait") {
         if (++repeats >= 2) return { status: "need_screen", text: "stuck", history: [...history, "(Element mode got stuck repeating itself.)"] };
         history.push(`(You already did exactly that: ${a.action} ${a.id ?? ""}. It's done; check the page and do the next thing.)`);

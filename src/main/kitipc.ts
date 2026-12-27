@@ -40,6 +40,8 @@ type Deps = {
   setOverlayFocusable: (on: boolean) => void;
 };
 
+/** The steps that make something for the student (their boxes read { ok: false, text }). */
+const MAKES = new Set(["kit:study", "kit:sketch", "kit:table", "kit:table-ops", "kit:note-make", "kit:notes-ask", "kit:plan", "kit:guide"]);
 const dataFile = (name: string) => path.join(app.getPath("userData"), name);
 function load<T>(name: string, fallback: T): T {
   try {
@@ -101,11 +103,18 @@ export function registerKit(d: Deps) {
     return t ? classById(t.classId) : classById(loadClasses().active);
   };
   const handle = (ch: string, fn: (e: Electron.IpcMainInvokeEvent, ...a: any[]) => unknown) =>
-    ipcMain.handle(ch, (e, ...a) => {
+    ipcMain.handle(ch, async (e, ...a) => {
       const c = stepClass();
       setClassCtx(classLine(c) + (c ? d.about?.(c.id) ?? "" : ""));
       if (c) bb("kit", "class", { ch, class: c.name, task: kitTask.current()?.task ?? 0 });
-      return fn(e, ...a);
+      if (!MAKES.has(ch)) return fn(e, ...a);
+      // a crash while making something is an answer too: the box stops spinning and says so
+      try {
+        return await fn(e, ...a);
+      } catch (err) {
+        bb("kit", "crashed", { ch, error: (err as Error).message.slice(0, 160) });
+        return { ok: false, text: "Something broke on my side. Try that again." };
+      }
     });
 
   /** What the app already knows about the screen, cheaply (no AI): the D2L course open in the browser, the tab or
