@@ -1,8 +1,8 @@
 // What Milo is told, and allowed, in a room two students share. Pure. The same file runs on the server
 // (backend/milo/roomMilo.ts, byte for byte: tests/friends.test.ts), because only the server may write as Milo there.
 
-export type RoomHow = "ask" | "teach" | "stuck" | "over";
-export const ROOM_HOWS: RoomHow[] = ["ask", "teach", "stuck", "over"];
+export type RoomHow = "ask" | "teach" | "stuck" | "over" | "check";
+export const ROOM_HOWS: RoomHow[] = ["ask", "teach", "stuck", "over", "check"];
 export type RoomSeen = {
   className: string;
   topic: string;
@@ -24,6 +24,7 @@ const JOB: Record<RoomHow, string> = {
   teach: "Teach the topic to both, one step. Start with the idea in plain words, then one small example, then ask ONE of them (by name) to say it back or do the next bit. Take turns between the two.",
   stuck: "They are stuck. Give the smallest hint that gets them moving, and ask one question. Do not give the answer.",
   over: "Both have answered. Go through it: for each question say what is right and why, in a line or two, and where the two of them split. Work each one out yourself first. Never shame anyone, and never keep score.",
+  check: "One of them just taught the other a topic and the other said it back (the thing marked now, and the two parts that name it). First what they got right, in one line. Then the ONE thing that was wrong or missing, and why it matters, in one or two lines. Then one question for the one who was learning, that they can only answer if they got it. No score, no praise words.",
 };
 
 /** The one request to the AI for one line from Milo. */

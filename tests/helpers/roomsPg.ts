@@ -80,6 +80,7 @@ export function startRooms() {
     mine: () => [{ id: "n:1", title: "Lecture 9 notes", what: "Microeconomics" }],
     pick: (id) => (id === "n:1" ? { kind: "guide", title: "Lecture 9 notes", data: { text: "Price floors make a surplus." } } : null),
     keep: (n) => void kept.push(n),
+    about: () => ({ strong: ["Adjusting entries", "Bank reconciliation"], weak: ["Depreciation"] }),
   };
   return {
     server,

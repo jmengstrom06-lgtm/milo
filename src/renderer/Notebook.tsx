@@ -24,6 +24,8 @@ type Props = {
   grading?: { say: (text: string) => unknown; mood: (m: string) => void; alive: () => () => boolean; listen?: () => void };
   onMic: () => void;
   listening: boolean;
+  /** the new Home base: keep this there (never by itself: a click). `here` = the class it was snapped from, when known. */
+  home?: { here: { id: string; name: string } | null; classes: () => Promise<{ id: string; name: string }[]>; save: (to: { id: string; name: string } | null) => Promise<string | null>; open: (id: string) => void };
 };
 
 export type NotebookHandle = {
@@ -35,6 +37,47 @@ export type NotebookHandle = {
 };
 
 const MODE_LABEL: Record<MiloMode, string> = { teach: "Teach me", help: "Hint", do: "Do it for me" };
+
+/** "Save to Statistics": the work goes to Home base, where it can be opened, copied or brought into a room with a friend. */
+function SaveHome({ home }: { home: NonNullable<Props["home"]> }) {
+  const [saved, setSaved] = useState<{ id: string; where: string } | null>(null);
+  const [pick, setPick] = useState<{ id: string; name: string }[] | null>(null);
+  const [state, setState] = useState<"" | "busy" | "failed">("");
+  const save = async (to: { id: string; name: string } | null) => {
+    if (state === "busy") return;
+    setState("busy");
+    const id = await home.save(to).catch(() => null);
+    setState(id ? "" : "failed");
+    if (id) (setSaved({ id, where: to?.name ?? "your Library" }), setPick(null));
+  };
+  const other = async () => (setState(""), setPick(await home.classes().catch(() => [])));
+  if (saved)
+    return (
+      <div className="nb-home" role="status">
+        <span>Saved to {saved.where}.</span>
+        <button className="nb-link" onClick={() => home.open(saved.id)}>Open it in Home</button>
+      </div>
+    );
+  return (
+    <div className="nb-home">
+      {pick ? (
+        <>
+          <span>Which class?</span>
+          {pick.map((c) => (
+            <button key={c.id} className="nb-btn" disabled={state === "busy"} onClick={() => void save(c)}>{c.name}</button>
+          ))}
+          <button className="nb-link" disabled={state === "busy"} onClick={() => void save(null)}>Just my Library</button>
+        </>
+      ) : (
+        <>
+          <button className="nb-btn" disabled={state === "busy"} onClick={() => void (home.here ? save(home.here) : other())}>{home.here ? `Save to ${home.here.name}` : "Save to a class"}</button>
+          {home.here && <button className="nb-link" onClick={() => void other()}>Another class</button>}
+        </>
+      )}
+      {state === "failed" && <span role="alert">I couldn't save it. Try again.</span>}
+    </div>
+  );
+}
 
 const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
   const { lesson, mode, revealed, finished } = p;
@@ -231,6 +274,8 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
                 {practiceBusy ? "Making some…" : "3 more like this"}
               </button>
             </div>
+
+            {p.home && <SaveHome home={p.home} />}
 
             {practice && (
               <ol className="nb-practice">

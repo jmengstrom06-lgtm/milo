@@ -6,6 +6,7 @@ import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
+import { solvedLines, solvedTitle } from "./solvedWork";
 import { roomTalk, controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { namesProblem, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
@@ -1586,6 +1587,8 @@ export default function App() {
       await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
   };
 
+  /** the class whose page Snap and Solve was pressed on */
+  const snapFor = useRef<{ id: string; name: string; at: number } | null>(null);
   /** Snap and Solve: the look whose notebook shows every line as it is written, ahead of his voice */
   const showWritten = useRef(-1);
   /**
@@ -5530,6 +5533,7 @@ export default function App() {
       progress.current.answered(); // (dragging the box is their turn: "Thinking it over" over it made no sense)
       setChatOpen(false);
       const snap = !spoken && /^let me pick an area$/i.test(text.trim()); // Snap and Solve in Home base; said any other way he asks what to do with it
+      if (snapFor.current && Date.now() - snapFor.current.at > 5000) snapFor.current = null; // (this box was not asked for on a class page)
       setPicking({ solve: snap, fromHome: snap && newBaseRef.current && Date.now() < homeQuietUntil.current });
       return;
     }
@@ -6659,6 +6663,10 @@ export default function App() {
     () =>
       window.milo.home.onAction((a) => {
         if ((a as { kind: string }).kind === "mic_off") return void ((micStopped.current = true), micLiveNow() && (closeTalk("home") ? (pendingRef.current && cancelPending(), setBubble(null)) : void micOff("home")));
+        if ((a as { kind: string }).kind === "snap_for") {
+          const k = a as unknown as { id: string; name: string };
+          return void (snapFor.current = { id: String(k.id), name: String(k.name).slice(0, 120), at: Date.now() });
+        }
         const where = readWhere(a);
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         homeQuietUntil.current = Date.now() + 120e3;
@@ -8672,6 +8680,24 @@ export default function App() {
             },
           }}
           onMic={talk}
+          home={
+            newBase
+              ? {
+                  here: snapFor.current && Date.now() - snapFor.current.at < 30 * 60_000 ? snapFor.current : null,
+                  classes: async () => (await window.milo.kit.classes()).classes.map((c) => ({ id: c.id, name: c.name })),
+                  save: async (to) => {
+                    const id = await window.milo.work.save({ solved: true, lines: solvedLines(lesson), said: lastRequest.current, title: solvedTitle(lesson), course: to?.name ?? "", classId: to?.id ?? null });
+                    return typeof id === "string" ? id : null;
+                  },
+                  open: (id) => {
+                    void window.milo.home.open();
+                    // (a Home base that was closed needs a moment before it can be told)
+                    window.setTimeout(() => window.milo.home.echo("open_work", id), homeSays.open ? 50 : 2500);
+                    closeLesson();
+                  },
+                }
+              : undefined
+          }
           listening={earState === "hearing" || (earState === "waiting" && ears.current?.mode === "once")}
         />
       )}
@@ -8768,7 +8794,7 @@ export default function App() {
           onDoor={(d) => {
             setMenu(false);
             if (d !== "talk") typedAsk.current = true; // a click: he never opens the mic for it
-            if (d === "snap") return setPicking({ solve: true });
+            if (d === "snap") return void ((snapFor.current = null), setPicking({ solve: true }));
             hover(false);
             if (d === "look") void handleThis("handle this");
             else if (d === "talk") closeTalk("card") ? (pendingRef.current && cancelPending(), setBubble(null)) : talk();

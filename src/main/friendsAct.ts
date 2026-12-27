@@ -27,7 +27,7 @@ export function sharedSet(data: unknown): Record<string, unknown> | null {
   return madeData("cards", { cards: (Array.isArray(items) ? items : []).map((i) => ({ front: i?.prompt ?? i?.front ?? i?.q, back: i?.answer ?? i?.back ?? i?.a })) });
 }
 
-export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number };
+export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown };
 
 
 export type ActDeps = {
@@ -38,7 +38,22 @@ export type ActDeps = {
   mine: () => { id: string; title: string; what: string }[];
   pick: (id: string) => { kind: RoomKind; title: string; data: Record<string, unknown> } | null;
   keep: (n: { title: string; course: string; body: string }) => void;
+  /** what this Mac knows the student knows and doesn't, for them to look at: nothing is sent until they press Show */
+  about: (className: string) => { strong: string[]; weak: string[] };
 };
+const topics = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => str(x, 80).replace(/\s+/g, " ")).filter(Boolean).slice(0, 6);
+/** The small marks the room's screen is made of (src/renderer/home/base/roomLogic.ts reads them). Only these shapes go out. (pure) */
+export function markOf(a: { mark?: unknown; strong?: unknown; weak?: unknown; topic?: unknown; me?: unknown; item?: unknown; text?: unknown; minutes?: unknown }, now = Date.now()): { title: string; data: Record<string, unknown> } | null {
+  const text = str(a.text, 6000), item = str(a.item, 60), topic = str(a.topic, 120);
+  if (a.mark === "about") {
+    const strong = topics(a.strong), weak = topics(a.weak);
+    return strong.length || weak.length ? { title: "About me", data: { about: true, strong, weak } } : null;
+  }
+  if (a.mark === "teach") return topic ? { title: `Teach: ${topic}`, data: { teach: true, topic, adderTeaches: a.me === true } } : null;
+  if (a.mark === "explain" || a.mark === "back") return text && item ? { title: a.mark === "explain" ? "Taught" : "Said back", data: { [a.mark]: item, text } } : null;
+  if (a.mark === "timer") return { title: "Timer", data: { timer: true, until: new Date(now + Math.min(90, Math.max(5, Number(a.minutes) || 25)) * 60_000).toISOString() } };
+  return null;
+}
 export const no = (code: string): Out<never> => ({ ok: false, code, text: SAYS[code] ?? FAILED });
 
 export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<unknown> {
@@ -79,6 +94,17 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
       const data = r.ok ? madeData(kind, r.data) : null;
       if (!data) return { ok: false, code: "failed", text: r.ok ? "I couldn't make that. Try other words." : r.text };
       return f.put(room, kind, str(r.ok && r.data.title, 120) || str(a.text, 120) || "Untitled", data);
+    }
+    case "about_me":
+      return { ok: true, ...d.about(str(a.className, 200)) };
+    case "mark": {
+      const m = markOf(a);
+      return m ? f.put(room, "guide", m.title, m.data) : no("empty");
+    }
+    case "again": {
+      // the questions they split on, once more, after they talked
+      const data = madeData("quiz", { questions: a.questions });
+      return data ? f.put(room, "quiz", str(a.title, 160) || "Once more", { ...data, again: true }) : no("empty");
     }
     case "mine": // names only, until they pick one
       return { ok: true, list: d.mine() };

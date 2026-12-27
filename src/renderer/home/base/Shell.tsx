@@ -1,5 +1,6 @@
 // The new Home base's own pieces: the sidebar, the top line, home itself, the message box with Deploy, the tools, and the
 // library with the work Milo brought home. HomeApp.tsx keeps all the data and does everything; these only show it.
+import MathText from "../../MathText";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
 import type { LibItem, Note } from "../../kit/types";
@@ -455,15 +456,25 @@ export function WorkSheet({ item, course, children }: { item: WorkItem; course: 
         </div>
         <strong>{workLine(item)}</strong>
       </header>
-      <div className="bx-tiles">
-        {item.lines.map((l) => (
+      {item.solved && (
+        <div className="bx-steps">
+          {item.lines.map((l) => (
+            <section key={l.label} data-answer={l.label === "Answer" ? "" : undefined}>
+              <h2>{l.label}</h2>
+              <p className="bx-said"><MathText text={l.answer} /></p>
+            </section>
+          ))}
+        </div>
+      )}
+      <div className="bx-tiles" hidden={item.solved}>
+        {!item.solved && item.lines.map((l) => (
           <button key={l.label} className={l.check ? "ask" : ""} aria-pressed={open === l.label} onClick={() => setOpen(open === l.label ? null : l.label)}>
             {l.label}
             <b>{l.check ? "Needs your eye" : firstOf(l.answer)}</b>
           </button>
         ))}
       </div>
-      {line && (
+      {line && !item.solved && (
         <div className="bx-answer" aria-live="polite">
           <h2>{line.label}</h2>
           <p>{line.answer || "I couldn't answer this one. It's yours."}</p>

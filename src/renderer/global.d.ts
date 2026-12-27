@@ -362,7 +362,7 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "mic_off" } | { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
+        action: (a: { kind: "mic_off" } | /** Snap and Solve was pressed on this class's page: what he solves next can be saved there */ { kind: "snap_for"; id: string; name: string } | { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
@@ -473,7 +473,7 @@ declare global {
       classAbout: (id: string) => Promise<import("../main/classMemory").ClassMemory | null>;
       /** Write Like Me: everything stays in one file on this Mac; the recorded answers are never kept */
       /** Friends (src/main/friendsIpc.ts) */
-      friends: <T = object>(a: { do: "practice" | "list" | "create" | "invite" | "preview" | "join" | "let_in" | "room" | "say" | "milo" | "answer" | "take" | "piece" | "make" | "mine" | "share" | "keep" | "leave" | "close" } & Record<string, unknown>) => Promise<import("../main/friends").Out<T>>;
+      friends: <T = object>(a: { do: "practice" | "list" | "create" | "invite" | "preview" | "join" | "let_in" | "room" | "say" | "milo" | "answer" | "take" | "piece" | "make" | "about_me" | "mark" | "again" | "mine" | "share" | "keep" | "leave" | "close" } & Record<string, unknown>) => Promise<import("../main/friends").Out<T>>;
       ownVoice: {
         ask: <T = { state: import("../main/ownVoice").VoiceState; problems: { name: string; why: string }[] }>(a: { do: "ears" | "get" | "files" | "paste" | "talk" | "remove" | "set" | "forget" | "learn" | "rewrite"; id?: string; text?: string; title?: string; card?: string[]; on?: boolean }) => Promise<T>;
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;
@@ -481,7 +481,7 @@ declare global {
       /** the homework Milo brought home (src/main/work.ts): saved on this Mac, never synced */
       work: {
         list: () => Promise<import("../main/work").WorkItem[]>;
-        save: (w: { lines: { label: string; answer: string; filled: boolean }[]; check: string[]; said: string; whole: boolean }) => Promise<boolean>;
+        save: (w: { lines: { label: string; answer: string; filled: boolean }[]; check: string[]; said: string; whole: boolean } | { solved: true; lines: import("../main/work").WorkLine[]; said: string; title: string; course: string; classId: string | null }) => Promise<string | boolean>;
         remove: (id: string) => Promise<boolean>;
         onChange: (cb: () => void) => () => void;
       };

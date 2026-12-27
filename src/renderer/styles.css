@@ -446,6 +446,7 @@ body,
   padding: 2px 4px;
 }
 .nb-actions { display: flex; gap: 8px; margin-top: 6px; }
+.nb-home { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; font-size: 14px; }
 .nb-practice { margin: 8px 0 0; padding-left: 22px; font-size: 21px; line-height: 1.35; }
 .nb-practice li { margin-bottom: 6px; }
 .nb-pans { display: block; color: #2b8a3e; font-weight: 700; }

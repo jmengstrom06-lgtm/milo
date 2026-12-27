@@ -38,6 +38,16 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     const who = r.people.filter((p) => p.status === "active").map((p) => p.user_id);
     if (who.length > 1 && who.every((u) => r.answers.some((a) => a.item_id === item.id && a.user_id === u))) item.revealed_at ??= stamp();
   };
+  /** What Sam puts on the table himself. */
+  const samPuts = (r: Room, title: string, data: Record<string, unknown>, ms: number) =>
+    later(() => rooms.has(String(r.room.id)) && active(r, SAM) && r.items.push({ id: randomUUID(), room_id: r.room.id, added_by: SAM, added_by_name: "Sam", kind: "guide", title, data, created_at: stamp(), revealed_at: null }), ms);
+  /** Sam plays along: he shows a list that fits yours, teaches when it's his turn, and says back what you taught. */
+  const samJoins = (r: Room, item: Row) => {
+    const d = (item.data ?? {}) as { about?: boolean; strong?: string[]; weak?: string[]; teach?: boolean; topic?: string; adderTeaches?: boolean; explain?: string };
+    if (d.about && !r.items.some((i) => i.added_by === SAM && (i.data as { about?: boolean }).about)) samPuts(r, "About me", { about: true, strong: [d.weak?.[0] ?? "the big ideas"], weak: [d.strong?.[0] ?? "the hard problems"] }, 2500);
+    if (d.teach && !d.adderTeaches) samPuts(r, "Taught", { explain: item.id, text: `Okay, ${d.topic}. (Sam is pretend, so this is a stand-in.) I start with what it means in plain words, then I do one small example, then I check it.` }, 5000);
+    if (d.explain) samPuts(r, "Said back", { back: d.explain, text: "So you start with the main idea, then work it through step by step. I'm still not sure when you'd use it, though." }, 5000);
+  };
   const samAnswers = (r: Room, item: Row) =>
     later(() => {
       if (!r.items.includes(item) || !active(r, SAM) || r.answers.some((a) => a.item_id === item.id && a.user_id === SAM)) return;
@@ -129,6 +139,7 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
       } else {
         const item: Row = { id: randomUUID(), added_by: ME, added_by_name: name, created_at: stamp(), revealed_at: null, ...row };
         r.items.push(item);
+        if (active(r, SAM)) samJoins(r, item);
         if ((item.kind === "quiz" || item.kind === "problem") && active(r, SAM)) samAnswers(r, item);
       }
     },

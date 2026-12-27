@@ -309,6 +309,9 @@ export default function HomeApp() {
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
         } else if (e.kind === "mic") {
           setMic(String((e.payload as { as?: string } | null)?.as ?? ""));
+        } else if (e.kind === "open_work") {
+          setOpenWork(String(e.payload ?? "") || null);
+          setView("library");
         } else if (e.kind === "progress") {
           const t = String(e.payload ?? ""); // "" = it's over
           setSteps((s) => (t ? (s.length ? s : [{ text: t, at: Date.now(), state: "doing", wait: true }]) : s.filter((x) => !x.wait)));
@@ -778,7 +781,11 @@ export default function HomeApp() {
       setRoom(null);
       setLitTool(null);
       if ("page" in t) return setView(t.page);
-      if (t.quiet && !DEMO && !paused?.on) return void M.home.route(words.text);
+      if (t.quiet && !DEMO && !paused?.on) {
+        const at = place === "class" ? cls : place === "tools" ? classes.find((c) => c.name === toolCourse) : null;
+        if (at) M.home.action({ kind: "snap_for", id: at.id, name: at.name }); // what he solves can be saved in this class
+        return void M.home.route(words.text);
+      }
       setChatId(null); // a tool starts its own chat, never the end of an old one
       chatIdRef.current = null;
       if (words.send) return send(words.text);
@@ -930,7 +937,7 @@ export default function HomeApp() {
   }
 
   // ---------------- what both looks share: the pages, and what lies over them ----------------
-  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
+  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} work={workItems.filter((w) => w.classId === cls!.id)} onWork={(id) => (setOpenWork(id), setView("library"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   const pages = (
     <>
       {DEMO && (
@@ -2684,7 +2691,7 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
 }
 
 /** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
-function ClassPage({ tools, onFriend, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onFriend?: () => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onFriend?: () => void; /** what Milo worked out for this class, newest first */ work?: WorkItem[]; onWork?: (id: string) => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
@@ -2759,6 +2766,18 @@ function ClassPage({ tools, onFriend, cls, grade, due, checking = 0, chats, onAs
           <b>Study with a friend</b>
           <small>Send a code. You two and Milo, in one room</small>
         </button>
+      )}
+      {tools && work.length > 0 && (
+        <section className="bx-list bx-classwork" aria-label="Your work in this class">
+          <h2>Your work</h2>
+          {work.slice(0, 5).map((w) => (
+            <button key={w.id} onClick={() => onWork?.(w.id)}>
+              <b>{w.title}</b>
+              <span>{workLine(w)}</span>
+              <em>{new Date(w.updated).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</em>
+            </button>
+          ))}
+        </section>
       )}
       {about && (about.weak.length > 0 || about.strong.length > 0) && (
         <section className="hb-card bx-knows" aria-label="What Milo knows about you in this class">

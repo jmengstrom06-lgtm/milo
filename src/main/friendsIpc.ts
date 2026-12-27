@@ -11,6 +11,7 @@ import { addNote, allNotes } from "./kitipc";
 import { listItems } from "./library";
 import { isPaused } from "./pause";
 import { makePracticeRoom } from "./practiceRoom";
+import { work } from "./work";
 import { roomLine, roomPrompt } from "./roomMilo";
 
 const MAKE = {
@@ -28,7 +29,7 @@ const MAKE = {
   },
 };
 
-const deps: ActDeps = {
+const deps: Omit<ActDeps, "about"> = {
   paused: isPaused,
   make: (kind, className, about) =>
     callTool<Made>(
@@ -46,6 +47,7 @@ const deps: ActDeps = {
       AbortSignal.timeout(60_000)
     ),
   mine: () => [
+    ...work.list().slice(0, 20).map((w) => ({ id: `w:${w.id}`, title: w.title, what: [w.solved ? "Worked out" : "Homework", w.course].filter(Boolean).join(", ") })),
     ...listItems({ app: "study" }).filter((i) => sharedSet(i.data)).slice(0, 30).map((i) => ({ id: `s:${i.id}`, title: i.title, what: "Flashcards" })),
     ...allNotes().filter((n) => n.body.trim()).slice(0, 30).map((n) => ({ id: `n:${n.id}`, title: n.title, what: n.course })),
   ],
@@ -53,13 +55,16 @@ const deps: ActDeps = {
     const at = id.slice(2);
     const set = id.startsWith("s:") ? listItems({ app: "study" }).find((i) => i.id === at) : undefined, cards = set && sharedSet(set.data);
     if (set && cards) return { kind: "cards", title: set.title, data: cards };
+    const done = id.startsWith("w:") ? work.list().find((w) => w.id === at) : undefined;
+    if (done) return { kind: "guide", title: done.title, data: { text: done.lines.map((l) => `${l.label}\n${l.answer}`).join("\n\n") } };
     const note = id.startsWith("n:") ? allNotes().find((n) => n.id === at) : undefined;
     return note?.body.trim() ? { kind: "guide", title: note.title, data: { text: note.body } } : null;
   },
   keep: (n) => void addNote(n),
 };
 
-export function registerFriends(on: () => boolean) {
+export function registerFriends(on: () => boolean, about: ActDeps["about"]) {
+  const all: ActDeps = { ...deps, about };
   const practice = makePracticeRoom({
     milo: async (seen, how, item) => {
       const r = await callClaude({ model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) }, AbortSignal.timeout(60_000));
@@ -72,7 +77,7 @@ export function registerFriends(on: () => boolean) {
     if (!on() || !a || typeof a.do !== "string") return no("off");
     if (a.do === "practice") return (pretend = a.on === true), { ok: true };
     const f = pretend ? sams : real;
-    const r = (await friendAct(deps, f, a).catch(() => no("failed"))) as { ok?: boolean; code?: string };
+    const r = (await friendAct(all, f, a).catch(() => no("failed"))) as { ok?: boolean; code?: string };
     if (a.do !== "room" && a.do !== "list") bb("friends", a.do, { ok: r?.ok !== false, ...(r?.code ? { code: r.code } : {}), practice: pretend }); // (never a word of what was written)
     return a.do === "list" ? { ...r, practice: pretend } : r;
   });

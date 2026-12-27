@@ -68,6 +68,7 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
     let top = 0;
     const size = () => {
       const r = el.getBoundingClientRect();
+      if (!r.width) return; // (put away while a room with a friend is open)
       W = r.width;
       H = r.height;
       left = r.left;
@@ -111,6 +112,7 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
 
     const step = (now: number) => {
       raf = requestAnimationFrame(step);
+      if (!el.offsetParent) return void (last = now); // put away: nothing to draw
       const p = s.current;
       const to = seat();
       if (p.mode !== mode) {

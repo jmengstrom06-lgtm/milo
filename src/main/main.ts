@@ -3519,7 +3519,13 @@ setClassMemo((text) => {
   return k ? classLines(k.id) : "";
 });
 registerOwnVoice(() => withEnv(prefs()).newHome === true);
-registerFriends(() => withEnv(prefs()).newHome === true);
+registerFriends(
+  () => withEnv(prefs()).newHome === true,
+  (name) => {
+    const k = loadClasses().classes.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()), m = k && classAbout(k.id);
+    return { strong: m?.strong.slice(0, 5) ?? [], weak: m?.weak.slice(0, 5) ?? [] };
+  }
+);
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes

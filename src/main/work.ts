@@ -19,8 +19,10 @@ export type WorkItem = {
   lines: WorkLine[];
   at: number;
   updated: number;
+  /** one problem worked out step by step, that the student saved from the card: the lines are the steps, then the answer */
+  solved?: boolean;
 };
-export type WorkSaid = { title?: string; course?: string; classId?: string | null; of?: string; said?: string; lines?: unknown; check?: unknown };
+export type WorkSaid = { title?: string; course?: string; classId?: string | null; of?: string; said?: string; lines?: unknown; check?: unknown; solved?: boolean };
 
 const MAX_ITEMS = 200;
 const MAX_LINES = 200;
@@ -70,6 +72,7 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
         classId: s.classId ?? old?.classId ?? null,
         of,
         said: text(s.said, 400),
+        ...(s.solved ? { solved: true } : {}),
         // "only problem 16", then "now do the rest": both are there, in the order he did them
         lines: [...(old?.lines ?? []).filter((l) => !labels.has(l.label)), ...lines].slice(-MAX_LINES),
         at: old?.at ?? t,
@@ -119,6 +122,12 @@ export function registerWork(about: (whole: boolean) => Promise<Pick<WorkSaid, "
   ipcMain.handle("milo:work-list", () => work.list());
   ipcMain.handle("milo:work-remove", (_e, id: string) => work.remove(String(id)));
   ipcMain.handle("milo:work-save", async (_e, s: WorkSaid & { whole?: boolean }) => {
+    // Saved from the card by the student's own click: the class is the one they picked, and it is always a piece of its own.
+    if (s?.solved === true) {
+      const r = work.save({ lines: s.lines, said: s.said, title: s.title, course: s.course, classId: typeof s.classId === "string" ? s.classId : null, solved: true });
+      bb("work", "solved_saved", { n: r?.item.lines.length ?? 0, ok: !!r?.ok, filed: !!r?.item.classId });
+      return r?.ok ? r.item.id : false;
+    }
     const known = await about(!!s?.whole).catch(() => ({})); // no name for it is no reason to lose the answers
     const r = work.save({ lines: s?.lines, check: s?.check, said: s?.said, ...known });
     bb("work", "saved", { n: r?.item.lines.length ?? 0, ok: !!r?.ok, filed: !!r?.item.classId });

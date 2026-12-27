@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Friends, RoomThing, RoomView } from "../src/main/friends";
 import type { FriendAsk } from "../src/main/friendsAct";
+import { teaching } from "../src/renderer/home/base/roomLogic";
 import { pgBin, startRooms, uid } from "./helpers/roomsPg";
 
 const has = !!pgBin();
@@ -35,6 +36,24 @@ describe.runIf(has)("two students in one room", () => {
     for (const f of [ann, ben, cat]) for (const r of (await ok(f, { do: "list" })).rooms as { id: string }[]) await act(f, { do: "leave", room: r.id });
     await pg.sql("delete from public.study_room_code_tries"); // (ten minutes later)
   };
+
+  it("teaching each other goes through the real rules, and what is shown is only what was sent", async () => {
+    const { room } = await together();
+    await ok(ann, { do: "mark", room, mark: "about", strong: ["Bonds"], weak: ["Leases"] });
+    expect(await act(ann, { do: "mark", room, mark: "about" })).toMatchObject({ ok: false });
+    await ok(ann, { do: "mark", room, mark: "teach", topic: "Bonds", me: true });
+    const seen = (await see(ben, room)).things;
+    expect(seen.map((t) => t.data)).toEqual([{ about: true, strong: ["Bonds"], weak: ["Leases"] }, { teach: true, topic: "Bonds", adderTeaches: true }]);
+    const round = seen[1] as RoomThing;
+    await ok(ann, { do: "mark", room, mark: "explain", item: round.id, text: "A bond is a loan." });
+    await ok(ben, { do: "mark", room, mark: "back", item: round.id, text: "So they owe me." });
+    const mine = (await see(ann, room)).things;
+    expect(teaching(mine[1], mine)).toMatchObject({ iTeach: true, step: "done", said: "A bond is a loan.", back: "So they owe me." });
+    expect(teaching(round, (await see(ben, room)).things)).toMatchObject({ iTeach: false, step: "done" });
+    await ok(ben, { do: "again", room, title: "Once more", questions: [{ q: "Q", options: ["a", "b"], answer: 0 }] });
+    expect(await act(cat, { do: "mark", room, mark: "teach", topic: "x", me: true })).toMatchObject({ ok: false });
+    await clear();
+  });
 
   it("the code: seen first, waits to be let in, works once, and wrong ones say so", async () => {
     const room = String((await ok(ann, { do: "create", className: "Microeconomics", topic: "Exam 2", name: "Ann" })).id);

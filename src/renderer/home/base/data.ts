@@ -99,7 +99,8 @@ export function seaWords(d: { classes: { id: string; name: string }[]; due: { ti
 
 // ---------- the piece of work he brought home ----------
 /** "6 answered. 2 need your eye." Counted, never hoped. */
-export function workLine(w: Pick<WorkItem, "lines">): string {
+export function workLine(w: Pick<WorkItem, "lines" | "solved">): string {
+  if (w.solved) return "Worked out step by step.";
   const look = w.lines.filter((l) => l.check).length, good = w.lines.length - look;
   if (!look) return good === 1 ? "1 answered." : `All ${good} answered.`;
   return `${good ? `${good} answered. ` : ""}${look} need${look === 1 ? "s" : ""} your eye.`;
