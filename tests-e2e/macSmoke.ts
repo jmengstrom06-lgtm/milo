@@ -497,8 +497,134 @@ async function main() {
     return "home, then the screen again when home closed";
   });
 
+  // 7e. Snap and Solve from a class page, then "Save to <class>" (new Home base). The screen can't be read in smoke mode, so the
+  // solve itself is a stand-in; the box, the card, the save, the disk and both windows are the real ones.
+  const newHome = async () => {
+    const o = overlay!;
+    await o.evaluate(() => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set({ newMilo: true, miloBody: "block", newHome: true }));
+    const had = app!.windows().find((w) => w !== o && w.url().includes("#home"));
+    if (had) return had;
+    const opening = app!.waitForEvent("window", { timeout: 10000 });
+    await o.evaluate(() => (window as unknown as { milo: { home: { open: () => Promise<void> } } }).milo.home.open());
+    return opening;
+  };
+  const CLASS = "Smoke Statistics";
+  await flow("snap-save", 90000, async () => {
+    const o = overlay!;
+    await o.evaluate((name) => (window as unknown as { milo: { kit: { saveClasses: (c: unknown[], a: string | null) => Promise<unknown> } } }).milo.kit.saveClasses([{ id: "smk1", name, code: "", subject: "stats", color: "" }, { id: "smk2", name: "Smoke History", code: "", subject: "history", color: "" }], null), CLASS);
+    await app!.evaluate(({ ipcMain, BrowserWindow }) => {
+      (globalThis as unknown as { __name: unknown }).__name ??= (f: unknown) => f; // (tsx names functions with this helper)
+      const steps = [{ say: "Parentheses first.", write: "$(1+2) = 3$" }, { say: "Then divide.", write: "$6 \\div 3 = 2$" }];
+      const box = { x: 200, y: 200, width: 260, height: 150 };
+      ipcMain.removeHandler("milo:look");
+      ipcMain.handle("milo:look", async (e, _m, _r, _f, _a, opts) => {
+        const send = (ev: object) => BrowserWindow.fromWebContents(e.sender)?.webContents.send("milo:look-progress", { ...ev, run: Number((opts as { run?: number } | null)?.run) || 0 });
+        const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        send({ kind: "captured" });
+        send({ kind: "located", box, label: "", problemText: "", parts: [], from: "locate" });
+        for (const [index, step] of steps.entries()) (await nap(400), send({ kind: "step", index, step }));
+        send({ kind: "steps_done" });
+        await nap(200);
+        send({ kind: "done" });
+        return { ok: true, streamed: true, area: true, label: "", box, others: [], lesson: { found: true, topic: "Smoke operations", target_label: "", problem_text: "6 / (1+2)", target: null, intro: "", steps, answer: "$2$", check_question: "", summary: "Two.", others: [] }, plan: { parts: [{ label: "", box, steps: [0, 1], answer: "" }], order: [0, 1], problem: "", total: 1, note: "", why: "no_parts" } };
+      });
+    });
+    let home = await newHome();
+    await home.locator(".bx-side").getByText(CLASS).first().click({ timeout: 15000 });
+    await home.locator(".bx-tools button").first().click();
+    await home.getByText("Snap and Solve").first().click({ timeout: 5000 });
+    // home steps aside, the box is drawn over the screen
+    const go = o.getByRole("button", { name: "Look here" }).first();
+    await o.locator(".pick, [class*=areapick], [class*=picker]").first().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
+    await sleep(800);
+    await o.mouse.move(200, 200);
+    await o.mouse.down();
+    await o.mouse.move(460, 350, { steps: 6 });
+    await o.mouse.up();
+    await go.click({ timeout: 8000 });
+    const save = o.locator(".nb-home");
+    await save.waitFor({ state: "visible", timeout: 45000 });
+    await shot("snap-save");
+    if (!(await save.innerText()).includes(`Save to ${CLASS}`)) throw new Error(`the card offers: ${await save.innerText()}`);
+    const list = () => o.evaluate(() => (window as unknown as { milo: { work: { list: () => Promise<{ title: string; course: string; classId?: string; solved?: boolean }[]> } } }).milo.work.list());
+    if ((await list()).length) throw new Error("something was saved without a click");
+    await save.getByRole("button", { name: `Save to ${CLASS}` }).click();
+    await o.getByText(`Saved to ${CLASS}`).waitFor({ timeout: 5000 });
+    const kept = await list();
+    if (kept.length !== 1 || !kept[0].solved || kept[0].course !== CLASS) throw new Error(`saved wrong: ${JSON.stringify(kept)}`);
+    await o.getByRole("button", { name: "Open it in Home" }).click();
+    for (let i = 0; i < 40 && !(home = app!.windows().find((w) => w !== o && w.url().includes("#home"))!); i++) await sleep(250);
+    await home.locator(".bx-steps").first().waitFor({ state: "visible", timeout: 15000 });
+    await shot("snap-opened");
+    return "offered for the class it came from, saved only on the click, opened in Home";
+  });
+
+  // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
+  await flow("friends-room", 120000, async () => {
+    const h = await newHome();
+    h.on("dialog", (d) => void d.accept().catch(() => {}));
+    await h.keyboard.press("Escape");
+    await h.locator(".bx-side").getByText(CLASS).first().click();
+    await h.getByText("Study with a friend").click();
+    await h.getByRole("button", { name: "Try it with Sam" }).click({ timeout: 15000 });
+    await h.locator(".bx-pretend").first().waitFor({ timeout: 8000 });
+    if (!(await h.locator("#bx-cls").count())) await h.getByText("Start a room").click();
+    if (!(await h.locator("#bx-who").inputValue())) await h.locator("#bx-who").fill("Smokey");
+    await h.getByRole("button", { name: "Open the room" }).click();
+    await h.getByRole("button", { name: "Invite a friend" }).click({ timeout: 10000 });
+    await h.getByRole("button", { name: "Let them in" }).click({ timeout: 20000 });
+    await h.locator('.bx-lineof[data-who="friend"]').first().waitFor({ timeout: 15000 });
+    // both Milos fit them together
+    await h.locator(".bx-bigone").click();
+    await h.locator("#bx-canteach").fill("Bar charts");
+    await h.locator("#bx-canteach").press("Enter");
+    await h.locator("#bx-need").fill("Z scores");
+    await h.locator("#bx-need").press("Enter");
+    await h.getByRole("button", { name: "Show Sam" }).click();
+    await h.getByText("Here's how you two fit").waitFor({ timeout: 15000 });
+    await shot("friends-fit");
+    await h.locator(".bx-turn", { hasText: "You teach" }).getByRole("button").click();
+    await h.locator("#bx-teachbox").fill("A bar is one group. Its height is how many.");
+    await h.getByRole("button", { name: "Teach Sam" }).click();
+    await h.locator(".bx-saidby", { hasText: "Sam said back" }).waitFor({ timeout: 20000 });
+    await h.getByRole("button", { name: "Milo, what did we miss?" }).click();
+    await h.locator('.bx-lineof[data-who="milo"]', { hasText: STUB_REPLY }).waitFor({ timeout: 20000 });
+    await shot("friends-taught");
+    // a quiz: his answer stays hidden until mine is in
+    await h.locator(".bx-toolrow").getByText("Quiz each other").click();
+    await h.locator("#bx-about").fill("adding");
+    await h.getByRole("button", { name: "Make the quiz" }).click();
+    await h.locator(".bx-quiz fieldset").nth(1).waitFor({ timeout: 20000 });
+    await sleep(7000);
+    if (await h.locator("[data-them]").count()) throw new Error("Sam's answer showed before mine was in");
+    for (const i of [0, 1]) await h.locator(".bx-quiz fieldset").nth(i).locator("input").first().check();
+    await h.getByRole("button", { name: "Lock it in" }).click();
+    await h.locator(".bx-quiz em").first().waitFor({ timeout: 15000 });
+    // the saved snap comes in from the Library
+    await h.locator(".bx-toolrow").getByText("More").click();
+    await h.getByRole("button", { name: "Something from my Library" }).click();
+    await h.locator(".bx-stage .bx-addlist button", { hasText: "Smoke operations" }).click({ timeout: 8000 });
+    await h.locator(".bx-stage", { hasText: "Step 1" }).waitFor({ timeout: 10000 });
+    await h.locator("#bx-roomsay").fill("thanks Sam");
+    await h.locator("#bx-roomsay").press("Enter");
+    await h.locator('.bx-lineof[data-who="me"]', { hasText: "thanks Sam" }).waitFor({ timeout: 8000 });
+    await shot("friends-room");
+    await h.close();
+    await overlay!.evaluate(() => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set({ newMilo: false, miloBody: "light", newHome: false }));
+    return "matched, taught, checked, quizzed, a saved snap shared, talked";
+  });
+
   // 8. Quit: "Quit Milo" in settings; the app exits on its own with code 0.
-  await flow("quit", 20000, async () => {
+  await flow("quit", 40000, async () => {
+    // (Snap and Solve closed the chat: open its settings again)
+    for (let i = 0; i < 4 && !(await overlay!.getByRole("button", { name: "Quit Milo" }).isVisible()); i++) {
+      if (!(await overlay!.locator(".mc").isVisible())) {
+        await overlay!.locator(".milo-wrap").click({ timeout: 5000 }).catch(() => {});
+        await overlay!.locator(".qmenu__item", { hasText: "Chat" }).click({ timeout: 3000 }).catch(() => {});
+      }
+      await overlay!.locator('.mc__head button[aria-label="Settings"]').click({ timeout: 3000 }).catch(() => {});
+      await sleep(500);
+    }
     quitting = true;
     const start = Date.now();
     // the window can close before the click call itself returns: that's the quit working

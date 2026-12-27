@@ -51,11 +51,15 @@ export const STUB_PLAN = {
   notes: ["Smoke check: this is where the things only you can fix go."],
 };
 
+export const STUB_QUIZ = { title: "Smoke quiz", questions: [{ q: "What is 1 + 1?", options: ["2", "3", "4", "5"] }, { q: "What is 2 + 2?", options: ["3", "4", "5", "6"] }] };
+
 /** What the stand-in brain answers for one Messages API request. */
 export function answer(req: { tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
   const tools = Array.isArray(req.tools) ? req.tools : [];
   if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
   if (tools.some((t) => t.name === "doc_plan")) return [{ type: "tool_use", id: "toolu_smoke_plan", name: "doc_plan", input: STUB_PLAN }];
+  // (a Friends room's quiz: two questions)
+  if (tools.some((t) => t.name === "make")) return [{ type: "tool_use", id: "toolu_smoke_make", name: "make", input: STUB_QUIZ }];
   if (tools.length) {
     const forced = req.tool_choice?.type === "tool" ? req.tool_choice.name : undefined;
     const t = tools.find((x) => x.name === forced) ?? tools[0];
@@ -126,6 +130,7 @@ export async function startStub(): Promise<{ url: string; hits: Hit[]; close: ()
           usage: { input_tokens: 1, output_tokens: 1 },
         });
       }
+      if (p.startsWith("/rest/v1/study_room")) return json(404, { code: "PGRST205", message: "not in the schema cache" }); // (Friends is not switched on, as on the live server)
       if (p.startsWith("/rest/v1/")) return req.method === "GET" ? json(200, []) : json(201, []);
       return json(404, { error: "not_in_smoke_stub" });
     });
