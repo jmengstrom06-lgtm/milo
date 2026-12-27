@@ -345,7 +345,7 @@ log shows `barge_dropped`, no `lesson_line`).
 ### The heart, Write Like Me, study room rules (Dec 26, new Home base only)
 - **Tests:** `tests/classMemory.test.ts`, `tests/ownVoice.test.ts`, `tests/rooms.test.ts`, `tests/roomCode.test.ts`, `tests/studyRoomsSql.test.ts`
   (a throwaway Postgres on this machine; the migration is NOT applied to any Supabase project, that is Jake's call).
-- `tests/sliceBPrivacy.test.ts` P7 stays red until Jake says yes to `milo:class-about`, `milo:own-voice`, `milo:own-voice-hear`.
+- `tests/sliceBPrivacy.test.ts` P7: Jake said yes to `milo:class-about`, `milo:own-voice` and `milo:own-voice-hear` on Dec 26. It must pass.
 - **On the Mac:** Write, Write Like Me, Talk to Milo. The orange mic dot shows only between Record and Stop, and goes away when the
   page is left, the window is covered or hidden, or Milo is paused. With hands-free on, say "OK Milo" inside an answer: he must not react, and the log
   has no `milo:stt` or `flux` line for it. The words appear with wifi off. `voice.json` is the only file it leaves.

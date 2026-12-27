@@ -261,6 +261,8 @@ describe("P5: runTool.ts is pure, if it exists", () => {
 // not a side effect of slice B.
 // Dec 26 2026: Jake said yes to milo:work-list, work-remove and work-save (homework he answered, kept in a file on this
 // Mac, never sent). They only save, list and delete it.
+// Dec 26 2026, 8:56 pm: Jake said yes to milo:class-about (reads what is on this Mac), own-voice (Write Like Me, one private file)
+// and own-voice-hear (a recorded answer into words on this Mac, the sound deleted).
 const CHANNELS_TODAY = [
   "kit:check",
   "kit:class-active",
@@ -349,6 +351,7 @@ const CHANNELS_TODAY = [
   "milo:checkup-fix",
   "milo:chrome-d2l-state",
   "milo:cite-page",
+  "milo:class-about",
   "milo:classes-ask",
   "milo:classes-sync",
   "milo:clips-delete",
@@ -434,6 +437,8 @@ const CHANNELS_TODAY = [
   "milo:open-home",
   "milo:open-logs",
   "milo:open-url",
+  "milo:own-voice",
+  "milo:own-voice-hear",
   "milo:paper",
   "milo:paper-apply",
   "milo:paper-cite",
