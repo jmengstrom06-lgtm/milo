@@ -1,9 +1,9 @@
 // A room for two: one big screen both of them use, their tools on top, the talk beside it, one bar to write in at the bottom.
 // Why it is built this way is in claude/aevos-friends-design-dec27.md (the studies) and roomLogic.ts (the rules).
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Out, RoomThing, RoomView } from "../../../main/friends";
 import MathText from "../../MathText";
-import { abouts, isPiece, isTeach, matchUp, nudge, onStage, splitOn, talkOf, teaching, timerEnd, type About, type Turn } from "./roomLogic";
+import { abouts, fitOf, isTeach, leftOver, myTurn, nudge, onStage, splitOn, talkOf, teaching, timerEnd, topicOf, twinOf, type About, type Turn } from "./roomLogic";
 import { Icon } from "./Shell";
 import TwoMilos from "./TwoMilos";
 
@@ -26,6 +26,32 @@ const textOf = (a: unknown): string => (typeof (a as { text?: unknown })?.text =
 /** What they were writing in each room, if they step out to the list and back (this window only). */
 type Piece = { title: string; text: string; from?: string; n?: number };
 export const drafts = new Map<string, { draft: string; piece: Piece | null }>();
+/** What they have written or picked on the shared screen and not sent yet. It is there again when they come back to it. */
+type Desk = Map<string, unknown>;
+const desks = new Map<string, Desk>();
+export const forget = (room: string) => (drafts.delete(room), desks.delete(room));
+function useDesk<T>(desk: Desk, key: string, start: T): [T, (v: T | null) => void] {
+  const [v, setV] = useState<T>(() => (desk.has(key) ? (desk.get(key) as T) : start));
+  return [v, (x) => (x === null ? (desk.delete(key), setV(start)) : (desk.set(key, x), setV(x)))];
+}
+const teachKey = (t: RoomThing, step: string) => `teach ${topicOf(t).toLowerCase()} ${step}`;
+/** If something in a room can't be shown, the rest of Home stays, and there is a way out. */
+export class RoomGuard extends Component<{ children: ReactNode; onLeave: () => void; onList: () => void }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError = () => ({ broke: true });
+  render() {
+    if (!this.state.broke) return this.props.children;
+    return (
+      <div className="bx-page bx-friends">
+        <p className="bx-problem" role="alert">Something in this room can't be shown.</p>
+        <footer className="bx-foot">
+          <button className="bx-go" onClick={this.props.onList}>Back to Friends</button>
+          <button className="bx-link" onClick={this.props.onLeave}>Leave this room</button>
+        </footer>
+      </div>
+    );
+  }
+}
 const KINDS: Record<string, string> = { guide: "Study guide", cards: "Flashcards", quiz: "Quiz", problem: "Problem" };
 
 function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
@@ -69,13 +95,13 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
   );
 }
 
-function Quiz({ t, friend, busy, thinking, paused, onAnswer, onOver }: { t: RoomThing; friend: string; busy: boolean; thinking: boolean; paused: boolean; onAnswer: (a: unknown) => void; onOver: () => void }) {
+function Quiz({ desk, left, t, friend, busy, thinking, paused, onAnswer, onOver }: { desk: Desk; /** the friend is gone for good */ left: boolean; t: RoomThing; friend: string; busy: boolean; thinking: boolean; paused: boolean; onAnswer: (a: unknown) => void; onOver: () => void }) {
   const qs = (Array.isArray(t.data.questions) ? t.data.questions : []) as { q?: unknown; options?: unknown }[];
   const mine = picksOf(t.myAnswer), theirs = picksOf(t.theirAnswer);
-  const [picks, setPicks] = useState<Record<number, number>>(() => Object.fromEntries(mine.map((p, i) => [i, p])));
+  const [picks, setPicks] = useDesk<Record<number, number>>(desk, `answer ${t.id}`, Object.fromEntries(mine.map((p, i) => [i, p])));
   const both = t.shown && t.myAnswer !== undefined;
   const text = textOf(t.myAnswer);
-  const [own, setOwn] = useState(text);
+  const [own, setOwn] = useDesk(desk, `answer ${t.id}`, text);
   const problem = t.kind === "problem";
   const ready = problem ? !!own.trim() : qs.length > 0 && qs.every((_, i) => picks[i] !== undefined);
   const same = problem ? own.trim() === text : t.myAnswer !== undefined && qs.every((_, i) => picks[i] === mine[i]);
@@ -90,7 +116,7 @@ function Quiz({ t, friend, busy, thinking, paused, onAnswer, onOver }: { t: Room
             </legend>
             {(Array.isArray(q?.options) ? q.options : []).map((o, j) => (
               <label key={j} data-me={both && mine[i] === j ? "" : undefined} data-them={both && theirs[i] === j ? "" : undefined}>
-                <input type="radio" name={`${t.id}-${i}`} checked={(both ? mine[i] : picks[i]) === j} onChange={() => setPicks((p) => ({ ...p, [i]: j }))} />
+                <input type="radio" name={`${t.id}-${i}`} checked={(both ? mine[i] : picks[i]) === j} onChange={() => setPicks({ ...picks, [i]: j })} />
                 <MathText text={String(o ?? "")} />
                 {both && (mine[i] === j || theirs[i] === j) && <em>{[mine[i] === j && "You", theirs[i] === j && (friend || "Your friend")].filter(Boolean).join(" and ")}</em>}
               </label>
@@ -115,7 +141,7 @@ function Quiz({ t, friend, busy, thinking, paused, onAnswer, onOver }: { t: Room
         ) : (
           <button className="bx-go" disabled={!ready || busy || same} onClick={() => onAnswer(problem ? { text: own.trim() } : { picks: qs.map((_, i) => picks[i]) })}>{t.myAnswer !== undefined ? "Change my answer" : "Lock it in"}</button>
         )}
-        <span role="status">{both ? "You both answered." : t.myAnswer !== undefined ? `Waiting for ${friend || "your friend"}. You can still change yours.` : "Nobody sees an answer until you've both locked one in."}</span>
+        <span role="status">{both ? "You both answered." : t.myAnswer !== undefined ? left ? "Your friend left, so this one stays unanswered." : `Waiting for ${friend || "your friend"}. You can still change yours.` : "Nobody sees an answer until you've both locked one in."}</span>
       </footer>
     </div>
   );
@@ -147,6 +173,7 @@ type Do = (what: string, a: { do: Parameters<Milo["friends"]>[0]["do"] } & Recor
 /** What is on the big screen. */
 type Stage = { k: "start" } | { k: "thing"; id: string } | { k: "project" } | { k: "teach" } | { k: "make"; kind: "quiz" | "cards" | "guide" | "problem" | "any" } | { k: "mine" };
 
+const friendCap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Words they can add to and take from: what they show about themselves is always their own choice. */
 function Topics({ id, label, value, onChange }: { id: string; label: string; value: string[]; onChange: (v: string[]) => void }) {
   const [t, setT] = useState("");
@@ -162,59 +189,61 @@ function Topics({ id, label, value, onChange }: { id: string; label: string; val
         {value.map((x) => (
           <button key={x} type="button" className="bx-chip" aria-label={`Take out ${x}`} onClick={() => onChange(value.filter((y) => y !== x))}>{x} <span aria-hidden="true">×</span></button>
         ))}
-        {value.length < 6 && <input id={id} value={t} maxLength={80} placeholder={value.length ? "Add one" : "Type a topic, then Enter"} onChange={(e) => setT(e.target.value)} onBlur={add} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} />}
+        {value.length < 6 && <input id={id} value={t} maxLength={80} placeholder={value.length ? "Add one" : "Type a topic, then Enter"} onChange={(e) => setT(e.target.value)} onBlur={add} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), add())} />}
       </div>
     </div>
   );
 }
 
 /** Teach each other: each shows what they know and need, the two Milos fit them together, one round starts. */
-function TeachStart({ M, r, now, act, onQuiz }: { M: Milo; r: RoomView; now: ReadonlySet<string>; act: Do; onQuiz: (topic: string) => void }) {
+function TeachStart({ M, desk, r, left, now, act, onQuiz, onOpen }: { desk: Desk; left: boolean; onOpen: (id: string) => void; M: Milo; r: RoomView; now: ReadonlySet<string>; act: Do; onQuiz: (topic: string) => void }) {
   const { mine, theirs } = abouts(r.things);
-  const [me, setMe] = useState<About | null>(null);
+  const [me, setMeIn] = useState<About | null>((desk.get("about") as About) ?? null);
+  const setMe = (v: About) => (desk.set("about", v), setMeIn(v)); // (theirs now: kept if the screen changes)
   const [edit, setEdit] = useState(false);
   const them = r.friend || "your friend";
   const shown = !!mine && !edit;
   useEffect(() => {
     if (me) return;
-    if (mine) return setMe({ strong: mine.strong, weak: mine.weak });
+    if (mine) return setMeIn({ strong: mine.strong, weak: mine.weak });
     let over = false;
-    void M.friends<About>({ do: "about_me", className: r.className }).then((x) => !over && setMe(x.ok ? { strong: x.strong, weak: x.weak } : { strong: [], weak: [] }), () => !over && setMe({ strong: [], weak: [] }));
+    void M.friends<About>({ do: "about_me", className: r.className }).then((x) => !over && setMeIn(x.ok ? { strong: x.strong, weak: x.weak } : { strong: [], weak: [] }), () => !over && setMeIn({ strong: [], weak: [] }));
     return () => void (over = true);
   }, [M, r.className, mine?.id, me]);
   const show = async () => {
     if (!me || !(await act("add", { do: "mark", mark: "about", ...me }))) return;
-    if (mine) await act("add", { do: "take", item: mine.id });
+    desk.delete("about"); // (the one shown before is taken off by itself)
     setEdit(false);
   };
-  const start = (t: Turn) => void act("add", { do: "mark", mark: "teach", topic: t.topic, me: t.iTeach });
+  const going = (t: Turn) => r.things.find((x) => isTeach(x) && topicOf(x) === t.topic && teaching(x, r.things).step !== "done");
+  const start = (t: Turn) => (going(t) ? onOpen(going(t)!.id) : void act("add", { do: "mark", mark: "teach", topic: t.topic, me: t.iTeach }));
   if (!shown)
     return (
       <div className="bx-fit">
         <h2>What can you teach, and what do you need?</h2>
-        <p className="bx-sub">{them} sees only these words, and only when you press Show.</p>
+        <p className="bx-sub">{me && !mine && me.strong.length + me.weak.length > 0 && "Milo filled this in from your own studying. Take out anything you don't want to show. "}{friendCap(them)} sees only these words, and only when you press Show.</p>
         {me ? (
           <>
             <Topics id="bx-canteach" label="I can teach" value={me.strong} onChange={(strong) => setMe({ ...me, strong })} />
             <Topics id="bx-need" label="I want help with" value={me.weak} onChange={(weak) => setMe({ ...me, weak })} />
             <footer>
-              <button className="bx-go" disabled={now.has("add") || !(me.strong.length || me.weak.length)} onClick={() => void show()}>Show {them}</button>
+              <button className="bx-go" disabled={now.has("add")} onClick={() => void show()}>Show {them}</button>
               {edit && <button className="bx-link" onClick={() => setEdit(false)}>Cancel</button>}
             </footer>
           </>
-        ) : null}
+        ) : <p className="bx-sub" role="status">Looking at what you've studied</p>}
       </div>
     );
   if (!theirs)
     return (
       <div className="bx-fit">
-        <h2 role="status">{r.friend ? `Waiting for ${r.friend} to show theirs` : "Yours is ready"}</h2>
-        <p className="bx-sub">{r.friend ? "Then your two Milos fit you together." : "When a friend comes in and shows theirs, your two Milos fit you together."}</p>
+        <h2 role="status">{r.friend ? `Waiting for ${r.friend} to show theirs` : left ? "Your friend left" : "Yours is ready"}</h2>
+        <p className="bx-sub">{r.friend ? "Then your two Milos fit you together." : left ? "Start a new room to study with someone else." : "When a friend comes in and shows theirs, your two Milos fit you together."}</p>
         <button className="bx-link" onClick={() => setEdit(true)}>Change mine</button>
       </div>
     );
-  const m = matchUp(mine, theirs);
-  const taught = (t: Turn) => r.things.some((x) => isTeach(x) && x.data.topic === t.topic && teaching(x, r.things).step === "done");
+  const m = fitOf({ mine, theirs })!;
+  const taught = (t: Turn) => r.things.some((x) => isTeach(x) && topicOf(x) === t.topic && teaching(x, r.things).step === "done");
   return (
     <div className="bx-fit">
       <h2>{m.turns.length ? "Here's how you two fit" : "Pick what to teach"}</h2>
@@ -224,7 +253,7 @@ function TeachStart({ M, r, now, act, onQuiz }: { M: Milo; r: RoomView; now: Rea
             <b>{t.iTeach ? `You teach ${t.topic}` : `${them} teaches ${t.topic}`}</b>
             <small>{taught(t) ? "You two did this one" : t.asked ? (t.iTeach ? `${them} asked for this` : "You asked for this") : t.iTeach ? "You know this one" : `${them} knows this one`}</small>
           </div>
-          <button className="bx-go" disabled={now.has("add")} onClick={() => start(t)}>{taught(t) ? "Again" : "Start"}</button>
+          <button className="bx-go" disabled={now.has("add") || left} onClick={() => start(t)}>{going(t) ? "Open" : taught(t) ? "Again" : "Start"}</button>
         </section>
       ))}
       {!m.turns.length && <p className="bx-sub">Neither of you listed something to teach. Add one, or start with a quiz.</p>}
@@ -237,12 +266,12 @@ function TeachStart({ M, r, now, act, onQuiz }: { M: Milo; r: RoomView; now: Rea
 }
 
 /** One round: one explains from memory, the other says it back, then Milo says what was missing. */
-function Teach({ t, r, now, paused, act, onCheck, onNext }: { t: RoomThing; r: RoomView; now: ReadonlySet<string>; paused: boolean; act: Do; onCheck: () => void; onNext: () => void }) {
+function Teach({ desk, left, t, r, now, paused, act, onCheck, onNext }: { desk: Desk; left: boolean; t: RoomThing; r: RoomView; now: ReadonlySet<string>; paused: boolean; act: Do; onCheck: () => void; onNext: () => void }) {
   const s = teaching(t, r.things), them = r.friend || "your friend";
-  const [text, setText] = useState("");
+  const [text, setText] = useDesk(desk, teachKey(t, s.step), "");
   const my = (s.step === "explain" && s.iTeach) || (s.step === "back" && !s.iTeach);
   const send = async () => {
-    if (await act("add", { do: "mark", mark: s.step, item: t.id, text })) setText("");
+    if (await act("add", { do: "mark", mark: s.step, item: t.id, text })) setText(null);
   };
   return (
     <div className="bx-teach">
@@ -272,7 +301,7 @@ function Teach({ t, r, now, paused, act, onCheck, onNext }: { t: RoomThing; r: R
           </footer>
         </div>
       ) : s.step !== "done" ? (
-        <p className="bx-sub" role="status">{s.step === "explain" ? `${them} is getting ready to teach you. Listen for one thing you didn't know.` : `${them} is saying it back to you.`}</p>
+        <p className="bx-sub" role="status">{left ? "Your friend left before this one was finished." : s.step === "explain" ? `${them} is getting ready to teach you. Listen for one thing you didn't know.` : `${them} is saying it back to you.`}</p>
       ) : (
         <footer className="bx-foot">
           <button className="bx-go" disabled={now.has("milo") || paused} onClick={onCheck}>{now.has("milo") ? "Milo is thinking" : "Milo, what did we miss?"}</button>
@@ -317,7 +346,11 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
   const [gonePrompts, setGonePrompts] = useState<ReadonlySet<string>>(new Set());
   const [clock, setClock] = useState(Date.now());
   const [side, setSide] = useState<"stage" | "talk">("stage"); // (narrow window: one at a time)
-  const [seenLines, setSeenLines] = useState(0);
+  const [seenLines, setSeenLines] = useState(-1); // -1: nothing looked at yet, so what was there already isn't news
+  if (!desks.has(id)) desks.set(id, new Map());
+  const desk = desks.get(id)!;
+  const stageEl = useRef<HTMLElement>(null);
+  const [rang, setRang] = useState(false);
   const gone = useRef(onGone);
   gone.current = onGone;
   const live = useRef(true);
@@ -378,7 +411,8 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
   // Something new on the table opens for both. In the middle of writing something of mine, I'm told instead.
   const known = useRef<Set<string> | null>(null);
   const midway = useRef(false);
-  midway.current = (stage.k === "make" && !!about.trim()) || (stage.k === "project" && !!piece?.text.trim()) || !!document.activeElement?.closest?.(".bx-stage textarea, .bx-stage input[type=text], .bx-stage input:not([type])");
+  const on = stage.k === "thing" ? r?.things.find((t) => t.id === stage.id) : undefined;
+  midway.current = (stage.k === "teach" && desk.has("about")) || (!!on && (isTeach(on) ? !!desk.get(teachKey(on, teaching(on, r!.things).step)) : desk.has(`answer ${on.id}`))) || (stage.k === "make" && !!about.trim()) || (stage.k === "project" && !!piece?.text.trim()) || !!document.activeElement?.closest?.(".bx-stage textarea, .bx-stage input[type=text], .bx-stage input:not([type])");
   const all = r ? onStage(r.things) : [];
   const ids = all.map((t) => t.id).join();
   useEffect(() => {
@@ -386,11 +420,36 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
     if (!known.current) return void (known.current = new Set(all.map((t) => t.id)));
     const fresh = all.filter((t) => !known.current!.has(t.id));
     for (const t of all) known.current.add(t.id);
-    const t = fresh.at(-1);
-    if (!t) return;
-    if (t.mine || !midway.current) (setStage({ k: "thing", id: t.id }), setPut(null));
+    const raw = fresh.at(-1);
+    // both pressed Start at once: both go to the same one (what they typed goes along, it is kept by topic)
+    if (on && twinOf(on, r.things).id !== on.id) return void (setStage({ k: "thing", id: twinOf(on, r.things).id }), setPut(null));
+    if (!raw) return;
+    const t = twinOf(raw, r.things);
+    if (stage.k === "thing" && stage.id === t.id) return;
+    if (raw.mine || !midway.current) (setStage({ k: "thing", id: t.id }), setPut(null));
     else setPut({ id: t.id, text: `${t.by} put up ${t.title}` });
   }, [ids, !!r]);
+  // what is over and mine goes off the table by itself, once each: a room holds only so many things
+  const tidied = useRef(new Set<string>());
+  useEffect(() => {
+    const x = r && leftOver(r.things, Date.now());
+    if (x && !tidied.current.has(x)) (tidied.current.add(x), void M.friends({ do: "take", room: id, item: x }).catch(() => null));
+  }, [r, M, id]);
+  // taken off while I had it open: said, not just gone
+  const had = useRef<string | null>(null);
+  useEffect(() => {
+    if (on) had.current = on.id;
+    else if (stage.k === "thing" && had.current === stage.id) (setStage({ k: "start" }), doing.current.has("take") || setNote("That was taken off the screen."), (had.current = null));
+  }, [on?.id, stage, r]);
+  // the pressed button is gone with its screen: the keyboard goes to the new one, not back to the top of the page
+  useEffect(() => {
+    if (document.activeElement === document.body) stageEl.current?.focus({ preventScroll: true });
+  }, [stage, on && isTeach(on) ? teaching(on, r!.things).step : "", now]);
+  const ends = r ? timerEnd(r.things, clock) : null, ran = useRef(0);
+  useEffect(() => {
+    if (ends) ran.current = Date.now() + ends.left;
+    else if (ran.current) (setRang(Date.now() >= ran.current - 1500), (ran.current = 0));
+  }, [ends?.id, !!ends]);
 
   const knocking = !!r?.waiting;
   useEffect(() => void (r && onKnock(knocking)), [knocking, !!r]);
@@ -404,8 +463,8 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
   const narrow = useRef(false);
   narrow.current = window.innerWidth <= 860;
   useEffect(() => {
-    if (!narrow.current || side === "talk") setSeenLines(n);
-  }, [n, side]);
+    if (r && (!narrow.current || side === "talk" || seenLines < 0)) setSeenLines(n);
+  }, [n, side, !!r]);
   const menuBox = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -431,16 +490,16 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
   if (!r) return <div className="bx-page bx-friends">{lost ? <p className="bx-problem" role="alert">I can't reach the room. Trying again.</p> : <p className="bx-sub" role="status">Opening the room</p>}</div>;
 
   const friend = r.friend, them = friend || "your friend";
+  const left2 = !friend && !r.waiting && (r.lines.some((l) => l.who === "friend") || r.things.some((t) => !t.mine)); // they were here, and left
   const lists = abouts(r.things), fit = !!lists.mine && !!lists.theirs;
   const milos = (
     <TwoMilos
       facing={fit}
       mine={{ name: `${r.myName}'s Milo`, says: fit ? "Matched you up" : lists.mine ? "Has your list" : "Ready when you are", moment: now.has("milo") ? "think" : fit ? "offering" : "rest", here: true }}
-      theirs={{ name: friend ? `${friend}'s Milo` : "Your friend's Milo", says: fit ? "Matched you up" : lists.theirs ? `Has ${friend}'s list` : friend ? `Waiting for ${friend}` : "Not here yet", moment: !friend ? "sleep" : now.has("milo") ? "think" : fit ? "offering" : "rest", here: !!friend }}
+      theirs={{ name: friend ? `${friend}'s Milo` : "Your friend's Milo", says: fit ? "Matched you up" : !friend && left2 ? "Left the room" : lists.theirs ? `Has ${friend || "your friend"}'s list` : friend ? `Waiting for ${friend}` : "Not here yet", moment: !friend ? "sleep" : now.has("milo") ? "think" : fit ? "offering" : "rest", here: !!friend }}
     />
   );
   const thinking = now.has("milo"), adding = now.has("add");
-  const left2 = !friend && !r.waiting && (r.lines.some((l) => l.who === "friend") || r.things.some((t) => !t.mine)); // they were here, and left
   const pieces = projectParts(r.things);
   const open = stage.k === "thing" ? r.things.find((t) => t.id === stage.id) : undefined;
   const at: Stage = stage.k === "thing" && !open ? { k: "start" } : stage; // (taken off while it was open)
@@ -459,8 +518,9 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
     if (milo) await act("milo", { do: "milo", how: "ask" });
   };
   const milo = (how: string, item?: string) => (atEnd.current = true, setSide("talk"), void act("milo", { do: "milo", how, ...(item ? { item } : {}) }));
+  const making = now.has("make");
   const makeIt = async (kind: keyof typeof MAKE) => {
-    const ok = kind === "problem" ? await act("add", { do: "piece", kind, title: "", text: about }) : await act("add", { do: "make", kind: kind === "any" ? "guide" : kind, text: about, className: r.className, topic: r.topic });
+    const ok = kind === "problem" ? await act("add", { do: "piece", kind, title: "", text: about }) : await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: about, className: r.className, topic: r.topic });
     if (ok) setAbout("");
   };
   const savePiece = async () => {
@@ -486,12 +546,12 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
       return (
         <>
           {milos}
-          <TeachStart M={M} r={r} now={now} act={act} onQuiz={(t) => (go({ k: "make", kind: "quiz" }), setAbout(t))} />
+          <TeachStart desk={desk} left={left2} onOpen={(x) => go({ k: "thing", id: x })} M={M} r={r} now={now} act={act} onQuiz={(t) => (go({ k: "make", kind: "quiz" }), setAbout(t))} />
         </>
       );
     if (at.k === "make") {
       const m = MAKE[at.kind], big = at.kind === "problem";
-      const stop = adding || (big || at.kind === "any" ? !about.trim() : false) || (!big && paused);
+      const stop = (big ? adding : making) || (big || at.kind === "any" ? !about.trim() : false) || (!big && paused);
       return (
         <>
           {head(m.title, m.hint)}
@@ -499,7 +559,7 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
             <label htmlFor="bx-about">{m.ask}</label>
             {big ? <textarea id="bx-about" autoFocus rows={6} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={at.kind === "any" ? "" : r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !stop && void makeIt(at.kind)} />}
             <footer>
-              <button className="bx-go" disabled={stop} onClick={() => void makeIt(at.kind)}>{adding ? (big ? "Putting it up" : "Milo is making it") : m.go}</button>
+              <button className="bx-go" disabled={stop} onClick={() => void makeIt(at.kind)}>{big && adding ? "Putting it up" : !big && making ? "Milo is making it" : m.go}</button>
               <button className="bx-link" onClick={() => go({ k: "start" })}>Cancel</button>
             </footer>
           </div>
@@ -564,15 +624,15 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
       return (
         <>
           {head(
-            isTeach(open) ? teaching(open, r.things).topic : open.title,
+            isTeach(open) ? topicOf(open) : open.title,
             isTeach(open) ? undefined : `${KINDS[open.kind] ?? "Something"} from ${open.mine ? "you" : open.by}`,
             open.mine ? <button className="bx-link" disabled={now.has("take")} onClick={() => window.confirm("Take this off the screen for both of you?") && void act("take", { do: "take", item: open.id })}>Take it off</button> : null
           )}
           {isTeach(open) ? (
-            <Teach key={open.id} t={open} r={r} now={now} paused={paused} act={act} onCheck={() => milo("check", open.id)} onNext={() => go({ k: "teach" })} />
+            <Teach key={`${open.id}${teaching(open, r.things).step}`} desk={desk} left={left2} t={open} r={r} now={now} paused={paused} act={act} onCheck={() => milo("check", open.id)} onNext={() => go({ k: "teach" })} />
           ) : open.kind === "quiz" || open.kind === "problem" ? (
             <>
-              <Quiz key={`${open.id}${open.shown}`} t={open} friend={friend} busy={now.has("answer")} thinking={thinking} paused={paused} onAnswer={(a) => void act("answer", { do: "answer", item: open.id, answer: a })} onOver={() => milo("over", open.id)} />
+              <Quiz key={`${open.id}${open.shown}`} desk={desk} left={left2} t={open} friend={friend} busy={now.has("answer")} thinking={thinking} paused={paused} onAnswer={(a) => void act("answer", { do: "answer", item: open.id, answer: a }).then((ok) => ok && desk.delete(`answer ${open.id}`))} onOver={() => milo("over", open.id)} />
               {split.length > 0 && (
                 <section className="bx-split">
                   <p><b>You two split on {split.length === 1 ? "one question" : `${split.length} questions`}.</b> Say why you picked yours, then both answer again.</p>
@@ -603,7 +663,7 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
                 <button key={t.id} onClick={() => go({ k: "thing", id: t.id })}>
                   <b>{t.title}</b>
                   <small>
-                    {isTeach(t) ? "Teaching" : KINDS[t.kind] ?? "Something"} from {t.mine ? "you" : t.by}
+                    {isTeach(t) ? "Teaching" : KINDS[t.kind] ?? "Something"} from {t.mine ? "you" : t.by}{isTeach(t) && myTurn(t, r.things) ? ", your turn" : ""}
                     {t.kind === "quiz" || t.kind === "problem" ? (t.shown && t.myAnswer !== undefined ? ", both answered" : t.myAnswer !== undefined ? `, waiting for ${them}` : ", your turn") : ""}
                   </small>
                 </button>
@@ -623,11 +683,15 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
           <h1>{r.className}</h1>
           <p className="bx-sub">{[r.topic, friend ? `You and ${friend}` : left2 ? "Your friend left" : "Just you so far"].filter(Boolean).join(" · ")}</p>
         </div>
-        {timer && (
-          <button className="bx-timer" title={timer.mine ? "Stop the timer" : `${them} started this`} disabled={!timer.mine || now.has("take")} onClick={() => void act("take", { do: "take", item: timer.id })} aria-label={`${Math.ceil(timer.left / 60000)} minutes left${timer.mine ? ". Stop the timer" : ""}`}>
-            {Math.floor(timer.left / 60000)}:{String(Math.floor(timer.left / 1000) % 60).padStart(2, "0")}
-          </button>
-        )}
+        {timer &&
+          (() => {
+            const left = `${Math.floor(timer.left / 60000)}:${String(Math.floor(timer.left / 1000) % 60).padStart(2, "0")}`;
+            return timer.mine ? (
+              <button className="bx-timer" title="Stop the timer" disabled={now.has("take")} onClick={() => void act("take", { do: "take", item: timer.id })} aria-label={`${Math.ceil(timer.left / 60000)} minutes left. Stop the timer`}>{left}</button>
+            ) : (
+              <span className="bx-timer" role="timer" aria-label={`${Math.ceil(timer.left / 60000)} minutes left. ${them} started this`}>{left}</span>
+            );
+          })()}
         {!r.full && !left2 && <button className="bx-quiet" aria-expanded={code} onClick={() => setCode((c) => !c)}>{code ? "Hide the code" : "Invite a friend"}</button>}
         <span className="bx-menubox">
           <button className="bx-link" aria-expanded={menu === "room"} onClick={() => setMenu(menu === "room" ? "" : "room")}>Room</button>
@@ -686,7 +750,7 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
         <button aria-pressed={side === "talk"} onClick={() => setSide("talk")}>Talk{side === "stage" && unread ? ` (${unread})` : ""}</button>
       </div>
       <div className="bx-two">
-        <section className="bx-stage" aria-label="Your shared screen">
+        <section className="bx-stage" aria-label="Your shared screen" ref={stageEl} tabIndex={-1}>
           {put && (
             <p className="bx-putup" role="status">
               <span>{put.text}</span>
@@ -706,7 +770,7 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
                 <div key={l.id} className="bx-lineof" data-who={l.who}>
                   <small>{l.name}</small>
                   <p className="bx-said"><MathText text={l.body} /></p>
-                  {l.who === "milo" && <button className="bx-link" onClick={() => (setPiece({ title: "", text: l.body }), go({ k: "project" }))}>Add to our project</button>}
+                  {l.who === "milo" && <button className="bx-link" onClick={() => (setPiece(piece?.text.trim() ? { ...piece, text: `${piece.text.trimEnd()}\n\n${l.body}` } : { title: piece?.title ?? "", text: l.body, ...(piece?.from ? { from: piece.from, n: piece.n } : {}) }), go({ k: "project" }))}>Add to our project</button>}
                   {l.open === "teach" && <button className="bx-link" onClick={() => go({ k: "teach" })}>Start</button>}
                 </div>
               )
@@ -717,7 +781,13 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
       </div>
 
       <footer className="bx-bar">
-        {tip && (
+        {rang && (
+          <p className="bx-tip" role="status">
+            <span>Time's up. Good stopping point for a short break.</span>
+            <button className="bx-link" onClick={() => setRang(false)}>Okay</button>
+          </p>
+        )}
+        {tip && !rang && (
           <p className="bx-tip" role="status">
             <span>{tip.text}</span>
             <button className="bx-quiet" onClick={() => (setGonePrompts((g) => new Set(g).add(tip.key)), tool(tip.does === "solve" ? "problem" : tip.does))}>{tip.label}</button>

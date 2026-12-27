@@ -1,8 +1,9 @@
 // The shared screen's rules: who teaches whom, how far a round is, where a quiz split, and when to offer something (or not).
 import { describe, expect, it } from "vitest";
 import type { RoomLine, RoomThing } from "../src/main/friends";
+import { tame } from "../src/main/friends";
 import { markOf } from "../src/main/friendsAct";
-import { abouts, matchUp, nudge, onStage, splitOn, talkOf, teaching, timerEnd } from "../src/renderer/home/base/roomLogic";
+import { abouts, fitOf, leftOver, matchUp, nudge, onStage, splitOn, talkOf, teaching, timerEnd, twinOf } from "../src/renderer/home/base/roomLogic";
 import { solvedLines, solvedTitle } from "../src/renderer/solvedWork";
 import { makeWork } from "../src/main/work";
 
@@ -104,5 +105,39 @@ describe("a solved snap, saved to a class", () => {
     expect(a.id).not.toBe(b.id);
     expect(w.list()).toHaveLength(2);
     expect(w.list()[0]).toMatchObject({ solved: true, classId: "c1", course: "Statistics" });
+  });
+});
+
+describe("what the review found", () => {
+  it("both screens always say the same match, even when both know the same thing", () => {
+    const a = { id: "a", at: "1", strong: ["Derivatives"], weak: ["Limits"] }, b = { id: "b", at: "1", strong: ["Derivatives"], weak: ["Series"] };
+    const mine = fitOf({ mine: a, theirs: b })!, theirs = fitOf({ mine: b, theirs: a })!;
+    expect(mine.turns).toHaveLength(1);
+    expect(mine.turns[0].iTeach).toBe(!theirs.turns[0].iTeach);
+    expect(mine.quiz).toBe(theirs.quiz);
+    expect(matchUp({ strong: ["微分"], weak: [] }, { strong: [], weak: ["積分"] }).turns[0].asked).toBe(false);
+  });
+  it("odd data from a friend's app can't break the page", () => {
+    const bad = JSON.parse('{"toString":1,"valueOf":1,"__proto__":{"x":1}}');
+    const data = tame({ teach: true, topic: bad, picks: [bad], until: bad, n: 1e999, deep: [[[[[[[[1]]]]]]]] }) as Record<string, unknown>;
+    expect(() => [String(data.topic), String(data.deep), Number((data.picks as unknown[])[0])]).not.toThrow();
+    const t = thing(false, data);
+    expect(() => [talkOf([], [t], "A", "B"), timerEnd([thing(false, { timer: true, until: data.until })], 0), teaching(t, [t])]).not.toThrow();
+    expect(timerEnd([thing(false, { timer: true, until: "2999-01-01" })], 0)).toBeNull(); // no timer that never ends
+  });
+  it("two Starts at once: both go to the older one, and the other goes away by itself", () => {
+    const x = thing(true, { teach: true, topic: "Bonds", adderTeaches: true }), y = thing(false, { teach: true, topic: "bonds", adderTeaches: false });
+    expect(twinOf(y, [x, y]).id).toBe(x.id);
+    expect(leftOver([x, y], 0)).toBeNull(); // mine is the one that stays
+    expect(leftOver([{ ...x, mine: false }, { ...y, mine: true }], 0)).toBe(y.id);
+    const done = [x, thing(true, { explain: x.id, text: "E" }), thing(false, { back: x.id, text: "B" })];
+    expect(twinOf(y, [...done, y]).id).toBe(y.id); // "Again" is a new round
+  });
+  it("small things that are over are cleared: old list, ended timer, parts of a round taken off", () => {
+    const old = thing(true, { about: true, strong: ["a"] }), now = thing(true, { about: true, strong: ["b"] });
+    expect(leftOver([old, now], 0)).toBe(old.id);
+    expect(leftOver([now], 0)).toBeNull();
+    const e = thing(true, { explain: "gone", text: "E" }), t = thing(true, { timer: true, until: new Date(1000).toISOString() });
+    expect([leftOver([e], 0), leftOver([t], 999), leftOver([t], 1001), leftOver([thing(false, { explain: "gone" })], 0)]).toEqual([e.id, null, t.id, null]);
   });
 });

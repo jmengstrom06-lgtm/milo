@@ -47,6 +47,14 @@ export function roomCode(status: number, data: unknown): string {
 
 export type RoomKind = "guide" | "cards" | "quiz" | "problem";
 export type RoomLine = { id: string; who: "me" | "friend" | "milo"; name: string; body: string; at: string };
+/** What a friend's app sent, as plain data: words, numbers, lists. Nothing that can break the page that shows it. (pure) */
+export function tame(v: unknown, deep = 0): unknown {
+  if (typeof v === "string") return v.slice(0, 20_000);
+  if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) return v;
+  if (!v || typeof v !== "object" || deep > 5) return null;
+  if (Array.isArray(v)) return v.slice(0, 200).map((x) => tame(x, deep + 1));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !/^(toString|valueOf|toJSON|constructor|__proto__|then|\$\$typeof)$/.test(k)).slice(0, 50).map(([k, x]) => [k, tame(x, deep + 1)]));
+}
 export type RoomThing = { id: string; kind: RoomKind; title: string; data: Record<string, unknown>; mine: boolean; by: string; at: string; shown: boolean; myAnswer?: unknown; theirAnswer?: unknown };
 export type RoomView = { id: string; className: string; topic: string; myName: string; friend: string; waiting: { id: string; name: string } | null; creator: boolean; full: boolean; lines: RoomLine[]; things: RoomThing[] };
 export type RoomRow = { id: string; className: string; topic: string; friend: string; waiting: boolean; /** someone with my code wants to come in */ knock: string; at: string };
@@ -224,8 +232,8 @@ export function makeFriends(server: () => RoomServer) {
           .filter((x): x is Record<string, unknown> => !!x)
           .map((x): RoomThing => {
             const a = k.answers.get(str(x.id)), theirs = [...(a ?? [])].find(([u]) => u !== me);
-            const data = x.data && typeof x.data === "object" && !Array.isArray(x.data) ? (x.data as Record<string, unknown>) : {};
-            return { id: str(x.id), kind: x.kind as RoomKind, title: str(x.title), data, mine: x.added_by === me, by: str(x.added_by_name), at: str(x.created_at), shown: !!x.revealed_at, ...(a?.has(me) ? { myAnswer: a.get(me) } : {}), ...(x.revealed_at && theirs ? { theirAnswer: theirs[1] } : {}) };
+            const data = x.data && typeof x.data === "object" && !Array.isArray(x.data) ? (tame(x.data) as Record<string, unknown>) : {};
+            return { id: str(x.id), kind: x.kind as RoomKind, title: str(x.title), data, mine: x.added_by === me, by: str(x.added_by_name), at: str(x.created_at), shown: !!x.revealed_at, ...(a?.has(me) ? { myAnswer: a.get(me) } : {}), ...(x.revealed_at && theirs ? { theirAnswer: tame(theirs[1]) } : {}) };
           });
         return {
           room: {

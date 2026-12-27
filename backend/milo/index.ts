@@ -180,7 +180,7 @@ async function room(req: Request, token: string, uid: string) {
   const [r, lines, recent, one, answers] = await Promise.all([
     db.from("study_rooms").select("class_name, topic").eq("id", id).single(),
     db.from("study_room_messages").select("author_name, kind, body").eq("room_id", id).order("created_at", { ascending: false }).limit(40),
-    db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).order("created_at", { ascending: false }).limit(12),
+    db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).order("created_at", { ascending: false }).limit(50), // (all of them: roomPrompt picks)
     item ? db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).eq("id", item) : Promise.resolve({ data: [], error: null }),
     item ? db.from("study_room_answers").select("user_id, answer").eq("item_id", item) : Promise.resolve({ data: [], error: null }),
   ]);

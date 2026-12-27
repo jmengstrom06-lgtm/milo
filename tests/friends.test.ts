@@ -57,6 +57,14 @@ describe("what Milo is told", () => {
     expect(roomPrompt(seen, "over", "q").messages[0].content).toContain('<answer by="Ann">{"picks":[1]}');
     expect(roomPrompt(seen, "ask").system).toMatch(/do not know their grades/);
   });
+  it("checking what was taught: both parts are there in full, whatever else is on the table", () => {
+    const long = `${"a ".repeat(2900)}THE END`;
+    const parts = Array.from({ length: 14 }, (_, i) => ({ id: `p${i}`, by: "Ann", kind: "guide", title: "part", data: { piece: true, n: i + 1, text: "p" } }));
+    const things = [{ id: "t", by: "Ann", kind: "guide", title: "Teach", data: { teach: true, topic: "Bonds" } }, { id: "e", by: "Ann", kind: "guide", title: "Taught", data: { explain: "t", text: long } }, { id: "b", by: "Ben", kind: "guide", title: "Said back", data: { back: "t", text: "SAID BACK" } }, ...parts];
+    const c = roomPrompt({ ...seen, things }, "check", "t").messages[0].content;
+    expect(c).toContain("THE END");
+    expect(c).toContain("SAID BACK");
+  });
   it("a reply is one line that fits", () => {
     expect(roomLine([{ type: "thinking", thinking: "x" }, { type: "text", text: " hi " }])).toBe("hi");
     expect(roomLine([{ type: "text", text: "word ".repeat(2000) }]).length).toBeLessThanOrEqual(ROOM_LINE_MAX);

@@ -1,3 +1,4 @@
+import { solvedKey } from "./solvedWork";
 import { forwardRef, useImperativeHandle, useState } from "react";
 import MathText, { stripMath } from "./MathText";
 import { GRADE_BUSY_LINE, gradeFlow } from "../main/lessonParts";
@@ -275,7 +276,7 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
               </button>
             </div>
 
-            {p.home && <SaveHome home={p.home} />}
+            {p.home && <SaveHome key={solvedKey(lesson) || lesson.topic} home={p.home} />}
 
             {practice && (
               <ol className="nb-practice">

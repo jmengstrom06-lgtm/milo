@@ -6,7 +6,7 @@ import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
-import { solvedLines, solvedTitle } from "./solvedWork";
+import { solvedKey, solvedLines, solvedTitle } from "./solvedWork";
 import { roomTalk, controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { namesProblem, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
@@ -1296,6 +1296,8 @@ export default function App() {
       planRef.current = plan;
       setFollowOn(true);
       setPlan(plan);
+      lessonClass.current = snapTurn.current && Date.now() - snapTurn.current.at < 90e3 ? snapTurn.current : solvedKey(L) && solvedKey(L) === solvedKey(lessonRef.current) ? lessonClass.current : null;
+      snapTurn.current = null;
       setLesson(L);
       awaitNote({ kind: "start" }); // (a new lesson: no answer is waited on yet)
       walkRef.current = walkOffer(walkRef.current, { kind: "start" });
@@ -1589,6 +1591,8 @@ export default function App() {
 
   /** the class whose page Snap and Solve was pressed on */
   const snapFor = useRef<{ id: string; name: string; at: number } | null>(null);
+  const snapTurn = useRef<{ id: string; name: string; at: number } | null>(null); // its box is drawn: the next lesson is that snap
+  const lessonClass = useRef<{ id: string; name: string } | null>(null); // the class of the lesson on the card, or none
   /** Snap and Solve: the look whose notebook shows every line as it is written, ahead of his voice */
   const showWritten = useRef(-1);
   /**
@@ -6629,6 +6633,8 @@ export default function App() {
   newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
   const homeNow = newBase ? homeSays : NOT_HOME;
+  const homeIsOpen = useRef(false);
+  homeIsOpen.current = homeSays.open;
   homeOpen.current = homeNow.open;
   useEffect(() => ears.current?.setDeaf(homeNow.rec), [homeNow.rec]); // (off with the new Home base: never stuck)
   const needed = screenNeeds(
@@ -7954,6 +7960,8 @@ export default function App() {
   }, [areaFlash]);
   const areaPicked = (b: MiloRect) => {
     const then = picking?.then, solve = picking?.solve;
+    snapTurn.current = picking?.fromHome && snapFor.current ? { ...snapFor.current, at: Date.now() } : null;
+    snapFor.current = null;
     setPicking(null);
     hover(false);
     areaOn.current = true;
@@ -8683,16 +8691,17 @@ export default function App() {
           home={
             newBase
               ? {
-                  here: snapFor.current && Date.now() - snapFor.current.at < 30 * 60_000 ? snapFor.current : null,
+                  here: lessonClass.current,
                   classes: async () => (await window.milo.kit.classes()).classes.map((c) => ({ id: c.id, name: c.name })),
                   save: async (to) => {
-                    const id = await window.milo.work.save({ solved: true, lines: solvedLines(lesson), said: lastRequest.current, title: solvedTitle(lesson), course: to?.name ?? "", classId: to?.id ?? null });
+                    const id = await window.milo.work.save({ solved: true, lines: solvedLines(lesson), said: "", title: solvedTitle(lesson), course: to?.name ?? "", classId: to?.id ?? null });
                     return typeof id === "string" ? id : null;
                   },
                   open: (id) => {
                     void window.milo.home.open();
-                    // (a Home base that was closed needs a moment before it can be told)
-                    window.setTimeout(() => window.milo.home.echo("open_work", id), homeSays.open ? 50 : 2500);
+                    // (a Home base that was closed is told once it says it is there)
+                    const from = Date.now(), tell = () => (homeIsOpen.current ? void window.setTimeout(() => window.milo.home.echo("open_work", id), was ? 50 : 900) : Date.now() - from < 20e3 && void window.setTimeout(tell, 200)), was = homeIsOpen.current;
+                    tell();
                     closeLesson();
                   },
                 }
@@ -9072,7 +9081,7 @@ export default function App() {
           onClose={closeWriting}
         />
       )}
-      {picking && <AreaPicker onDone={areaPicked} onCancel={() => (picking.fromHome && void window.milo.home.open(), setPicking(null), hover(false))} hover={hover} />}
+      {picking && <AreaPicker onDone={areaPicked} onCancel={() => ((snapFor.current = null), picking.fromHome && void window.milo.home.open(), setPicking(null), hover(false))} hover={hover} />}
       {areaFlash && !picking && <AreaFlash key={areaFlash.id} box={areaFlash.box} label={areaFlash.label} />}
       {chatOpen && (
         <div className="mc" style={chatTucked ? { ...chatStyle, visibility: "hidden", pointerEvents: "none" } : chatStyle} aria-hidden={chatTucked || undefined} data-tucked={chatTucked || undefined} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>

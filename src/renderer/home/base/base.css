@@ -336,7 +336,8 @@
 .hb--base .bx-menu2 button { display: block; width: 100%; min-height: 42px; padding: 0 12px; border-radius: 10px; background: none; box-shadow: none; text-align: left; font-size: 15.5px; color: var(--text); }
 .hb--base .bx-menu2 button:hover:not(:disabled) { background: #2b2050; }
 .hb--base .bx-menu2 button:disabled { opacity: 0.5; }
-.hb--base .bx-timer { min-height: 40px; padding: 0 14px; border-radius: 12px; background: #211a30; color: #e4d9ff; font-size: 17px; font-variant-numeric: tabular-nums; }
+.bx-stage:focus { outline: none; }
+.hb--base .bx-timer { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 12px; background: #211a30; color: #e4d9ff; font-size: 17px; font-variant-numeric: tabular-nums; }
 .bx-sides { display: none; }
 .bx-two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(280px, 1fr); gap: 14px; margin-top: 12px; }
 .bx-stage, .bx-talkside { min-height: 0; border-radius: 18px; background: #15111e; box-shadow: 0 0 0 1px var(--line); }
@@ -423,4 +424,5 @@
   .bx-toolrow b { font-size: 15px; }
   .bx-stage { padding: 16px 18px 20px; }
 }
+@media (max-width: 620px) { .bx-bar form { flex-wrap: wrap; } .hb--base .bx-bar textarea { flex: 1 1 60%; order: -1; } }
 @media (prefers-reduced-motion: reduce) { .hb--base *, .hb--base *::before { animation: none !important; transition: none !important; } }

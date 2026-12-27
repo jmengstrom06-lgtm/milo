@@ -2,7 +2,7 @@
 // or go back to one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RoomRow } from "../../../main/friends";
-import { drafts, Room, WHAT_THEY_SEE } from "./Room";
+import { forget, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
 export { left, projectText } from "./Room";
 
 type Milo = Window["milo"];
@@ -43,7 +43,9 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     return (
       <>
         {practice && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
-        <Room key={at} M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (drafts.delete(at), setNote(why), setAt(null))} />
+        <RoomGuard key={at} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then(() => (forget(at), setAt(null)))}>
+        <Room M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
+        </RoomGuard>
       </>
     );
   const run = async <T extends object>(a: Parameters<Milo["friends"]>[0]) => {

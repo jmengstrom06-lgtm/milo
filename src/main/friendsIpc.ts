@@ -47,7 +47,7 @@ const deps: Omit<ActDeps, "about"> = {
       AbortSignal.timeout(60_000)
     ),
   mine: () => [
-    ...work.list().slice(0, 20).map((w) => ({ id: `w:${w.id}`, title: w.title, what: [w.solved ? "Worked out" : "Homework", w.course].filter(Boolean).join(", ") })),
+    ...work.list().filter((w) => w.solved).slice(0, 20) /* only what they saved themselves, never homework he filled in */.map((w) => ({ id: `w:${w.id}`, title: w.title, what: ["Worked out", w.course].filter(Boolean).join(", ") })),
     ...listItems({ app: "study" }).filter((i) => sharedSet(i.data)).slice(0, 30).map((i) => ({ id: `s:${i.id}`, title: i.title, what: "Flashcards" })),
     ...allNotes().filter((n) => n.body.trim()).slice(0, 30).map((n) => ({ id: `n:${n.id}`, title: n.title, what: n.course })),
   ],
@@ -55,7 +55,7 @@ const deps: Omit<ActDeps, "about"> = {
     const at = id.slice(2);
     const set = id.startsWith("s:") ? listItems({ app: "study" }).find((i) => i.id === at) : undefined, cards = set && sharedSet(set.data);
     if (set && cards) return { kind: "cards", title: set.title, data: cards };
-    const done = id.startsWith("w:") ? work.list().find((w) => w.id === at) : undefined;
+    const done = id.startsWith("w:") ? work.list().find((w) => w.id === at && w.solved) : undefined;
     if (done) return { kind: "guide", title: done.title, data: { text: done.lines.map((l) => `${l.label}\n${l.answer}`).join("\n\n") } };
     const note = id.startsWith("n:") ? allNotes().find((n) => n.id === at) : undefined;
     return note?.body.trim() ? { kind: "guide", title: note.title, data: { text: note.body } } : null;
