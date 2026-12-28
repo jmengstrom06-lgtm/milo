@@ -283,6 +283,7 @@ export const NOT_TOOL_INTENTS: Readonly<Record<string, "later" | "milo">> = deep
  *  brief, checkwork) are in the entries above. "later" = a tool that will join the registry later. "milo" = Milo's own
  *  conversation or control step. ("lesson" is a step inside a homework lesson that is already open: Milo's own.) */
 export const NOT_TOOL_ROUTES: Readonly<Record<string, "later" | "milo">> = deepFreeze({
+  lecture: "later",
   aevos: "milo", // he goes somewhere in his own window (src/renderer/aevosGo.ts)
   look: "later",
   task: "later",

@@ -380,7 +380,7 @@ describe("tool registry drift guard", () => {
     const problems: string[] = [];
     for (const k of Object.keys(NOT_TOOL_ROUTES)) if (!kinds.has(k)) problems.push(`Route kind ${k} in NOT_TOOL_ROUTES is not in RouteKind any more. Remove or rename it in src/main/toolRegistry.ts.`);
     fail(problems);
-    expect(kinds.size, "RouteKind has 29 values today; if this number changed, classify the new one and update the plan").toBe(29);
+    expect(kinds.size, "RouteKind has 30 values today; if this number changed, classify the new one and update the plan").toBe(30);
   });
 
   // ---- Channels the tools now claim, and the later ones that are named but not tools ----

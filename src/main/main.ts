@@ -141,7 +141,7 @@ import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, 
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow, windowsOnScreen } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
-import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
+import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setNewHome, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
 
 // Milo's name everywhere macOS shows it (the app menu, Activity Monitor in a dev run): never "Electron".
@@ -3987,6 +3987,7 @@ ipcMain.on("milo:renderer-error", (_e, err: { name?: string; message?: string; s
 });
 ipcMain.on("milo:copy", (_e, text: string) => clipboard.writeText(text));
 ipcMain.on("milo:set-character", (_e, desc: string) => setCharacter(desc));
+setNewHome(() => withEnv(prefs()).newHome === true); // (he is told what is in Aevos only when they have it)
 ipcMain.on("milo:set-name", (_e, name: string) => setUserName(name));
 ipcMain.on("milo:quit", () => app.quit());
 // Is the mic open right now (hands-free, push-to-talk or a lecture)? Shown in the menu bar menu.

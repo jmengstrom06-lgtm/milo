@@ -12,6 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
+import { asksWhatHeDoes, guideFor } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
@@ -472,7 +473,7 @@ export default function HomeApp() {
     const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
-    const using = !go && base && view === "chat" ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    const using = !go && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
@@ -605,7 +606,7 @@ export default function HomeApp() {
       case "home":
         return clean(), setView("home"), void focusBox();
       default:
-        return setView(({ friends: "friends", library: "library", week: "today", settings: "settings" } as const)[to.place as "friends"] ?? "home");
+        return setView(({ friends: "friends", library: "library", week: "today", voice: "voice", did: "did", settings: "settings" } as const)[to.place as "friends"] ?? "home");
     }
   };
   /** Sent here by Milo: go, then say it was done. The line that asked for it isn't a chat, so it leaves none behind. */

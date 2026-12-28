@@ -20,8 +20,10 @@ import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
+import type { AevosPlace } from "../main/aevosPlaces";
 import { aboutAevos, aevosLocal, answerGo, goFrom, joined, NOT_MINE, onlyWaits, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
 import type { PastChat } from "./home/base/chats";
+import { asksWhatHeDoes, CAN_DO, guideFor, guideSays } from "../main/aevosGuide";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, fillAloud, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
@@ -570,6 +572,7 @@ export default function App() {
   const aevosRun = useRef(0);
   const homeFront = useRef(false); // Aevos is the window in front
   const aevosAsk = useRef<{ go: AevosGo; at: number; words: string[]; asks: string[]; one: (() => void) | null } | null>(null);
+  const guideOpen = useRef<{ place: AevosPlace; at: number } | null>(null); // "Want me to open it?"
   const aevosLast = useRef<{ go: AevosGo; at: number } | null>(null); // where the last line was going: speech comes in pieces
   const homeOpen = useRef(false); // Home base is open and can be seen
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
@@ -5253,6 +5256,7 @@ export default function App() {
     !!chipsRef.current ||
     !!radarViewRef.current ||
     !!openAsk() ||
+    (!!guideOpen.current && Date.now() - guideOpen.current.at < 60e3) ||
     (!!lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) ||
     (!!paperTopic.current && Date.now() - paperTopic.current.at < 90e3) ||
     (!!offerRef.current && Date.now() - offerRef.current.at < 120e3) ||
@@ -5561,12 +5565,28 @@ export default function App() {
         return void goAevos(joined(go, last), text, spoken, sureTurn, undefined, undefined, open ?? undefined);
       }
     }
+    const mayOpen = guideOpen.current && Date.now() - guideOpen.current.at < 60e3 ? guideOpen.current.place : null;
+    guideOpen.current = null;
     // Home base shows what you said to the frog; typed there = answered quietly there, spoken = out loud
     if (!fromHome.current) {
       window.milo.home.echo("heard", text);
       homeQuietUntil.current = 0;
     }
     fromHome.current = false;
+    // "Is there a lecture listener?", "how do I use Write Like Me?", "what can you do?": answered from the guide to Aevos
+    // (src/main/aevosGuide.ts), with no AI, so it is always right. Anything looser goes to his chat, which is given the guide.
+    if (newBaseRef.current) {
+      if (mayOpen && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|open it)(?: please)?[\s.!]*$/i.test(text.trim())) return void goAevos({ place: mayOpen }, text, spoken, sureTurn);
+      const e = guideFor(text), all = !e && asksWhatHeDoes(text);
+      if (e || all) {
+        const place = all ? ("tools" as const) : e?.place;
+        const line = `${all ? CAN_DO : guideSays(text, e!)}${place ? (all ? " Want me to open All tools?" : " Want me to open it?") : ""}`;
+        if (place) guideOpen.current = { place, at: Date.now() };
+        bb("route_instant", { kind: "guide", about: e?.id ?? "all" });
+        setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }, { role: "assistant", content: line, at: Date.now() }]); // (so "how do I stop it?" next is about this)
+        return void say(line).then(() => setBubble(null));
+      }
+    }
     // studying a document section by section: "move on", "lab 3", "go back", "teach me lab 2 on my study guide"
     if (studyRoute(text)) return;
     const dstate: DecideState = { kitOpen: (kitApp as DecideState["kitOpen"]) ?? null, researchOpen: !!researchQ, toolOpen: !!tool, lessonOpen: !!lessonRef.current, hasLastAnswer: !!lastAnswer() };
@@ -5918,6 +5938,7 @@ export default function App() {
     if (f) bb("route_instant", { text, ...f });
     switch (f?.do) {
       case "kit_menu":
+        if (newBaseRef.current) return void canDo(); // (Aevos is more than his six small apps)
         setRingOpen(true);
         say("Here's what I can open.").then(() => setBubble(null));
         return;
@@ -6430,6 +6451,11 @@ export default function App() {
   };
   const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent, sureLine: boolean) => {
     switch (rt.kind) {
+      case "lecture":
+        if (rt.on === false) return void (recRef.current ? stopLecture() : say("I'm not listening to a class right now.").then(() => setBubble(null)));
+        // (it turns the mic on: only from a line that is surely the student's)
+        if (!sureLine) return void say("Say “Milo, listen to my lecture” and I'll start.").then(() => setBubble(null));
+        return void startLecture(text);
       case "aevos": {
         const go = goFrom(rt);
         if (!go) return void notMine(); // (something to change there: theirs to click)
@@ -6573,6 +6599,7 @@ export default function App() {
         return;
       }
       case "kit_menu":
+        if (newBaseRef.current) return void canDo(); // (Aevos is more than his six small apps)
         setRingOpen(true);
         say("Here's what I can open.").then(() => setBubble(null));
         return;
@@ -6642,6 +6669,11 @@ export default function App() {
     }
   };
 
+  /** "What can you do?", asked any other way, in Aevos. */
+  const canDo = () => {
+    guideOpen.current = { place: "tools", at: Date.now() };
+    void say(`${CAN_DO} Want me to open All tools?`).then(() => setBubble(null));
+  };
   // ---- moving around in Aevos (aevosGo.ts) ----
   /** A line of his about getting around. Said out loud, it belongs to no chat: Aevos shows it and keeps it out of them. */
   const aevosSay = (line: string, typedAtHome = Date.now() < homeQuietUntil.current) => {

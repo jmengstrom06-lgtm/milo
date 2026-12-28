@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 55 of 136
+## router: 58 of 143
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -138,9 +138,9 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | kit | make me flashcards for bio {} |
 |  | research | who won the TCU game last night {} |
 |  | look | explain number 3 {} |
-|  | chat | hey milo how's it going {} |
+| x | chat | hey milo how's it going {} |
 |  | in_app | make it a box plot {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 ro |
-|  | chat | wait did you actually fill them in? {"convo":"Milo just did: Answered 5 questions on the worksheet, typed 5 in |
+| x | chat | wait did you actually fill them in? {"convo":"Milo just did: Answered 5 questions on the worksheet, typed 5 in |
 |  | classes | whats my grade in Calculus I {"convo":"The student was just talking about General Psychology.","lastCommand":" |
 | x | classes | and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab)) {"convo":"The student was just ta |
 |  | aevos | open up home page and go to introduction to criminal justice. Project and open a Chat? {"aevos":{"classes":[{" |
@@ -152,6 +152,13 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 | x | task | open chrome and go to the TCU home page {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"nam |
 |  | classes | what's my grade in criminal justice {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":" |
 |  | kit | teach me about criminal justice {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":"Elem |
+|  | chat | is there a lecture listener in this aevos system {"aevos":{"classes":[{"name":"Introduction to Criminal Justic |
+|  | chat | can I get you to help me and my roommate study together in here somehow {"aevos":{"classes":[{"name":"Introduc |
+|  | chat | where do the notes from my lecture end up {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"n |
+|  | chat | how would I make papers sound more like me with this {"aevos":{"classes":[{"name":"Introduction to Criminal Ju |
+|  | lecture | i need you to listen to my lecture (for Introduction to Criminal Justice) {"aevos":{"classes":[{"name":"Introd |
+| x | lecture | my professor is about to start, can you sit in and write down what she says {"aevos":{"classes":[{"name":"Intr |
+|  | reading | read my lecture slides and make flashcards {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{" |
 
 ## preflight: 7 of 20
 

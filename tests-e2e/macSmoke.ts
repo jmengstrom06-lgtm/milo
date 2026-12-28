@@ -651,6 +651,21 @@ async function main() {
     await h.locator("#bx-ask").press("Enter");
     await at("library");
     if ((await chats()).length !== before) throw new Error("a typed order was kept as a chat");
+    // what he knows about himself: the true answer, in the chat it was asked in, and "yes" opens it
+    await tell("take me home");
+    await at("home");
+    await h.locator("#bx-ask").fill("is there a lecture listener in this aevos system");
+    await h.locator("#bx-ask").press("Enter");
+    await at("chat");
+    await h.getByText("I listen to your class, stay quiet").waitFor({ timeout: 10000 });
+    await shot("aevos-guide");
+    await h.locator("#bx-ask").fill("yes");
+    await h.locator("#bx-ask").press("Enter");
+    await at("tools");
+    await tell("open write like me");
+    await at("voice");
+    await tell("go to my library");
+    await at("library");
     // two classes fit: he asks, stays where he is, and goes when it is picked
     await tell("go to my smoke class");
     const pick = o.getByRole("button", { name: "Smoke History" });

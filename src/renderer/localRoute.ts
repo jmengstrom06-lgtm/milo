@@ -12,6 +12,7 @@ import { stripWake, HANDLE } from "./commands";
 import { controlWords } from "./micPolicy";
 import { whereGoes } from "./exact";
 import { aevosLocal, type GoClass } from "./aevosGo";
+import { asksWhatHeDoes, guideFor } from "../main/aevosGuide";
 
 export type LocalCtx = {
   inLesson?: boolean;
@@ -25,7 +26,7 @@ export type LocalCtx = {
 };
 export type Where = "top-left" | "top-right" | "bottom-left" | "bottom-right" | "left" | "right" | "top" | "bottom" | "center" | "away";
 export type LocalRoute = {
-  kind: "move" | "look" | "brief" | "quiz" | "aevos";
+  kind: "move" | "look" | "brief" | "quiz" | "aevos" | "chat";
   where?: Where;
   mode?: "teach" | "help" | "do";
   request?: string;
@@ -101,6 +102,8 @@ const MODE_OF = (raw: string): "teach" | "help" | "do" => {
 export function localRoute(raw: string, ctx: LocalCtx = {}): LocalRoute | null {
   // moving around in Aevos, however many steps are in the line (src/renderer/aevosGo.ts). App.tsx takes it before the router.
   if (ctx.aevos && aevosLocal(raw, ctx.aevos.classes, ctx.aevos)) return { kind: "aevos", via: "own", skipCard: true, why: "aevos" };
+  // a question about him or Aevos: answered from the guide (src/main/aevosGuide.ts), at once and with no AI
+  if (ctx.aevos && (guideFor(raw) || asksWhatHeDoes(raw))) return { kind: "chat", via: "own", skipCard: true, why: "guide" };
   const t = clean(raw);
   if (!t || t.split(" ").length > 16) return null;
   // several things in one breath ("move to the bottom left and open your notes"): the router splits those

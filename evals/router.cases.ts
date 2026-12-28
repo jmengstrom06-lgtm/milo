@@ -189,6 +189,14 @@ export const CASES: Case[] = [
   { say: "open chrome and go to the TCU home page", ctx: AEVOS, expect: { kind: "task" } },
   { say: "what's my grade in criminal justice", ctx: AEVOS, expect: { kind: "classes" } },
   { say: "teach me about criminal justice", ctx: AEVOS, expect: { kind: "kit", app: "study" } },
+  // ---- questions about Aevos itself, and the lecture listener (Dec 28 2026: "No, I don't have a lecture listener") ---
+  { real: true, say: "is there a lecture listener in this aevos system", ctx: AEVOS, expect: { kind: "chat" } },
+  { say: "can I get you to help me and my roommate study together in here somehow", ctx: AEVOS, expect: { kind: "chat" } },
+  { say: "where do the notes from my lecture end up", ctx: AEVOS, expect: { kind: "chat" } },
+  { say: "how would I make papers sound more like me with this", ctx: AEVOS, expect: { kind: "chat" } },
+  { real: true, say: "i need you to listen to my lecture (for Introduction to Criminal Justice)", ctx: AEVOS, expect: { kind: "lecture" }, note: "went to the reading tool" },
+  { say: "my professor is about to start, can you sit in and write down what she says", ctx: AEVOS, expect: { kind: "lecture" } },
+  { say: "read my lecture slides and make flashcards", ctx: AEVOS, expect: { kind: ["reading", "kit"] }, note: "slides are a reading, not a lecture to hear" },
   // reviewed "Milo got this wrong" reports (evals/regressions/router/*.json, approved only)
   ...routerRegressions<Case>(),
 ];

@@ -12,14 +12,20 @@ export type LectureNotes = {
 
 /** "listen to my stats lecture", "record class", "take notes on this lecture" -> start. "class is over" -> stop. */
 export function lectureCommand(raw: string): { do: "start"; course: string } | { do: "stop" } | null {
-  const t = raw.toLowerCase().replace(/[.!?]+$/, "").trim();
+  // (a class page adds its class; "I need you to", "will you" and the like are only how it is asked for)
+  const from = raw.match(/\s*\(for ([^()]{2,80})\)\s*$/);
+  const t = (from ? raw.slice(0, from.index) : raw).toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "").trim().replace(/^(?:(?:hey|ok|okay|so|um+|uh+|milo|please|just|now)[ ,]+|(?:can|could|will|would) you (?:please )?|(?:i|we) (?:need|want|would like) (?:you )?to |i'?d like (?:you )?to |i'?m gonna need you to |let'?s |go ahead and |help me )+/, "");
+  const cls = (s: string) => s || (from ? from[1].trim().toLowerCase() : "");
+  if (/^(?:start|open|use|turn on|launch|run|begin)(?: up)? (?:the |your |my )?(?:lecture|class) (?:listener|recorder|recording|notes tool|tool)(?: (?:for|in) (?:my |the )?(.+?))?(?: (?:class|lecture))?$/.test(t))
+    return { do: "start", course: cls(t.match(/ (?:for|in) (?:my |the )?(.+?)(?: (?:class|lecture))?$/)?.[1] ?? "") };
+  if (/^take notes (?:in|during|while i'?m in) (?:my |the |this )?(?:class|lecture)(?: for me)?$/.test(t)) return { do: "start", course: cls("") };
   if (/^(stop|end|finish|pause)( (listening|recording|the recording|taking notes|lecture mode))( (to|for|on) (the |this |my )?(lecture|class))?$|^(class|lecture)( is|'s)? (over|done|finished)$|^(the )?(class|lecture) (just )?ended$|^(we'?re|i'?m) (out of class|done with class)$/.test(t))
     return { do: "stop" };
   const m = t.match(/^(?:(?:can you |please |hey )?(?:listen to|record|take notes (?:on|for|during)|start (?:listening to|recording)|turn on lecture mode for|lecture mode(?: for)?)) ?(?:my |the |this )?(.*?) ?(?:lecture|class|lesson)?(?: for me)?$/);
   if (!m) return null;
   const said = t.slice(0, 40);
   if (!/\b(lecture|class|lesson|professor|lecture mode)\b/.test(said) && !/^record class/.test(t)) return null;
-  return { do: "start", course: (m[1] ?? "").replace(/\b(lecture|class|lesson|my|the|this|today'?s)\b/g, "").replace(/\s+/g, " ").trim() };
+  return { do: "start", course: cls((m[1] ?? "").replace(/\b(lecture|class|lesson|my|the|this|today'?s)\b/g, "").replace(/\s+/g, " ").trim()) };
 }
 
 /** Past lectures at the same weekday and time (within 40 min) say which class this is. Most common wins. (pure) */

@@ -72,6 +72,8 @@ const PAGES: [RegExp, AevosPlace][] = [
   [/^(?:(?:the|my|your) )?library(?: page| tab)?$|^(?:all )?my (?:past |old )?chats$/, "library"],
   [/^(?:the |my |your )?(?:week|weekly plan|week plan|week page)$/, "week"],
   [/^(?:the |my |your )?(?:all (?:the |my |your |of the )?tools|tools page|all tools page)$/, "tools"],
+  [/^(?:the )?write like me(?: page| tool)?$/, "voice"],
+  [/^(?:the )?what (?:you|milo) did(?: page)?$/, "did"],
   [/^(?:the |my |your )?(?:settings page|(?:aevos|milo|home ?base) settings)$|^your settings$/, "settings"],
 ];
 const CHAT = "(?:chats?|conversations?)";
@@ -217,6 +219,8 @@ const PAGE_SAYS: Partial<Record<AevosPlace, string>> = {
   library: "Here's your Library.",
   week: "Here's your week.",
   tools: "Here are all the tools.",
+  voice: "Here's Write Like Me.",
+  did: "Here's what I did.",
   settings: "Here are the settings.",
 };
 /** One real place, or one short question. (pure) */

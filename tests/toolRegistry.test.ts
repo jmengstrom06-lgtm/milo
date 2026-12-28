@@ -380,7 +380,7 @@ describe("tool registry (behavior)", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Slice B0 (no behavior change): the registry as data. Expected values are written out here, not computed.
 // ---------------------------------------------------------------------------------------------------------------------
-const EXPECTED_ROUTE_LATER = ["look", "task", "sweep", "build", "quiz", "watch", "edit_paper", "cite", "discussion", "reading", "classes"];
+const EXPECTED_ROUTE_LATER = ["lecture", "look", "task", "sweep", "build", "quiz", "watch", "edit_paper", "cite", "discussion", "reading", "classes"];
 const EXPECTED_ROUTE_MILO = ["aevos", "chat", "move", "close", "open_result", "screen_question", "kit_menu", "hold", "drop", "lockin", "ask", "undo", "lesson"];
 const EXPECTED_ROUTE_TOOLS = ["kit", "in_app", "research", "brief", "checkwork"];
 const EXPECTED_LATER_CHANNELS: Record<string, string> = {
@@ -401,19 +401,19 @@ const EXPECTED_LATER_CHANNELS: Record<string, string> = {
 const PROTO_KEYS = ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf"];
 
 describe("tool registry B0: classification lookups never trust the prototype", () => {
-  it("check 11: NOT_TOOL_ROUTES classifies the 24 router kinds that are not tools", () => {
+  it("check 11: NOT_TOOL_ROUTES classifies the 25 router kinds that are not tools", () => {
     const expected: Record<string, string> = {};
     for (const k of EXPECTED_ROUTE_LATER) expected[k] = "later";
     for (const k of EXPECTED_ROUTE_MILO) expected[k] = "milo";
-    expect(Object.keys(expected).length).toBe(24);
+    expect(Object.keys(expected).length).toBe(25);
     expect({ ...NOT_TOOL_ROUTES }).toEqual(expected);
     expect(Object.isFrozen(NOT_TOOL_ROUTES)).toBe(true);
     // the five tool route kinds are in a tool entry, never here
     const toolKinds = new Set(TOOLS.flatMap((t) => t.milo.routes.map((r) => r.kind)));
     expect([...toolKinds].sort()).toEqual([...EXPECTED_ROUTE_TOOLS].sort());
     for (const k of toolKinds) expect(Object.keys(NOT_TOOL_ROUTES), `route kind ${k} is a tool and also in NOT_TOOL_ROUTES`).not.toContain(k);
-    // 29 in all
-    expect(toolKinds.size + Object.keys(NOT_TOOL_ROUTES).length).toBe(29);
+    // 30 in all
+    expect(toolKinds.size + Object.keys(NOT_TOOL_ROUTES).length).toBe(30);
   });
 
   it("check 12: notToolIntent and notToolRoute answer only for the keys they really own", () => {
