@@ -18,7 +18,7 @@ function server() {
     const things = [...rows].filter(([, r]) => r.rev > since).map(([id, r]) => ({ id, who: r.by === me ? "me" : r.by === "milo" ? "milo" : "friend", data: r.data, ...(r.m ? { m: r.m } : {}) }) as BoardThing);
     return { ok: true as const, things, rev, more: false };
   };
-  return { put, meet, fail: (c: string) => (down = c) };
+  return { put, meet, forget: (id: string) => rows.delete(id), fail: (c: string) => (down = c) };
 }
 
 describe("two screens, one board", () => {
@@ -50,6 +50,16 @@ describe("two screens, one board", () => {
     a.set("n", note("x"));
     expect((await a.look()).why).toBe("no");
     expect(a.seen().list).toEqual([]);
+  });
+  it("the Mac slept: what was erased meanwhile is gone here too, even when nobody tells it any more", async () => {
+    let t = 1000;
+    const s = server(), a = new BoardStore(s.meet("a"), () => t);
+    s.put("old", note("x"), "b"), s.put("keep", note("y"), "b");
+    await a.look();
+    s.forget("old");
+    t += 10 * 60_000;
+    await a.look();
+    expect(a.seen().list.map((x) => x.id)).toEqual(["keep"]);
   });
   it("Milo's things come up one after another, and all at once for someone who comes in later", async () => {
     let t = 1000;

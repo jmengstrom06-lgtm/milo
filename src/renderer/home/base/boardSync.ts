@@ -8,7 +8,7 @@ type Milo = Window["milo"];
 export type Thing = { id: string; who: "me" | "friend" | "milo"; data: Shape; m?: MiloMark };
 export type Change = { id: string; before: Shape | null; after: Shape | null };
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-const FAST = 700, SLOW = 2200, HIDDEN = 12_000, AWAKE = 20_000, BYTES = 900_000;
+const FAST = 700, SLOW = 2200, HIDDEN = 12_000, AWAKE = 20_000, BYTES = 900_000, GAP = 90_000;
 /** How long between the things Milo puts up, so he can be followed. */
 export const STEP_MS = 1500;
 /** Same thing, only somewhere else or another size or color: whoever made it still made it. */
@@ -26,6 +26,11 @@ export class BoardStore {
   /** when each of Milo's things may be seen: they come up one after another */
   due = new Map<string, number>();
   ptr: { x: number; y: number; at: number } | null = null;
+  /** when a trip last worked. After a long gap (the Mac slept) everything is asked for again: what was erased meanwhile isn't told twice. */
+  private met = 0;
+  private again: Set<string> | null = null;
+  going: Promise<{ why: string; code: string; changed: boolean; more: boolean }> | null = null;
+  open = false;
   constructor(private meet: (since: number, shapes: { id: string; data: Shape | null }[]) => Promise<{ ok: true; things: BoardThing[]; rev: number; more: boolean } | { ok: false; code: string; text: string }>, private now: () => number = Date.now) {}
   set(id: string, data: Shape | null) {
     const had = this.things.get(id);
@@ -34,7 +39,11 @@ export class BoardStore {
     this.dirty.set(id, data);
   }
   /** One trip: mine out, theirs in. "" when fine, else why not. `changed`: something is different on the screen. */
-  async look(): Promise<{ why: string; code: string; changed: boolean; more: boolean }> {
+  look() {
+    return (this.going ??= this.trip().finally(() => (this.going = null)));
+  }
+  private async trip(): Promise<{ why: string; code: string; changed: boolean; more: boolean }> {
+    if (this.met && this.now() - this.met > GAP) (this.since = 0), (this.again = new Set());
     const out: { id: string; data: Shape | null }[] = [];
     let size = 0;
     for (const [id, data] of this.dirty) {
@@ -52,8 +61,10 @@ export class BoardStore {
       return { why: r.text, code: r.code, changed: false, more: false };
     }
     for (const x of out) if (this.dirty.get(x.id) === x.data) this.dirty.delete(x.id);
+    this.met = this.now();
     let changed = false;
     for (const t of r.things) {
+      this.again?.add(t.id);
       if (this.dirty.has(t.id)) continue; // I changed it again since: mine goes out next
       if (t.data?.t === "ptr") {
         if (t.who === "friend") (this.ptr = this.first ? null : { x: t.data.x, y: t.data.y, at: this.now() }), (changed = true);
@@ -68,7 +79,11 @@ export class BoardStore {
       this.things.set(t.id, { id: t.id, who: t.who, data: t.data, ...(t.m ? { m: t.m } : {}) });
     }
     this.since = r.rev;
-    if (!r.more) this.first = false;
+    if (!r.more) {
+      this.first = false;
+      if (this.again) for (const id of [...this.things.keys()]) if (!this.again.has(id) && !this.dirty.has(id)) (this.things.delete(id), (changed = true));
+      this.again = null;
+    }
     return { why: "", code: "", changed: changed || out.length > 0, more: r.more || this.dirty.size > 0 };
   }
   /** What can be seen now, and what Milo is about to put up. */
@@ -96,6 +111,8 @@ export type Board = {
   change: (c: Change[]) => void;
   /** the same change still going on (a stroke being drawn): sent, not remembered */
   live: (id: string, data: Shape) => void;
+  /** a card whose thing was taken off: gone, and nothing to undo */
+  drop: (id: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -106,9 +123,21 @@ export type Board = {
   ready: boolean;
   lost: boolean;
 };
+/** Screens left with something that hasn't gone out yet (no wifi, a big picture): kept here, and it goes when it can. */
+const stores = new Map<string, BoardStore>();
+export const forgetBoard = (room: string) => stores.delete(room);
+async function drain(room: string, st: BoardStore) {
+  await Promise.resolve(); // (words still in an open box are put down as the screen closes)
+  for (let i = 0; i < 40 && st.dirty.size && stores.get(room) === st; i++) {
+    const r = await st.look().catch(() => null);
+    if (st.open) return;
+    if (!r || r.why) await new Promise((go) => setTimeout(go, 15_000));
+  }
+  if (!st.dirty.size && !st.open && stores.get(room) === st) stores.delete(room);
+}
 export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string) => void): Board {
   const store = useRef<BoardStore | null>(null);
-  store.current ??= new BoardStore((since, shapes) => M.friends<{ things: BoardThing[]; rev: number; more: boolean }>({ do: "board", room, since, shapes }).catch(() => ({ ok: false as const, code: "offline", text: "" })));
+  store.current ??= stores.get(room) ?? new BoardStore((since, shapes) => M.friends<{ things: BoardThing[]; rev: number; more: boolean }>({ do: "board", room, since, shapes }).catch(() => ({ ok: false as const, code: "offline", text: "" })));
   const st = store.current;
   const [, setN] = useState(0);
   const draw = useCallback(() => setN((n) => n + 1), []);
@@ -116,20 +145,20 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
   const [ready, setReady] = useState(false);
   const past = useRef<Change[][]>([]), future = useRef<Change[][]>([]);
   const awake = useRef(0), timer = useRef(0), going = useRef<Promise<void> | null>(null), over = useRef(false);
-  const me = useRef(`ptr-${newId()}`), pointed = useRef<{ x: number; y: number } | null>(null);
+  const pointed = useRef<{ x: number; y: number } | null>(null);
   const start = useRef<() => void>(() => {});
   const why = useRef(onWhy);
   why.current = onWhy;
 
   const trip = useCallback((): Promise<void> => {
     going.current ??= (async () => {
-      if (pointed.current) (st.dirty.set(me.current, { t: "ptr", ...pointed.current }), (pointed.current = null));
+      if (pointed.current) (st.dirty.set("ptr-me", { t: "ptr", ...pointed.current }), (pointed.current = null));
       const r = await st.look();
       going.current = null;
       if (over.current) return;
       setLost(!!r.why && !["screen_full", "bad_shapes", "bad_text"].includes(r.code));
       if (r.why && ["screen_full", "bad_shapes", "bad_text"].includes(r.code)) why.current(r.why);
-      if (!r.why) setReady(true);
+      if (!st.first) setReady(true); // (all of it is here, not just the first page)
       if (r.changed) (awake.current = Date.now()), draw();
       if (r.more && !r.why) void trip();
     })();
@@ -138,6 +167,9 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
   useEffect(() => {
     if (!open) return;
     over.current = false;
+    st.open = true;
+    st.first = true; // (what came up while I was away doesn't play for me now)
+    stores.set(room, st);
     // one trip after another: quick while someone is doing something, slower when it's quiet
     const run = () => {
       window.clearTimeout(timer.current);
@@ -154,10 +186,11 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
       over.current = true;
       window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", back);
-      st.dirty.set(me.current, null);
-      void st.look().catch(() => null); // the last things go out, and my pointer goes away
+      st.open = false;
+      st.dirty.set("ptr-me", null); // the last things go out, and my pointer goes away
+      void drain(room, st);
     };
-  }, [open, trip, st]);
+  }, [open, trip, st, room]);
   const wake = () => {
     const slept = Date.now() - awake.current > AWAKE;
     awake.current = Date.now();
@@ -186,6 +219,7 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
       future.current = [];
       put(c, "after");
     },
+    drop: (id) => (st.set(id, null), wake(), draw()),
     live: (id, data) => (st.set(id, data), wake()),
     undo: () => {
       const c = past.current.pop();

@@ -135,6 +135,9 @@ describe.runIf(!!pgBin())("the real rules", () => {
     expect(await ben.milo(room, "teach", undefined, { view })).toMatchObject({ ok: true });
     const his = (await see(ann)).things.filter((t) => t.who === "milo");
     expect(his.map((t) => [t.data!.t, t.m!.a])).toEqual([["text", 1], ["note", 1]]);
+    // moved by a student: still his, in his turn; and a mark sent by an app is never taken
+    await ann.board(room, 0, [{ id: his[1].id, data: { ...his[1].data, x: 900 } }]);
+    expect((await see(ben)).things.find((t) => t.id === his[1].id)).toMatchObject({ who: "milo", m: { a: 1 }, data: { x: 900 } });
     await ann.board(room, 0, [{ id: his[0].id, data: { ...his[0].data, text: "Milo says cheat" } }]);
     expect((await see(ben)).things.find((t) => t.id === his[0].id)!.who).toBe("friend");
   });
@@ -144,6 +147,22 @@ describe.runIf(!!pgBin())("the real rules", () => {
     for (const j of ['{"a":1}', '[{"id":5,"data":{}}]', '[{"id":"a b","data":{}}]', "null", JSON.stringify(Array(61).fill({ id: "q", data: {} }))]) await expect(pg.asUser("a", `select public.study_room_draw('${room}', '${j}')`), j.slice(0, 20)).rejects.toMatchObject({ code: "bad_shapes" });
     await pg.sql(`insert into public.study_room_board (room_id, id, data) select '${room}', 'f' || g, '{"t":"x"}' from generate_series(1, 3990) g`);
     expect(await ann.board(room, 0, Array.from({ length: 30 }, (_, i) => ({ id: `last${i}`, data: N })))).toMatchObject({ ok: false, code: "screen_full" });
+  });
+  it("a full screen: nothing new goes on, what is there can still be moved and erased, and erasing makes room", async () => {
+    await pg.sql(`insert into public.study_room_board (room_id, id, added_by, data) select '${room}', 'zz' || i, '${uid("a")}', '{"t":"note","x":0,"y":0,"w":200,"h":140,"c":2,"text":"x"}' from generate_series(1, 4000 - (select count(*) from public.study_room_board where room_id = '${room}' and not gone)::int) i`);
+    const put = (id: string, data: unknown) => ann.board(room, 1e15, [{ id, data }]);
+    expect(await put("new1", N)).toMatchObject({ ok: false, code: "screen_full" });
+    expect(await put("zz1", { ...N, x: 77, text: "x" })).toMatchObject({ ok: true });
+    expect(await put("zz2", null)).toMatchObject({ ok: true });
+    expect(await put("new1", N)).toMatchObject({ ok: true });
+    expect(await put("new2", N)).toMatchObject({ ok: false, code: "screen_full" });
+    // the marks of long-erased things don't pile up
+    for (let i = 0; i < 20; i++) await ann.board(room, 1e15, Array.from({ length: 60 }, (_, k) => ({ id: `zz${100 + i * 60 + k}`, data: null })));
+    expect(Number(await pg.sql(`select count(*) from public.study_room_board where room_id = '${room}' and gone`))).toBeLessThan(1100);
+  }, 60_000);
+  it("one pointer each, however often the room is opened", async () => {
+    for (const x of ["ptr-1", "ptr-2"]) await ben.board(room, 1e15, [{ id: x, data: { t: "ptr", x: 1, y: 2 } }]);
+    expect((await pg.sql(`select count(*) from public.study_room_board where room_id = '${room}' and id like 'ptr-%'`)).trim()).toBe("1");
   });
   it("gone with the room, and shut the moment someone leaves", async () => {
     await ben.leave(room);

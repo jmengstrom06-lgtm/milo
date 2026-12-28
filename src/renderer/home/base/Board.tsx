@@ -225,18 +225,27 @@ export default forwardRef<BoardHandle, {
     }
     if (k === "text") return (e.preventDefault(), setPick({ ...pick, kind: "move" }), begin(newId(), { t: "text", x: p.x, y: p.y - 14, w: 320, c: pick.color, s: 22, text: "" }, null));
     if (k === "note") return (e.preventDefault(), setPick({ ...pick, kind: "move" }), begin(newId(), { t: "note", x: p.x - 100, y: p.y - 60, w: 200, h: 140, c: pick.color || 2, text: "" }, null));
-    const id = newId();
+    let id = newId();
     if (k === "pen" || k === "marker" || k === "highlighter") {
-      const pts: [number, number][] = [[0, 0]], w = WIDE[k] / Math.min(1.5, Math.max(0.5, vv.current.z));
-      const make = (): Shape => ({ t: "ink", tool: k, x: p.x, y: p.y, c: pick.color, w: Math.round(w * 10) / 10, p: thin(pts, 1.2 / vv.current.z) });
+      let pts: [number, number][] = [[0, 0]], from = p;
+      const w = WIDE[k] / Math.min(1.5, Math.max(0.5, vv.current.z));
+      const make = (): Shape => ({ t: "ink", tool: k, x: from.x, y: from.y, c: pick.color, w: Math.round(w * 10) / 10, p: thin(pts, 1.2 / vv.current.z) });
       let sent = Date.now();
       setGhost(make());
       return hold((m, end) => {
-        for (const q of m.getCoalescedEvents?.() ?? [m]) {
+        const all = m.getCoalescedEvents?.() ?? [];
+        for (const q of all.length ? all : [m]) {
           const a = at(q);
-          pts.push([a.x - p.x, a.y - p.y]);
+          pts.push([a.x - from.x, a.y - from.y]);
         }
         const s = make();
+        if (!end && s.t === "ink" && s.p.length > 12_000) {
+          // a very long line (shading): this much is put down, and it goes on as a new one
+          now.current.change([{ id, before: null, after: s }]);
+          const [x, y] = pts[pts.length - 1];
+          (from = { x: from.x + x, y: from.y + y }), (pts = [[0, 0]]), (id = newId()), (sent = Date.now());
+          return setGhost(make());
+        }
         if (end) (setGhost(null), now.current.change([{ id, before: null, after: s }]));
         else {
           setGhost(s);
@@ -306,7 +315,9 @@ export default forwardRef<BoardHandle, {
     const f = (e: KeyboardEvent) => keys.current(e);
     window.addEventListener("keydown", f);
     window.addEventListener("keyup", f);
-    return () => (window.removeEventListener("keydown", f), window.removeEventListener("keyup", f), doneRef.current());
+    const left = () => void (space.current = false); // (the keyup went to another window)
+    window.addEventListener("blur", left);
+    return () => (window.removeEventListener("blur", left), window.removeEventListener("keydown", f), window.removeEventListener("keyup", f), doneRef.current());
   }, []);
   const copy = () => {
     const c = sel.flatMap((id): Change[] => {
@@ -389,7 +400,10 @@ export default forwardRef<BoardHandle, {
   const paint = (c: number) => sync.change(chosen.flatMap((t) => ("c" in t.data ? [{ id: t.id, before: t.data, after: { ...t.data, c } }] : [])));
   const bigger = (k: number) => only?.data.t === "text" && sync.change([{ id: only.id, before: only.data, after: { ...only.data, s: Math.round(Math.min(96, Math.max(12, only.data.s * k))), w: Math.round(only.data.w * k) } }]);
   const p = sync.playing, pa = p && areaOf(p);
-  const seen = view(), all = around(list.map(areaOf)), lostAll = all && !list.some((t) => over(areaOf(t), seen));
+  const seen = view();
+  const [areas, setAreas] = useState<Area[]>([]); // measured once per change, not on every move of the mouse
+  useLayoutEffect(() => setAreas(list.map(areaOf)), [list]);
+  const all = around(areas), lostAll = all && !areas.some((a) => over(a, seen));
 
   // Milo stands left of what he's showing, or right of it when he'd be standing on something there
   const beside = (a: Area) => {
@@ -432,7 +446,7 @@ export default forwardRef<BoardHandle, {
             className={`bb-edit bb-${edit.data.t}`}
             aria-label="Write here"
             value={edit.data.text}
-            maxLength={edit.data.t === "text" ? 6000 : edit.data.t === "note" ? 3000 : 900}
+            maxLength={edit.data.t === "text" ? 6000 : edit.data.t === "note" ? 3000 : edit.data.t === "line" || edit.data.t === "arrow" ? 200 : 900}
             placeholder={edit.data.t === "note" ? "Write a note" : "Write"}
             style={{ left: edit.data.x, top: edit.data.y, width: "w" in edit.data ? edit.data.w : 160, minHeight: "h" in edit.data ? edit.data.h : undefined, ...(edit.data.t === "note" ? { background: COLORS[edit.data.c] } : { color: edit.data.t === "text" && "c" in edit.data ? COLORS[edit.data.c] : undefined }), fontSize: edit.data.t === "text" ? edit.data.s : edit.data.t === "note" ? 17 : 16 }}
             onChange={(e) => setEdit({ ...edit, data: { ...edit.data, text: e.target.value } as Shape })}

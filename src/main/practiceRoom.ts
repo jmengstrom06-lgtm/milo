@@ -52,8 +52,9 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
   const draw = (r: Room, u: string | null, id: string, data: unknown) => {
     const had = r.board.get(id);
     if (data === null && (!had || had.gone)) return;
-    const core = (d: unknown) => JSON.stringify({ ...(d as object), x: 0, y: 0, x2: 0, y2: 0, w: 0, h: 0, c: 0 });
-    r.board.set(id, { room_id: r.room.id, id, added_by: had && !had.gone && (data === null || core(had.data) === core(data)) ? had.added_by : u, data: data ?? {}, gone: data === null, rev: ++r.rev });
+    const core = (d: unknown) => JSON.stringify({ ...(d as object), x: 0, y: 0, x2: 0, y2: 0, w: 0, h: 0, c: 0, m: 0 });
+    const same = !!had && !had.gone && data !== null && core(had.data) === core(data), m = same ? (had!.data as { m?: unknown }).m : undefined; // (moved: whoever made it still made it)
+    r.board.set(id, { room_id: r.room.id, id, added_by: had && !had.gone && (data === null || same) ? had.added_by : u, data: data === null ? {} : m ? { ...(data as object), m } : data, gone: data === null, rev: ++r.rev });
   };
   const placed = (r: Room): Placed[] => {
     const name = (u: unknown) => (u === null ? "Milo" : String(r.people.find((p) => p.user_id === u)?.display_name ?? "someone"));

@@ -379,17 +379,23 @@ log shows `barge_dropped`, no `lesson_line`).
 - **On the Mac:** box a problem. The log's `lat` lines give the times: `look_go` to `first_step_ready` should be under 6 s. Also box two
   problems (he asks how to go through them), and one with parts a, b, c.
 
+### Talk into the box, chats by class, Library search (Dec 27, new Home base only)
+- `tests/chats.test.ts` (which class a chat belongs to, the search). By hand: the mic puts your words in the box and sends nothing;
+  "Talk to Milo" is the other button; a chat can be moved, renamed, deleted; Library finds past chats by their words.
+
 ### Friends (Dec 27, new Home base only; the server is NOT switched on)
-- **The room (Dec 27, later):** one shared screen, tools on top, talk beside it, one bar for friend or Milo. The rules are in
-  `src/renderer/home/base/roomLogic.ts` (`tests/roomLogic.test.ts`). In a browser: two students, wide and 820 px, both press
-  Start at once (one round), unsent words survive a switch, the split question comes back alone.
-- **Save to class:** a finished Snap offers "Save to <class>" only for the class page it was pressed on; a cancelled box or a
-  snap from elsewhere offers "Save to a class". Nothing is saved without the click.
+- **The open screen (Dec 27, night):** one screen both students draw on, a short toolbar and one searchable Tools menu top left, the
+  chat top right (opens and closes), one bar to Milo at the bottom. Why: project doc `claude/aevos-open-screen-dec27.md`.
+  `tests/openScreen.test.ts` (sync, offline, Milo one step at a time, tips), `tests/roomBoard.test.ts` (shapes, layout, the SQL rules, a
+  full screen), `tests/roomLogic.test.ts`. In a browser, two students at 1320 and 820 px: draw, move, undo, chat, both Milos teach, a quiz
+  both answer, a past chat and a Library note put up, wifi off and on, words and drawings kept on the way out and back. The Mac check
+  `friends-room` does it in the real app with Sam. `backend/milo/roomBoard.ts` is a copy of `src/main/roomBoard.ts` (a test keeps them the same).
+- **Not proven:** the real server, Milo's real drawings (tests use a stand-in), two people on two Macs.
 - **Tests:** `tests/friendsTwo.test.ts` (two pretend students on the real rules, a throwaway Postgres; a third who tries to get in),
   `tests/roomServer.test.ts` (the server's own Milo code, run on those rules with a fake AI),
   `tests/friends.test.ts` (no server: addresses, errors, what Milo is told, the practice room), `tests/studyRoomsSql.test.ts` (the rules).
 - **Rules:** one channel, `milo:friends`. A room gets the class name, the topic and the name they typed, what they write, and what they put on
   the table with their own click: nothing else, ever. The other one's words are shown as plain text. `backend/milo/roomMilo.ts` is a copy of
   `src/main/roomMilo.ts` (a test keeps them the same). Only the server writes as Milo.
-- **Switching it on (Jake's call, together):** the migration `20261226000000_study_rooms.sql`, then the `milo` function with the `room` route,
+- **Switching it on (Jake's call, together):** the migrations `20261226000000_study_rooms.sql` and `20261228000000_study_room_board.sql`, then the `milo` function with the `room` route,
   on the test copy first. Until then the page offers a practice room with Sam, who is pretend.

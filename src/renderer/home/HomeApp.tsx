@@ -423,6 +423,7 @@ export default function HomeApp() {
       chatIdRef.current = id;
       setChatId(id);
       fresh = { id, title: m.text.replace(/ \(for [^()]+\)$/, "").slice(0, 60), classId: startIn.current ?? classIn(m.text, classes), at: Date.now(), messages: [] };
+      startIn.current = null; // for this one only
     }
     const target = id;
     setChats((all) => {
@@ -468,6 +469,7 @@ export default function HomeApp() {
     M.home.route(text);
   };
   const newChat = () => {
+    startIn.current = null;
     setChatId(null);
     chatIdRef.current = null;
     setView(base ? "home" : "chat");

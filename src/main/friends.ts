@@ -203,7 +203,8 @@ export function makeFriends(server: () => RoomServer) {
       out(async (s, me) => {
         const put = mine.slice(0, 60).flatMap((x) => {
           const data = x.data === null ? null : cleanShape(x.data);
-          return /^[A-Za-z0-9_-]{1,40}$/.test(x.id) && (data || x.data === null) ? [{ id: x.id, data }] : [];
+          const id = x.id.startsWith("ptr-") ? `ptr-${me}`.slice(0, 40) : x.id; // one pointer each, however often the room is opened
+          return /^[A-Za-z0-9_-]{1,40}$/.test(id) && (data || x.data === null) ? [{ id, data }] : [];
         });
         if (put.length) await s.rpc("study_room_draw", { p_room: room, p_shapes: put });
         const rows = await s.select("study_room_board", { cols: ["id", "added_by", "data", "gone", "rev"], eq: { room_id: room }, gt: { rev: String(Math.max(0, Math.floor(since) || 0)) }, order: "rev", limit: BOARD_ROWS });

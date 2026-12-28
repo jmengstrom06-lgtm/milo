@@ -5,7 +5,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
-import { fromMilo, type Placed } from "./roomBoard.ts";
+import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -191,7 +191,10 @@ async function room(req: Request, token: string, uid: string) {
   if (item && (!on || (how === "over" && !on.revealed_at))) return json(409, { error: "not_ready" });
   if (!(await allow(uid, "claude", 1))) return json(429, { error: "limit", text: LIMIT_TEXT });
   const nameOf = (u: string) => people.find((m) => m.user_id === u)?.display_name ?? "someone who left";
-  const board = drawn.data.reverse().map((x) => ({ id: x.id, by: x.added_by ? nameOf(x.added_by) : "Milo", milo: !x.added_by, data: x.data })) as Placed[];
+  const board = drawn.data.reverse().flatMap((x): Placed[] => {
+    const data = cleanShape(x.data); // (a changed app can store any object: only real shapes count)
+    return data ? [{ id: x.id, by: x.added_by ? nameOf(x.added_by) : "Milo", milo: !x.added_by, data }] : [];
+  });
   const picture = typeof b.picture === "string" && PICTURE.test(b.picture) ? b.picture : undefined;
   const seen: RoomSeen = {
     board,

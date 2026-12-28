@@ -312,6 +312,11 @@ export function AskBox(p: {
   const [how, setHow] = useState<Kind>("together");
   const own = p.draft.trim();
   const d = useDictation(p.M, p.paused, (t) => (p.setDraft(joined(p.draft, t)), window.setTimeout(() => p.inputRef.current?.focus(), 30)), p.onRecording);
+  const talk = !!p.talking;
+  useEffect(() => {
+    if (talk) d.cancel(); // (talking with him by the shortcut: one microphone at a time)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [talk]);
   useEffect(() => {
     if (p.deploy) setItem(p.picked ?? p.items[0] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps

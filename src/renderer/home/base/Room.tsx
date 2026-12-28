@@ -7,7 +7,7 @@ import { boundsOf, startShapes, type Shape } from "../../../main/roomBoard";
 import MathText from "../../MathText";
 import Board, { type BoardHandle, type Picked } from "./Board";
 import { pictureOf, smallImage } from "./boardDraw";
-import { newId, useBoard } from "./boardSync";
+import { forgetBoard, newId, useBoard } from "./boardSync";
 import { Glyph, ToolBar, type Use } from "./BoardTools";
 import { findChats, newest, has, type PastChat } from "./chats";
 import { joined, Speaking, useDictation } from "./Dictate";
@@ -36,7 +36,7 @@ const drafts = new Map<string, { ask: string; talk: string }>();
 /** What they have written or picked on the shared screen and not sent yet. It is there again when they come back to it. */
 type Desk = Map<string, unknown>;
 const desks = new Map<string, Desk>();
-export const forget = (room: string) => (drafts.delete(room), desks.delete(room));
+export const forget = (room: string) => (drafts.delete(room), desks.delete(room), forgetBoard(room));
 function useDesk<T>(desk: Desk, key: string, start: T): [T, (v: T | null) => void] {
   const [v, setV] = useState<T>(() => (desk.has(key) ? (desk.get(key) as T) : start));
   return [v, (x) => (x === null ? (desk.delete(key), setV(start)) : (desk.set(key, x), setV(x)))];
@@ -494,7 +494,7 @@ export function Room({ M, id, paused, chats, onGone, onList, onKnock, onRecordin
       if (isNew && t.mine) (setPick((q) => ({ ...q, kind: "move" })), board.current?.show({ ...at, w, h }));
     }
     // a card whose thing was taken off goes too
-    for (const t of sync.list) if (t.data.t === "card" && t.who === "me" && known.current.has(t.data.item) && !r.things.some((x) => x.id === (t.data as { item: string }).item)) sync.change([{ id: t.id, before: t.data, after: null }]);
+    for (const t of sync.list) if (t.data.t === "card" && t.who === "me" && known.current.has(t.data.item) && !r.things.some((x) => x.id === (t.data as { item: string }).item)) sync.drop(t.id);
   }, [r, sync.ready, sync.list.length]);
   const told = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -715,9 +715,10 @@ export function Room({ M, id, paused, chats, onGone, onList, onKnock, onRecordin
     const t = r.things.find((x) => x.id === item), c = cardOf(item);
     if (t && !t.mine) return setNote(`Only ${t.by} can take that off.`);
     if (!window.confirm("Take this off the screen for both of you?")) return;
-    void act("take", { do: "take", item }).then((ok) => ok && c && syncRef.current.change([{ id: c.id, before: c.data, after: null }]));
+    void act("take", { do: "take", item }).then((ok) => ok && c && syncRef.current.drop(c.id));
   };
-  const bring = (title: string, text: string) => {
+  const bring = (title: string, all: string) => {
+    const text = all.length > 19_900 ? `${all.slice(0, 19_900)}\n\n(It was longer. This is the first part.)` : all;
     const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0), h = Math.min(340, 74 + lines * 23); // as tall as its words, then it scrolls
     putUp(420, h, (x, y) => [{ t: "doc", x, y, w: 420, h, title, text }]);
     close();
