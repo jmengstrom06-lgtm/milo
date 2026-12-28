@@ -2525,7 +2525,7 @@ export default function App() {
     setGp(null);
   };
   const startHomework = async (text: string, byVoice: boolean, hw: { target: string; here: boolean }, preset?: { title: string; course: string; due: string }) => {
-    if (preset && onlyTeach(preset)) return void teachFirst(preset); // (a test is theirs alone)
+    if (preset && onlyTeach(preset)) return void readyFor(preset); // (a test is theirs alone)
     const id = ++hwRun.current;
     hush();
     setChatOpen(false);
@@ -2540,8 +2540,8 @@ export default function App() {
       }
       const cls = hw.target && !preset ? await window.milo.kit.classFor(hw.target).catch(() => null) : null;
       const words = [hw.target, cls?.name, cls?.code].filter(Boolean).map((w) => String(w).toLowerCase());
-      const item = preset ?? items.find((it) => !words.length || words.some((w) => `${it.course} ${it.title}`.toLowerCase().includes(w)));
-      if (item && onlyTeach(item)) return void teachFirst(item);
+      const item = preset ?? items.find((it) => (!words.length && !onlyTeach(it)) || words.some((w) => `${it.course} ${it.title}`.toLowerCase().includes(w)));
+      if (item && onlyTeach(item)) return void readyFor(item);
       const course = item?.course || cls?.name || hw.target;
       // The fast, sure way: read the assignment straight from D2L and open its page for them. Clicking through
       // Chrome is only the fallback (it stalls on sign-in pages and slow loads).
@@ -3355,6 +3355,11 @@ export default function App() {
   const doItForMeRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   const teachFirstRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   /** Teach the material behind an assignment first (a short lesson + practice), then they can do it. */
+  /** A test, however he was asked for it: he says why, then gets them ready. */
+  const readyFor = async (item: { title: string; course: string; due: string }) => {
+    await say("You take this one yourself. I'll get you ready for it.");
+    await teachFirst(item);
+  };
   const teachFirst = async (item: { title: string; course: string; due: string }) => {
     bb("assign_teach", { course: item.course });
     let about = "";
@@ -3533,7 +3538,7 @@ export default function App() {
     setTimeout(() => !done && ((done = true), off()), 10 * 60e3);
   };
   const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" } = {}) => {
-    if (onlyTeach(item)) return void teachFirst(item); // (a test is theirs alone, however he was asked)
+    if (onlyTeach(item)) return void readyFor(item); // (a test is theirs alone, however he was asked)
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;

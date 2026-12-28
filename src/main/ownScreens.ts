@@ -54,7 +54,7 @@ export function ownScreens(o: { dir: () => string; milo: (seen: RoomSeen, how: R
           big = Math.max(big, all.length);
           await fs.promises.mkdir(o.dir(), { recursive: true });
           await fs.promises.writeFile(`${file}.part`, all, { mode: 0o600 });
-          if (room() && before === flushed) await fs.promises.rename(`${file}.part`, file); // (all of it or none of it)
+          if (room() && before === flushed) fs.renameSync(`${file}.part`, file); // (all of it or none of it)
           else await fs.promises.rm(`${file}.part`, { force: true }); // (deleted, or saved at quit, while it was being written)
         } else await fs.promises.rm(file, { force: true });
       } catch (e) {
@@ -64,7 +64,7 @@ export function ownScreens(o: { dir: () => string; milo: (seen: RoomSeen, how: R
     }
     writing = null;
   };
-  const later = () => void (timer ??= setTimeout(() => void save(), Math.max(o.wait ?? 1200, big / 2000)));
+  const later = () => void (timer ??= setTimeout(() => void save(), Math.max(o.wait ?? 1200, Math.min(5000, big / 2000))));
   const flush = () => {
     if (timer) clearTimeout(timer);
     timer = null;

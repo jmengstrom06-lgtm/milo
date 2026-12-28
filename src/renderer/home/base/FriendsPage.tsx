@@ -11,7 +11,7 @@ export { left, projectText } from "./Room";
 type Milo = Window["milo"];
 const when = (at: string) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 export type Screen = { id: string; className: string; topic: string; at: string; things: number };
-export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide, chats, onRecording, open, onOpened }: { /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
+export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide, chats, onRecording, open, onOpened }: { /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string; own?: boolean } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
   const [rooms, setRooms] = useState<RoomRow[] | null>(null);
   const [off, setOff] = useState(false);
   const [practice, setPractice] = useState(false);
@@ -53,7 +53,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   useEffect(() => {
     if (!open) return;
     opened.current();
-    if ("id" in open) return enter(open.id);
+    if ("id" in open) return enter(open.id, open.own ? "own" : undefined);
     void M.friends<{ id: string }>({ do: "screen", className: open.className, topic: open.topic ?? "" }).then((x) => (x.ok ? enter(x.id, "own") : setNote(x.text)), () => setNote("I couldn't open a screen. Try again."));
   }, [open, M]);
   /** From my own screen to one with a friend: a new room, with what I chose to bring. "" when it worked. */

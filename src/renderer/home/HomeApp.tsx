@@ -423,13 +423,15 @@ export default function HomeApp() {
       if (askedAt.current === at && last?.role === "user" && !busyNow.current) appendToChat({ role: "milo", text: "I didn't get an answer to that one. Try again, or say it another way.", at: Date.now() }, id);
     }, wait);
   };
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
   /** `into`: the chat this belongs to, when it was asked a while ago and they may be in another one by now. */
   const startIn = useRef<string | null>(null); // the class page a new chat is started from
   const appendToChat = (m: Msg, into?: string | null) => {
     // Pick the chat first (outside the state update, which React may run twice)
-    if (into && !loadChats().some((c) => c.id === into)) return; // (they deleted that chat meanwhile)
+    if (into && !chatsRef.current.some((c) => c.id === into) && !loadChats().some((c) => c.id === into)) return; // (they deleted that chat meanwhile)
     let id = into || chatIdRef.current;
     let fresh: Chat | null = null;
     if (!id) {
@@ -527,7 +529,7 @@ export default function HomeApp() {
   const [dropping, setDropping] = useState(false);
   useEffect(() => {
     // a file dropped beside the box does nothing, instead of opening itself in place of Aevos
-    const stop = (e: DragEvent) => e.preventDefault();
+    const stop = (e: DragEvent) => e.dataTransfer?.types.includes("Files") && e.preventDefault();
     window.addEventListener("dragover", stop);
     window.addEventListener("drop", stop);
     return () => (window.removeEventListener("dragover", stop), window.removeEventListener("drop", stop));
@@ -800,7 +802,7 @@ export default function HomeApp() {
     if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording, open: win.seen });
   }, [base, win, gone, reads, screenOut, recording, asked]);
   // the open screens: my own, and the rooms I share. Where to pick up again, on Home and on the class page
-  const [openScreen, setOpenScreen] = useState<{ id: string } | { className: string; topic?: string } | null>(null);
+  const [openScreen, setOpenScreen] = useState<{ id: string; own?: boolean } | { className: string; topic?: string } | null>(null);
   const [screens, setScreens] = useState<(Screen & { friend?: string })[]>([]);
   const [review, setReview] = useState<{ name: string; n: number } | null>(null);
   useEffect(() => {
@@ -816,7 +818,7 @@ export default function HomeApp() {
     });
     return () => void (over = true);
   }, [base, view, classId, classes]);
-  const toScreen = (to: { id: string } | { className: string; topic?: string }) => (setOpenScreen(to), setView("friends"));
+  const toScreen = (to: { id: string; own?: boolean } | { className: string; topic?: string }) => (setOpenScreen(to), setView("friends"));
   const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
   const [toolCourse, setToolCourse] = useState<string | null>(null);
   useEffect(() => {
@@ -1052,7 +1054,7 @@ export default function HomeApp() {
                 <div className="bx-resume" role="group" aria-label="Pick up where you left off">
                   <span>Pick up</span>
                   {screens.slice(0, 2).map((x) => (
-                    <button key={x.id} onClick={() => toScreen({ id: x.id })}>
+                    <button key={x.id} onClick={() => toScreen({ id: x.id, own: !x.friend })}>
                       <b>{x.friend ? `You and ${x.friend}` : "Your screen"}</b> {[x.className, x.topic].filter(Boolean).join(", ")}
                     </button>
                   ))}
@@ -2835,7 +2837,7 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
 }
 
 /** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
-function ClassPage({ onStart, screens = [], onScreen, tools, onFriend, work = [], onWork, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onStart?: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string; kind?: string }) => void; screens?: (Screen & { friend?: string })[]; onScreen?: (to: { id: string } | { className: string; topic?: string }) => void; onFriend?: () => void; /** what Milo worked out for this class, newest first */ work?: WorkItem[]; onWork?: (id: string) => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+function ClassPage({ onStart, screens = [], onScreen, tools, onFriend, work = [], onWork, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onStart?: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string; kind?: string }) => void; screens?: (Screen & { friend?: string })[]; onScreen?: (to: { id: string; own?: boolean } | { className: string; topic?: string }) => void; onFriend?: () => void; /** what Milo worked out for this class, newest first */ work?: WorkItem[]; onWork?: (id: string) => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
@@ -2919,7 +2921,7 @@ function ClassPage({ onStart, screens = [], onScreen, tools, onFriend, work = []
             </button>
           </div>
           {screens.slice(0, 5).map((x) => (
-            <button key={x.id} onClick={() => onScreen({ id: x.id })}>
+            <button key={x.id} onClick={() => onScreen({ id: x.id, own: !x.friend })}>
               <b>{x.topic || "No topic yet"}</b>
               <span>{x.friend ? `With ${x.friend}` : "Just you"}</span>
               <em>{new Date(x.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</em>

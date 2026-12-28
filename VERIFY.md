@@ -390,6 +390,10 @@ log shows `barge_dropped`, no `lesson_line`).
   full screen), `tests/roomLogic.test.ts`. In a browser, two students at 1320 and 820 px: draw, move, undo, chat, both Milos teach, a quiz
   both answer, a past chat and a Library note put up, wifi off and on, words and drawings kept on the way out and back. The Mac check
   `friends-room` does it in the real app with Sam. `backend/milo/roomBoard.ts` is a copy of `src/main/roomBoard.ts` (a test keeps them the same).
+- **Files and my own screens (Dec 28):** `tests/filesAndScreens.test.ts` (Excel, CSV, odd and huge files, what goes in a question about a file,
+  screens there after a restart and a quit mid-save, quiz marks, a test is only ever taught). In a browser WITH the page's own content rules
+  (a test that bypasses them hides broken pictures): a PDF as pages, Word, Excel as a table, drop, paste, a scan, a quiz to the study plan,
+  Wrap up, bring a friend. The Mac check `own-screen` does the PDF in the real app.
 - **Not proven:** the real server, Milo's real drawings (tests use a stand-in), two people on two Macs.
 - **Tests:** `tests/friendsTwo.test.ts` (two pretend students on the real rules, a throwaway Postgres; a third who tries to get in),
   `tests/roomServer.test.ts` (the server's own Milo code, run on those rules with a fake AI),

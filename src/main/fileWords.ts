@@ -62,6 +62,7 @@ export function xlsxSheets(buf: Buffer): { parts: Part[]; cut: boolean } {
   let left = 90e6, cut = false;
   const read = (n: string) => {
     const f = files.get(n);
+    if (f && left <= 0) cut = true;
     if (!f || left <= 0) return "";
     // too big to open whole: its first part, as much as fits
     for (let all = f.data(), n = all.length; n > 200 || n === all.length; n = Math.floor(n / 2)) {

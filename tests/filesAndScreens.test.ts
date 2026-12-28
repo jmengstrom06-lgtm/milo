@@ -182,6 +182,7 @@ it("a test is only ever taught; a practice one is fair game", () => {
   expect(onlyTeach({ title: "Practice quiz 4" })).toBe(false);
   expect(onlyTeach({ title: "Review Quiz 2", kind: "quiz" })).toBe(true); // the school says it is one
   expect(onlyTeach({ title: "Unit 2 Assessment" })).toBe(true);
-  expect(onlyTeach({ title: "Lab test report" })).toBe(false);
+  for (const t of ["Lab Test 2", "Unit test 3", "Exam 2", "Take-home midterm"]) expect(onlyTeach({ title: t, kind: "assignment" }), t).toBe(true);
+  for (const t of ["Lab test report", "Hypothesis test homework", "t-test problem set", "Self-assessment reflection", "Test Homework 9", "Test Essay 2", "Final paper"]) expect(onlyTeach({ title: t }), t).toBe(false);
   expect(onlyTeach({ title: "Chapter 10 homework" })).toBe(false);
 });

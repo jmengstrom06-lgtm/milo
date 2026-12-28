@@ -28,7 +28,7 @@ export async function readFile(M: Milo, file: File, wide = 1400): Promise<Got> {
 }
 /** data: to a Blob, without fetch (the page may not load addresses). */
 /** The files in a paste. Word and Excel put a picture of the words next to the words: then it is the words they want. */
-export const pasted = (d: DataTransfer | null): File[] => (d && !d.getData("text/plain").trim() ? [...d.files] : []);
+export const pasted = (d: DataTransfer | null): File[] => (d && !(d.getData("text/plain").trim() && (d.types.includes("text/html") || d.types.includes("text/rtf"))) ? [...d.files] : []);
 export async function blobOf(src: string): Promise<Blob> {
   const at = src.indexOf(","), raw = atob(src.slice(at + 1)), b = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
