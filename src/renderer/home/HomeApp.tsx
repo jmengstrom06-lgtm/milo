@@ -12,7 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
-import { asksWhatHeDoes, guideFor } from "../../main/aevosGuide";
+import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
@@ -469,6 +469,11 @@ export default function HomeApp() {
     const text = raw.trim();
     if (base && files.list.length) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
+    // "Want me to open it?" answered right under it: a yes opens it, a no is the end of it
+    const l = base && !paused?.on && view === "chat" ? chatsRef.current.find((c) => c.id === chatIdRef.current)?.messages.filter((m) => m.role !== "work") ?? [] : [];
+    const page = l.at(-1)?.role === "milo" && l.at(-2)?.role === "user" ? offered(l.at(-2)!.text, l.at(-1)!.text) : null;
+    if (page && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|open it)(?: please)?[\s.!]*$/i.test(text)) return setDraft(""), goTo({ place: page });
+    if (page && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text)) return setDraft(""), appendToChat({ role: "user", text, at: Date.now() }), appendToChat({ role: "milo", text: "Okay.", at: Date.now() + 1 });
     // "open my library", "start a new chat in stats": he goes there, and no chat is made of it. (Two classes that fit: he asks, below)
     const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;

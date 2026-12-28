@@ -31,15 +31,15 @@ export const GUIDE: readonly GuideEntry[] = [
   {
     id: "lecture", name: "Lecture listener",
     what: "I listen to your class, stay quiet, and turn it into notes and flashcards filed under the right class.",
-    how: "Say or type “listen to my lecture”, or click All tools, Study, Listen to my lecture. When class ends, say “class is over”. The notes land in your Library. The audio is deleted once it is turned into text. Check that your professor allows recording. Settings has a switch for each class.",
+    how: "Say or type “listen to my lecture”, or click All tools, Study, Listen to my lecture. When class ends, say “class is over”. The notes land in your Library. The audio is deleted once your notes are made. Check that your professor allows recording. Settings has a switch for each class.",
     clicks: ["All tools", "Study", "Listen to my lecture", "Library", "Settings"],
-    names: ["lecture listener", "listen to (?:my |a |the )?(?:lectures?|class|professor)", "record (?:my |a |the )?(?:lectures?|class)", "lecture (?:notes|recorder|recording|mode|tool)", "class recorder", "listen to lectures"], words: ["lectures?", "recording"],
+    names: ["lecture listener", "listen to (?:my |a |the )?(?:lectures?|class|professor)", "record (?:my |a |the )?(?:lectures?|class)", "lecture (?:recorder|recording|mode|tool)", "class recorder", "listen to lectures"], words: ["lectures?", "recording", "lecture notes"],
     tools: ["Listen to my lecture"], kinds: ["lecture"], place: "tools",
   },
   {
     id: "snap", name: "Snap and Solve",
     what: "You drag a box around a problem on your screen and I work it out step by step.",
-    how: "Click Solve, then Snap and Solve, or press ⌘⇧2, or say “let me pick an area”. You can save the answer to a class after.",
+    how: "Click Solve, then Snap and Solve, or type “let me pick an area”. You can save the answer to a class after. ⌘⇧2 also draws a box anywhere, then you tell me what to do with it.",
     clicks: ["Solve", "Snap and Solve"], names: ["snap (?:and|&|n) solve", "snap tool"], words: ["snap", "math solver"],
     tools: ["Snap and Solve"], kinds: ["look"],
   },
@@ -47,7 +47,7 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "homework", name: "Homework help",
     what: "I look at what's on your screen and teach it, give hints, or work it with you. You always turn it in yourself.",
     how: "Open the page, then say “help me with this”, or press ⌘⇧Y. For something that's due, click Deploy, pick it, and choose Teach me first, Do it with me or Do it for me. Exams and quizzes I only get you ready for.",
-    clicks: ["Deploy", "Teach me first", "Do it with me", "Do it for me"], names: ["homework (?:help|helper|tool)", "deploy(?: button)?", "teach me first", "do it (?:for|with) me(?: button| option)?"], words: ["homework", "assignments?"],
+    clicks: ["Deploy", "Teach me first", "Do it with me", "Do it for me"], names: ["homework (?:help|helper|tool)", "deploy button", "teach me first", "do it (?:for|with) me(?: button| option)?"], words: ["homework", "assignments?", "deploy"],
     tools: ["What's on my screen"], kinds: ["lesson"],
   },
   {
@@ -68,7 +68,7 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "graph", name: "Graph it and Sketch",
     what: "I graph equations with sliders you can move, and draw diagrams.",
     how: "Click Solve, then Graph it, and type the equation. Or say “open sketch”.",
-    clicks: ["Solve", "Graph it"], names: ["graph it", "graphing (?:tool|calculator)", "sketch(?:pad| pad| app| tool)?"], words: ["graphs?", "graphing", "drawing"],
+    clicks: ["Solve", "Graph it"], names: ["graph it", "graphing tool", "sketch(?:pad| pad| app| tool)"], words: ["graphing calculator", "sketch", "graphs?", "graphing", "drawing"],
     tools: ["Graph it"],
   },
   {
@@ -89,28 +89,28 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "discussion", name: "Discussion posts",
     what: "I draft this week's D2L discussion post or a reply in your style. You post it yourself.",
     how: "Click Write, then Discussion post, or say “do my discussion post”.",
-    clicks: ["Write", "Discussion post"], names: ["discussion (?:posts?|board)(?: tool| helper)?"],
+    clicks: ["Write", "Discussion post"], names: ["discussion post (?:tool|helper)"], words: ["discussion (?:posts?|boards?)"],
     tools: ["Discussion post"], kinds: ["discussion"],
   },
   {
     id: "cite", name: "Citations",
     what: "I cite the page you have open, or build a works cited page in MLA or APA.",
     how: "Say “cite this page” or “make my works cited page”. Both are in All tools, under Write.",
-    clicks: ["All tools", "Write"], names: ["citations? (?:tool|maker|generator)", "cite (?:a|this) page", "works cited(?: page| tool)?"], words: ["citations?"],
+    clicks: ["All tools", "Write"], names: ["citations? (?:tool|maker|generator)", "cite (?:a|this) page", "works cited tool"], words: ["works cited(?: page)?", "citations?"],
     tools: ["Works cited page", "Cite this page"], kinds: ["cite"],
   },
   {
     id: "research", name: "Research",
     what: "I look things up live and give you the sources, or find scholarly ones for a paper.",
     how: "Click Research, then Find sources or Look it up. Or say “look up” and your question.",
-    clicks: ["Research", "Find sources", "Look it up"], names: ["research tool", "find sources", "source finder"], words: ["research", "sources"],
+    clicks: ["Research", "Find sources", "Look it up"], names: ["research tool", "source finder"], words: ["research", "sources"],
     tools: ["Find sources", "Look it up", "Summarize this page"], kinds: ["research", "screen_question"],
   },
   {
     id: "study", name: "Study tools",
     what: "I make study guides from your class files, flashcards, practice problems, practice tests and short lessons.",
     how: "Click Study, then Study guide, Flashcards or Practice problems. Teach me and Quiz me are in All tools. Or say “quiz me on this page”. Open a class first and they already know which class.",
-    clicks: ["Study", "Study guide", "Flashcards", "Practice problems", "Teach me", "Quiz me", "All tools"], names: ["study (?:tools?|guide (?:maker|tool)|guides)", "flash ?cards? (?:maker|tool)", "quiz (?:maker|mode|tool)", "practice (?:test|problem)s? (?:maker|tool)"], words: ["flash ?cards?", "study guides?", "quizzes", "practice (?:tests?|problems?)"],
+    clicks: ["Study", "Study guide", "Flashcards", "Practice problems", "Teach me", "Quiz me", "All tools"], names: ["study (?:tools?|guide (?:maker|tool))", "flash ?cards? (?:maker|tool)", "quiz (?:maker|mode|tool)", "practice (?:test|problem)s? (?:maker|tool)"], words: ["flash ?cards?", "study guides?", "quizzes", "practice (?:tests?|problems?)"],
     tools: ["Study guide", "Flashcards", "Practice problems", "Teach me", "Quiz me"], kinds: ["kit", "in_app", "quiz"],
   },
   {
@@ -124,7 +124,7 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "screen", name: "Open screens and Friends",
     what: "One big screen to draw, write and drop files on, with me on it. Use it alone or with a friend.",
     how: "Click Friends, then Just me, With a friend (you get a code to send) or Enter a code. Each class page has it too. Or say “open friends”. If it says studying with a friend isn't switched on yet, you can try it with a pretend friend, Sam.",
-    clicks: ["Friends", "Just me", "With a friend", "Enter a code"], names: ["open screens?", "white ?board", "study rooms?", "(?:study|work) with (?:a |my )?friends?", "friends? (?:code|room|page|tool)", "invite (?:a |my )?friends?"], words: ["friends?", "shared screen"],
+    clicks: ["Friends", "Just me", "With a friend", "Enter a code"], names: ["open screens?", "(?:study|work) with (?:a |my )?friends?", "friends? (?:code|room|page|tool)", "invite (?:a |my )?friends?"], words: ["white ?boards?", "study rooms?", "friends?", "shared screen"],
     tools: ["Open screen"], place: "friends",
   },
   {
@@ -138,14 +138,14 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "due", name: "Due dates and grades",
     what: "I read what's due, your grades and your syllabus from D2L, and work out what you need on a final.",
     how: "Say “what's due this week?” or “what's my grade in” and the class. What's due and Final exam are in All tools, under Plan. Your school has to be connected.",
-    clicks: ["All tools", "Plan", "What's due", "Final exam"], names: ["due dates?", "deadline (?:tracker|tool|radar)", "grade (?:tracker|calculator|forecaster)", "final exam (?:tool|calculator)"], words: ["deadlines", "grades"],
+    clicks: ["All tools", "Plan", "What's due", "Final exam"], names: ["deadline (?:tracker|tool|radar)", "grade (?:tracker|calculator|forecaster)", "final exam (?:tool|calculator)"], words: ["due dates?", "deadlines", "grades"],
     tools: ["What's due", "Final exam"], kinds: ["brief", "classes"],
   },
   {
     id: "lockin", name: "Lock in",
     what: "A focus timer. I study beside you and pull you back when you drift to things like TikTok or YouTube.",
     how: "Say “lock in for 50 minutes”, or click All tools, then Lock in under Plan. Say “stop” to end it.",
-    clicks: ["All tools", "Lock in", "Plan"], names: ["lock ?-?in(?: mode| timer)?", "focus (?:mode|timer)", "pomodoro"], words: ["timer", "focus"],
+    clicks: ["All tools", "Lock in", "Plan"], names: ["lock ?-?in(?: mode| timer)?", "focus (?:mode|timer)"], words: ["timer", "focus", "pomodoro"],
     tools: ["Lock in"], kinds: ["lockin"],
   },
   {
@@ -159,7 +159,7 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "talk", name: "Talking to me",
     what: "You can talk instead of typing.",
     how: "Press ⌘⇧Space and speak, or click Talk to Milo. The small mic in the message box turns speech into typed words. To call me by name, say “turn on hands-free”, then start with my name. Say “mute” to stop me listening.",
-    clicks: ["Talk to Milo"], names: ["hands[- ]?free(?: mode)?", "talk (?:to (?:you|milo)|out loud)", "voice (?:mode|commands?)", "dictation", "speech to text"], words: ["mic(?:rophone)?", "voice"],
+    clicks: ["Talk to Milo"], names: ["hands[- ]?free(?: mode)?", "talk (?:to (?:you|milo)|out loud)", "voice (?:mode|commands?)", "speech to text"], words: ["dictation", "mic(?:rophone)?", "voice"],
   },
   {
     id: "library", name: "Library",
@@ -176,15 +176,27 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "connect", name: "Connecting school and Google",
-    what: "Your school's D2L gives me due dates and grades. Google gives me your calendar and Docs.",
+    what: "Your school's D2L gives me due dates and grades. Google gives me your calendar, Gmail and Docs.",
     how: "For school, click Connect at the top right, or D2L under Connections in Settings. For Google, click Connect next to Google in Settings.",
     clicks: ["Connect", "Settings"], names: ["connect (?:my )?(?:school|d2l|brightspace|google|calendar)(?: calendar| account)?", "connections"], words: ["d2l", "google"], place: "settings",
+  },
+  {
+    id: "mail", name: "Email and calendar",
+    what: "I check your Gmail and calendar, draft emails, and add events. Nothing is sent or added until you say yes.",
+    how: "Say “any new emails?”, “draft an email to my professor”, “what's on my calendar?” or “add study group to my calendar”. Google has to be connected in Settings.",
+    clicks: ["Settings"], names: ["(?:check|write|draft|send) (?:my )?e-?mails?", "e-?mail (?:tool|drafts?)"], words: ["e-?mails?", "gmail", "inbox", "events?"],
+  },
+  {
+    id: "memory", name: "Remembering things",
+    what: "I remember what you tell me, like your classes, exams and how you like help.",
+    how: "Say “remember that I study best at night”. What I know, and Forget everything, are in Settings.",
+    clicks: ["Forget everything", "Settings"], names: ["remember things(?: about me)?"], words: ["memory"], place: "settings",
   },
   {
     id: "did", name: "What Milo did, and undo",
     what: "A list of everything I've done, with Undo where it's possible.",
     how: "Click What Milo did in the sidebar, or say “what did you do?”. Say “undo that” to take back the last thing.",
-    clicks: ["What Milo did"], names: ["what (?:you|milo) did", "undo", "history of what you did"], words: ["activity"],
+    clicks: ["What Milo did"], names: ["what (?:you|milo) did", "history of what you did"], words: ["activity", "undo"],
     kinds: ["undo"], place: "did",
   },
   {
@@ -205,35 +217,35 @@ export const GUIDE: readonly GuideEntry[] = [
     id: "privacy", name: "Pausing and privacy",
     what: "I only look at your screen when you ask or while a job you started runs. Homework and your own screens are saved only on this Mac. What you ask me about goes to my AI so it can answer.",
     how: "Settings has the pause switch, quiet hours, what I'm allowed to use, and what I know about you, with Forget everything.",
-    clicks: ["Settings", "Forget everything"], names: ["pause (?:you|milo)", "quiet hours", "privacy", "what (?:do )?you know about me", "forget (?:everything|me)"], words: ["settings"], place: "settings",
+    clicks: ["Settings", "Forget everything"], names: ["pause (?:you|milo)", "quiet hours", "what (?:do )?you know about me", "forget (?:everything|me)"], words: ["privacy", "private"], place: "settings",
   },
   {
     id: "help", name: "Settings, shortcuts and feedback",
     what: "Settings has my voice, your account, connections, notifications and outfits.",
     how: "Click your name at the bottom left. Shortcuts: ⌘⇧H opens Aevos, ⌘⇧Space talks to me, ⌘⇧Y looks at your screen, ⌘⇧2 picks an area, ⌘K searches, ⌘N starts a new chat, ⌘⇧0 turns the mic on or off. To report a problem, say “send feedback”.",
-    clicks: [], names: ["(?:keyboard )?shortcuts?", "feedback", "report (?:a )?(?:bug|problem)", "change your voice", "settings page"], words: ["account", "notifications?"], place: "settings",
+    clicks: [], names: ["(?:keyboard )?shortcuts", "report (?:a )?(?:bug|problem)", "change your voice", "settings page"], words: ["account", "notifications?", "settings", "feedback", "shortcut"], place: "settings",
   },
 ] as const;
 
 const line = (e: GuideEntry) => `- ${e.name}: ${e.what}`;
 /** For his chat: everything there is, one line each. The same every time, so it is read from the cache. */
-export const guideIndex = (): string => `Aevos is the app they are using, and you are its agent. This list is everything you and Aevos can do:
+export const guideIndex = (): string => `Aevos is the app they are using, and you are its agent. These are its tools and pages:
 ${GUIDE.map(line).join("\n")}
-Questions about you or Aevos are answered from this list and the steps below it, never from a guess. Never say you don't have something that is on it. If they ask for something that isn't on it, say plainly that Aevos doesn't have it yet and name the closest thing that is. Never make up a button, menu, page or shortcut: when you don't have the steps, say to look in All tools or ask you to do it.`;
+Questions about you or Aevos are answered from this list and the steps below it, never from a guess. Never say you don't have something that is on it. If they ask for a tool or page that isn't on it, say you don't know of one in Aevos and name the closest thing that is. That is only about tools: anything you can simply answer, explain, write or do on their Mac, you still do. Never make up a button, menu, page or shortcut: when you don't have the steps, say to look in All tools or ask you to do it.`;
 
 // ---------- reading a question ----------
 const low = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
 /** The words as they typed them: no "(for <class>)" from a class page, no "hey Milo". */
 const asked = (raw: string) => low(raw).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[?.!\s]+$/, "").replace(/^(?:(?:hey|hi|ok|okay|so|um+|uh+|wait|and|but|also|milo|please)[ ,]+)+/, "");
 const SYSTEM = /\b(?:in|on|with|inside|does|is|using|about|of|to) (?:this |the |your )?(?:aevos|milo)(?:'s)?(?: (?:system|app|software|program))?\b|\b(?:in|on|with|inside|using|about|does) (?:this|the|your) (?:app|system|software|program|platform)\b|\b(?:aevos|milo) (?:have|has|do|does|can)\b|\bin here\b/;
-const NOUN = "(?:tools?|features?|buttons?|options?|app|mode|page|section|thing|system)";
+const NOUN = "(?:tools?|features?|buttons?|options?|app|mode)";
 const re = (l: readonly string[]) => new RegExp(`\\b(?:${l.join("|")})\\b`);
 const NAMES = GUIDE.map((e) => ({ e, name: re(e.names), word: e.words?.length ? re(e.words) : null }));
 /** The ways of asking about a tool, not asking for it. */
 const HAVE = /^(?:is|are) there\b|^(?:do|does|did) (?:you|we|i|it|this|aevos|milo|the app|this app)(?: (?:app|system|software))?(?: even| actually| also)? have\b|^(?:have you got|you have|you got)\b|^(?:can|could) (?:aevos|this app|the app|this system|this software)\b/;
 const HOW = /^(?:how (?:do|can|would|should|does|to|did)\b|where(?:'s| is| are| do| can| did| would)\b|what(?:'s| is| are| does| do)\b|(?:tell|show|teach) me (?:about|how to (?:use|find|open|start|get to|turn))\b|explain (?:how )?(?:to use )?(?:the|your)\b|i (?:can'?t|cannot|don'?t know how to|don'?t know where) (?:find|use|open|see|the)?)/;
-const USE = /\b(?:use|using|find|open|start|turn (?:on|off)|get to|set up|work|works|do|does|is|are|go|see|connect|add|change|delete|rename|report|make)\b/;
-const FILL = /\b(?:is|are|there|do|does|did|you|we|i|it|this|that|have|has|got|an?|the|my|your|any|some|sort|kind|type|of|in|on|with|for|to|how|where|what|what's|where's|which|can|could|would|should|use|using|find|open|start|turn|off|get|set|up|work|works|go|see|connect|add|change|me|tell|show|teach|about|explain|actually|even|also|here|inside|out|please|know|don't|can't|cannot|aevos|milo|milo's|app|system|software|program|platform|tools?|features?|buttons?|options?|mode|page|section|thing|called|like|built|exactly|now|again|and|or)\b/g;
+const USE = /\b(?:about|use|using|find|open|start|turn (?:on|off)|get to|set up|work|works|do|does|is|are|go|see|connect|add|change|delete|rename|report|make)\b/;
+const FILL = /\b(?:turn on|turn off|is|are|there|do|does|did|you|we|i|it|have|has|got|an?|the|my|your|any|some|sort|kind|type|to|how|where|what|what's|where's|which|can|could|would|should|use|using|find|open|start|turn|off|get|set|up|work|works|go|see|connect|add|change|me|tell|show|teach|explain|actually|even|also|here|inside|out|please|know|don't|can't|cannot|aevos|milo|milo's|app|system|software|program|platform|tools?|features?|buttons?|options?|mode|page|section|thing|called|like|built|exactly|now|again|and|or)\b/g;
 
 /** One question about one thing he has: that entry. Null when it is anything else, which his chat (with the guide) answers.
  *  Strict on purpose: "is there a quiz tomorrow" and "how do I graph a parabola" are about school, not about him. */
@@ -248,11 +260,14 @@ export function guideFor(raw: string): GuideEntry | null {
   const one = best.length === 1 ? best[0] : !best.length && hits.length === 1 ? hits[0] : null;
   if (!one) return null;
   // nothing else may be left in the line: what is left is what they are really asking about
-  const left = t.replace(new RegExp(one.name.source, "g"), " ").replace(one.word ? new RegExp(one.word.source, "g") : /$^/, " ").replace(FILL, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  const left = t.replace(/^(?:tell|show|teach) me (?:about|how to)\b/, " ").replace(new RegExp(SYSTEM.source, "g"), " ").replace(new RegExp(one.name.source, "g"), " ").replace(one.word ? new RegExp(one.word.source, "g") : /$^/, " ").replace(FILL, " ").replace(/[^a-z0-9]+/g, " ").trim();
   return left ? null : one.e;
 }
 /** What he says to it: true, short, and the same every time. */
-export const guideSays = (raw: string, e: GuideEntry): string => `${HAVE.test(asked(raw)) ? "Yes. " : ""}${e.what} ${e.how}`;
+export const guideSays = (raw: string, e: GuideEntry, aloud = false): string => `${HAVE.test(asked(raw)) ? "Yes. " : ""}${e.what} ${aloud ? e.how.match(/^.*?[.?!](?=\s|$)/)?.[0] ?? e.how : e.how}`; // (out loud: the first way in is enough)
+const OFFER = "Want me to open it?", OFFER_ALL = "Want me to open All tools?";
+/** The page his last line offered to open, from the chat itself: what they asked, and what he said. */
+export const offered = (question: string, said: string) => (said.endsWith(OFFER_ALL) ? ("tools" as const) : said.endsWith(OFFER) ? guideFor(question)?.place ?? null : null);
 
 /** The steps his chat needs for this question: the entries it may be about, from what was just said. "" for anything else. */
 export function guideSteps(said: string[]): string {

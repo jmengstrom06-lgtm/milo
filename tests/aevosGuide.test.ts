@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { asksWhatHeDoes, CAN_DO, GUIDE, guideFor, guideIndex, guideSays, guideSteps } from "../src/main/aevosGuide";
+import { asksWhatHeDoes, CAN_DO, GUIDE, guideFor, guideIndex, guideSays, guideSteps, offered } from "../src/main/aevosGuide";
 import { AEVOS_PLACES } from "../src/main/aevosPlaces";
 import { chatPrompt, setNewHome } from "../src/main/brain";
 import { lectureCommand } from "../src/main/lectureNotes";
@@ -49,7 +49,7 @@ describe("the guide is true", () => {
     it(`${e.name}: every line to say does something, without the AI router`, () => {
       const PARTS: Record<string, string> = { "write a 3 page paper on": " the moon", "what's my grade in": " statistics", "look up": " why the sky is blue", "my classes are": " stats and biology" };
       // read by the AI router: each is a real case in evals/router.cases.ts or a line in its own description
-      const ROUTER = ["build me a GPA calculator", "help me with this", "do my discussion post", "look up", "what's my grade in", "open spotify"];
+      const ROUTER = ["any new emails?", "build me a GPA calculator", "help me with this", "do my discussion post", "look up", "what's my grade in", "open spotify"];
       for (const s of said(e.how)) {
         const t = s + (PARTS[s] ?? ""), to = whereGoes(t), p = parse(t, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind;
         const does = to !== "router" || !!aevosLocal(t, []) || !!lectureCommand(t) || !!controlWords(t) || p !== "chat" || ROUTER.includes(s);
@@ -93,6 +93,11 @@ describe("a question about him gets the true answer", () => {
     ["what are the keyboard shortcuts", "help"],
     ["can I study with a friend in this app", null], // (looser: his chat answers it, with the guide)
     ["how do I report a bug", "help"],
+    ["where are the settings in this app", "help"],
+    ["is there a whiteboard in aevos", "screen"],
+    ["does aevos have a graphing calculator", "graph"],
+    ["can aevos draft emails", "mail"],
+    ["tell me about the lecture listener", "lecture"],
     ["is there a flashcard maker", "study"],
     ["is there a planner in aevos", "week"],
   ])("%s", (t, id) => expect(guideFor(t)?.id ?? null).toBe(id));
@@ -108,6 +113,8 @@ describe("a question about him gets the true answer", () => {
     "how do I write a thesis statement", "what is opportunity cost", "how does supply and demand work", "do you have a favorite class", "what are my grades", "where is my exam",
     "how do I study for the bar exam", "what is a library card", "is there a lecture tomorrow", "is there a lecture on friday", "what did the professor say in the lecture", "can you listen to my lecture",
     "listen to my lecture", "open write like me", "what's due this week", "how do i use a semicolon", "what is the criminal justice system", "does milo ventimiglia have a brother", "is there a friend request", "what is a focus group", "",
+    "what are the due dates", "is there a due date for this", "what is the discussion post about", "where is the discussion board", "do you have the lecture notes", "what is on the whiteboard", "is there a study room", "where is the study room",
+    "how do i use a graphing calculator", "what is a works cited page", "what is privacy", "what is feedback", "what is dictation", "what is pomodoro", "what is undo", "how do i deploy", "what is deploy",
   ])("not about him: %s", (t) => expect(guideFor(t)).toBeNull());
   it("no line of the router bench is taken unless it is a question for his chat", () => {
     const took = CASES.filter((c) => guideFor(c.say) || asksWhatHeDoes(c.say)).filter((c) => ![c.expect.kind].flat().some((k) => ["chat", "kit_menu"].includes(k))).map((c) => c.say);
@@ -153,9 +160,23 @@ describe("asking for the lecture listener starts it", () => {
     expect(lectureCommand(`i need you to listen to my lecture (for ${CJ})`)).toEqual({ do: "start", course: CJ.toLowerCase() });
     expect(lectureCommand(`listen to my stats lecture (for ${CJ})`)).toEqual({ do: "start", course: "stats" });
   });
-  it.each(["is there a lecture listener", "how do I record my lecture", "i need you to read my lecture slides", "summarize my lecture", "I need you to listen to me", "quiz me on my last lecture", "i recorded my class yesterday", "start recording my screen"])("not: %s", (t) => expect(lectureCommand(t)).toBeNull());
+  it.each(["is there a lecture listener", "how do I record my lecture", "i need you to read my lecture slides", "summarize my lecture", "I need you to listen to me", "quiz me on my last lecture", "i recorded my class yesterday", "start recording my screen",
+    "i need to listen to my lecture for tomorrow's quiz", "i want to listen to the lecture she posted", "i need you to listen to the lecture i missed", "will you take notes on the lecture slides", "um can you take notes on this lecture pdf",
+    "would you record my class grades in a table", "i need to record my class presentation", "let's listen to music in class", "could you record the lecture times in my calendar", "i need you to listen to my lecture and then quiz me", "listen to last week's lecture"])("not: %s", (t) => expect(lectureCommand(t)).toBeNull());
+  it("the mic goes on only for a line that is surely the student's, on both roads", () => {
+    const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
+    expect(app).toMatch(/lc\?\.do === "start"\) return void \(sureTurn \? startLecture/);
+    expect(app).toMatch(/case "lecture":[\s\S]{0,400}if \(!sureLine\) return/);
+  });
+  it("his offer is read from the chat itself", () => {
+    const q = "is there a planner in aevos", a = `${guideSays(q, guideFor(q)!)} Want me to open it?`;
+    expect(offered(q, a)).toBe("week");
+    expect(offered("what can you do", `${CAN_DO} Want me to open All tools?`)).toBe("tools");
+    expect(offered(q, "It is due Friday.")).toBeNull();
+    expect(guideSays(q, guideFor(q)!, true).length).toBeLessThan(200); // (short out loud)
+  });
   it("whole commands keep their own words on a class page", () => {
-    for (const t of ["what can you do?", "let me pick an area", "what's next?", "is there a lecture listener"]) expect(forClass(t, CJ), t).toBe(t);
+    for (const t of ["mute", "turn on hands-free", "hold this", "what can you do?", "let me pick an area", "what's next?", "is there a lecture listener"]) expect(forClass(t, CJ), t).toBe(t);
     expect(forClass("help me study", CJ)).toBe(`help me study (for ${CJ})`);
   });
 });

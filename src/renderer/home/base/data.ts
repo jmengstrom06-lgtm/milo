@@ -1,5 +1,7 @@
 // What the new Home base shows, worked out from the student's real data. Pure: no React, no window.
 import { asksWhatHeDoes, guideFor } from "../../../main/aevosGuide";
+import { fastDecide } from "../../decide";
+import { controlWords } from "../../micPolicy";
 import type { WorkItem } from "../../../main/work";
 
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
@@ -65,10 +67,12 @@ export function findTools(q: string): [ToolGroup, Tool[]][] {
   return GROUPS.map((g): [ToolGroup, Tool[]] => [g, TOOLS[g].filter((t) => words.every((w) => `${g} ${t.name} ${t.what}`.toLowerCase().includes(w)))]).filter(([, l]) => l.length);
 }
 
+/** A whole command to him ("mute", "hold this", "flag that"): nothing in it is about the class. */
+const toHim = (text: string) => !!controlWords(text) || ["hold", "drop", "flag", "kit_menu"].includes(fastDecide(text, { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: false, hasLastAnswer: false })?.do ?? "");
 /** The message box on a class page tells Milo the class, once. */
 export const forClass = (text: string, course: string): string =>
   // (whole commands and questions about him are not about the class: with its name on the end he wouldn't know them)
-  !text.trim() || asksWhatHeDoes(text) || !!guideFor(text) || /^\s*(?:let me pick an area|pick an area|what'?s next(?: for me| this week)?|(?:fix|plan) my week|(?:stop|undo that|send feedback|report a bug|class is over))[\s.!?]*$/i.test(text) || text.toLowerCase().includes(course.toLowerCase()) || /\b(class|course)\b/i.test(text) || /^\s*graph\b/i.test(text) ? text : `${text} (for ${course})`;
+  !text.trim() || asksWhatHeDoes(text) || !!guideFor(text) || toHim(text) || /^\s*(?:let me pick an area|pick an area|what'?s next(?: for me| this week)?|(?:fix|plan) my week|(?:stop|undo that|send feedback|report a bug|class is over))[\s.!?]*$/i.test(text) || text.toLowerCase().includes(course.toLowerCase()) || /\b(class|course)\b/i.test(text) || /^\s*graph\b/i.test(text) ? text : `${text} (for ${course})`;
 
 /** A test the student has to take alone: Milo gets them ready for it, he never does it. A practice one is fair game. */
 export function onlyTeach(i: { title: string; kind?: string }): boolean {

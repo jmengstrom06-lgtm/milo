@@ -3327,7 +3327,7 @@ export default function App() {
     if (r.ok) sfx.success();
     await say(
       r.ok
-        ? `Your notes on ${r.title} are ready: ${r.minutes} of class, ${r.flashcards} flashcards${r.alerts ? `, and ${r.alerts} thing${r.alerts > 1 ? "s" : ""} the professor flagged for the exam` : ""}. They're in your Notes.${r.needsClass ? " Which class was that?" : ""}`
+        ? `Your notes on ${r.title} are ready: ${r.minutes} of class, ${r.flashcards} flashcards${r.alerts ? `, and ${r.alerts} thing${r.alerts > 1 ? "s" : ""} the professor flagged for the exam` : ""}. They're in your ${newBaseRef.current ? "Library" : "Notes"}.${r.needsClass ? " Which class was that?" : ""}`
         : r.text
     );
     setBubble(null);
@@ -5471,6 +5471,10 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+    // "Want me to open it?" is answered by the very next line, or it is over
+    const mayOpen = guideOpen.current && Date.now() - guideOpen.current.at < 60e3 ? guideOpen.current.place : null;
+    guideOpen.current = null;
+    const typedHome = fromHome.current;
     // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
     radarAskRef.current?.moved();
     radarAskRef.current = null;
@@ -5565,8 +5569,6 @@ export default function App() {
         return void goAevos(joined(go, last), text, spoken, sureTurn, undefined, undefined, open ?? undefined);
       }
     }
-    const mayOpen = guideOpen.current && Date.now() - guideOpen.current.at < 60e3 ? guideOpen.current.place : null;
-    guideOpen.current = null;
     // Home base shows what you said to the frog; typed there = answered quietly there, spoken = out loud
     if (!fromHome.current) {
       window.milo.home.echo("heard", text);
@@ -5580,12 +5582,13 @@ export default function App() {
       const e = guideFor(text), all = !e && asksWhatHeDoes(text);
       if (e || all) {
         const place = all ? ("tools" as const) : e?.place;
-        const line = `${all ? CAN_DO : guideSays(text, e!)}${place ? (all ? " Want me to open All tools?" : " Want me to open it?") : ""}`;
-        if (place) guideOpen.current = { place, at: Date.now() };
+        const line = `${all ? CAN_DO : guideSays(text, e!, spoken)}${place ? (all ? " Want me to open All tools?" : " Want me to open it?") : ""}`;
+        if (place && !typedHome) guideOpen.current = { place, at: Date.now() };
         bb("route_instant", { kind: "guide", about: e?.id ?? "all" });
-        setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }, { role: "assistant", content: line, at: Date.now() }]); // (so "how do I stop it?" next is about this)
-        return void say(line).then(() => setBubble(null));
+        setMessages((m) => [...m, ...(spoken || typedHome ? [{ role: "user" as const, content: text, at: Date.now() }] : []), { role: "assistant", content: line, at: Date.now() }]); // (so "how do I stop it?" next is about this)
+        return void say(line, { full: true }).then(() => setBubble(null));
       }
+      if (mayOpen && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text.trim())) return void say("Okay.").then(() => setBubble(null));
     }
     // studying a document section by section: "move on", "lab 3", "go back", "teach me lab 2 on my study guide"
     if (studyRoute(text)) return;
@@ -5619,7 +5622,8 @@ export default function App() {
     }
     {
       const lc = lectureCommand(text);
-      if (lc?.do === "start") return void startLecture(lc.course || text);
+      // (it turns the mic on: never from a line that could be anyone in the room)
+      if (lc?.do === "start") return void (sureTurn ? startLecture(lc.course || text) : say("Say “Milo, listen to my lecture” and I'll start.").then(() => setBubble(null)));
       if (lc?.do === "stop" && recRef.current) return void stopLecture();
     }
     if (/^(open|show|go to|pull up)( my| the)? (home|home ?base|dashboard)$/i.test(text.trim().replace(/[.!?]+$/, ""))) {
@@ -6671,7 +6675,7 @@ export default function App() {
 
   /** "What can you do?", asked any other way, in Aevos. */
   const canDo = () => {
-    guideOpen.current = { place: "tools", at: Date.now() };
+    if (Date.now() >= homeQuietUntil.current) guideOpen.current = { place: "tools", at: Date.now() }; // (typed in Aevos: it takes the yes itself)
     void say(`${CAN_DO} Want me to open All tools?`).then(() => setBubble(null));
   };
   // ---- moving around in Aevos (aevosGo.ts) ----

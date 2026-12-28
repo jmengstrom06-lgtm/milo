@@ -10,22 +10,24 @@ export type LectureNotes = {
   questions: string[];
 };
 
-/** "listen to my stats lecture", "record class", "take notes on this lecture" -> start. "class is over" -> stop. */
+/** Asked of Milo ("can you", "I need you to"), never what the student does themselves ("I need to listen to my lecture"). */
+const POLITE = /^(?:(?:hey|ok|okay|so|um+|uh+|milo|please|just|now)[ ,]+|(?:can|could|will|would) you (?:please )?|(?:i|we) (?:need|want|would like) you to |i'?d like you to |i'?m gonna need you to |let'?s |go ahead and )+/;
+const HEAR = /^(?:(?:start )?(?:listening|listen) to|(?:start )?record(?:ing)?|(?:start )?tak(?:e|ing) notes (?:on|for|during|in)|sit in on) (?:(?:my|the|this|our|a) )?(?:today'?s )?((?:[\w'&.-]+ ){0,7}?)(?:lecture|class|lesson|professor|prof)(?: (?:for me|now|right now|today|please))*$/;
+/** Words that make it something else: a file, a recording, a table, another day. */
+const NOT_LIVE = /\b(?:in|on|at|from|about|with|then|that|slides?|pdf|readings?|recordings?|videos?|presentation|music|songs?|last|yesterday'?s?|old|missed)\b/;
+/** "listen to my stats lecture", "I need you to record class", "start the lecture listener" -> start. "class is over" -> stop.
+ *  It turns the mic on, so the whole line has to be this and nothing else; anything looser goes to the AI router. (pure) */
 export function lectureCommand(raw: string): { do: "start"; course: string } | { do: "stop" } | null {
-  // (a class page adds its class; "I need you to", "will you" and the like are only how it is asked for)
-  const from = raw.match(/\s*\(for ([^()]{2,80})\)\s*$/);
-  const t = (from ? raw.slice(0, from.index) : raw).toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "").trim().replace(/^(?:(?:hey|ok|okay|so|um+|uh+|milo|please|just|now)[ ,]+|(?:can|could|will|would) you (?:please )?|(?:i|we) (?:need|want|would like) (?:you )?to |i'?d like (?:you )?to |i'?m gonna need you to |let'?s |go ahead and |help me )+/, "");
-  const cls = (s: string) => s || (from ? from[1].trim().toLowerCase() : "");
-  if (/^(?:start|open|use|turn on|launch|run|begin)(?: up)? (?:the |your |my )?(?:lecture|class) (?:listener|recorder|recording|notes tool|tool)(?: (?:for|in) (?:my |the )?(.+?))?(?: (?:class|lecture))?$/.test(t))
-    return { do: "start", course: cls(t.match(/ (?:for|in) (?:my |the )?(.+?)(?: (?:class|lecture))?$/)?.[1] ?? "") };
-  if (/^take notes (?:in|during|while i'?m in) (?:my |the |this )?(?:class|lecture)(?: for me)?$/.test(t)) return { do: "start", course: cls("") };
-  if (/^(stop|end|finish|pause)( (listening|recording|the recording|taking notes|lecture mode))( (to|for|on) (the |this |my )?(lecture|class))?$|^(class|lecture)( is|'s)? (over|done|finished)$|^(the )?(class|lecture) (just )?ended$|^(we'?re|i'?m) (out of class|done with class)$/.test(t))
+  const from = raw.match(/\s*\(for ([^()]{2,80})\)\s*$/); // (a class page adds its class)
+  const said = (from ? raw.slice(0, from.index) : raw).toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "").trim();
+  if (/^(stop|end|finish|pause)( (listening|recording|the recording|taking notes|lecture mode))( (to|for|on) (the |this |my )?(lecture|class))?$|^(class|lecture)( is|'s)? (over|done|finished)$|^(the )?(class|lecture) (just )?ended$|^(we'?re|i'?m) (out of class|done with class)$/.test(said))
     return { do: "stop" };
-  const m = t.match(/^(?:(?:can you |please |hey )?(?:listen to|record|take notes (?:on|for|during)|start (?:listening to|recording)|turn on lecture mode for|lecture mode(?: for)?)) ?(?:my |the |this )?(.*?) ?(?:lecture|class|lesson)?(?: for me)?$/);
-  if (!m) return null;
-  const said = t.slice(0, 40);
-  if (!/\b(lecture|class|lesson|professor|lecture mode)\b/.test(said) && !/^record class/.test(t)) return null;
-  return { do: "start", course: cls((m[1] ?? "").replace(/\b(lecture|class|lesson|my|the|this|today'?s)\b/g, "").replace(/\s+/g, " ").trim()) };
+  const start = (course = "") => ({ do: "start" as const, course: course.trim() || (from ? from[1].trim().toLowerCase() : "") });
+  const t = said.replace(POLITE, "");
+  const tool = t.match(/^(?:start|open|use|turn on|launch|run|begin)(?: up)? (?:the |your |my )?(?:lecture|class) (?:listener|recorder|mode)(?: (?:for|in) (?:my |the )?(.{2,60}?))?(?: (?:class|lecture))?$|^lecture mode(?: for (?:my |the )?(.{2,60}?))?(?: (?:class|lecture))?$/);
+  if (tool) return start(tool[1] ?? tool[2]);
+  const m = t.match(HEAR);
+  return m && !NOT_LIVE.test(m[1]) ? start(m[1]) : null;
 }
 
 /** Past lectures at the same weekday and time (within 40 min) say which class this is. Most common wins. (pure) */

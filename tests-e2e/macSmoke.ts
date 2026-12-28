@@ -662,6 +662,7 @@ async function main() {
     await h.locator("#bx-ask").fill("yes");
     await h.locator("#bx-ask").press("Enter");
     await at("tools");
+    if ((await chats())[0].title === "yes") throw new Error("the yes was kept as a chat");
     await tell("open write like me");
     await at("voice");
     await tell("go to my library");
