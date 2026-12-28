@@ -1,7 +1,7 @@
 // What Milo is told, and allowed, in a room two students share. Pure. The same file runs on the server
 // (backend/milo/roomMilo.ts, byte for byte: tests/friends.test.ts), because only the server may write as Milo there.
 
-import { boardTool, boardWords, type Area, type Placed } from "./roomBoard";
+import { boardTool, boardWords, type Area, type Placed } from "./roomBoard.ts";
 
 export type RoomHow = "ask" | "teach" | "stuck" | "over" | "check" | "duet" | "look";
 export const ROOM_HOWS: RoomHow[] = ["ask", "teach", "stuck", "over", "check", "duet", "look"];
