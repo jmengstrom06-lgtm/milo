@@ -152,9 +152,14 @@ describe("PR bench workflows", () => {
     expect(pre).toContain(`node tools/daily-spend.cjs check full '["rooms"]' || echo "ROOMS_AI=0" >> "$GITHUB_ENV"`);
     expect(pre.match(/node tools\/daily-spend\.cjs name cost\.jsonl/g)?.length).toBe(2);
     expect(pre.match(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/g)?.length).toBe(2);
-    // aevos is counted at its hard stop, so the caps hold even at its worst
-    const tool = fs.readFileSync(path.join(__dirname, "../tools/daily-spend.cjs"), "utf8");
-    expect(Number(tool.match(/BY_HAND = \{ aevos: ([\d.]+)/)![1])).toBe(Number(pre.match(/MILO_EVAL_MAX_USD: \$\{\{ inputs\.bench == 'aevos' && '([\d.]+)'/)![1]));
+    // aevos is counted at more than its hard stop, which is the same everywhere it is named
+    const stops = [...pre.matchAll(/inputs\.bench == 'aevos' && '([\d.]+)'/g)].map((m) => Number(m[1]));
+    expect(stops).toEqual([0.4, 0.4]);
+    const spend = createRequire(__filename)("../tools/daily-spend.cjs");
+    expect(spend.expectedCost("full", ["aevos"])).toBeGreaterThanOrEqual(stops[0] + 0.1);
+    expect(spend.expectedCost("full", ["rooms"])).toBeCloseTo(0.15, 6);
+    expect(spend.jobCost("preflight-eval", "preflight")).toBe(spend.expectedCost("full", ["aevos"]));
+    expect(spend.jobCost("preflight-eval", "rooms")).toBeCloseTo(0.15, 6);
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
     expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);

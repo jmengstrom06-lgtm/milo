@@ -34,7 +34,8 @@ const EXPECTED = {
   full: { writing: 0.11, doc: 0.55, classes: 0.27, assignments: 1.62, area: 0.06, guide: 0.38, sweep: 0.78, student: 0.75, crowd: 1.0, router: 0.02, preflight: 0.1 },
   pr: { writing: 0.06, doc: 0.2, classes: 0.1, assignments: 1.13, area: 0.06, guide: 0.19, sweep: 0.39, student: 0.35, crowd: 0.65, router: 0.02 },
 };
-/** Checks run by hand (preflight-eval.yml, "bench"). aevos counts at its own hard stop, so it can never take a cap past its line; rooms at
+/** Checks run by hand (preflight-eval.yml, "bench"). aevos counts at more than its own hard stop ($0.40: calls already
+ *  on their way when it is reached are still paid), so it can't take a cap past its line; rooms at
  *  what it writes down (three answers at $0.05). Apart from the table above: that one is also the nightly's list. */
 const BY_HAND = { aevos: 0.5, rooms: 0.15 };
 /** A nightly sample: 20% of each category with at least one per category, so about a third of the cost. */
