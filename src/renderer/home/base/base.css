@@ -454,7 +454,7 @@
 .br-top > * { pointer-events: auto; -webkit-app-region: no-drag; }
 .hb--base .br-back, .hb--base .br-ic { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; background: #1c1628; box-shadow: 0 0 0 1px var(--line); color: var(--text2); }
 .hb--base .br-back:hover, .hb--base .br-ic:hover { color: #fff; }
-.br-name { min-width: 0; margin: 0 auto; padding: 4px 14px 5px; border-radius: 13px; background: rgba(16, 13, 23, 0.82); font-size: 15px; font-weight: 500; line-height: 1.25; text-align: center; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.br-name { min-width: 0; margin: 0 auto; padding: 4px 14px 5px; border-radius: 13px; background: #100d17; font-size: 15px; font-weight: 500; line-height: 1.25; text-align: center; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .br-name small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .br-right { display: flex; align-items: center; gap: 8px; }
 .hb--base .br-right .bx-quiet { min-height: 44px; white-space: nowrap; }
