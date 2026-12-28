@@ -954,7 +954,7 @@ export default function HomeApp() {
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
-                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} />}
+                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
                 {place === "library" && <LibraryPage chats={chats} onChat={(id) => (setChatId(id), setView("chat"))} onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}

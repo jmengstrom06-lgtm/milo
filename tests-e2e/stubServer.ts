@@ -54,12 +54,15 @@ export const STUB_PLAN = {
 export const STUB_QUIZ = { title: "Smoke quiz", questions: [{ q: "What is 1 + 1?", options: ["2", "3", "4", "5"] }, { q: "What is 2 + 2?", options: ["3", "4", "5", "6"] }] };
 
 /** What the stand-in brain answers for one Messages API request. */
+/** What Milo shows on the open screen in Friends. */
+const STUB_BOARD = { say: STUB_REPLY, show: [{ who: "a", do: "title", text: "Bar charts" }, { who: "b", do: "boxes", boxes: [{ id: "a", text: "One group", col: 0, row: 0 }, { id: "b", text: "One bar", col: 1, row: 0 }], arrows: [{ from: "a", to: "b", text: "" }] }] };
 export function answer(req: { tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
   const tools = Array.isArray(req.tools) ? req.tools : [];
   if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
   if (tools.some((t) => t.name === "doc_plan")) return [{ type: "tool_use", id: "toolu_smoke_plan", name: "doc_plan", input: STUB_PLAN }];
   // (a Friends room's quiz: two questions)
   if (tools.some((t) => t.name === "make")) return [{ type: "tool_use", id: "toolu_smoke_make", name: "make", input: STUB_QUIZ }];
+  if (tools.some((t) => t.name === "board")) return [{ type: "tool_use", id: "toolu_smoke_board", name: "board", input: STUB_BOARD }];
   if (tools.length) {
     const forced = req.tool_choice?.type === "tool" ? req.tool_choice.name : undefined;
     const t = tools.find((x) => x.name === forced) ?? tools[0];

@@ -64,7 +64,7 @@ export function startRooms() {
     remove: async (id) => void (await asUser(n, `delete from public.study_room_items where id = ${lit(id)}`)),
     // the server's own part (backend/milo/index.ts "room"), with a pretend AI: read as the student, written as Milo
     milo: async (room, how, item, look) => {
-      const people = await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select user_id, display_name from public.study_room_members where room_id = ${lit(room)} and status = 'active') x`));
+      const people = await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select user_id, display_name from public.study_room_members where room_id = ${lit(room)} and status = 'active' order by joined_at) x`));
       if (!people.some((p) => p.user_id === uid(n))) throw new RoomError("not_in_room");
       const [r] = await rows(asUser(n, `select json_agg(x) from (select class_name, topic from public.study_rooms where id = ${lit(room)}) x`));
       const lines = await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select author_name, kind, body from public.study_room_messages where room_id = ${lit(room)} order by created_at) x`));

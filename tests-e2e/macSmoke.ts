@@ -560,7 +560,7 @@ async function main() {
   });
 
   // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
-  await flow("friends-room", 120000, async () => {
+  await flow("friends-room", 150000, async () => {
     const h = await newHome();
     h.on("dialog", (d) => void d.accept().catch(() => {}));
     await h.keyboard.press("Escape");
@@ -573,9 +573,34 @@ async function main() {
     await h.getByRole("button", { name: "Open the room" }).click();
     await h.getByRole("button", { name: "Invite a friend" }).click({ timeout: 10000 });
     await h.getByRole("button", { name: "Let them in" }).click({ timeout: 20000 });
-    await h.locator('.bx-lineof[data-who="friend"]').first().waitFor({ timeout: 15000 });
+    await h.locator('.br-bubble[data-who="friend"]').waitFor({ timeout: 15000 });
+    const tool = async (t: string) => {
+      await h.locator(".bt-all").click();
+      await h.locator("#bt-q").fill(t);
+      await h.locator("#bt-q").press("Enter");
+    };
+    // draw a line and write a note on the open screen
+    await h.keyboard.press("p");
+    const mid = await h.evaluate(() => ({ x: innerWidth / 2, y: innerHeight / 2 }));
+    await h.mouse.move(mid.x - 150, mid.y - 60);
+    await h.mouse.down();
+    await h.mouse.move(mid.x - 40, mid.y - 120, { steps: 8 });
+    await h.mouse.up();
+    await h.locator(".bb-world .bb-ink path").first().waitFor({ state: "attached", timeout: 5000 });
+    await h.keyboard.press("n");
+    await h.mouse.click(mid.x + 60, mid.y - 120);
+    await h.locator(".bb-edit").fill("A bar is one group");
+    await h.keyboard.press("Escape");
+    await h.locator(".bb-note", { hasText: "A bar is one group" }).waitFor({ timeout: 5000 });
+    // both Milos teach on it, one thing after another
+    await tool("Both Milos teach it");
+    await h.locator("#bx-topicq").fill("Bar charts");
+    await h.getByRole("button", { name: "Teach us" }).click();
+    await h.locator(".bb-milo").waitFor({ timeout: 20000 });
+    await h.locator(".bb-rect", { hasText: "One group" }).waitFor({ timeout: 20000 });
+    await shot("friends-screen");
     // both Milos fit them together
-    await h.locator(".bx-bigone").click();
+    await tool("Teach each other");
     await h.locator("#bx-canteach").fill("Bar charts");
     await h.locator("#bx-canteach").press("Enter");
     await h.locator("#bx-need").fill("Z scores");
@@ -588,10 +613,10 @@ async function main() {
     await h.getByRole("button", { name: "Teach Sam" }).click();
     await h.locator(".bx-saidby", { hasText: "Sam said back" }).waitFor({ timeout: 20000 });
     await h.getByRole("button", { name: "Milo, what did we miss?" }).click();
-    await h.locator('.bx-lineof[data-who="milo"]', { hasText: STUB_REPLY }).waitFor({ timeout: 20000 });
+    await h.locator('.br-bubble[data-who="milo"]').waitFor({ timeout: 20000 });
     await shot("friends-taught");
     // a quiz: his answer stays hidden until mine is in
-    await h.locator(".bx-toolrow").getByText("Quiz each other").click();
+    await tool("Quiz each other");
     await h.locator("#bx-about").fill("adding");
     await h.getByRole("button", { name: "Make the quiz" }).click();
     await h.locator(".bx-quiz fieldset").nth(1).waitFor({ timeout: 20000 });
@@ -601,17 +626,17 @@ async function main() {
     await h.getByRole("button", { name: "Lock it in" }).click();
     await h.locator(".bx-quiz em").first().waitFor({ timeout: 15000 });
     // the saved snap comes in from the Library
-    await h.locator(".bx-toolrow").getByText("More").click();
-    await h.getByRole("button", { name: "Something from my Library" }).click();
-    await h.locator(".bx-stage .bx-addlist button", { hasText: "Smoke operations" }).click({ timeout: 8000 });
-    await h.locator(".bx-stage", { hasText: "Step 1" }).waitFor({ timeout: 10000 });
-    await h.locator("#bx-roomsay").fill("thanks Sam");
-    await h.locator("#bx-roomsay").press("Enter");
+    await tool("From my Library");
+    await h.locator(".br-list button", { hasText: "Smoke operations" }).click({ timeout: 8000 });
+    await h.locator(".bb-doc", { hasText: "Step 1" }).waitFor({ timeout: 10000 });
+    await h.locator(".br-chatbtn").click();
+    await h.locator("#br-say").fill("thanks Sam");
+    await h.locator("#br-say").press("Enter");
     await h.locator('.bx-lineof[data-who="me"]', { hasText: "thanks Sam" }).waitFor({ timeout: 8000 });
     await shot("friends-room");
     await h.close();
     await overlay!.evaluate(() => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set({ newMilo: false, miloBody: "light", newHome: false }));
-    return "matched, taught, checked, quizzed, a saved snap shared, talked";
+    return "drew, both Milos taught, matched, checked, quizzed, a saved snap put up, talked";
   });
 
   // 8. Quit: "Quit Milo" in settings; the app exits on its own with code 0.

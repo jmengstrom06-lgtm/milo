@@ -44,7 +44,7 @@ describe("teaching each other", () => {
   });
   it("the small marks are not things to open", () => {
     const t = thing(true, { teach: true, topic: "Bonds" });
-    expect(onStage([t, thing(true, { about: true }), thing(true, { explain: t.id, text: "E" }), thing(true, { timer: true }), thing(true, { piece: true, text: "p" })])).toEqual([t]);
+    expect(onStage([t, thing(true, { about: true }), thing(true, { explain: t.id, text: "E" }), thing(true, { timer: true })])).toEqual([t]);
   });
 });
 describe("the quiz and the timer", () => {

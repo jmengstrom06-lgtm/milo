@@ -49,3 +49,23 @@ export default function TwoMilos({ mine, theirs, facing }: { mine: Side; theirs:
     </div>
   );
 }
+/** One small Milo, for the open screen and the bar under it. */
+export function MiloFigure({ moment, w, h, unit }: { moment: Moment; w: number; h: number; unit: number }) {
+  const el = useRef<HTMLCanvasElement>(null), now = useRef(moment);
+  now.current = moment;
+  useEffect(() => {
+    const fig = createFlat(el.current!), motion = new BlockMotion(now.current), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!fig) return;
+    fig.resize(w, h, Math.min(2, window.devicePixelRatio || 1));
+    let raf = 0, last = performance.now();
+    const step = (t: number) => {
+      raf = requestAnimationFrame(step);
+      if (t - last < (document.hasFocus() ? 50 : 160)) return;
+      fig.draw(motion.update(Math.min(0.16, (t - last) / 1000), { moment: now.current, look: null, reduced: still }), { ox: w / 2, oy: h - 6, unit });
+      last = t;
+    };
+    raf = requestAnimationFrame(step);
+    return () => (cancelAnimationFrame(raf), fig.dispose());
+  }, [w, h, unit]);
+  return <canvas ref={el} style={{ width: w, height: h }} aria-hidden="true" />;
+}

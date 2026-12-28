@@ -175,7 +175,7 @@ async function room(req: Request, token: string, uid: string) {
   if (!UUID.test(id) || !ROOM_HOWS.includes(how) || (item && !UUID.test(item)) || (how === "over" && !item)) return json(400, { error: "bad_request" });
   if (!ANTHROPIC()) return json(503, { error: "not_configured" });
   const db = asStudent(token);
-  const inRoom = async () => (await db.from("study_room_members").select("user_id, display_name, status").eq("room_id", id)).data?.filter((m) => m.status === "active") ?? [];
+  const inRoom = async () => (await db.from("study_room_members").select("user_id, display_name, status").eq("room_id", id).order("joined_at", { ascending: true })).data?.filter((m) => m.status === "active") ?? [];
   const people = await inRoom();
   if (!people.some((m) => m.user_id === uid)) return json(403, { error: "not_in_room" });
   const [r, lines, recent, one, answers, drawn] = await Promise.all([

@@ -2,11 +2,12 @@
 // or go back to one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RoomRow } from "../../../main/friends";
+import type { PastChat } from "./chats";
 import { forget, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
 export { left, projectText } from "./Room";
 
 type Milo = Window["milo"];
-export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide }: { M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
+export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide, chats, onRecording }: { chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
   const [rooms, setRooms] = useState<RoomRow[] | null>(null);
   const [off, setOff] = useState(false);
   const [practice, setPractice] = useState(false);
@@ -44,7 +45,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
       <>
         {practice && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
         <RoomGuard key={at} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then((x) => (x.ok ? forget(at) : setNote(x.text), setAt(null)), () => setAt(null))}>
-        <Room M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
+        <Room chats={chats} onRecording={onRecording} M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
         </RoomGuard>
       </>
     );

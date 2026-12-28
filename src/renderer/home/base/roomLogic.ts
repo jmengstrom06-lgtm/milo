@@ -11,8 +11,8 @@ const word = (v: unknown, most: number) => (typeof v === "string" ? v.slice(0, m
 const flag = (t: Pick<RoomThing, "data">, k: string) => t.data[k] === true;
 export const isMark = (t: Pick<RoomThing, "data">) => flag(t, "about") || flag(t, "timer") || typeof t.data.explain === "string" || typeof t.data.back === "string";
 export const isPiece = (t: Pick<RoomThing, "data" | "kind">) => t.kind === "guide" && flag(t, "piece");
-/** What can be opened on the big screen, oldest first. */
-export const onStage = <T extends Pick<RoomThing, "data" | "kind">>(things: T[]): T[] => things.filter((t) => !isMark(t) && !isPiece(t));
+/** What sits on the open screen as a card, oldest first. */
+export const onStage = <T extends Pick<RoomThing, "data" | "kind">>(things: T[]): T[] => things.filter((t) => !isMark(t));
 export const isTeach = (t: Pick<RoomThing, "data">) => flag(t, "teach");
 /** The newest list each one chose to show. */
 export function abouts(things: Thing[]): { mine: (About & { id: string; at: string }) | null; theirs: (About & { id: string; at: string }) | null } {
@@ -111,13 +111,33 @@ export function talkOf(lines: RoomLine[], things: Thing[], me: string, friend: s
   }
   return out.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
 }
-export type Nudge = { key: string; text: string; does: "teach" | "quiz" | "solve"; label: string };
+export type Nudge = { key: string; text: string; does: "teach" | "quiz" | "look" | "past"; label: string };
 const QUIET_MS = 4 * 60_000;
-/** One quiet suggestion, or none. Never a message, never out loud, never while they are in the middle of something: groups
- *  mostly want an AI that waits to be asked (claude/aevos-friends-design-dec27.md has the studies). */
-export function nudge(o: { lines: RoomLine[]; things: Thing[]; friend: string; now: number; busy: boolean; gone: ReadonlySet<string> }): Nudge | null {
-  if (!o.friend || o.busy) return null;
+const DULL = new Set("about chapter class exam final homework notes study guide quiz review practice problem problems section their there these those which where while would could should first second".split(" "));
+/** Something of theirs that is about what is on the screen: two of its words, or its one telling word. Titles only, on this Mac. */
+export function fromPast<T extends { id: string; title: string }>(words: string, list: T[]): T | null {
+  const tell = (s: string) => new Set(plain(s).split(" ").filter((w) => w.length >= 5 && !DULL.has(w)));
+  const here = tell(words);
+  for (const x of list) {
+    const t = [...tell(x.title)], n = t.filter((w) => here.has(w)).length;
+    if (n >= 2 || (n === 1 && t.length === 1)) return x;
+  }
+  return null;
+}
+/** One quiet suggestion from my own Milo, or none. Only I see it. Never a message, never out loud, never while they are in the
+ *  middle of something: groups mostly want an AI that waits to be asked (claude/aevos-open-screen-dec27.md has the studies). */
+export function nudge(o: { lines: RoomLine[]; things: Thing[]; friend: string; now: number; busy: boolean; gone: ReadonlySet<string>; /** how much the two of them put on the screen */ drawn?: number; past?: { id: string; title: string } }): Nudge | null {
+  if (o.busy) return null;
   const say = (n: Nudge) => (o.gone.has(n.key) ? null : n);
+  if (o.past) {
+    const n = say({ key: `past:${o.past.id}`, does: "past", label: "Look", text: `You have “${o.past.title.slice(0, 60)}” from before. Bring it in?` });
+    if (n) return n;
+  }
+  if ((o.drawn ?? 0) >= 8) {
+    const n = say({ key: `look:${Math.floor(o.drawn! / 16)}`, does: "look", label: "Look at our work", text: "Want me to look at what you have so far?" });
+    if (n) return n;
+  }
+  if (!o.friend) return null;
   const people = o.lines.filter((l) => l.who !== "milo"), last10 = people.slice(-10);
   const mine = last10.filter((l) => l.who === "me").length;
   const teachers = o.things.filter(isTeach).length;
@@ -126,6 +146,6 @@ export function nudge(o: { lines: RoomLine[]; things: Thing[]; friend: string; n
     if (n) return n;
   }
   const newest = Math.max(0, ...[...o.lines, ...o.things].map((x) => Date.parse(x.at) || 0));
-  if (newest && o.now - newest > QUIET_MS) return say({ key: `quiet:${newest}`, does: teachers ? "quiz" : "teach", label: teachers ? "Quiz each other" : "Teach each other", text: teachers ? "Gone quiet. A quick quiz shows what stuck." : "Gone quiet. Teaching each other is what helps most." });
+  if (newest && o.now - newest > QUIET_MS && !o.drawn) return say({ key: `quiet:${newest}`, does: teachers ? "quiz" : "teach", label: teachers ? "Quiz each other" : "Teach each other", text: teachers ? "Gone quiet. A quick quiz shows what stuck." : "Gone quiet. Teaching each other is what helps most." });
   return null;
 }

@@ -1,11 +1,19 @@
-// A room for two: one big screen both of them use, their tools on top, the talk beside it, one bar to write in at the bottom.
-// Why it is built this way is in claude/aevos-friends-design-dec27.md (the studies) and roomLogic.ts (the rules).
+// A room for two: one open screen both of them draw and build on, their tools at the top left, the chat with the friend at the
+// top right (open or closed), and one bar at the bottom to ask Milo, who shows things on the same screen.
+// Why it is built this way is in claude/aevos-open-screen-dec27.md (the research) and roomLogic.ts (the rules).
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Out, RoomThing, RoomView } from "../../../main/friends";
+import { boundsOf, startShapes, type Shape } from "../../../main/roomBoard";
 import MathText from "../../MathText";
-import { abouts, fitOf, isTeach, leftOver, myTurn, nudge, onStage, splitOn, talkOf, teaching, timerEnd, topicOf, twinOf, type About, type Turn } from "./roomLogic";
+import Board, { type BoardHandle, type Picked } from "./Board";
+import { pictureOf, smallImage } from "./boardDraw";
+import { newId, useBoard } from "./boardSync";
+import { Glyph, ToolBar, type Use } from "./BoardTools";
+import { findChats, newest, has, type PastChat } from "./chats";
+import { joined, Speaking, useDictation } from "./Dictate";
+import { abouts, fitOf, fromPast, isTeach, leftOver, nudge, onStage, splitOn, talkOf, teaching, timerEnd, topicOf, twinOf, type About, type Turn } from "./roomLogic";
 import { Icon } from "./Shell";
-import TwoMilos from "./TwoMilos";
+import TwoMilos, { MiloFigure } from "./TwoMilos";
 
 type Milo = Window["milo"];
 const EVERY = 2500, HIDDEN = 12_000;
@@ -24,8 +32,7 @@ export const projectText = (things: Pick<RoomThing, "kind" | "title" | "data">[]
 const picksOf = (a: unknown): number[] => (Array.isArray((a as { picks?: unknown })?.picks) ? (a as { picks: unknown[] }).picks.map(Number) : []);
 const textOf = (a: unknown): string => (typeof (a as { text?: unknown })?.text === "string" ? (a as { text: string }).text : "");
 /** What they were writing in each room, if they step out to the list and back (this window only). */
-type Piece = { title: string; text: string; from?: string; n?: number };
-export const drafts = new Map<string, { draft: string; piece: Piece | null }>();
+const drafts = new Map<string, { ask: string; talk: string }>();
 /** What they have written or picked on the shared screen and not sent yet. It is there again when they come back to it. */
 type Desk = Map<string, unknown>;
 const desks = new Map<string, Desk>();
@@ -170,9 +177,6 @@ function Cards({ data }: { data: Record<string, unknown> }) {
 }
 
 type Do = (what: string, a: { do: Parameters<Milo["friends"]>[0]["do"] } & Record<string, unknown>) => Promise<boolean>;
-/** What is on the big screen. */
-type Stage = { k: "start" } | { k: "thing"; id: string } | { k: "project" } | { k: "teach" } | { k: "make"; kind: "quiz" | "cards" | "guide" | "problem" | "any" } | { k: "mine" };
-
 const friendCap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** Words they can add to and take from: what they show about themselves is always their own choice. */
 function Topics({ id, label, value, onChange }: { id: string; label: string; value: string[]; onChange: (v: string[]) => void }) {
@@ -320,37 +324,86 @@ const MAKE: Record<"quiz" | "cards" | "guide" | "problem" | "any", { title: stri
   guide: { title: "Study guide", ask: "A study guide on what?", hint: "One page, for both of you.", go: "Make it" },
   any: { title: "Anything else", ask: "What should Milo make for you two?", hint: "A table that compares two ideas, a memory trick, a practice plan. Say it in your own words.", go: "Make it" },
 };
-const TOOLS: { k: "teach" | "quiz" | "problem" | "project"; name: string; what: string }[] = [
-  { k: "teach", name: "Teach each other", what: "Take turns" },
-  { k: "quiz", name: "Quiz each other", what: "Answer first" },
-  { k: "problem", name: "Solve together", what: "One problem" },
-  { k: "project", name: "Our project", what: "Build it" },
-];
+type Own = { id: string; title: string; what: string };
+/** Something of theirs to put up: a past chat (one message of it), a note, solved work or a set of cards. Nothing leaves this Mac until they press it. */
+function BringIn({ M, chats, start, them, busy, onText, onCards }: { M: Milo; chats: PastChat[]; start: { from: "chats" | "library"; q: string }; them: string; busy: boolean; onText: (title: string, text: string) => void; onCards: (id: string) => void }) {
+  const [from, setFrom] = useState(start.from);
+  const [q, setQ] = useState(start.q);
+  const [own, setOwn] = useState<Own[] | null>(null);
+  const [chat, setChat] = useState<PastChat | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => void M.friends<{ list: Own[] }>({ do: "mine" }).then((x) => setOwn(x.ok ? x.list : []), () => setOwn([])), [M]);
+  const talks = q.trim() ? findChats(chats, q).map((f) => f.chat) : newest(chats), things = (own ?? []).filter((o) => has(`${o.title} ${o.what}`, q));
+  const take = async (o: Own) => {
+    if (o.id.startsWith("s:")) return onCards(o.id);
+    const x = await M.friends<{ title: string; text: string }>({ do: "peek", id: o.id }).catch(() => null);
+    if (x?.ok) onText(x.title, x.text);
+    else setNote("I couldn't open that one.");
+  };
+  if (chat)
+    return (
+      <>
+        <button className="bx-link" onClick={() => setChat(null)}><Icon k="back" size={14} /> Past chats</button>
+        <h2>{chat.title}</h2>
+        <p className="bx-sub">Pick what {them} should see. Only that goes up.</p>
+        <div className="br-list br-msgs">
+          {chat.messages.filter((m) => m.role !== "work" && m.text.trim()).map((m, i) => (
+            <button key={i} disabled={busy} onClick={() => onText(chat.title, m.text)}>
+              <small>{m.role === "user" ? "You" : "Milo"}</small>
+              <span>{m.text.slice(0, 400).replace(/[*_#`$]+/g, "")}</span>
+            </button>
+          ))}
+        </div>
+      </>
+    );
+  return (
+    <>
+      <h2>Bring something in</h2>
+      <p className="bx-sub">{friendCap(them)} sees only what you pick.</p>
+      <div className="br-tabs" role="group" aria-label="From">
+        <button aria-pressed={from === "chats"} onClick={() => setFrom("chats")}>Past chats</button>
+        <button aria-pressed={from === "library"} onClick={() => setFrom("library")}>My Library</button>
+      </div>
+      <label htmlFor="br-q" className="hb-sr">Search</label>
+      <input id="br-q" autoFocus value={q} placeholder="Search" autoComplete="off" onChange={(e) => setQ(e.target.value)} />
+      <div className="br-list">
+        {from === "chats"
+          ? talks.slice(0, 40).map((c) => <button key={c.id} onClick={() => setChat(c)}><b>{c.title}</b><small>{new Date(c.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</small></button>)
+          : things.map((o) => <button key={o.id} disabled={busy} onClick={() => void take(o)}><b>{o.title}</b><small>{o.what}</small></button>)}
+        {(from === "chats" ? !talks.length : own !== null && !things.length) && <p className="bx-sub">{q.trim() ? "Nothing with those words." : from === "chats" ? "No past chats yet." : "Nothing in your Library yet."}</p>}
+      </div>
+      {note && <p className="bx-problem" role="alert">{note}</p>}
+    </>
+  );
+}
 
-export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: string; paused: boolean; /** someone is at the door, or not any more */ onKnock: (on: boolean) => void; onGone: (why: string) => void; onList: () => void }) {
+type Panel = null | { k: "make"; kind: keyof typeof MAKE } | { k: "teach" } | { k: "bring"; from: "chats" | "library"; q: string } | { k: "topic"; how: "teach" | "duet" };
+const CARD_W: Record<string, number> = { quiz: 520, problem: 480, cards: 420, guide: 460, teach: 480 };
+
+export function Room({ M, id, paused, chats, onGone, onList, onKnock, onRecording }: { M: Milo; id: string; paused: boolean; /** my past chats, on this Mac: only what I pick goes in */ chats: PastChat[]; /** someone is at the door, or not any more */ onKnock: (on: boolean) => void; onGone: (why: string) => void; onList: () => void; onRecording: (on: boolean) => void }) {
   const [r, setR] = useState<RoomView | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [note, setNote] = useState("");
   const [lost, setLost] = useState(false);
-  const [draft, setDraft] = useState(drafts.get(id)?.draft ?? "");
+  const [ask, setAsk] = useState(drafts.get(id)?.ask ?? "");
+  const [talkText, setTalkText] = useState(drafts.get(id)?.talk ?? "");
+  useEffect(() => void drafts.set(id, { ask, talk: talkText }), [id, ask, talkText]);
   const [now, setNow] = useState<Set<string>>(new Set()); // what is on its way. Milo thinking never stops the two of them.
-  const [piece, setPiece] = useState<Piece | null>(drafts.get(id)?.piece ?? null);
-  useEffect(() => void drafts.set(id, { draft, piece }), [id, draft, piece]);
-  const [stage, setStage] = useState<Stage>({ k: "start" });
+  const [panel, setPanel] = useState<Panel>(null);
   const [about, setAbout] = useState("");
-  const [to, setTo] = useState<"friend" | "milo">("friend");
-  const [menu, setMenu] = useState<"" | "more" | "room">("");
+  const [pick, setPick] = useState<Picked>({ kind: "move", color: 0 });
+  const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null); // goes up with what they ask
+  const [chatOpen, setChatOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [code, setCode] = useState(false);
-  const [own, setOwn] = useState<{ id: string; title: string; what: string }[] | null>(null);
-  const [kept, setKept] = useState(false);
-  const [put, setPut] = useState<{ id: string; text: string } | null>(null); // they put something up while I was in the middle of mine
+  const [done, setDone] = useState("");
   const [gonePrompts, setGonePrompts] = useState<ReadonlySet<string>>(new Set());
   const [clock, setClock] = useState(Date.now());
-  const [side, setSide] = useState<"stage" | "talk">("stage"); // (narrow window: one at a time)
   const [seenLines, setSeenLines] = useState(-1); // -1: nothing looked at yet, so what was there already isn't news
+  const [shut, setShut] = useState(""); // the bubble of this line was closed
   if (!desks.has(id)) desks.set(id, new Map());
   const desk = desks.get(id)!;
-  const stageEl = useRef<HTMLElement>(null);
+  const board = useRef<BoardHandle>(null), file = useRef<HTMLInputElement>(null), bar = useRef<HTMLTextAreaElement>(null);
   const [rang, setRang] = useState(false);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -409,74 +462,116 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
     return () => window.clearInterval(t);
   }, []);
 
-  // Something new on the table opens for both. In the middle of writing something of mine, I'm told instead.
-  const known = useRef<Set<string> | null>(null);
-  const midway = useRef(false);
-  const on = stage.k === "thing" ? r?.things.find((t) => t.id === stage.id) : undefined;
-  midway.current = (stage.k === "teach" && desk.has("about")) || (!!on && (isTeach(on) ? !!desk.get(teachKey(on, teaching(on, r!.things).step)) : !on.shown && (desk.has(`picks ${on.id}`) || desk.has(`text ${on.id}`)))) || (stage.k === "make" && !!about.trim()) || (stage.k === "project" && !!piece?.text.trim()) || !!document.activeElement?.closest?.(".bx-stage textarea, .bx-stage input[type=text], .bx-stage input:not([type])");
+  const sync = useBoard(M, id, !!r, setNote);
   const all = r ? onStage(r.things) : [];
-  const ids = all.map((t) => t.id).join();
+  // Each quiz, set of cards or round sits on the screen where the one who made it put it. Nobody placed it: the first who can, does.
+  const known = useRef<Set<string> | null>(null), firstSeen = useRef(new Map<string, number>());
+  const [fresh, setFresh] = useState<{ item: string; text: string } | null>(null);
+  const cardOf = (item: string) => sync.list.find((t) => t.data.t === "card" && t.data.item === item);
+  /** About how tall it will be, with room for what shows up after both answered: so it lands on nothing. */
+  const heightOf = (t: RoomThing) => {
+    const l = (k: string) => (Array.isArray(t.data[k]) ? (t.data[k] as { options?: unknown[] }[]) : []);
+    if (t.kind === "quiz") return 330 + l("questions").reduce((n, q) => n + 44 + 36 * (q.options?.length ?? 3), 0);
+    return isTeach(t) ? 560 : t.kind === "problem" ? 520 : t.kind === "cards" ? 380 : 540;
+  };
+  const widthOf = (t: RoomThing) => CARD_W[isTeach(t) ? "teach" : t.kind] ?? 460;
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  useEffect(() => {
+    if (!r || !sync.ready) return;
+    const start = !known.current;
+    known.current ??= new Set(all.map((t) => t.id));
+    for (const t of all) {
+      if (!firstSeen.current.has(t.id)) firstSeen.current.set(t.id, Date.now());
+      const isNew = !start && !known.current.has(t.id);
+      known.current.add(t.id);
+      if (twinOf(t, r.things).id !== t.id) continue; // both pressed Start at once: only the older one is shown
+      if (cardOf(t.id)) continue;
+      const mine = t.mine && (isNew || start), late = Date.now() - firstSeen.current.get(t.id)! > 9000 || !r.friend;
+      if (!mine && !late) continue;
+      const w = widthOf(t), h = heightOf(t), at = board.current?.place(w, h) ?? { x: 0, y: 0 };
+      syncRef.current.live(`c-${t.id}`, { t: "card", ...at, w, item: t.id });
+      if (isNew && t.mine) (setPick((q) => ({ ...q, kind: "move" })), board.current?.show({ ...at, w, h }));
+    }
+    // a card whose thing was taken off goes too
+    for (const t of sync.list) if (t.data.t === "card" && t.who === "me" && known.current.has(t.data.item) && !r.things.some((x) => x.id === (t.data as { item: string }).item)) sync.change([{ id: t.id, before: t.data, after: null }]);
+  }, [r, sync.ready, sync.list.length]);
+  const told = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!r) return;
-    if (!known.current) return void (known.current = new Set(all.map((t) => t.id)));
-    const fresh = all.filter((t) => !known.current!.has(t.id));
-    for (const t of all) known.current.add(t.id);
-    const raw = fresh.at(-1);
-    // both pressed Start at once: both go to the same one (what they typed goes along, it is kept by topic)
-    if (on && twinOf(on, r.things).id !== on.id) return void (setStage({ k: "thing", id: twinOf(on, r.things).id }), setPut(null));
-    if (!raw) return;
-    const t = twinOf(raw, r.things);
-    if (stage.k === "thing" && stage.id === t.id) return;
-    if (raw.mine || !midway.current) (setStage({ k: "thing", id: t.id }), setPut(null));
-    else setPut({ id: t.id, text: `${t.by} put up ${t.title}` });
-  }, [ids, !!r]);
+    const first = !told.current;
+    told.current ??= new Set();
+    for (const t of all) {
+      if (!first && !told.current.has(t.id) && !t.mine) setFresh({ item: t.id, text: `${t.by} put up ${t.title}` });
+      told.current.add(t.id);
+    }
+  }, [r]);
   // what is over and mine goes off the table by itself, once each: a room holds only so many things
   const tidied = useRef(new Set<string>());
   useEffect(() => {
     const x = r && leftOver(r.things, Date.now(), tidied.current);
     if (x) (tidied.current.add(x), void M.friends({ do: "take", room: id, item: x }).catch(() => null));
   }, [r, M, id]);
-  // taken off while I had it open: said, not just gone
-  const had = useRef<string | null>(null), mineOff = useRef("");
-  useEffect(() => {
-    if (on) had.current = on.id;
-    else if (stage.k === "thing" && had.current === stage.id) (setStage({ k: "start" }), mineOff.current === stage.id || setNote("That was taken off the screen."), (had.current = null));
-  }, [on?.id, stage, r]);
-  // the pressed button is gone with its screen: the keyboard goes to the new one, not back to the top of the page
-  useEffect(() => {
-    if (document.activeElement === document.body) stageEl.current?.focus({ preventScroll: true });
-  }, [stage, on && isTeach(on) ? teaching(on, r!.things).step : "", now]);
   const ends = r ? timerEnd(r.things, clock) : null, ran = useRef(0);
   useEffect(() => {
     if (ends) ran.current = Date.now() + ends.left;
     else if (ran.current) (setRang(Date.now() >= ran.current - 1500), (ran.current = 0));
   }, [ends?.id, !!ends]);
-
   const knocking = !!r?.waiting;
   useEffect(() => void (r && onKnock(knocking)), [knocking, !!r]);
+
   const talk = useRef<HTMLDivElement>(null);
   const said = useMemo(() => (r ? talkOf(r.lines, r.things, r.myName, r.friend) : []), [r]);
   const n = said.length, atEnd = useRef(true);
   useEffect(() => {
     const el = talk.current;
     if (el && atEnd.current) el.scrollTop = el.scrollHeight; // (reading further up: it stays where they are)
-  }, [n, now, side]);
-  const narrow = useRef(false);
-  narrow.current = window.innerWidth <= 860;
+  }, [n, now, chatOpen]);
   useEffect(() => {
-    if (r && (!narrow.current || side === "talk" || seenLines < 0)) setSeenLines(n);
-  }, [n, side, !!r]);
-  const menuBox = useRef<HTMLElement>(null);
+    if (r && (chatOpen || seenLines < 0)) setSeenLines(n);
+  }, [n, chatOpen, !!r]);
+  const wasLast = useRef<string | null>(null); // the last line when they came in: no bubble for old news
+  useEffect(() => {
+    if (r && wasLast.current === null) wasLast.current = r.lines.at(-1)?.id ?? "";
+  }, [!!r]);
   useEffect(() => {
     if (!menu) return;
-    const off = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element)?.closest?.(".bx-menubox")) setMenu("");
-    };
+    const off = (e: Event) => (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element)?.closest?.(".bx-menubox")) && setMenu(false);
     document.addEventListener("pointerdown", off);
     document.addEventListener("keydown", off);
     return () => (document.removeEventListener("pointerdown", off), document.removeEventListener("keydown", off));
   }, [menu]);
+  const [own, setOwn] = useState<Own[]>([]);
+  useEffect(() => void M.friends<{ list: Own[] }>({ do: "mine" }).then((x) => x.ok && setOwn(x.list), () => {}), [M]);
+  const d = useDictation(M, paused, (t) => (setAsk((a) => joined(a, t)), window.setTimeout(() => bar.current?.focus(), 30)), onRecording);
+  // paste a picture anywhere in the room
+  const addPicture = async (f: Blob, at?: { x: number; y: number }) => {
+    const x = await smallImage(f).catch(() => null);
+    if (!x) return setNote("I couldn't open that picture.");
+    if (!at) return setPic(x);
+    const p = { x: at.x - x.w / 2, y: at.y - x.h / 2 };
+    syncRef.current.change([{ id: newId(), before: null, after: { t: "img", ...p, w: x.w, h: x.h, src: x.src } }]);
+  };
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+      if (f) (e.preventDefault(), void addPicture(f));
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, []);
 
+  // it goes away by itself once there was time to read it: the chat keeps it
+  useEffect(() => {
+    const t = note && window.setTimeout(() => setNote(""), 10_000);
+    return () => window.clearTimeout(t || 0);
+  }, [note]);
+  const newLine = r?.lines.at(-1);
+  useEffect(() => {
+    if (!newLine) return;
+    const t = window.setTimeout(() => setShut(newLine.id), Math.min(45_000, 12_000 + newLine.body.length * 60));
+    return () => window.clearTimeout(t);
+  }, [newLine?.id]);
   if (waiting)
     return (
       <div className="bx-page bx-friends">
@@ -500,327 +595,324 @@ export function Room({ M, id, paused, onGone, onList, onKnock }: { M: Milo; id: 
       theirs={{ name: friend ? `${friend}'s Milo` : "Your friend's Milo", says: fit ? "Matched you up" : !friend && left2 ? "Left the room" : lists.theirs ? `Has ${friend || "your friend"}'s list` : friend ? `Waiting for ${friend}` : "Not here yet", moment: !friend ? "sleep" : now.has("milo") ? "think" : fit ? "offering" : "rest", here: !!friend }}
     />
   );
-  const thinking = now.has("milo"), adding = now.has("add");
-  const pieces = projectParts(r.things);
-  const open = stage.k === "thing" ? r.things.find((t) => t.id === stage.id) : undefined;
-  const at: Stage = stage.k === "thing" && !open ? { k: "start" } : stage; // (taken off while it was open)
+  const thinking = now.has("milo"), adding = now.has("add"), making = now.has("make");
   const timer = timerEnd(r.things, clock);
-  const tip = nudge({ lines: r.lines, things: r.things, friend, now: clock, busy: thinking || adding || !!draft.trim() || midway.current || !!timer, gone: gonePrompts });
-  const go = (s: Stage) => (setMenu(""), setPut(null), setSide("stage"), setStage(s), s.k === "make" && setAbout(""), s.k === "mine" && (setOwn(null), void M.friends<{ list: { id: string; title: string; what: string }[] }>({ do: "mine" }).then((x) => setOwn(x.ok ? x.list : []), () => setOwn([]))));
-  const tool = (k: (typeof TOOLS)[number]["k"]) => go(k === "teach" ? { k: "teach" } : k === "project" ? { k: "project" } : { k: "make", kind: k });
-  const lit = at.k === "teach" || (open && isTeach(open)) ? "teach" : at.k === "project" ? "project" : at.k === "make" ? at.kind : open?.kind === "quiz" ? "quiz" : open?.kind === "problem" ? "problem" : "";
-  const send = async (words = draft, milo = to === "milo") => {
-    const text = words.trim();
+  // whose Milo is whose, the same on both screens: the server counts them in the order the two came in (the one who made the room first)
+  const names: [string, string] = !friend ? [`${r.myName}'s Milo`, `${r.myName}'s Milo`] : r.creator ? [`${r.myName}'s Milo`, `${friend || "Your friend"}'s Milo`] : [`${friend || "Your friend"}'s Milo`, `${r.myName}'s Milo`];
+  const close = () => (setPanel(null), setAbout(""));
+  const seeItem = (item: string) => {
+    setPick((q) => ({ ...q, kind: "move" })); // a card is for clicking in, not for drawing over
+    const t = r.things.find((x) => x.id === item), c = cardOf(t ? twinOf(t, r.things).id : item);
+    if (c) board.current?.show({ ...boundsOf(c.data), h: t ? heightOf(t) : 420 });
+    setFresh(null);
+  };
+  const putUp = (w: number, h: number, make: (x: number, y: number) => Shape[]) => {
+    const p = board.current?.place(w, h) ?? { x: 0, y: 0 };
+    sync.change(make(p.x, p.y).map((after) => ({ id: newId(), before: null, after })));
+    board.current?.show({ ...p, w, h });
+  };
+  /** Ask Milo, with the screen as I see it. */
+  const milo = async (how: string, item?: string) => {
+    if (paused || doing.current.has("milo")) return;
+    await sync.flush();
+    const view = board.current?.view() ?? { x: 0, y: 0, w: 1200, h: 800 };
+    // drawn by hand or a photo: that can't be said in words, so he gets a picture of what I'm looking at
+    const picture = syncRef.current.list.some((t) => t.data.t === "ink" || t.data.t === "img") ? await pictureOf(syncRef.current.list, view).catch(() => undefined) : undefined;
+    await act("milo", { do: "milo", how, view, ...(picture ? { picture } : {}), ...(item ? { item } : {}) });
+  };
+  const send = async () => {
+    const text = ask.trim();
+    if ((!text && !pic) || now.has("say") || thinking || paused) return;
+    if (pic) {
+      const x = pic;
+      putUp(x.w, x.h, (px, py) => [{ t: "img", x: px, y: py, w: x.w, h: x.h, src: x.src }]);
+      setPic(null);
+    }
+    const words = text || "What do you see in this picture?";
+    if (!(await act("say", { do: "say", text: /\bmilo\b/i.test(words) ? words : `Milo, ${words}` }))) return;
+    setAsk((a) => (a.trim() === text ? "" : a)); // (what they typed since stays)
+    await milo("ask");
+  };
+  const say = async () => {
+    const text = talkText.trim();
     if (!text || now.has("say")) return;
     atEnd.current = true;
-    setSide("talk"); // (narrow window: see it land)
-    if (!(await act("say", { do: "say", text }))) return;
-    if (words === draft) setDraft((d) => (d.trim() === text ? "" : d)); // (what they typed since stays)
-    if (milo) await act("milo", { do: "milo", how: "ask" });
+    if (await act("say", { do: "say", text })) setTalkText((t) => (t.trim() === text ? "" : t));
   };
-  const milo = (how: string, item?: string) => (atEnd.current = true, setSide("talk"), void act("milo", { do: "milo", how, ...(item ? { item } : {}) }));
-  const making = now.has("make");
   const makeIt = async (kind: keyof typeof MAKE) => {
     const ok = kind === "problem" ? await act("add", { do: "piece", kind, title: "", text: about }) : await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: about, className: r.className, topic: r.topic });
-    if (ok) setAbout("");
+    if (ok) close();
   };
-  const savePiece = async () => {
-    if (!piece) return;
-    if (!(await act("add", { do: "piece", title: piece.title, text: piece.text, n: piece.n ?? Math.max(0, ...pieces.map(orderOf)) + 1 }))) return;
-    if (piece.from) await act("add", { do: "take", item: piece.from }); // the old one goes only once the new one is there
-    setPiece(null);
+  const flash = (t: string) => (setDone(t), window.setTimeout(() => setDone(""), 3000));
+  const wordsHere = () => sync.list.flatMap((t) => (t.data.t === "doc" ? [`${t.data.title}\n${t.data.text}`] : "text" in t.data && t.data.text.trim() ? [t.data.text] : [])).concat(all.filter((t) => t.kind === "guide" && !isTeach(t)).map((t) => `${t.title}\n${String(t.data.text ?? "")}`)).join("\n\n");
+  const use = (u: Use) => {
+    setNote("");
+    if (typeof u === "object") {
+      const l = startShapes(u.start, 0, 0).map(boundsOf), w = Math.max(...l.map((b) => b.x + b.w)), h = Math.max(...l.map((b) => b.y + b.h));
+      return putUp(w, h, (x, y) => startShapes(u.start, x, y));
+    }
+    if (u === "show" || u === "duet") return (setAbout(fitOf(lists)?.turns[0]?.topic ?? r.topic), setPanel({ k: "topic", how: u === "duet" ? "duet" : "teach" }));
+    if (u === "look" || u === "stuck") return void milo(u);
+    if (u === "teach") return setPanel({ k: "teach" });
+    if (u === "chats" || u === "library") return setPanel({ k: "bring", from: u, q: "" });
+    if (u === "picture") return file.current?.click();
+    if (u === "timer") return void act("add", { do: "mark", mark: "timer", minutes: 25 });
+    if (u === "keep") {
+      const text = wordsHere();
+      return void (text ? act("keep", { do: "keep", title: `${r.topic || r.className}: our screen`, className: r.className, text }).then((ok) => ok && flash("Saved to your Library")) : setNote("There are no words on the screen yet."));
+    }
+    if (u === "copy") {
+      const l = sync.list, b = l.map((t) => boundsOf(t.data));
+      if (!l.length) return setNote("There's nothing on the screen yet.");
+      const x = Math.min(...b.map((q) => q.x)) - 30, y = Math.min(...b.map((q) => q.y)) - 30, a = { x, y, w: Math.max(...b.map((q) => q.x + q.w)) + 30 - x, h: Math.max(...b.map((q) => q.y + q.h)) + 30 - y };
+      return void pictureOf(l, a, 2000, "image/png").then((src) => fetch(src!)).then((q) => q.blob()).then((blob) => navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])).then(() => flash("Copied. Paste it anywhere"), () => setNote("I couldn't copy it."));
+    }
+    (setAbout(""), setPanel({ k: "make", kind: u }));
   };
-  const split = open ? splitOn(open) : [];
-  const unread = Math.max(0, n - seenLines);
+  const off = (u: Use) => (paused && typeof u === "string" && ["show", "duet", "look", "stuck", "quiz", "cards", "guide", "any"].includes(u) ? "Milo is paused" : thinking && typeof u === "string" && ["show", "duet", "look", "stuck"].includes(u) ? "Milo is thinking" : u === "timer" && timer ? "Already running" : "");
+  const human = sync.list.filter((t) => t.who !== "milo" && t.data.t !== "card");
+  const past = fromPast([r.topic, ...human.slice(-12).map((t) => ("text" in t.data ? t.data.text : ""))].join(" "), [...own.map((o) => ({ id: o.id, title: o.title, from: "library" as const })), ...chats.map((c) => ({ id: c.id, title: c.title, from: "chats" as const }))]);
+  const tip = nudge({ lines: r.lines, things: r.things, friend, now: clock, busy: thinking || adding || !!ask.trim() || !!talkText.trim() || !!panel || !!timer || !!sync.playing, gone: gonePrompts, drawn: human.length, ...(past ? { past } : {}) });
+  const drop = (k: string) => setGonePrompts((g) => new Set(g).add(k));
+  const unread = Math.max(0, n - Math.max(0, seenLines));
+  const lastLine = r.lines.at(-1), bubble = lastLine && !chatOpen && lastLine.who !== "me" && lastLine.id !== wasLast.current && lastLine.id !== shut ? lastLine : null;
 
-  const head = (title: string, sub?: string, extra?: ReactNode) => (
-    <header className="bx-stagehead">
-      <div>
-        <h2>{title}</h2>
-        {sub && <p className="bx-sub">{sub}</p>}
-      </div>
-      {extra}
-    </header>
-  );
-  const screen = () => {
-    if (at.k === "teach")
-      return (
-        <>
-          {milos}
-          <TeachStart desk={desk} left={left2} onOpen={(x) => go({ k: "thing", id: x })} M={M} r={r} now={now} act={act} onQuiz={(t) => (go({ k: "make", kind: "quiz" }), setAbout(t))} />
-        </>
-      );
-    if (at.k === "make") {
-      const m = MAKE[at.kind], big = at.kind === "problem";
-      const stop = (big ? adding : making) || (big || at.kind === "any" ? !about.trim() : false) || (!big && paused);
-      return (
-        <>
-          {head(m.title, m.hint)}
-          <div className="bx-form">
-            <label htmlFor="bx-about">{m.ask}</label>
-            {big ? <textarea id="bx-about" autoFocus rows={6} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={at.kind === "any" ? "" : r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !stop && void makeIt(at.kind)} />}
-            <footer>
-              <button className="bx-go" disabled={stop} onClick={() => void makeIt(at.kind)}>{big && adding ? "Putting it up" : !big && making ? "Milo is making it" : m.go}</button>
-              <button className="bx-link" onClick={() => go({ k: "start" })}>Cancel</button>
-            </footer>
+  /** What is inside a card on the screen. */
+  const card = (item: string): ReactNode => {
+    const t = r.things.find((x) => x.id === item);
+    if (!t) return null;
+    const split = splitOn(t);
+    return (
+      <>
+        <header className="bx-stagehead">
+          <div>
+            <h2>{isTeach(t) ? topicOf(t) : t.title}</h2>
+            <p className="bx-sub">{isTeach(t) ? "Teaching each other" : `${KINDS[t.kind] ?? "Something"} from ${t.mine ? "you" : t.by}`}</p>
           </div>
-        </>
+          {t.mine && <button className="bx-ic" aria-label="Take it off the screen" title="Take it off" disabled={now.has("take")} onClick={() => takeOff(t.id)}><Icon k="x" size={16} /></button>}
+        </header>
+        {isTeach(t) ? (
+          <Teach key={`${t.id}${teaching(t, r.things).step}`} desk={desk} left={left2} t={t} r={r} now={now} paused={paused} act={act} onCheck={() => void milo("check", t.id)} onNext={() => setPanel({ k: "teach" })} />
+        ) : t.kind === "quiz" || t.kind === "problem" ? (
+          <>
+            <Quiz key={`${t.id}${t.shown}`} desk={desk} left={left2} t={t} friend={friend} busy={now.has("answer")} thinking={thinking} paused={paused} onAnswer={(a) => void act("answer", { do: "answer", item: t.id, answer: a }).then((ok) => ok && (desk.delete(`picks ${t.id}`), desk.delete(`text ${t.id}`)))} onOver={() => void milo("over", t.id)} />
+            {split.length > 0 && (
+              <section className="bx-split">
+                <p><b>You two split on {split.length === 1 ? "one question" : `${split.length} questions`}.</b> Say why you picked yours, then both answer again.</p>
+                <button className="bx-quiet" disabled={adding} onClick={() => void act("add", { do: "again", title: `Once more: ${t.title.replace(/^Once more: /, "")}`, questions: split })}>Answer those again</button>
+              </section>
+            )}
+          </>
+        ) : t.kind === "cards" ? (
+          <Cards key={t.id} data={t.data} />
+        ) : (
+          <p className="bx-said" data-scroll><MathText text={String(t.data.text ?? "")} /></p>
+        )}
+      </>
+    );
+  };
+  const takeOff = (item: string) => {
+    const t = r.things.find((x) => x.id === item), c = cardOf(item);
+    if (t && !t.mine) return setNote(`Only ${t.by} can take that off.`);
+    if (!window.confirm("Take this off the screen for both of you?")) return;
+    void act("take", { do: "take", item }).then((ok) => ok && c && syncRef.current.change([{ id: c.id, before: c.data, after: null }]));
+  };
+  const bring = (title: string, text: string) => {
+    const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 52)), 0), h = Math.min(340, 74 + lines * 23); // as tall as its words, then it scrolls
+    putUp(420, h, (x, y) => [{ t: "doc", x, y, w: 420, h, title, text }]);
+    close();
+  };
+
+  const inPanel = () => {
+    if (!panel) return null;
+    if (panel.k === "teach") return <>{milos}<TeachStart desk={desk} left={left2} onOpen={(x) => (close(), seeItem(x))} M={M} r={r} now={now} act={async (w, a) => { const ok = await act(w, a); if (ok && (a as { mark?: string }).mark === "teach") close(); return ok; }} onQuiz={(t) => (setPanel({ k: "make", kind: "quiz" }), setAbout(t))} /></>;
+    if (panel.k === "bring") return <BringIn key={panel.from + panel.q} M={M} chats={chats} start={panel} them={them} busy={adding} onText={bring} onCards={(x) => void act("add", { do: "share", id: x }).then((ok) => ok && close())} />;
+    if (panel.k === "topic") {
+      const both = panel.how === "duet", go = async () => {
+        const t = about.trim();
+        if (!t || thinking) return;
+        close();
+        if (await act("say", { do: "say", text: both ? `Both Milos, teach us ${t}` : `Milo, teach us ${t} on the screen` })) await milo(panel.how);
+      };
+      return (
+        <div className="bx-form">
+          {both && milos}
+          <h2>{both ? "Both Milos teach it" : "Milo teaches it"}</h2>
+          <p className="bx-sub">{both ? "They take turns on the screen: one shows, the other asks what you'd ask. Then you each get something to do." : "Step by step, on the screen. You can stop and ask any time."}</p>
+          <label htmlFor="bx-topicq">Teach you what?</label>
+          <input id="bx-topicq" autoFocus maxLength={200} value={about} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void go()} />
+          <footer><button className="bx-go" disabled={!about.trim() || thinking || paused} onClick={() => void go()}>Teach us</button></footer>
+        </div>
       );
     }
-    if (at.k === "mine")
-      return (
-        <>
-          {head("Something of yours", `Pick one. ${them} will see all of it.`)}
-          {own === null ? <p className="bx-sub" role="status">Looking in your Library</p> : !own.length ? <p className="bx-sub">Nothing in your Library yet.</p> : null}
-          <div className="bx-addlist">
-            {own?.map((o) => (
-              <button key={o.id} disabled={adding} onClick={() => void act("add", { do: "share", id: o.id })}>
-                <b>{o.title}</b>
-                <small>{o.what}</small>
-              </button>
-            ))}
-          </div>
-        </>
-      );
-    if (at.k === "project")
-      return (
-        <>
-          {head(
-            "Our project",
-            pieces.length ? undefined : "One thing you build together. Each of you adds parts, and Milo's answers can go in too.",
-            pieces.length > 0 ? (
-              <button className="bx-quiet" disabled={now.has("keep")} onClick={() => void act("keep", { do: "keep", title: `${r.topic || r.className}: our project`, className: r.className, text: projectText(r.things) }).then((ok) => ok && (setKept(true), window.setTimeout(() => setKept(false), 2500)))}>
-                {kept ? "Saved to your Library" : "Keep a copy"}
-              </button>
-            ) : null
-          )}
-          {pieces.map((t) => (
-            <article key={t.id} className="bx-piece">
-              <h3>{t.title === "Untitled" ? "" : t.title}</h3>
-              <p className="bx-said"><MathText text={String(t.data.text ?? "")} /></p>
-              <footer>
-                <span>{t.mine ? "You" : t.by}</span>
-                {t.mine && <button className="bx-link" onClick={() => setPiece({ title: t.title === "Untitled" ? "" : t.title, text: String(t.data.text ?? ""), from: t.id, n: orderOf(t) })}>Change</button>}
-                {t.mine && <button className="bx-link" disabled={now.has("take")} onClick={() => window.confirm("Take this part out?") && void act("take", { do: "take", item: t.id })}>Take out</button>}
-              </footer>
-            </article>
-          ))}
-          {piece ? (
-            <div className="bx-form">
-              <label htmlFor="bx-pt" className="hb-sr">Name of this part</label>
-              <input id="bx-pt" value={piece.title} maxLength={200} placeholder="Name this part" onChange={(e) => setPiece({ ...piece, title: e.target.value })} />
-              <label htmlFor="bx-pb" className="hb-sr">This part</label>
-              <textarea id="bx-pb" rows={8} value={piece.text} maxLength={20000} placeholder="Write it here" onChange={(e) => setPiece({ ...piece, text: e.target.value })} />
-              <footer>
-                <button className="bx-go" disabled={!piece.text.trim() || adding} onClick={() => void savePiece()}>{piece.from ? "Save it" : "Add it"}</button>
-                <button className="bx-link" onClick={() => setPiece(null)}>Cancel</button>
-              </footer>
-            </div>
-          ) : (
-            <footer className="bx-foot"><button className="bx-go" onClick={() => setPiece({ title: "", text: "" })}>Add a part</button></footer>
-          )}
-        </>
-      );
-    if (open)
-      return (
-        <>
-          {head(
-            isTeach(open) ? topicOf(open) : open.title,
-            isTeach(open) ? undefined : `${KINDS[open.kind] ?? "Something"} from ${open.mine ? "you" : open.by}`,
-            open.mine ? <button className="bx-link" disabled={now.has("take")} onClick={() => window.confirm("Take this off the screen for both of you?") && ((mineOff.current = open.id), true) && void act("take", { do: "take", item: open.id })}>Take it off</button> : null
-          )}
-          {isTeach(open) ? (
-            <Teach key={`${open.id}${teaching(open, r.things).step}`} desk={desk} left={left2} t={open} r={r} now={now} paused={paused} act={act} onCheck={() => milo("check", open.id)} onNext={() => go({ k: "teach" })} />
-          ) : open.kind === "quiz" || open.kind === "problem" ? (
-            <>
-              <Quiz key={`${open.id}${open.shown}`} desk={desk} left={left2} t={open} friend={friend} busy={now.has("answer")} thinking={thinking} paused={paused} onAnswer={(a) => void act("answer", { do: "answer", item: open.id, answer: a }).then((ok) => ok && (desk.delete(`picks ${open.id}`), desk.delete(`text ${open.id}`)))} onOver={() => milo("over", open.id)} />
-              {split.length > 0 && (
-                <section className="bx-split">
-                  <p><b>You two split on {split.length === 1 ? "one question" : `${split.length} questions`}.</b> Say why you picked yours, then both answer again.</p>
-                  <button className="bx-quiet" disabled={adding} onClick={() => void act("add", { do: "again", title: `Once more: ${open.title.replace(/^Once more: /, "")}`, questions: split })}>Answer those again</button>
-                </section>
-              )}
-            </>
-          ) : open.kind === "cards" ? (
-            <Cards key={open.id} data={open.data} />
-          ) : (
-            <p className="bx-said"><MathText text={String(open.data.text ?? "")} /></p>
-          )}
-        </>
-      );
+    const m = MAKE[panel.kind], big = panel.kind === "problem";
+    const stop = (big ? adding : making) || (big || panel.kind === "any" ? !about.trim() : false) || (!big && paused);
     return (
-      <div className="bx-startstage">
-        {milos}
-        <h2>{friend ? "What do you two want to do?" : left2 ? "Your friend left. All of this is still yours." : "Get it ready, then invite a friend"}</h2>
-        <button className="bx-bigone" onClick={() => tool("teach")}>
-          <b>Let your Milos match you up</b>
-          <small>You each show what you know and what you need. They fit you together.</small>
-        </button>
-        {all.length > 0 && (
-          <section aria-label="Already here">
-            <h3>Already here</h3>
-            <div className="bx-addlist">
-              {[...all].reverse().slice(0, 8).map((t) => (
-                <button key={t.id} onClick={() => go({ k: "thing", id: t.id })}>
-                  <b>{t.title}</b>
-                  <small>
-                    {isTeach(t) ? "Teaching" : KINDS[t.kind] ?? "Something"} from {t.mine ? "you" : t.by}{isTeach(t) && myTurn(t, r.things) ? ", your turn" : ""}
-                    {t.kind === "quiz" || t.kind === "problem" ? (t.shown && t.myAnswer !== undefined ? ", both answered" : t.myAnswer !== undefined ? `, waiting for ${them}` : ", your turn") : ""}
-                  </small>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
+      <div className="bx-form">
+        <h2>{m.title}</h2>
+        <p className="bx-sub">{m.hint}</p>
+        <label htmlFor="bx-about">{m.ask}</label>
+        {big ? <textarea id="bx-about" autoFocus rows={6} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={panel.kind === "any" ? "" : r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !stop && void makeIt(panel.kind)} />}
+        <footer><button className="bx-go" disabled={stop} onClick={() => void makeIt(panel.kind)}>{big && adding ? "Putting it up" : !big && making ? "Milo is making it" : m.go}</button></footer>
       </div>
     );
   };
+  const problem = note || (lost || sync.lost ? "I can't reach the room. Trying again." : "");
 
   return (
-    <div className="bx-page bx-friends bx-inroom" data-side={side}>
-      <header className="bx-roomtop">
-        <button className="bx-link" onClick={onList}><Icon k="back" size={16} /> Friends</button>
-        <div>
-          <h1>{r.className}</h1>
-          <p className="bx-sub">{[r.topic, friend ? `You and ${friend}` : left2 ? "Your friend left" : "Just you so far"].filter(Boolean).join(" · ")}</p>
+    <div className="br" data-chat={chatOpen ? "" : undefined}>
+      <Board ref={board} sync={sync} pick={pick} setPick={setPick} friend={friend} card={card} milos={names} onEraseCard={takeOff} onImage={(f, at) => void addPicture(f, at)} />
+
+      <header className="br-top">
+        <button className="br-back" aria-label="Back to Friends" title="Back to Friends" onClick={onList}><Icon k="back" size={18} /></button>
+        <ToolBar pick={pick} setPick={setPick} onUse={use} onUndo={sync.undo} onRedo={sync.redo} canUndo={sync.canUndo} canRedo={sync.canRedo} off={off} />
+        <h1 className="br-name">{r.className}{r.topic && <small>{r.topic}</small>}</h1>
+        <div className="br-right">
+          {timer &&
+            (() => {
+              const left = `${Math.floor(timer.left / 60000)}:${String(Math.floor(timer.left / 1000) % 60).padStart(2, "0")}`;
+              return timer.mine ? (
+                <button className="bx-timer" title="Stop the timer" disabled={now.has("take")} onClick={() => void act("take", { do: "take", item: timer.id })} aria-label={`${Math.ceil(timer.left / 60000)} minutes left. Stop the timer`}>{left}</button>
+              ) : (
+                <span className="bx-timer" role="timer" aria-label={`${Math.ceil(timer.left / 60000)} minutes left. ${them} started this`}>{left}</span>
+              );
+            })()}
+          {!r.full && !left2 && <button className="bx-quiet" aria-expanded={code} onClick={() => setCode((c) => !c)}>{code ? "Hide the code" : "Invite a friend"}</button>}
+          <span className="bx-menubox">
+            <button className="br-ic" aria-label="Room" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon k="dots" size={18} /></button>
+            {menu && (
+              <span className="bx-menu2">
+                <button
+                  onClick={() => {
+                    setMenu(false);
+                    if (window.confirm(friend ? `Leave this room? ${friend} keeps it, and you can't come back in.` : "Leave this room? Everything in it is deleted.")) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
+                  }}
+                >
+                  Leave the room
+                </button>
+                {r.creator && friend && <button onClick={() => (setMenu(false), window.confirm(`Delete this room for you and ${friend}? This can't be undone.`) && void act("leave", { do: "close" }).then((ok) => ok && gone.current("")))}>Delete it for both</button>}
+              </span>
+            )}
+          </span>
+          <button className="br-chatbtn" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+            {friend || (left2 ? "Friend left" : "Chat")}
+            {unread > 0 && !chatOpen && <i aria-label={`${unread} new`}>{unread}</i>}
+          </button>
         </div>
-        {timer &&
-          (() => {
-            const left = `${Math.floor(timer.left / 60000)}:${String(Math.floor(timer.left / 1000) % 60).padStart(2, "0")}`;
-            return timer.mine ? (
-              <button className="bx-timer" title="Stop the timer" disabled={now.has("take")} onClick={() => void act("take", { do: "take", item: timer.id })} aria-label={`${Math.ceil(timer.left / 60000)} minutes left. Stop the timer`}>{left}</button>
-            ) : (
-              <span className="bx-timer" role="timer" aria-label={`${Math.ceil(timer.left / 60000)} minutes left. ${them} started this`}>{left}</span>
-            );
-          })()}
-        {!r.full && !left2 && <button className="bx-quiet" aria-expanded={code} onClick={() => setCode((c) => !c)}>{code ? "Hide the code" : "Invite a friend"}</button>}
-        <span className="bx-menubox">
-          <button className="bx-link" aria-expanded={menu === "room"} onClick={() => setMenu(menu === "room" ? "" : "room")}>Room</button>
-          {menu === "room" && (
-            <span className="bx-menu2">
-              <button
-                onClick={() => {
-                  setMenu("");
-                  if (window.confirm(friend ? `Leave this room? ${friend} keeps it, and you can't come back in.` : "Leave this room? Everything in it is deleted.")) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
-                }}
-              >
-                Leave the room
-              </button>
-              {r.creator && friend && <button onClick={() => (setMenu(""), window.confirm(`Delete this room for you and ${friend}? This can't be undone.`) && void act("leave", { do: "close" }).then((ok) => ok && gone.current("")))}>Delete it for both</button>}
-            </span>
-          )}
-        </span>
       </header>
 
-      <nav className="bx-toolrow" aria-label="Tools" ref={menuBox}>
-        {TOOLS.map((t) => (
-          <button key={t.k} aria-pressed={lit === t.k} onClick={() => tool(t.k)}>
-            <b>{t.name}</b>
-            <small>{t.what}</small>
-          </button>
-        ))}
-        <span className="bx-menubox">
-          <button aria-expanded={menu === "more"} aria-pressed={at.k === "mine" || lit === "cards" || lit === "guide" || lit === "any"} onClick={() => setMenu(menu === "more" ? "" : "more")}>
-            <b>More</b>
-            <small>Everything else</small>
-          </button>
-          {menu === "more" && (
-            <span className="bx-menu2">
-              <button onClick={() => go({ k: "make", kind: "cards" })}>Flashcards</button>
-              <button onClick={() => go({ k: "make", kind: "guide" })}>Study guide</button>
-              <button onClick={() => go({ k: "mine" })}>Something from my Library</button>
-              <button disabled={!!timer || adding} onClick={() => (setMenu(""), void act("add", { do: "mark", mark: "timer", minutes: 25 }))}>25 minutes together</button>
-              <button onClick={() => go({ k: "make", kind: "any" })}>Anything else, just say it</button>
-            </span>
-          )}
-        </span>
-      </nav>
+      {chatOpen && (
+        <aside className="br-chat" aria-label={`Chat with ${them}`}>
+          <div className="bx-lines" ref={talk} onScroll={(e) => void (atEnd.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 60)} tabIndex={0} role="log" aria-label="What was said">
+            {!said.length && <p className="bx-sub">{friend ? `Say hi to ${friend}.` : "What you two write shows up here."}</p>}
+            {said.map((l) =>
+              l.who === "event" ? (
+                <button key={l.id} className="bx-event" onClick={() => seeItem(l.open!)}><b>{l.name}</b> {l.body}</button>
+              ) : (
+                <div key={l.id} className="bx-lineof" data-who={l.who}>
+                  <small>{l.name}</small>
+                  <p className="bx-said"><MathText text={l.body} /></p>
+                  {l.open === "teach" && <button className="bx-link" onClick={() => setPanel({ k: "teach" })}>Start</button>}
+                </div>
+              )
+            )}
+          </div>
+          <form onSubmit={(e: FormEvent) => (e.preventDefault(), void say())}>
+            <label htmlFor="br-say" className="hb-sr">Write to {them}</label>
+            <textarea id="br-say" rows={1} maxLength={4000} value={talkText} placeholder={friend ? `Write to ${friend}` : "Write something"} onChange={(e) => setTalkText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void say())} />
+            <button type="submit" className="bx-ic bx-send" aria-label="Send" disabled={!talkText.trim() || now.has("say")}><Icon k="up" size={18} /></button>
+          </form>
+        </aside>
+      )}
 
       {r.waiting && (
-        <section className="bx-knock" role="alert">
+        <section className="bx-knock br-knock" role="alert">
           <span><b>{r.waiting.name}</b> wants to come in. Is that your friend?</span>
           <button className="bx-go" disabled={now.has("let")} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: true }).then((ok) => ok && setCode(false))}>Let them in</button>
           <button className="bx-link" disabled={now.has("let")} onClick={() => void act("let", { do: "let_in", id: r.waiting!.id, yes: false })}>No</button>
         </section>
       )}
-      {code && !r.full && !left2 && <Code M={M} room={id} friend="" />}
-      {(note || lost) && <p className="bx-problem" role="alert">{note || "I can't reach the room. Trying again."}</p>}
-
-      <div className="bx-sides" role="group" aria-label="Show">
-        <button aria-pressed={side === "stage"} onClick={() => setSide("stage")}>Screen</button>
-        <button aria-pressed={side === "talk"} onClick={() => setSide("talk")}>Talk{side === "stage" && unread ? ` (${unread})` : ""}</button>
-      </div>
-      <div className="bx-two">
-        <section className="bx-stage" aria-label="Your shared screen" ref={stageEl} tabIndex={-1}>
-          {put && (
-            <p className="bx-putup" role="status">
-              <span>{put.text}</span>
-              <button className="bx-quiet" onClick={() => go({ k: "thing", id: put.id })}>Open it</button>
-            </p>
-          )}
-          {at.k !== "start" && <button className="bx-link bx-backstage" onClick={() => go({ k: "start" })}><Icon k="back" size={14} /> Back</button>}
-          {screen()}
+      {code && !r.full && !left2 && !r.waiting && <div className="br-code"><Code M={M} room={id} friend="" /></div>}
+      {panel && (
+        <section className="br-panel" role="dialog" aria-label="Tool" key={panel.k} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), close())}>
+          <button className="bx-ic br-x" aria-label="Close" onClick={close}><Icon k="x" size={17} /></button>
+          {inPanel()}
         </section>
-        <section className="bx-talkside" aria-label="Talk">
-          <div className="bx-lines" ref={talk} onScroll={(e) => void (atEnd.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 60)} tabIndex={0} role="log" aria-label="What was said">
-            {!said.length && <p className="bx-sub">{friend ? `Say hi to ${friend}.` : "What you two write shows up here."}</p>}
-            {said.map((l) =>
-              l.who === "event" ? (
-                <button key={l.id} className="bx-event" onClick={() => go({ k: "thing", id: l.open! })}><b>{l.name}</b> {l.body}</button>
-              ) : (
-                <div key={l.id} className="bx-lineof" data-who={l.who}>
-                  <small>{l.name}</small>
-                  <p className="bx-said"><MathText text={l.body} /></p>
-                  {l.who === "milo" && <button className="bx-link" onClick={() => (setPiece(piece?.text.trim() ? { ...piece, text: `${piece.text.trimEnd()}\n\n${l.body}` } : { title: piece?.title ?? "", text: l.body, ...(piece?.from ? { from: piece.from, n: piece.n } : {}) }), go({ k: "project" }))}>Add to our project</button>}
-                  {l.open === "teach" && <button className="bx-link" onClick={() => go({ k: "teach" })}>Start</button>}
-                </div>
-              )
-            )}
-            {thinking && <p className="bx-sub" role="status">Milo is thinking</p>}
+      )}
+      {sync.ready && !sync.list.length && !panel && pick.kind === "move" && (
+        <div className="br-empty">
+          <h2>{friend ? `This screen is yours and ${friend}'s` : left2 ? "Your friend left. The screen is still yours." : "Your open screen"}</h2>
+          <p>Draw, write, drop in a picture, or ask Milo to show you something.</p>
+          <div>
+            <button onClick={() => use("duet")} disabled={paused}>Both Milos teach it</button>
+            <button onClick={() => use("teach")}>Teach each other</button>
+            <button onClick={() => use(chats.length ? "chats" : "library")}>Bring something in</button>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
 
-      <footer className="bx-bar">
+      <footer className="br-bar">
+        {problem && <p className="bx-problem" role="alert">{problem}</p>}
+        {done && <p className="br-tip" role="status">{done}</p>}
+        {fresh && (
+          <p className="br-tip" role="status">
+            <span>{fresh.text}</span>
+            <button className="bx-quiet" onClick={() => seeItem(fresh.item)}>Go to it</button>
+            <button className="bx-link" onClick={() => setFresh(null)}>Later</button>
+          </p>
+        )}
         {rang && (
-          <p className="bx-tip" role="status">
+          <p className="br-tip" role="status">
             <span>Time's up. Good stopping point for a short break.</span>
             <button className="bx-link" onClick={() => setRang(false)}>Okay</button>
           </p>
         )}
-        {tip && !rang && (
-          <p className="bx-tip" role="status">
+        {bubble && !thinking && (
+          <div className="br-bubble" data-who={bubble.who} role="status">
+            <small>{bubble.who === "milo" ? "Milo" : bubble.name}</small>
+            <div data-scroll><MathText text={bubble.body} /></div>
+            {bubble.who === "friend" && <button className="bx-quiet" onClick={() => setChatOpen(true)}>Reply</button>}
+            <button className="bx-ic" aria-label="Close" onClick={() => setShut(bubble.id)}><Icon k="x" size={15} /></button>
+          </div>
+        )}
+        {tip && !rang && !bubble && !fresh && (
+          <p className="br-tip" role="status">
             <span>{tip.text}</span>
-            <button className="bx-quiet" onClick={() => (setGonePrompts((g) => new Set(g).add(tip.key)), tool(tip.does === "solve" ? "problem" : tip.does))}>{tip.label}</button>
-            <button className="bx-link" onClick={() => setGonePrompts((g) => new Set(g).add(tip.key))}>Not now</button>
+            <button className="bx-quiet" onClick={() => (drop(tip.key), tip.does === "past" && past ? setPanel({ k: "bring", from: past.from, q: past.title }) : use(tip.does as Use))}>{tip.label}</button>
+            <button className="bx-link" onClick={() => drop(tip.key)}>Not now</button>
           </p>
         )}
-        <form onSubmit={(e: FormEvent) => (e.preventDefault(), void send())}>
-          <div className="bx-to" role="group" aria-label="Write to">
-            <button type="button" aria-pressed={to === "friend"} onClick={() => setTo("friend")}>{friend || "Friend"}</button>
-            <button type="button" aria-pressed={to === "milo"} onClick={() => setTo("milo")}>Milo</button>
-          </div>
-          <label htmlFor="bx-roomsay" className="hb-sr">{to === "milo" ? "Ask Milo, you both see it" : `Write to ${them}`}</label>
-          <textarea
-            id="bx-roomsay"
-            rows={1}
-            maxLength={4000}
-            value={draft}
-            placeholder={to === "milo" ? (friend ? `Ask Milo. ${friend} sees it too` : "Ask Milo") : friend ? `Write to ${friend}` : "Write something"}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), !(to === "milo" && (thinking || paused)) && void send());
-            }}
-          />
-          {to === "milo" && !draft.trim() && (
+        <form className="br-ask" onSubmit={(e: FormEvent) => (e.preventDefault(), void send())}>
+          <span className="br-milo"><MiloFigure moment={paused ? "sleep" : thinking ? "think" : d.on ? "listen" : tip ? "offering" : "rest"} w={64} h={50} unit={18} /></span>
+          {d.on || d.busy ? (
+            <Speaking d={d} />
+          ) : (
             <>
-              <button type="button" className="bx-quiet" disabled={thinking || paused} onClick={() => milo("teach")}>Teach us</button>
-              <button type="button" className="bx-quiet" disabled={thinking || paused} onClick={() => milo("stuck")}>We're stuck</button>
+              {pic && (
+                <span className="br-pic">
+                  <img src={pic.src} alt="The picture you're adding" />
+                  <button type="button" aria-label="Take the picture out" onClick={() => setPic(null)}><Icon k="x" size={12} /></button>
+                </span>
+              )}
+              <label htmlFor="bx-roomsay" className="hb-sr">Ask Milo. You both see the answer</label>
+              <textarea
+                id="bx-roomsay"
+                ref={bar}
+                rows={1}
+                maxLength={3900}
+                value={ask}
+                placeholder={paused ? "Milo is paused. The two of you can keep going" : thinking ? "Milo is thinking" : "Ask Milo, or tell him what to show"}
+                onChange={(e) => setAsk(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void send())}
+              />
+              <button type="button" className="bx-ic" aria-label="Add a picture" title="Add a picture" onClick={() => file.current?.click()}><Glyph k="image" /></button>
+              <button type="button" className="bx-ic" aria-label="Speak into the box" title="Speak, and your words show up here" onClick={d.start}><Icon k="mic" size={20} /></button>
+              <button type="submit" className="bx-ic bx-send" aria-label="Ask Milo" disabled={(!ask.trim() && !pic) || now.has("say") || thinking || paused}><Icon k="up" size={19} /></button>
             </>
           )}
-          <button type="submit" className="bx-go" disabled={!draft.trim() || now.has("say") || (to === "milo" && (thinking || paused))}>{to === "milo" ? "Ask" : "Send"}</button>
         </form>
-        {paused && <p className="bx-sub">Milo is paused, so he won't answer here. You two can keep going.</p>}
+        {d.note && <p className="bx-micnote" role="alert">{d.note}</p>}
+        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/heic" hidden onChange={(e) => (e.target.files?.[0] && void addPicture(e.target.files[0]), (e.target.value = ""))} />
       </footer>
     </div>
   );

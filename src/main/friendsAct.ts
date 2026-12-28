@@ -110,6 +110,11 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
     }
     case "mine": // names only, until they pick one
       return { ok: true, list: d.mine() };
+    case "peek": {
+      // the words of one thing of mine, for my own screen: it goes to the friend only when I put it up
+      const x = d.pick(str(a.id, 80));
+      return x && typeof x.data.text === "string" ? { ok: true, title: x.title, text: x.data.text.slice(0, 20_000) } : no("empty");
+    }
     case "share": {
       const x = d.pick(str(a.id, 80));
       return x ? f.put(room, x.kind, x.title, x.data) : no("empty");
