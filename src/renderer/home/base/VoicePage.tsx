@@ -38,7 +38,7 @@ export function applied(draft: string, changes: Change[], no: Set<number>): stri
 }
 
 /** The mic, for one answer at a time: open only between Record and Stop. */
-class Answer {
+export class Answer {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private node: ScriptProcessorNode | null = null;

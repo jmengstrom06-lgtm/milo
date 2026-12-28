@@ -17,6 +17,7 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
+import { classIn, classOfChat, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import type { ClassMemory } from "../../main/classMemory";
@@ -34,8 +35,8 @@ const M: Window["milo"] = DEMO ? withDemo(window.milo) : window.milo;
 type Due = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string };
 type Klass = { id: string; name: string; code: string; subject: string; color: string };
 type Grade = { name: string; grade: number | null };
-type Msg = { role: "user" | "milo" | "work"; text: string; at: number };
-type Chat = { id: string; title: string; classId: string | null; at: number; messages: Msg[] };
+type Msg = ChatMsg;
+type Chat = PastChat;
 type Step = { text: string; at: number; state: "done" | "doing"; /** only "Thinking it over": gone the moment he answers */ wait?: true };
 type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice" | "friends";
 
@@ -61,11 +62,13 @@ const loadChats = (): Chat[] => {
     return [];
   }
 };
+let KEEP = 400; // (Library can search them: they used to be gone after 60)
 const saveChats = (c: Chat[]) => {
   try {
-    localStorage.setItem("milo.home.chats", JSON.stringify(c.slice(0, 60)));
+    localStorage.setItem("milo.home.chats", JSON.stringify([...c].sort((a, b) => b.at - a.at).slice(0, KEEP)));
   } catch {
-    /* full */
+    // full: the oldest ones go, never the newest
+    if (KEEP > 60) (KEEP = Math.floor(KEEP / 2)), saveChats(c);
   }
 };
 
@@ -409,6 +412,7 @@ export default function HomeApp() {
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
   /** `into`: the chat this belongs to, when it was asked a while ago and they may be in another one by now. */
+  const startIn = useRef<string | null>(null); // the class page a new chat is started from
   const appendToChat = (m: Msg, into?: string | null) => {
     // Pick the chat first (outside the state update, which React may run twice)
     let id = into && loadChats().some((c) => c.id === into) ? into : chatIdRef.current;
@@ -418,7 +422,7 @@ export default function HomeApp() {
       id = `c${Date.now().toString(36)}`;
       chatIdRef.current = id;
       setChatId(id);
-      fresh = { id, title: m.text.slice(0, 60), classId: null, at: Date.now(), messages: [] };
+      fresh = { id, title: m.text.replace(/ \(for [^()]+\)$/, "").slice(0, 60), classId: startIn.current ?? classIn(m.text, classes), at: Date.now(), messages: [] };
     }
     const target = id;
     setChats((all) => {
@@ -428,10 +432,18 @@ export default function HomeApp() {
       return next;
     });
   };
+  const editChats = (f: (all: Chat[]) => Chat[]) =>
+    setChats((all) => {
+      const next = f(all);
+      saveChats(next);
+      return next;
+    });
   const chat = chats.find((c) => c.id === chatId) ?? null;
   const send = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    startIn.current = base && view === "class" ? classId : null;
+    if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
     if (paused?.on) {
       setDraft("");
       setView("chat");
@@ -640,6 +652,8 @@ export default function HomeApp() {
   };
 
   // ---------------- keys ----------------
+  const overlayNow = useRef(overlay);
+  overlayNow.current = overlay;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.metaKey && e.key.toLowerCase() === "k") {
@@ -648,7 +662,7 @@ export default function HomeApp() {
       } else if (e.metaKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         newChat();
-      } else if (e.key === "Escape") setOverlay(null);
+      } else if (e.key === "Escape") (overlayNow.current === "voice" && document.querySelector(".hb--base") && M.home.action({ kind: "mic_off" }), setOverlay(null));
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
@@ -740,6 +754,7 @@ export default function HomeApp() {
   const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due });
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
   const startItem = (kind: "together" | "do" | "teach", next: { title: string; course: string; due: string }) => {
+    startIn.current = classOf(next.course)?.id ?? null;
     setPicking(null);
     setView("chat");
     setChatId(null);
@@ -758,9 +773,14 @@ export default function HomeApp() {
   const openVoice = () => {
     setVoiceLines([]);
     setOverlay("voice");
+    if (base && !["home", "chat", "class"].includes(view)) setView("home"); // (there is no message box on the other pages)
     M.home.talk();
   };
 
+  const endVoice = () => {
+    setOverlay(null);
+    M.home.action({ kind: "mic_off" });
+  };
   /** The new Home base (Jake, Dec 25 2026): Milo sits on the horizon, home is one message box, and everything he
    *  brings back is in the library. Same data, same doors as the look before it. */
   function newHome() {
@@ -840,6 +860,10 @@ export default function HomeApp() {
         onSend={(t) => send(place === "class" && cls ? forClass(t, cls.name) : t)}
         onScreen={() => send("Look at my screen and help me with this")}
         onVoice={openVoice}
+        M={M}
+        paused={!!paused?.on}
+        onRecording={setRecording}
+        talking={overlay === "voice" ? { lines: voiceLines, again: () => M.home.talk(), end: endVoice } : null}
         deploy={deploying}
         setDeploy={(on) => (setDeployPick(null), setDeploy(on))}
         items={(place === "class" && cls ? week.filter((d) => classOf(d.course)?.id === cls.id) : week).slice(0, 3).map((d) => ({ title: d.title, course: d.course, due: d.due }))}
@@ -868,6 +892,9 @@ export default function HomeApp() {
           knock={knock}
           dueCount={duePending === 0 && due ? thisWeek.length : null}
           chats={chats}
+          onFile={(id, k) => editChats((all) => all.map((c) => (c.id === id ? { ...c, classId: k, set: true } : c)))}
+          onName={(id, title) => editChats((all) => all.map((c) => (c.id === id ? { ...c, title } : c)))}
+          onDrop={(id) => (editChats((all) => all.filter((c) => c.id !== id)), id === chatId && newChat())}
           name={name}
           under={school}
           onNew={newChat}
@@ -897,7 +924,10 @@ export default function HomeApp() {
             <button className="bx-menu" aria-label="Open the menu" aria-expanded={sideOpen} onClick={() => setSideOpen((o) => !o)}>
               <BaseIcon k="menu" />
             </button>
-            <div className="bx-crumb">{place === "chat" ? <b>{chat?.title ?? "New chat"}</b> : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : null}</div>
+            <div className="bx-crumb">{place === "chat" ? (() => {
+              const k = chat && classes.find((c) => c.id === classOfChat(chat, classes));
+              return <>{k && <><button className="bx-link" onClick={() => (setClassId(k.id), setView("class"))}>{k.name}</button> / </>}<b>{chat?.title ?? "New chat"}</b></>;
+            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : null}</div>
             {mic && (
               <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
                 <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>
@@ -925,7 +955,7 @@ export default function HomeApp() {
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
                 {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} />}
-                {place === "library" && <LibraryPage onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
+                {place === "library" && <LibraryPage chats={chats} onChat={(id) => (setChatId(id), setView("chat"))} onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}
             </>
@@ -937,7 +967,7 @@ export default function HomeApp() {
   }
 
   // ---------------- what both looks share: the pages, and what lies over them ----------------
-  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} work={workItems.filter((w) => w.classId === cls!.id)} onWork={(id) => (setOpenWork(id), setView("library"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls!.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
+  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} work={workItems.filter((w) => w.classId === cls!.id)} onWork={(id) => (setOpenWork(id), setView("library"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   const pages = (
     <>
       {DEMO && (
@@ -2083,7 +2113,7 @@ export default function HomeApp() {
       )}
 
       {/* ================= VOICE ================= */}
-      {overlay === "voice" && (
+      {overlay === "voice" && !base && (
         <div className="hb-voice" role="dialog" aria-label="Voice mode">
           <div className="hb-kicker hb-purple">{voiceLines.length && voiceLines[voiceLines.length - 1].who === "milo" ? "MILO" : "LISTENING"}</div>
           <div className="hb-orb" aria-hidden="true">

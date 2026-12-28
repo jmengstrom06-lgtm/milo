@@ -1,0 +1,43 @@
+// Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
+export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number };
+export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true };
+type Cls = { id: string; name: string };
+const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+// words many class names share: one of these alone says nothing about which class it is
+const COMMON = new Set("introduction intro principles fundamentals advanced general honors seminar studies topics college university survey foundations applied basic elementary intermediate modern history science sciences business analysis theory methods skills class course section spring fall summer lab lecture writing reading research design systems management".split(" "));
+/** The class these words name, or null: the whole name, or one word only that class has. Two classes that fit is no class. */
+export function classIn(text: string, classes: Cls[]): string | null {
+  const t = plain(text);
+  const whole = classes.filter((c) => plain(c.name).trim() && t.includes(plain(c.name)));
+  if (whole.length) return whole.sort((a, b) => b.name.length - a.name.length)[0].id;
+  const words = (c: Cls) => new Set(plain(c.name).trim().split(" ").filter((w) => w.length >= 5 && !COMMON.has(w)));
+  const hit = classes.filter((c) => [...words(c)].some((w) => t.includes(` ${w} `) && classes.every((o) => o === c || !words(o).has(w))));
+  return hit.length === 1 ? hit[0].id : null;
+}
+/** The class a chat sits under: where it was started or put, else what its first message names. */
+export function classOfChat(c: PastChat, classes: Cls[]): string | null {
+  if (c.set || (c.classId && classes.some((k) => k.id === c.classId))) return c.classId;
+  return classIn(`${c.title} ${c.messages.find((m) => m.role === "user")?.text.slice(0, 400) ?? ""}`, classes);
+}
+export const newest = <T extends { at: number }>(l: T[]): T[] => [...l].sort((a, b) => b.at - a.at);
+
+export type Found = { chat: PastChat; /** the words around what matched, split so the match can be lit */ before: string; hit: string; after: string };
+/** Every word they typed is somewhere in the chat. Title matches come first, then the newest. */
+export function findChats(chats: PastChat[], q: string, nameOf: (id: string | null) => string = () => ""): Found[] {
+  const words = plain(q).trim().split(" ").filter(Boolean);
+  if (!words.length) return [];
+  const out: (Found & { top: boolean })[] = [];
+  for (const c of chats) {
+    const title = `${c.title} ${nameOf(c.classId)}`, all = plain([title, ...c.messages.filter((m) => m.role !== "work").map((m) => m.text)].join(" "));
+    if (!words.every((w) => all.includes(` ${w}`))) continue;
+    // the line that has the most of them
+    const best = c.messages.filter((m) => m.role !== "work").map((m) => ({ m, n: words.filter((w) => plain(m.text).includes(` ${w}`)).length })).sort((a, b) => b.n - a.n)[0];
+    const text = best?.n ? best.m.text.replace(/\s+/g, " ") : "";
+    const at = Math.min(...words.map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0), text.length), w = words.find((x) => text.toLowerCase().startsWith(x, at)) ?? "";
+    const from = Math.max(0, at - 40);
+    out.push({ chat: c, before: `${from ? "…" : ""}${text.slice(from, at)}`, hit: text.slice(at, at + w.length), after: text.slice(at + w.length, at + 110), top: words.every((x) => plain(title).includes(` ${x}`)) });
+  }
+  return out.sort((a, b) => Number(b.top) - Number(a.top) || b.chat.at - a.chat.at).map(({ top: _top, ...f }) => f);
+}
+/** Does this title or text have every word they typed? (the rest of the Library) */
+export const has = (text: string, q: string) => plain(q).trim().split(" ").every((w) => !w || plain(text).includes(` ${w}`));

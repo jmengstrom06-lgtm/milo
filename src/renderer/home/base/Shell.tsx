@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableR
 import type { WorkItem } from "../../../main/work";
 import type { LibItem, Note } from "../../kit/types";
 import Rich, { isRich } from "./Rich";
+import { Speaking, useDictation, joined } from "./Dictate";
+import { classOfChat, findChats, has, newest, type PastChat } from "./chats";
 import { findTools, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
@@ -24,6 +26,11 @@ const P: Record<string, ReactNode> = {
   mic: (<><rect x="9" y="3.500" width="6" height="10.500" rx="3" /><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v2.500" /></>),
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   back: <path d="M15 5l-7 7 7 7" />,
+  next: <path d="M9 5l7 7-7 7" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  check: <path d="M5 12.500l4.500 4.500L19 7.500" />,
+  dots: (<><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></>),
+  voice: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
   duo: (<><circle cx="8.500" cy="9" r="3" /><circle cx="16.500" cy="10" r="2.400" /><path d="M3.500 19c.5-3.500 2.300-5 5-5s4.500 1.500 5 5M15.500 14.600c2.700-.4 4.500 1 5 4.400" /></>),
 };
 export const Icon = ({ k, size = 18 }: { k: keyof typeof P; size?: number }) => (
@@ -41,6 +48,61 @@ const Mark = () => (
 
 // ---------- sidebar ----------
 export type Place = "home" | "today" | "library" | "did" | "settings" | "chat" | "class" | "tools" | "milo" | "voice" | "friends";
+/** One past chat. The dots open what you can do with it. */
+function ChatRow({ c, on, classes, at, onOpen, onFile, onName, onDrop }: { c: PastChat; on: boolean; classes: Cls[]; at: string | null; onOpen: () => void; onFile: (classId: string | null) => void; onName: (t: string) => void; onDrop: () => void }) {
+  const [menu, setMenu] = useState<"" | "main" | "class">("");
+  const [name, setName] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const off = (e: Event) => (e instanceof globalThis.KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) && setMenu("");
+    document.addEventListener("pointerdown", off);
+    document.addEventListener("keydown", off);
+    box.current?.querySelector<HTMLElement>(".bx-chatmenu")?.scrollIntoView({ block: "nearest" });
+    return () => (document.removeEventListener("pointerdown", off), document.removeEventListener("keydown", off));
+  }, [menu]);
+  const save = () => {
+    if (name?.trim()) onName(name.trim().slice(0, 80));
+    setName(null);
+  };
+  if (name !== null) return <input className="bx-rename" aria-label="Name this chat" autoFocus value={name} maxLength={80} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && setName(null))} />;
+  return (
+    <div className="bx-chat" ref={box}>
+      <button className="bx-n" aria-current={on || undefined} title={c.title} onClick={onOpen}>
+        <b>{c.title}</b>
+      </button>
+      <button className="bx-dots" aria-label={`More for ${c.title}`} aria-expanded={!!menu} onClick={() => setMenu(menu ? "" : "main")}>
+        <Icon k="dots" size={16} />
+      </button>
+      {menu && (
+        <div className="bx-chatmenu">
+          {menu === "main" ? (
+            <>
+              <button onClick={() => setMenu("class")}>Move to a class</button>
+              <button onClick={() => (setMenu(""), setName(c.title))}>Rename</button>
+              <button onClick={() => (setMenu(""), window.confirm(`Delete "${c.title}"? This can't be undone.`) && onDrop())}>Delete</button>
+            </>
+          ) : (
+            <>
+              {classes.map((k) => (
+                <button key={k.id} aria-pressed={at === k.id} onClick={() => (setMenu(""), onFile(k.id))}>{k.name}</button>
+              ))}
+              <button aria-pressed={at === null} onClick={() => (setMenu(""), onFile(null))}>No class</button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+const SHOWN = 3;
+const openAtStart = (): Record<string, boolean> => {
+  try {
+    return JSON.parse(localStorage.getItem("milo.side.open") || "{}") ?? {};
+  } catch {
+    return {};
+  }
+};
 export function Side(p: {
   open: boolean;
   place: Place;
@@ -53,7 +115,11 @@ export function Side(p: {
   dueCount: number | null;
   /** someone is waiting to be let into a room */
   knock: boolean;
-  chats: { id: string; title: string }[];
+  chats: PastChat[];
+  /** put a chat under a class (or none), give it a name, or delete it */
+  onFile: (id: string, classId: string | null) => void;
+  onName: (id: string, title: string) => void;
+  onDrop: (id: string) => void;
   name: string;
   under: string;
   onNew: () => void;
@@ -69,6 +135,21 @@ export function Side(p: {
       {extra}
     </button>
   );
+  // each class holds its own chats, like a project in Claude or ChatGPT; Recents still has all of them
+  const [folds, setFolds] = useState<Record<string, boolean>>(openAtStart);
+  const [all, setAll] = useState<Record<string, boolean>>({});
+  const at = useMemo(() => new Map(p.chats.map((c) => [c.id, classOfChat(c, p.classes)])), [p.chats, p.classes]);
+  const chats = useMemo(() => newest(p.chats), [p.chats]);
+  const fold = (id: string, to: boolean) => {
+    const next = { ...folds, [id]: to };
+    setFolds(next);
+    try {
+      localStorage.setItem("milo.side.open", JSON.stringify(next));
+    } catch {
+      /* it just opens the usual way next time */
+    }
+  };
+  const chatRow = (c: PastChat) => <ChatRow key={c.id} c={c} on={p.place === "chat" && p.chatId === c.id} classes={p.classes} at={at.get(c.id) ?? null} onOpen={() => p.onChat(c.id)} onFile={(k) => (p.onFile(c.id, k), k && fold(k, true))} onName={(t) => p.onName(c.id, t)} onDrop={() => p.onDrop(c.id)} />;
   return (
     <aside className={`bx-side ${p.open ? "open" : ""}`} aria-label="Aevos">
       <button className="bx-brand" onClick={() => p.onGo("home")} aria-label="Aevos, home">
@@ -89,23 +170,42 @@ export function Side(p: {
         {p.classes.map((c) => {
           const when = p.dueIn(c.id);
           const g = p.gradeOf(c.name);
+          const mine = chats.filter((x) => at.get(x.id) === c.id), open = mine.length > 0 && (folds[c.id] ?? true), shown = all[c.id] ? mine : mine.slice(0, SHOWN);
           return (
-            <button key={c.id} className={`bx-n ${when ? "due" : ""}`} aria-current={(p.place === "class" && p.classId === c.id) || undefined} onClick={() => p.onClass(c.id)}>
-              <span className="bx-tick" aria-hidden="true" />
-              <b>{c.name}</b>
-              {when ? <i>{when}</i> : g != null ? <em>{g.toFixed(1)}</em> : null}
-            </button>
+            <div key={c.id} className="bx-class">
+              <button className={`bx-n ${when ? "due" : ""}`} aria-current={(p.place === "class" && p.classId === c.id) || undefined} onClick={() => p.onClass(c.id)}>
+                <span className="bx-tick" aria-hidden="true" />
+                <b>{c.name}</b>
+                {when ? <i>{when}</i> : g != null ? <em>{g.toFixed(1)}</em> : null}
+              </button>
+              {mine.length > 0 && (
+                <button className="bx-fold" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} chats in ${c.name}`} onClick={() => fold(c.id, !open)}>
+                  <Icon k="next" size={14} />
+                </button>
+              )}
+              {open && (
+                <div className="bx-inclass" role="group" aria-label={`Chats in ${c.name}`}>
+                  {shown.map(chatRow)}
+                  {mine.length > SHOWN && (
+                    <button className="bx-more" onClick={() => setAll({ ...all, [c.id]: !all[c.id] })}>
+                      {all[c.id] ? "Show less" : `${mine.length - SHOWN} more`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           );
         })}
         {!p.classes.length && <p>Your classes show up here once your school is connected.</p>}
       </nav>
       {p.chats.length > 0 && <h2>Recents</h2>}
       <nav aria-label="Recent chats">
-        {p.chats.slice(0, 8).map((c) => (
-          <button key={c.id} className="bx-n" aria-current={(p.place === "chat" && p.chatId === c.id) || undefined} onClick={() => p.onChat(c.id)}>
-            <b>{c.title}</b>
+        {chats.slice(0, all.recents ? 40 : 8).map(chatRow)}
+        {chats.length > 8 && (
+          <button className="bx-more" onClick={() => setAll({ ...all, recents: !all.recents })}>
+            {all.recents ? "Show less" : "Show more"}
           </button>
-        ))}
+        )}
       </nav>
       <button className="bx-me" aria-current={p.place === "settings" || undefined} onClick={() => p.onGo("settings")} aria-label={`${p.name}, settings`}>
         <span aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
@@ -190,6 +290,12 @@ export function AskBox(p: {
   onSend: (t: string) => void;
   onScreen: () => void;
   onVoice: () => void;
+  M: Window["milo"];
+  paused: boolean;
+  /** the mic is open for dictation */
+  onRecording: (on: boolean) => void;
+  /** talking with Milo out loud, right here in the box */
+  talking: { lines: { who: "you" | "milo"; text: string }[]; again: () => void; end: () => void } | null;
   deploy: boolean;
   setDeploy: (on: boolean) => void;
   /** the next real things due */
@@ -205,6 +311,7 @@ export function AskBox(p: {
   const [item, setItem] = useState<Item | null>(p.picked);
   const [how, setHow] = useState<Kind>("together");
   const own = p.draft.trim();
+  const d = useDictation(p.M, p.paused, (t) => (p.setDraft(joined(p.draft, t)), window.setTimeout(() => p.inputRef.current?.focus(), 30)), p.onRecording);
   useEffect(() => {
     if (p.deploy) setItem(p.picked ?? p.items[0] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -237,6 +344,19 @@ export function AskBox(p: {
       else p.onSend(p.draft);
     }
   };
+  const last = p.talking?.lines.at(-1);
+  if (p.talking)
+    return (
+      <section className="bx-box bx-talkbox" ref={(el) => void (p.boxRef.current = el)} aria-label="Talking with Milo">
+        <p className={last?.who === "milo" ? "milo" : ""} role="status">{last ? (last.who === "you" ? `“${last.text}”` : last.text) : "Milo is listening. Just talk."}</p>
+        <div className="bx-row">
+          <span className="bx-out">{last?.who === "milo" ? "Milo" : "Listening"}</span>
+          <span className="bx-flex" />
+          <button className="bx-quiet" onClick={p.talking.again}>Talk again</button>
+          <button className="bx-go" onClick={p.talking.end}>End</button>
+        </div>
+      </section>
+    );
   return (
     <section className="bx-box" ref={(el) => void (p.boxRef.current = el)} aria-label={p.deploy ? "Send Milo to do something" : "Message Milo"}>
       <label htmlFor="bx-ask" className="hb-sr">
@@ -282,13 +402,12 @@ export function AskBox(p: {
           </div>
         </div>
       )}
-      {!p.deploy && (
+      {d.note && !p.deploy && <p className="bx-micnote" role="alert">{d.note}</p>}
+      {!p.deploy && (d.on || d.busy) && <Speaking d={d} />}
+      {!p.deploy && !d.on && !d.busy && (
         <div className="bx-row">
           <button className="bx-ic" onClick={p.onScreen} aria-label="Look at my screen" title="Look at my screen">
             <Icon k="screen" size={20} />
-          </button>
-          <button className="bx-ic" onClick={p.onVoice} aria-label="Talk to Milo" title="Talk to Milo">
-            <Icon k="mic" size={20} />
           </button>
           {p.out ? <span className="bx-out">{p.out}</span> : <span className="bx-flex" />}
           {p.out && p.doc && (
@@ -299,6 +418,14 @@ export function AskBox(p: {
           {p.out && (
             <button className="bx-link" onClick={p.onStop}>
               Stop him
+            </button>
+          )}
+          <button className="bx-ic" onClick={d.start} aria-label="Speak into the box" title="Speak, and your words show up here">
+            <Icon k="mic" size={20} />
+          </button>
+          {!own && !p.out && (
+            <button className="bx-withmilo" onClick={p.onVoice} title="Talk with Milo out loud">
+              <Icon k="voice" size={18} /> Talk to Milo
             </button>
           )}
           {own ? (
@@ -351,9 +478,11 @@ export function ToolsPage({ first, onUse, onLight, onBack }: { first: ToolGroup 
 
 // ---------- library ----------
 const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-export function LibraryPage({ onLink, work, notes, sets, classes, openId, onOpen, onRemove, onSay }: { onLink: (url: string) => void; work: WorkItem[]; notes: Note[]; sets: LibItem[]; classes: Cls[]; openId: string | null; onOpen: (id: string | null) => void; onRemove: (id: string) => void; onSay: (t: string) => void }) {
+export function LibraryPage({ chats, onChat, onLink, work, notes, sets, classes, openId, onOpen, onRemove, onSay }: { chats: PastChat[]; onChat: (id: string) => void; onLink: (url: string) => void; work: WorkItem[]; notes: Note[]; sets: LibItem[]; classes: Cls[]; openId: string | null; onOpen: (id: string | null) => void; onRemove: (id: string) => void; onSay: (t: string) => void }) {
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
+  const [q, setQ] = useState("");
+  const [every, setEvery] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const item = work.find((w) => w.id === openId) ?? null;
   const nameOf = (id: string | null, fallback = "") => classes.find((c) => c.id === id)?.name ?? fallback;
@@ -397,11 +526,42 @@ export function LibraryPage({ onLink, work, notes, sets, classes, openId, onOpen
         </article>
       </div>
     );
-  const none = !work.length && !notes.length && !sets.length;
+  const none = !work.length && !notes.length && !sets.length && !chats.length;
+  const find = q.trim(), at = new Map(chats.map((c) => [c.id, classOfChat(c, classes)]));
+  const found = findChats(chats.map((c) => ({ ...c, classId: at.get(c.id) ?? null })), find, (id) => nameOf(id));
+  const talks = find ? found : newest(chats).map((chat) => ({ chat, before: [...chat.messages].reverse().find((m) => m.role === "milo")?.text.replace(/[#*_\s]+/g, " ").trim().slice(0, 90) ?? "", hit: "", after: "" }));
+  if (find) {
+    work = work.filter((w) => has(`${w.title} ${nameOf(w.classId, w.course)} ${w.lines.map((l) => `${l.label} ${l.answer}`).join(" ")}`, find));
+    notes = notes.filter((n) => has(`${n.title} ${n.course} ${n.body}`, find));
+    sets = sets.filter((s) => has(`${s.title} ${nameOf(s.classId)}`, find));
+  }
+  const nothing = !!find && !talks.length && !work.length && !notes.length && !sets.length;
   return (
     <div className="bx-page" ref={top}>
       <h1>Library</h1>
-      <p className="bx-sub">{none ? "Homework Milo answers, lecture notes and flashcards land here by themselves." : "Everything Milo brought home. Homework stays on this Mac."}</p>
+      <p className="bx-sub">{none ? "Homework Milo answers, lecture notes and flashcards land here by themselves." : "Your past chats, and everything Milo brought home. Homework stays on this Mac."}</p>
+      {!none && (
+        <div className="bx-libfind">
+          <Icon k="find" size={18} />
+          <label htmlFor="bx-libq" className="hb-sr">Search your past chats and library</label>
+          <input id="bx-libq" type="search" value={q} placeholder="Search your past chats, notes and homework" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? setQ("") : e.key === "Enter" && find && talks[0] && onChat(talks[0].chat.id))} />
+          {q && <button className="bx-ic" aria-label="Clear" onClick={() => setQ("")}><Icon k="x" size={16} /></button>}
+        </div>
+      )}
+      {nothing && <p className="bx-sub" role="status">Nothing with “{find}” in it.</p>}
+      {talks.length > 0 && (
+        <section className="bx-list" aria-label="Chats">
+          <h2>Chats</h2>
+          {talks.slice(0, every || find ? 100 : 6).map(({ chat: c, before, hit, after }) => (
+            <button key={c.id} onClick={() => onChat(c.id)}>
+              <b>{c.title}</b>
+              <span>{before}<mark>{hit}</mark>{after}</span>
+              <em>{[nameOf(at.get(c.id) ?? null), day(c.at)].filter(Boolean).join(", ")}</em>
+            </button>
+          ))}
+          {!find && talks.length > 6 && <button className="bx-more" onClick={() => setEvery(!every)}>{every ? "Show less" : `Show all ${talks.length}`}</button>}
+        </section>
+      )}
       {work.length > 0 && (
         <section className="bx-list" aria-label="Homework">
           <h2>Homework</h2>
