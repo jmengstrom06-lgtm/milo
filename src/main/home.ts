@@ -46,12 +46,19 @@ export function asideFor(text: string, go: () => void) {
   setTimeout(once, 2500); // whatever macOS does, the ask is never lost
 }
 
+/** In front, with the keyboard: the student asked for it. (A menu bar app that shows a window isn't always the active app
+ *  on a Mac yet, and then what they type goes to the app behind it.) */
+const toFront = (w: BrowserWindow | null) => {
+  if (!w || w.isDestroyed()) return;
+  w.show();
+  if (process.platform === "darwin") app.focus({ steal: true });
+  w.focus();
+};
 export function openHome(isDev: boolean) {
   const w = homeWin();
   if (w) {
     if (w.isMinimized()) w.restore();
-    w.show();
-    w.focus();
+    toFront(w);
     return w;
   }
   const next = !!withEnv(prefs()).newHome; // the new Home base works in half a screen too
@@ -69,7 +76,7 @@ export function openHome(isDev: boolean) {
   });
   // A real app while Home base is open (Dock icon, ⌘Tab); back to a quiet menu bar app when it closes.
   if (process.platform === "darwin") void app.dock?.show();
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => toFront(win));
   win.webContents.on("render-process-gone", () => onGone());
   win.webContents.on("will-navigate", (e, url) => url.split("#")[0] !== win?.webContents.getURL().split("#")[0] && e.preventDefault()); // (a file dropped beside the box never replaces Home)
   win.webContents.setWindowOpenHandler(({ url }) => {

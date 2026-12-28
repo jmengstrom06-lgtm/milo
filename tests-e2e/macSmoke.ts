@@ -608,7 +608,16 @@ async function main() {
     const hits = stub.hits.length;
     const tell = (t: string) => o.evaluate((x) => (window as unknown as { milo: { home: { route: (t: string) => void } } }).milo.home.route(x), t);
     const at = (place: string, title?: string) => h.locator(`.hb--base[data-place="${place}"]`, title ? { has: h.locator(".bx-crumb", { hasText: title }) } : undefined).waitFor({ timeout: 15000 });
-    const ready = () => h.locator("#bx-ask:focus").waitFor({ timeout: 8000 });
+    /** The message box has the cursor. (Asked of the page itself: ":focus" is also false when another window is in front.) */
+    const ready = async () => {
+      let now = { box: "", front: false };
+      for (let i = 0; i < 80; i++) {
+        now = await h.evaluate(() => ({ box: document.activeElement?.id || document.activeElement?.tagName || "", front: document.hasFocus() }));
+        if (now.box === "bx-ask") return;
+        await sleep(100);
+      }
+      throw new Error(`the message box isn't ready: the cursor is in "${now.box}", window in front: ${now.front}`);
+    };
     const chats = () => h.evaluate(() => JSON.parse(localStorage.getItem("milo.home.chats") || "[]") as { title: string; classId: string | null }[]);
     const opening = app!.waitForEvent("window", { timeout: 15000 });
     await tell(`open up home page and go to ${CLASS.toLowerCase()}. Project and open a Chat?`);
