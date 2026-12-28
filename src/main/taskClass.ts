@@ -21,8 +21,15 @@ export type TaskSubject = "math" | "stats" | "science" | "english" | "history" |
 export type TaskClass = { id: string; name: string; code: string; subject: TaskSubject; color?: string };
 export type How = "named" | "card" | "screen-course" | "screen-title" | "topic" | "screen-topic" | "recent" | "only" | "tab" | "none";
 /** A note in their own words ("make a note to call the bank"), not one about what is on the screen. (pure) */
-export const plainNote = (said: string) =>
-  !/\b(?:on|from|about|of|for|out of|with) (?:this|that|these|those)\b(?! (?:week|weekend|month|semester|year|morning|afternoon|evening)\b)|\b(?:save|turn|put|file|keep|copy|write|note|add) (?:this|these|it)\b(?! (?:week|weekend|month|semester|year|morning|afternoon|evening)\b)|\b(?:save|turn|put|file|keep|copy) that\b|\b(?:take|make|write|get|give me)(?: me)?(?: some| good| quick| study| class)* notes\b(?! (?:that|saying|to self)\b)|\bwhat(?:'s| is| i'?m| i am| he| she| they| we)\b|\b(?:my|the|this|these|his|her) (?:page|screen|slides?|lecture|readings?|chapter|article|video|pdf|section|problem)\b|\bstudy guide\b|\bsummar/i.test(said);
+const POINTS =
+  /\b(?:on|from|about|of|for|out of|with) (?:this|that|these|those)\b(?! (?:week|weekend|month|semester|year|morning|afternoon|evening)\b)|\b(?:save|turn|put|file|keep|copy|write|note|add) (?:this|these|it)\b(?! (?:week|weekend|month|semester|year|morning|afternoon|evening)\b)|\b(?:save|turn|put|file|keep|copy) that\b|\b(?:take|make|write|get|give me)(?: me)?(?: some| good| quick| study| class)* notes\b(?! (?:that|saying|to self)\b)|\bwhat(?:'s| is| i'?m| i am| he| she| they| we)\b|\b(?:my|the|this|these|his|her) (?:page|screen|slides?|lecture|readings?|chapter|article|video|pdf|section|problem)\b|\bstudy guide\b|\bsummar/i;
+/** Where the note itself begins: "make a note to ...", "write down that ...", "note to self: ...". What it says is never read. */
+const NOTE_HEAD = /^.*?(?:\bnotes?(?: down)?(?: for (?:me|myself))?(?: that says| saying| that| to self| to|:)|\b(?:write|jot)(?: it)? down(?: that|:)?(?! (?:this|that|these|those)\b)|\bremember (?:that|to))[\s:,]/i;
+export const plainNote = (said: string) => {
+  const head = said.match(NOTE_HEAD)?.[0];
+  // ("make notes that cover this page": more than one note is study notes, whatever follows)
+  return !POINTS.test(head && !/\bnotes\b/i.test(head) ? head.replace(/\b(?:that|to)[\s:,]*$/i, "") : said);
+};
 export type ClassAsk = { question: string; options: TaskClass[] };
 export type Decision = {
   classId: string | null;

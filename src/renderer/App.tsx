@@ -565,7 +565,7 @@ export default function App() {
   const newBaseRef = useRef(false);
   // Moving around in Aevos (aevosGo.ts): their classes there, the place he is on his way to, and his question about it
   const aevosClasses = useRef<GoClass[]>([]);
-  const aevosTrip = useRef<{ id: number; base: boolean; to: AevosTo; words: string[]; asks: string[]; line: string; done: () => void; late: number } | null>(null);
+  const aevosTrip = useRef<{ id: number; base: boolean; to: AevosTo; words: string[]; asks: string[]; more: boolean; line: string; done: () => void; late: number } | null>(null);
   const aevosWent = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   const aevosRun = useRef(0);
   const homeFront = useRef(false); // Aevos is the window in front
@@ -6677,6 +6677,7 @@ export default function App() {
       to: r.to,
       words,
       asks,
+      more: !!after,
       line: r.say,
       done: () => {
         aevosWent.current = { key, at: Date.now() };
@@ -6700,7 +6701,7 @@ export default function App() {
   /** Home takes this when it is drawn and listening. A window still loading says "ready" and is told again. */
   const tellAevos = () => {
     const t = aevosTrip.current;
-    if (t) window.milo.home.echo("go", { id: t.id, base: t.base, to: t.to, words: t.words, asks: t.asks, line: t.line });
+    if (t) window.milo.home.echo("go", { id: t.id, base: t.base, to: t.to, words: t.words, asks: t.asks, more: t.more, line: t.line });
   };
   const tellAevosRef = useRef(tellAevos);
   tellAevosRef.current = tellAevos;

@@ -133,7 +133,7 @@ function step(raw: string, classes: GoClass[], names: Map<string, string>, o: { 
   // the class itself
   if (OPENS_ONLY.test(verb)) return null;
   const c = cls(x);
-  if (!c) return null;
+  if (!c || feet && !/ (?:class|course|project|page)$/.test(x)) return null;
   // ("show me stats" may want statistics: only by its whole name, or said to be a class)
   if (/^show/.test(verb) && ![...names.values()].includes(c) && !/ (?:class|course|project|page)$/.test(x)) return null;
   return { place: "class", cls: c, ...(!inAevos && !/ (?:class|course|project)$/.test(x) && !clearly(c, classes) ? { weak: true as const } : {}) };
@@ -194,10 +194,10 @@ export function aevosLocal(raw: string, classes: GoClass[], o: { inHome?: boolea
 /** The end of a sentence that came in pieces: "and wait there for me", on its own. He is there already. (pure) */
 export const onlyWaits = (raw: string): boolean => {
   const t = plain(raw).replace(/^(?:(?:and|then|just|so|um|uh|please|project|class) )+/, "").replace(/ please$/, "");
-  return /^(?:wait|stay|stop|stand by|hang(?: on| out)?|hold on)(?: right)? (?:there|here|for me)(?: for me)?$|^be ready(?: for me)?$|^(?:the )?project$/.test(t);
+  return /^(?:wait|stay|stand by|hang(?: on| out)?|hold on)(?: right)? (?:there|here|for me)(?: for me)?$|^be ready(?: for me)?$|^(?:the )?project$/.test(t);
 };
 /** A second piece with no class in it belongs to where the first one was going: "go to stats" ... "and open a chat". (pure) */
-export const joined = (go: AevosGo, before: AevosGo | null): AevosGo => (before?.cls && !go.cls && ["new_chat", "chat", "screen"].includes(go.place) ? { ...go, cls: before.cls } : go);
+export const joined = (go: AevosGo, before: AevosGo | null): AevosGo => (before?.cls && !go.cls && ["new_chat", "screen"].includes(go.place) ? { ...go, cls: before.cls } : go);
 
 /** What the AI router said, as a place. Null when it is not one. (pure) */
 export function goFrom(rt: { place?: string; class_name?: string; chat?: string }): AevosGo | null {
@@ -269,5 +269,5 @@ export function answerGo(asked: AevosGo, text: string, d: { classes: GoClass[]; 
 /** Something about Aevos itself that he doesn't do ("delete my last chat in Aevos"): never the computer agent, which would
  *  click it. The student does. (pure) */
 export const aboutAevos = (text: string, inFront = false) =>
-  (/\b(?:aevos|home ?base)\b/.test(low(text)) || (inFront && /\b(?:delete|remove|rename|leave|invite|clear)\b.*\b(?:chats?|rooms?|screens?|class|friend)\b/.test(low(text)))) && !namesElsewhere(text);
+  (/\b(?:aevos|home ?base)\b/.test(low(text)) || (inFront && /^(?:(?:please|milo|can you|could you|now|ok|okay)[ ,]+)*(?:delete|remove|rename|leave|clear) (?:this|that|the|my)(?: (?:last|latest|open|study|whole|[a-z]+ class))? (?:chat|room|open screen)s?(?: (?:please|now|to .*))?[\s.!?]*$/.test(low(text)))) && !namesElsewhere(text);
 export const NOT_MINE = "That one's yours to click. I can only take you there.";

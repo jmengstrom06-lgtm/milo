@@ -608,7 +608,7 @@ async function main() {
     const hits = stub.hits.length;
     const tell = (t: string) => o.evaluate((x) => (window as unknown as { milo: { home: { route: (t: string) => void } } }).milo.home.route(x), t);
     const at = (place: string, title?: string) => h.locator(`.hb--base[data-place="${place}"]`, title ? { has: h.locator(".bx-crumb", { hasText: title }) } : undefined).waitFor({ timeout: 15000 });
-    const ready = () => h.waitForFunction(() => document.activeElement?.id === "bx-ask", undefined, { timeout: 8000 });
+    const ready = () => h.locator("#bx-ask:focus").waitFor({ timeout: 8000 });
     const chats = () => h.evaluate(() => JSON.parse(localStorage.getItem("milo.home.chats") || "[]") as { title: string; classId: string | null }[]);
     const opening = app!.waitForEvent("window", { timeout: 15000 });
     await tell(`open up home page and go to ${CLASS.toLowerCase()}. Project and open a Chat?`);

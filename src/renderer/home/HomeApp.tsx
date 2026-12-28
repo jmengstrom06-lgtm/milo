@@ -338,7 +338,7 @@ export default function HomeApp() {
           const text = String(e.payload ?? "");
           askedIn.current = null; // said out loud: whatever chat is open
           setVoiceLines((v) => [...v.slice(-4), { who: "you", text }]);
-          if (!chatIdRef.current && onClass.current) startIn.current = onClass.current; // (asked out loud on a class page: a chat of that class)
+          if (document.hasFocus() && !chatIdRef.current && onClass.current) startIn.current = onClass.current; // (asked out loud on a class page: a chat of that class)
           if (document.hasFocus()) appendToChat({ role: "user", text, at: Date.now() });
         } else if (e.kind === "week") {
           setView("today");
@@ -611,7 +611,7 @@ export default function HomeApp() {
   /** Sent here by Milo: go, then say it was done. The line that asked for it isn't a chat, so it leaves none behind. */
   const tripRef = useRef<(p: unknown) => void>(() => {});
   tripRef.current = (p) => {
-    const t = p as { id?: number; base?: boolean; to?: AevosTo; words?: string[]; asks?: string[]; line?: string } | null;
+    const t = p as { id?: number; base?: boolean; to?: AevosTo; words?: string[]; asks?: string[]; more?: boolean; line?: string } | null;
     if (!t?.id || !t.to || !!t.base !== base) return; // (still finding out which Home it is: "ready" is said again then)
     goLine.current = { text: String(t.line ?? ""), at: Date.now() };
     if (lastTrip.current !== t.id) {
@@ -619,7 +619,7 @@ export default function HomeApp() {
       // only a chat that is nothing but this order, word for word, and his question about it
       const flat = (s: string) => stripFiller(s.replace(/\s*\(for [^()]+\)$/, "")).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
       const words = new Set((t.words ?? []).map(flat)), asks = new Set(t.asks ?? []);
-      const only = chatsRef.current.find((c) => !!c.messages.length && !c.files?.length && Date.now() - c.messages[0].at < 180e3 && c.messages.every((m) => (m.role === "user" ? words.has(flat(m.text)) : m.role === "milo" && asks.has(m.text))));
+      const only = t.more ? undefined /* (what else they asked for is answered in it) */ : chatsRef.current.find((c) => !!c.messages.length && !c.files?.length && Date.now() - c.messages[0].at < 180e3 && c.messages.every((m) => (m.role === "user" ? words.has(flat(m.text)) : m.role === "milo" && asks.has(m.text))));
       if (only) {
         editChats((all) => all.filter((c) => c.id !== only.id));
         if (chatIdRef.current === only.id) (setChatId(null), (chatIdRef.current = null));

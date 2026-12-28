@@ -209,7 +209,7 @@ describe("found in review", () => {
   const more = (...names: string[]) => names.map((name, i) => ({ id: `n${i}`, name, code: "" }));
   it.each([
     "open a new chat in groupme", "start a new chat in snapchat", "start a new chat for my essay", "start a new chat for exam 2", "start a new chat in spanish",
-    "open a screen for my presentation", "make a new board in trello", "i need to go to the library", "let's go to the library", "i wanna go home", "i want to go home",
+    "open a screen for my presentation", "make a new board in trello", "i need to go to the library", "let's go to the library", "i wanna go home", "i want to go home", "let's go to criminal justice",
     "open criminal justice and statistics",
   ])("not read here: %s", (t) => expect(say(t)).toBeNull());
   it("one word of a longer name could be anything, unless the line says it is a class or goes on in Aevos", () => {
@@ -241,6 +241,15 @@ describe("found in review", () => {
     for (const t of ["help me", "the", "a", "is", "what is due", "yes"]) expect(answerGo({ place: "chat" }, t, d), t).toBeNull();
     expect(answerGo({ place: "chat" }, "the supply and demand one", d)).toEqual({ place: "chat", chat: "What is supply and demand" });
   });
+  it("the note's own words are never read as pointing at the screen, and 'stop there' is a stop", () => {
+    for (const t of ["make a note to put it in the dropbox", "note to self: turn it in by friday", "make a note that the reading is due monday", "make a note to finish the problem set", "make a note to ask what is on the exam", "write down that the lecture moved"]) expect(plainNote(t), t).toBe(true);
+    expect(plainNote("make notes that cover this page")).toBe(false);
+    for (const t of ["stop there", "stop for me"]) expect(onlyWaits(t), t).toBe(false);
+  });
+  it("real computer tasks go on, with Aevos in front too", () => {
+    for (const t of ["delete the file in my class folder", "remove the due date for my class from my calendar", "invite my friend to my calendar event", "leave a comment on my friend's doc", "delete the photo my friend sent", "clear the screen", "clear my chat history in whatsapp"]) expect(aboutAevos(t, true), t).toBe(false);
+  });
+  it("a past chat is looked for everywhere, not only where he just went", () => expect(joined({ place: "chat", chat: "last" }, { place: "class", cls: "stats" })).toEqual({ place: "chat", chat: "last" }));
   it("changing something in Aevos while it is in front is theirs to click", () => {
     for (const t of ["delete this chat", "leave the room", "rename this chat"]) (expect(aboutAevos(t, true), t).toBe(true), expect(aboutAevos(t), t).toBe(false));
   });
