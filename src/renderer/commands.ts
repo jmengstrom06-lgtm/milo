@@ -164,6 +164,7 @@ const ASKED_FILL =
 /** Such a question, with no new fill command in another clause ("did you fill them in? if not fill them in"). (pure) */
 function asksIfFilled(t: string): boolean {
   const s = t.replace(/’/g, "'").replace(/,? *\b(?:um+|uh+|like)\b *,?/g, " "); // "did you, um, fill them in"
+  if (!/\b(?:fill|filled|type|typed|put|enter|entered|write|written)\b/.test(s)) return false; // (else a long line of "did you" is slow)
   const rest = s.replace(ASKED_FILL, ".");
   if (rest === s) return false;
   return !rest.split(/[.?!,;]|\bso\b|\bif not\b/).some((clause) => {
@@ -272,6 +273,8 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   const t = text.toLowerCase();
   if (!t) return { kind: "chat", text };
+  // Asking whether he filled them is for the router: nothing here acts on it (no fill, no sweep, no computer task)
+  if (asksIfFilled(t)) return { kind: "chat", text };
   // How fast he TALKS, anywhere (Dec 9). In a lesson "go faster" / "speed it up" stay what they were: skip ahead.
   const speed = talkSpeedAsked(t);
   // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?". With his
@@ -312,13 +315,12 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (/^(?:milo,?\s*)?(check (this|it)( (before|so) i (submit|turn (it|this) in))?|check (this|it|my work|my paper|my essay) against the rubric|preflight( this)?|does this meet the rubric)$/.test(t)) return { kind: "checkwork" };
   if (/^(what'?s due|what is due|what do i have (due|to do|today|tomorrow|this week)|daily brief|morning brief|my brief|brief me|what'?s on my plate|anything due)\b/.test(t)) return { kind: "brief" };
   if (/^(quiz me|test me|give me a (quiz|test|practice test)|make (me )?a (quiz|practice test)|study mode|quiz mode)\b/.test(t)) return { kind: "quiz", focus: text };
-  const asked = asksIfFilled(t); // asking if he filled them is for the router, never a new fill
-  if (!ctx.inLesson && SHOW_ONLY.test(t) && !asked) return { kind: "sweep", show: true };
+  if (!ctx.inLesson && SHOW_ONLY.test(t)) return { kind: "sweep", show: true };
   // "fill it in" / "type them in" on its own: do the worksheet on screen and type the answers in
-  if (!ctx.inLesson && FILL_ONLY.test(t) && !asked) return { kind: "sweep", fill: true };
+  if (!ctx.inLesson && FILL_ONLY.test(t)) return { kind: "sweep", fill: true };
   // in a lesson, plain "fill it in" types that one answer; boxes / these / the worksheet = the whole sheet
-  if (!asked && FILL_BOXES.test(t) && !SHOW_ONLY.test(t) && (!ctx.inLesson || /\b(boxes|blanks|fields|form|worksheet|these|those|them|all)\b/.test(t))) return { kind: "sweep", fill: true };
-  if (!asked && SWEEP.test(t)) return { kind: "sweep", ...(FILL_IN.test(t) || /\bfill\b/.test(t) ? { fill: true } : {}) };
+  if (FILL_BOXES.test(t) && !SHOW_ONLY.test(t) && (!ctx.inLesson || /\b(boxes|blanks|fields|form|worksheet|these|those|them|all)\b/.test(t))) return { kind: "sweep", fill: true };
+  if (SWEEP.test(t)) return { kind: "sweep", ...(FILL_IN.test(t) || /\bfill\b/.test(t) ? { fill: true } : {}) };
   if (BUILD.test(t) && !/\b(google (doc|sheet|slide)s?|new (tab|window|doc|sheet)|folder|spreadsheet in|document)\b/.test(t)) return { kind: "build", request: text };
 
   if (ctx.pendingAsk) {
@@ -352,7 +354,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))
       return { kind: "close" };
 
-    if (!asked && /(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
+    if (/(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
       return { kind: "fill" };
     // (W2: "the second one" / "I think it's the first one" while he waits on his check question answers it; it is
     // not a look at another problem)
