@@ -157,6 +157,21 @@ const SWEEP =
 const FILL_BOXES =
   /\b(fill|filled|type|typed|put|enter|entered|write|written)\b.{0,30}\b(in(to)?|on) (the |these |those |all the |each )?(boxes|blanks|fields|form|worksheet|page)\b|\b(fill|type) (these|those|them|the answers|all of them|everything) (in|out)\b|\bfill (it|this|the worksheet|the form) (in|out)\b/;
 
+/** A question about whether the filling already happened ("did u fill them in?", "why didn't you type them in"),
+ *  from its opening words to the end of that clause: never a command to fill. */
+const ASKED_FILL =
+  /\b(?:(?:did (?:you|u|ya|he|it|milo)|why didn'?t (?:you|u)|(?:you|u) didn'?t)\b[^.?!,;]*?\b(?:fill|filled|type|typed|put|enter|entered|write|written)|(?:have (?:you|u)|are (?:they|those|the boxes)|were they|is (?:it|that))\b[^.?!,;]*?\b(?:filled|typed|put|entered|written))\b(?:(?!\bso\b|\bif not\b)[^.?!,;])*/g;
+/** Such a question, with no new fill command in another clause ("did you fill them in? if not fill them in"). (pure) */
+function asksIfFilled(t: string): boolean {
+  const s = t.replace(/’/g, "'").replace(/,? *\b(?:um+|uh+|like)\b *,?/g, " "); // "did you, um, fill them in"
+  const rest = s.replace(ASKED_FILL, ".");
+  if (rest === s) return false;
+  return !rest.split(/[.?!,;]|\bso\b|\bif not\b/).some((clause) => {
+    const c = clause.trim().replace(/^(?:(?:ok|okay|now|please|just|then|and|but|hey|milo|can you|could you|will you|would you|go ahead and) )+/, "");
+    return /^(?:fill|type|put|enter|write|do(?! (?:you|u|i)\b)|finish|complete|answer|solve)\b/.test(c) && (FILL_ONLY.test(c) || FILL_BOXES.test(c) || SWEEP.test(c));
+  });
+}
+
 const BUILD =
   /^(?:can you |could you |please )?(make|build|create|code|design|whip up|throw together) (me )?(a|an|my|some)?\s*.*\b(calculator|tool|app|tracker|timer|planner|converter|generator|flash ?cards?|game|dashboard|widget|checklist|budget|countdown|stopwatch|scheduler|organizer|randomizer|visualizer|simulator|grapher|graphing)\b/;
 
@@ -222,7 +237,8 @@ export function parse(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   if (!text) return { kind: "chat", text };
   const c: Ctx = { ...ctx, sureQuestion: !!ctx.trusted && workQuestion(raw.trim()) };
-  return splitChain(text, c) ?? parseSingle(text, c);
+  // (no chain from a question about filled boxes: its "fill them in" step would run if the router failed)
+  return (asksIfFilled(text.toLowerCase()) ? null : splitChain(text, c)) ?? parseSingle(text, c);
 }
 /** Words a line of only lead and stop or hush words is made of ("hold on, be quiet", "oh wait, no, stop", "hmm, shh"). */
 const HUSH_PHRASES = new Set(["hold on", "hang on", "hold up", "stop it", "stop talking", "be quiet", "shut up"]);
@@ -296,12 +312,13 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (/^(?:milo,?\s*)?(check (this|it)( (before|so) i (submit|turn (it|this) in))?|check (this|it|my work|my paper|my essay) against the rubric|preflight( this)?|does this meet the rubric)$/.test(t)) return { kind: "checkwork" };
   if (/^(what'?s due|what is due|what do i have (due|to do|today|tomorrow|this week)|daily brief|morning brief|my brief|brief me|what'?s on my plate|anything due)\b/.test(t)) return { kind: "brief" };
   if (/^(quiz me|test me|give me a (quiz|test|practice test)|make (me )?a (quiz|practice test)|study mode|quiz mode)\b/.test(t)) return { kind: "quiz", focus: text };
-  if (!ctx.inLesson && SHOW_ONLY.test(t)) return { kind: "sweep", show: true };
+  const asked = asksIfFilled(t); // asking if he filled them is for the router, never a new fill
+  if (!ctx.inLesson && SHOW_ONLY.test(t) && !asked) return { kind: "sweep", show: true };
   // "fill it in" / "type them in" on its own: do the worksheet on screen and type the answers in
-  if (!ctx.inLesson && FILL_ONLY.test(t)) return { kind: "sweep", fill: true };
+  if (!ctx.inLesson && FILL_ONLY.test(t) && !asked) return { kind: "sweep", fill: true };
   // in a lesson, plain "fill it in" types that one answer; boxes / these / the worksheet = the whole sheet
-  if (FILL_BOXES.test(t) && !SHOW_ONLY.test(t) && (!ctx.inLesson || /\b(boxes|blanks|fields|form|worksheet|these|those|them|all)\b/.test(t))) return { kind: "sweep", fill: true };
-  if (SWEEP.test(t)) return { kind: "sweep", ...(FILL_IN.test(t) || /\bfill\b/.test(t) ? { fill: true } : {}) };
+  if (!asked && FILL_BOXES.test(t) && !SHOW_ONLY.test(t) && (!ctx.inLesson || /\b(boxes|blanks|fields|form|worksheet|these|those|them|all)\b/.test(t))) return { kind: "sweep", fill: true };
+  if (!asked && SWEEP.test(t)) return { kind: "sweep", ...(FILL_IN.test(t) || /\bfill\b/.test(t) ? { fill: true } : {}) };
   if (BUILD.test(t) && !/\b(google (doc|sheet|slide)s?|new (tab|window|doc|sheet)|folder|spreadsheet in|document)\b/.test(t)) return { kind: "build", request: text };
 
   if (ctx.pendingAsk) {
@@ -335,7 +352,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))
       return { kind: "close" };
 
-    if (/(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
+    if (!asked && /(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
       return { kind: "fill" };
     // (W2: "the second one" / "I think it's the first one" while he waits on his check question answers it; it is
     // not a look at another problem)
