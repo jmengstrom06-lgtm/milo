@@ -220,10 +220,22 @@ const PRONOUN = /\b(it|that|this|that one|this one)\b(?! (?:week|weekend|month|s
 const CLOSER = /\bthat(?:'?s| is) (?:it|all)$/;
 const LIST_ASK = /\b(?:list|show|give|tell|read|name|say)\b|\bwhat(?:'?s)?\b.*\bdue\b/;
 const ALL_WORD = /\b(?:everything|every (?:single )?one|each one|(?:whole|full) list|(?<!\b(?:at|that'?s|that is) )all)\b/;
-/** "that one", "everything about it": one item is meant, even with an all-word. */
-const ONE_ITEM = /\b(?:that|this) one\b|\b(?:everything|all) (?:about|on) (?:it|that|this)\b/;
-/** "list everything due, that's it": the whole list is wanted, so there is no "Which one?" to ask. */
-const wantsWholeList = (t: string) => LIST_ASK.test(t) && ALL_WORD.test(t) && !ONE_ITEM.test(t);
+/** A list ask's own wording, taken out before looking for a pointer. The sign-off closing the line: */
+const LIST_CLOSER = /\bthat(?:'?s| is) (?:it|all)(?:[ ,.!]+(?:i (?:want|need)|please|thanks|thank you))*$/;
+/** "all of it" as the thing listed (not "for all of it"). */
+const ALL_OF = /(?<!\b(?:for|on|about|in|of|with) )\b(?:all of (?:it|that|them)|them all|any of it)\b/g;
+/** "everything that's due", "the ones that i have due" (never "when is that due"). */
+const THAT_IS_DUE = /\b(everything|all|every (?:single )?one|each one|ones|list|stuff|things|work|assignments) that(?:'?s| is| are| i have) due\b/g;
+/** "..., can you do that" ending the line points at the request, not at an item. */
+const REQUEST_TAIL = /\b(?:i need it|do it|can you do that|just do that|please do that)$/;
+/** Is there a real "it" / "that" / "this" about one item? "list everything due, that's it" has none, so there is no
+ *  "Which one?" to ask; "show me all the points for that" still has one. */
+const pointsAtOne = (t: string) =>
+  PRONOUN.test(
+    LIST_ASK.test(t) && ALL_WORD.test(t)
+      ? t.replace(LIST_CLOSER, "").replace(REQUEST_TAIL, "").replace(ALL_OF, "all").replace(THAT_IS_DUE, "$1")
+      : t.replace(CLOSER, ""),
+  );
 const SWITCH = /^(?:(?:and|so|ok|okay|now)\s+)?(?:what about|how about|what abt|same (?:thing )?for|do the same for|and for|and in|and)\s+(?:for\s+|in\s+)?(?:my\s+|the\s+)?(.{2,60}?)(?:\s+(?:class|course|one|instead|too|then))?$/;
 const CORRECT = /^(?:(?:no|nah|nope|wait|sorry|oops|actually|not that one|wrong (?:one|class))[ ,!.-]+)+(?:(?:i|i'?d) (?:meant|mean|said|wanted)\s+)?(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?(?:\s+(?:instead|not\s+.+|please))?$|^(?:i meant|i mean)\s+(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$|^not\s+(?:the\s+)?[\w ]{2,30}?[, ]+(?:the\s+|my\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$/;
 
@@ -430,7 +442,7 @@ export function resolveRefs<C extends ClassLike>(said: string, st: ConvoSnapshot
   }
 
   // 6. "when is it due", "what's that worth": the thing just talked about (never a doc that's open since)
-  if (DATA.test(t) && PRONOUN.test(t.replace(CLOSER, "")) && !wantsWholeList(t)) {
+  if (DATA.test(t) && pointsAtOne(t)) {
     if (courses.length) {
       const r = resolveClass(t, courses);
       if (r.course || r.ambiguous) return { kind: "none" }; // a class is named: nothing to fill in
