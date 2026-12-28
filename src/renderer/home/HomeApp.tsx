@@ -453,6 +453,7 @@ export default function HomeApp() {
       return;
     }
     if (WEEK_ASK.test(text)) {
+      startIn.current = null;
       setDraft("");
       setOverlay(null);
       setView("today");

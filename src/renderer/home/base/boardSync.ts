@@ -131,7 +131,7 @@ async function drain(room: string, st: BoardStore) {
   for (let i = 0; i < 40 && st.dirty.size && stores.get(room) === st; i++) {
     const r = await st.look().catch(() => null);
     if (st.open) return;
-    if (!r || r.why) await new Promise((go) => setTimeout(go, 15_000));
+    if (!r || r.why || r.code) await new Promise((go) => setTimeout(go, 15_000));
   }
   if (!st.dirty.size && !st.open && stores.get(room) === st) stores.delete(room);
 }
