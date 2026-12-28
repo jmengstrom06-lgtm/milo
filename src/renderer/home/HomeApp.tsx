@@ -565,16 +565,26 @@ export default function HomeApp() {
   onClass.current = view === "class" ? classId : null;
   const goLine = useRef({ text: "", at: 0 });
   const lastTrip = useRef(0);
-  /** The message box, ready to type in, as soon as it is drawn (a window that just opened is still loading its classes). */
-  const focusBox = (tries = 40) =>
-    window.setTimeout(() => {
-      const box = inputRef.current;
-      if (box?.isConnected) return box.focus();
-      if (tries) focusBox(tries - 1);
+  /** The message box, ready to type in. A page that is still loading can draw the box again and drop the cursor, so it is put
+   *  back for two seconds, unless they clicked into something else meanwhile. */
+  const focusing = useRef(0);
+  const focusBox = () => {
+    window.clearInterval(focusing.current);
+    const from = Date.now();
+    let since = 0;
+    focusing.current = window.setInterval(() => {
+      const box = inputRef.current, at = document.activeElement, now = Date.now();
+      const elsewhere = !!at && at !== box && /^(?:INPUT|TEXTAREA|SELECT)$/.test(at.tagName);
+      if (elsewhere || now - from > 6000 || (since && now - since > 2000)) return window.clearInterval(focusing.current);
+      if (!box?.isConnected || at === box) return;
+      box.focus();
+      since ||= now;
     }, 80);
+  };
   const goTo = (to: AevosTo) => {
     const at = to.classId ?? (view === "class" ? classId : null); // ("start a new chat" on a class page: in that class)
     if (to.classId && !classes.some((c) => c.id === to.classId)) void M.kit.classes().then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []));
+    window.clearInterval(focusing.current); // (somewhere without a box: nothing is put anywhere)
     setOverlay(null);
     setSteps((s) => s.filter((x) => !x.wait));
     if (!base) return; // (the look before the new Home: it is only brought to the front, as before)
