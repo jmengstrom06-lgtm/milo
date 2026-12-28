@@ -17,6 +17,12 @@ const HELLO = ["Hey! Ready when you are.", "Okay, that makes sense. Can you put 
 
 /** One room as it is kept on this Mac (ownScreens.ts). */
 export type KeptRoom = Omit<Room, "board" | "code"> & { board: Row[] };
+/** What a screen without a topic is about, for the list: the first file's name or first words on it. */
+const firstWords = (things: unknown[]) => {
+  const l = things as { title?: unknown; text?: unknown }[], hit = l.find((d) => typeof d?.title === "string" && d.title.trim())?.title ?? l.find((d) => typeof d?.text === "string" && d.text.trim())?.text;
+  const line = String(hit ?? "").trim().split("\n")[0].replace(/[$*]/g, "");
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+};
 export type LocalRooms = RoomServer & { has: (id: string) => boolean; /** the open screens there are, newest first */ all: () => { id: string; className: string; topic: string; at: string; things: number }[] };
 
 /** `alone`: no Sam. The same room as a student's own open screen, kept on this Mac: an answer is shown at once, since nobody waits. */
@@ -176,7 +182,7 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
   };
   return {
     has: (id) => rooms.has(id),
-    all: () => [...rooms.values()].map((r) => ({ id: String(r.room.id), className: String(r.room.class_name), topic: String(r.room.topic ?? ""), at: String(r.room.used_at ?? r.room.created_at), things: [...r.board.values()].filter((x) => !x.gone && !String(x.id).startsWith("ptr-")).length })).sort((a, b) => (a.at < b.at ? 1 : -1)),
+    all: () => [...rooms.values()].map((r) => ({ id: String(r.room.id), className: String(r.room.class_name), topic: String(r.room.topic || firstWords([...r.board.values()].filter((x) => !x.gone).map((x) => x.data))), at: String(r.room.used_at ?? r.room.created_at), things: [...r.board.values()].filter((x) => !x.gone && !String(x.id).startsWith("ptr-")).length + r.items.length + r.lines.length })).sort((a, b) => (a.at < b.at ? 1 : -1)),
     me: () => ME,
     rpc: async (name, args) => {
       const a = args as Record<string, string>, r = rpc[name](a);

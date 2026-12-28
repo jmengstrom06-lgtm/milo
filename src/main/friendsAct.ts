@@ -55,7 +55,7 @@ export function markOf(a: { mark?: unknown; strong?: unknown; weak?: unknown; to
   }
   if (a.mark === "teach") return topic ? { title: `Teach: ${topic}`, data: { teach: true, topic, adderTeaches: a.me === true } } : null;
   if (a.mark === "explain" || a.mark === "back") return text && item ? { title: a.mark === "explain" ? "Taught" : "Said back", data: { [a.mark]: item, text } } : null;
-  if (a.mark === "memory") return text ? { title: "Where we left off", data: { memory: true, text } } : null;
+  if (a.mark === "memory") return text ? { title: "Where you left off", data: { memory: true, text } } : null;
   if (a.mark === "timer") return { title: "Timer", data: { timer: true, until: new Date(now + Math.min(90, Math.max(5, Number(a.minutes) || 25)) * 60_000).toISOString() } };
   return null;
 }

@@ -36,7 +36,7 @@ const ALL: { group: string; items: Item[] }[] = [
   { group: "Milo on the screen", items: [
     { use: "show", name: "Teach it to us", what: "Milo shows it, step by step", alone: ["Teach it to me", "Milo shows it, step by step"] },
     { use: "duet", name: "Both Milos teach it", what: "They take turns, then it's your turn", alone: ["Two Milos teach it", "One shows, one asks what you'd ask"] },
-    { use: "look", name: "Look at our work", what: "What's right, and one spot to fix" },
+    { use: "look", name: "Look at our work", what: "What's right, and one spot to fix", alone: ["Look at my work", "What's right, and one spot to fix"] },
     { use: "stuck", name: "We're stuck", what: "The smallest hint", alone: ["I'm stuck", "The smallest hint"] },
     { use: "explain", name: "Teach it to Milo", what: "You explain, he asks the hard question" },
   ] },
@@ -62,6 +62,7 @@ const ALL: { group: string; items: Item[] }[] = [
   ] },
 ];
 
+const ALONE: Record<string, string> = { "Study together": "Study", "The room": "This screen" };
 export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo, off, alone }: { alone: boolean; pick: Picked; setPick: (p: Picked) => void; onUse: (u: Use) => void; onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean; /** what can't be used right now, and why */ off: (u: Use) => string }) {
   const [open, setOpen] = useState<"" | "draw" | "shape" | "all">("");
   const [q, setQ] = useState("");
@@ -135,7 +136,7 @@ export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo
           <div>
             {found.map((g) => (
               <section key={g.group}>
-                <h3>{g.group}</h3>
+                <h3>{(alone && ALONE[g.group]) || g.group}</h3>
                 {g.items.map((i) => {
                   const no = off(i.use);
                   return <button key={i.name} disabled={!!no} onClick={() => use(i.use)}><b>{(alone && i.alone?.[0]) || i.name}</b>{(no || i.what) && <small>{no || (alone && i.alone?.[1]) || i.what}</small>}</button>;

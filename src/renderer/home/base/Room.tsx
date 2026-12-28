@@ -136,7 +136,7 @@ function Learned({ M, t, right, topics, mine, classes, classId, onClass }: { M: 
     <section className="bx-split bx-learned">
       <p><b>{missed.length ? `Milo thinks you missed ${missed.length} of ${right.length}.` : "You got these."}</b> {missed.length > 0 && "Only you see this."}</p>
       {done !== "saved" && done !== "before" && missed.map((x) => (
-        <p key={x.i}>{x.i + 1}. {topics[x.i]} <button className="bx-link" onClick={() => setHad(new Set([...had, x.i]))}>I had it right</button></p>
+        <p key={x.i}>{x.i + 1}. {topics[x.i]} <button className="bx-link bx-had" onClick={() => setHad(new Set([...had, x.i]))}>I had it right</button></p>
       ))}
       {done === "saved" || done === "before" ? (
         <p role="status">{done === "before" ? "Already in your study plan." : missed.length ? "In your study plan. Milo will bring them back." : "Noted in your study plan."}</p>
@@ -901,7 +901,7 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
       <Board ref={board} sync={sync} pick={pick} setPick={setPick} friend={friend} card={card} milos={names} onEraseCard={takeOff} onFiles={(f, at) => void addFiles(f, at)} />
 
       <header className="br-top">
-        <button className="br-back" aria-label="Back to Friends" title="Back to Friends" onClick={onList}><Icon k="back" size={18} /></button>
+        <button className="br-back" aria-label="Back" title="Back" onClick={onList}><Icon k="back" size={18} /></button>
         <ToolBar pick={pick} setPick={setPick} onUse={use} onUndo={sync.undo} onRedo={sync.redo} canUndo={sync.canUndo} canRedo={sync.canRedo} off={off} alone={alone} />
         <h1 className="br-name">{r.className}{r.topic && <small>{r.topic}</small>}</h1>
         <div className="br-right">

@@ -70,7 +70,7 @@ const saveChats = (c: Chat[]) => {
     localStorage.setItem("milo.home.chats", JSON.stringify([...c].sort((a, b) => b.at - a.at).slice(0, KEEP)));
   } catch {
     // full: the oldest ones go, never the newest
-    if (KEEP > 60) (KEEP = Math.floor(KEEP / 2)), saveChats(c);
+    if (KEEP > 20) (KEEP = Math.floor(Math.min(KEEP, c.length) * 0.9)), saveChats(c);
   }
 };
 
@@ -456,8 +456,8 @@ export default function HomeApp() {
   const chat = chats.find((c) => c.id === chatId) ?? null;
   const send = (raw: string) => {
     const text = raw.trim();
+    if (base && files.list.length) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
-    if (base && files.list.length) return void sendWithFiles(text);
     const using = base && view === "chat" ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
@@ -2759,7 +2759,7 @@ function RulesCard({ cls }: { cls: Klass }) {
       <div className="hb-set">
         <div>
           <b>Follow my syllabus AI rules</b>
-          <span>{busy ? "Reading your syllabus… (a few seconds)" : r ? (r.quote ? RULE_DOES[r.level] : "On, but I still need the syllabus. See below.") : "Off. Turn this on and Milo reads this class's syllabus and follow its AI policy."}</span>
+          <span>{busy ? "Reading your syllabus… (a few seconds)" : r ? (r.quote ? RULE_DOES[r.level] : "On, but I still need the syllabus. See below.") : "Off. Turn this on and Milo reads this class's syllabus and follows its AI policy."}</span>
         </div>
         <button role="switch" aria-checked={!!r} aria-label="Follow my syllabus AI rules" disabled={busy} className={`hb-switch ${r ? "on" : ""}`} onClick={() => void toggle()}>
           <i aria-hidden="true" />
@@ -2877,10 +2877,10 @@ function ClassPage({ onStart, screens = [], onScreen, tools, onFriend, work = []
         <div className="hb-stats">
           <div>
             <b>
-              {grade == null ? "—" : grade.toFixed(1)}
+              {grade == null ? "" : grade.toFixed(1)}
               {grade != null && <small>%</small>}
             </b>
-            <span>CURRENT GRADE</span>
+            <span>{grade == null ? "NO GRADE YET" : "CURRENT GRADE"}</span>
           </div>
           <div>
             <button className="hb-ghost" onClick={() => onAsk(`What do I need on the final in ${cls.name} for an A?`)}>

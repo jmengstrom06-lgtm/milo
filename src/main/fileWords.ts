@@ -31,6 +31,28 @@ export function inParts(text: string, name = "Part"): Part[] {
   if (now.trim()) out.push(now.trim());
   return out.map((t, i) => ({ label: out.length > 1 ? `${name} ${i + 1}` : "", text: t }));
 }
+/** Rows as a table (Milo reads it as one, and the screen draws it as one). (pure) */
+export function asTable(rows: string[][]): string {
+  const l = rows.map((r) => Array.from(r, (c) => (c ?? "").trim().replace(/\s+/g, " ").replace(/\|/g, "/"))).filter((r) => r.some(Boolean));
+  const wide = Math.min(60, Math.max(0, ...l.map((r) => r.length)));
+  const line = (r: string[]) => `| ${Array.from({ length: wide }, (_, i) => r[i] ?? "").join(" | ")} |`;
+  return l.length ? [line(l[0]), `|${" --- |".repeat(wide)}`, ...l.slice(1).map(line)].join("\n") : "";
+}
+/** A CSV's rows. Quotes can hold commas and line breaks. (pure) */
+export function csvRows(raw: string, by = ","): string[][] {
+  const rows: string[][] = [[]];
+  let cell = "", quoted = false;
+  const s = raw.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
+  for (let i = 0; i < s.length && rows.length <= 2000; i++) {
+    const c = s[i];
+    if (quoted) c !== '"' ? (cell += c) : s[i + 1] === '"' ? ((cell += c), i++) : (quoted = false);
+    else if (c === '"' && !cell) quoted = true;
+    else if (c === by || c === "\n") (rows.at(-1)!.push(cell), (cell = ""), c === "\n" && rows.push([]));
+    else cell += c;
+  }
+  rows.at(-1)!.push(cell);
+  return rows;
+}
 /** A spreadsheet's cells, a row a line. Formulas show what they worked out to. Bounded like the slides. */
 export function xlsxSheets(buf: Buffer): Part[] {
   const files = zipEntries(buf);
@@ -55,20 +77,21 @@ export function xlsxSheets(buf: Buffer): Part[] {
     .sort((a, b) => num(a) - num(b))
     .slice(0, 20)
     .flatMap((n, i) => {
-      const rows = read(n).split("</row>").slice(0, 2000).map((row) =>
+      const rows = read(n).split("</row>").slice(0, 2000).map((row) => {
+        const cells: string[] = [];
         row
           .split("</c>")
-          .flatMap((c) => {
+          .forEach((c) => {
             const at = c.lastIndexOf("<c ");
-            if (at < 0) return [];
+            if (at < 0) return;
             const cell = c.slice(at), t = /^<c [^>]*?\bt="(\w+)"/.exec(cell)?.[1], v = tag(cell, "v");
             const text = t === "s" ? shared[Number(v)] ?? "" : t === "inlineStr" ? tag(cell, "t") : v;
-            const ref = /\br="([A-Z]+\d+)"/.exec(cell)?.[1] ?? "";
-            return text.trim() ? [`${ref}: ${text.trim()}`] : [];
-          })
-          .join(" | ")
-      );
-      const text = rows.filter(Boolean).join("\n").slice(0, 60_000);
+            const col = [.../\br="([A-Z]+)\d+"/.exec(cell)?.[1] ?? ""].reduce((k, l) => k * 26 + l.charCodeAt(0) - 64, 0) - 1;
+            if (text.trim()) cells[col >= 0 && col < 60 ? col : Math.min(cells.length, 60)] = text;
+          });
+        return cells; // (an empty cell keeps its place, so each number stays under its heading)
+      });
+      const text = asTable(rows).slice(0, 60_000);
       return text ? [{ label: names[i] || `Sheet ${i + 1}`, text }] : [];
     });
 }
@@ -123,7 +146,8 @@ export async function fileWords(name: string, buf: Buffer): Promise<FileWords> {
     if (/^(ppt|xls)$/.test(ext)) return no("That's an older Office file. Open it, save it as a new one or a PDF, then add that.");
     if (kind === "text") {
       const raw = buf.toString("utf8");
-      const text = /^html?$/.test(ext) ? plainText(buf) : ext === "csv" || ext === "tsv" ? raw : looksLikeText(raw) || (/^(txt|md|tex|py|js|java|c|cpp|r|sql|json)$/.test(ext) && !raw.includes("\u0000") && !raw.includes("\ufffd")) ? raw : "";
+      if (ext === "csv" || ext === "tsv") return done("sheet", [{ label: "", text: asTable(csvRows(raw, ext === "tsv" ? "\t" : ",")).slice(0, 60_000) }]);
+      const text = /^html?$/.test(ext) ? plainText(buf) : looksLikeText(raw) || (/^(txt|md|tex|py|js|java|c|cpp|r|sql|json)$/.test(ext) && !raw.includes("\u0000") && !raw.includes("\ufffd")) ? raw : "";
       if (text.trim()) return done("text", inParts(text));
     }
     return no("I can read PDF, Word, PowerPoint, Excel, text files and pictures.");

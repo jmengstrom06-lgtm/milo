@@ -37,6 +37,9 @@ function inline(s: string, go: (url: string) => void, refs: Map<string, string>)
 /** Is there anything here a plain paragraph would show as symbols? */
 export const isRich = (t: string) => /\n|\*[^*\s][^*]*\*|`[^`]+`|\$|\\[([]|\]\(https?:/.test(t);
 
+/** Does it hold a table? */
+export const isTable = (t: string) => /(?:^|\n)\|.*\|\n\|[ |-]+\|/.test(t);
+
 export default function Rich({ text, onLink }: { text: string; onLink: (url: string) => void }) {
   const lines = text
     .replace(/\r\n?/g, "\n")

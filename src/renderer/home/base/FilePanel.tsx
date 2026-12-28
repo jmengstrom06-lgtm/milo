@@ -1,4 +1,5 @@
 // A file on its way to the screen: pick the pages or parts worth showing, as pictures or as words. Nothing goes up by itself.
+import { isTable } from "./Rich";
 import { useEffect, useRef, useState } from "react";
 import type { Shape } from "../../../main/roomBoard";
 import { type Pages, pdfPictures, type Ready } from "./files";
@@ -17,8 +18,9 @@ export function layPages(pics: { src: string; w: number; h: number; text: string
 /** As tall as its words, then it scrolls. */
 export const docOf = (title: string, all: string): PutUp => {
   const text = all.length > 19_900 ? `${all.slice(0, 19_900)}\n\n(It was longer. This is the first part.)` : all;
-  const h = Math.min(420, 74 + text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 58)), 0) * 23);
-  return { w: 460, h, make: (x, y) => [{ t: "doc", x, y, w: 460, h, title: title.slice(0, 200), text }] };
+  const h = Math.min(420, 74 + text.split("\n").reduce((n, l) => n + (l.startsWith("|") ? (/^\|[ |-]+\|$/.test(l) ? 0.5 : 1.6) : Math.max(1, Math.ceil(l.length / 58))), 0) * 23);
+  const w = isTable(all) ? Math.max(460, Math.min(860, 40 + all.split("\n").find((l) => l.startsWith("|"))!.split("|").length * 100)) : 460; // (a table needs its columns side by side)
+  return { w, h, make: (x, y) => [{ t: "doc", x, y, w, h, title: title.slice(0, 200), text }] };
 };
 function Thumb({ pages, n, on, onPick }: { pages: Pages; n: number; on: boolean; onPick: () => void }) {
   const [src, setSrc] = useState(""), el = useRef<HTMLButtonElement>(null);
@@ -63,7 +65,7 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
   const put = async () => {
     setBusy(true);
     try {
-      if (as === "words") onPut(docOf([file.title, list.length < file.parts.length && file.parts[list[0]]?.label && (list.length > 1 ? `${file.parts[list[0]].label} and ${list.length - 1} more` : file.parts[list[0]].label)].filter(Boolean).join(", "), list.map((i) => (list.length > 1 && file.parts[i].label ? `${file.parts[i].label}\n${file.parts[i].text}` : file.parts[i].text)).join("\n\n")));
+      if (as === "words") onPut(docOf([file.title, list.length < file.parts.length && file.parts[list[0]]?.label && (list.length > 1 ? `${file.parts[list[0]].label} and ${list.length - 1} more` : file.parts[list[0]].label)].filter(Boolean).join(", "), list.map((i) => (list.length > 1 && file.parts[i].label ? `${file.parts[i].label}\n\n${file.parts[i].text}` : file.parts[i].text)).join("\n\n")));
       else {
         const pics = [];
         for (const i of list) pics.push({ ...(await pages!.draw(i + 1, 1300)), text: file.parts.find((p) => p.label === `Page ${i + 1}`)?.text ?? "" });
@@ -99,7 +101,7 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
           {file.parts.map((p, i) => (
             <button key={i} aria-pressed={picked.has(i)} onClick={() => flip(i)}>
               <b>{p.label || file.title}</b>
-              <span>{p.text.slice(0, 160)}</span>
+              <span>{p.text.slice(0, 260).replace(/\n\|[ |-]+\|\n/, "\n").replace(/ ?\| ?/g, "  ").trim()}</span>
             </button>
           ))}
         </div>

@@ -3,6 +3,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as Point, type ReactNode } from "react";
 import { boundsOf, over, type Area, type Shape } from "../../../main/roomBoard";
 import MathText from "../../MathText";
+import Rich, { isTable } from "./Rich";
 import { around, COLOR_NAMES, COLORS, hits, inkPath, moved, plotLines, thin, type View } from "./boardDraw";
 import { newId, type Board as Sync, type Change, type Thing } from "./boardSync";
 import { MiloFigure } from "./TwoMilos";
@@ -93,6 +94,8 @@ export default forwardRef<BoardHandle, {
     if (!t || Date.now() - touched.current < 4000) return;
     const a = areaOf(t), c = vv.current, W = size.w / c.z, H = size.h / c.z, m = { l: 120 / c.z, t: 90 / c.z, r: 40 / c.z, b: 170 / c.z };
     if (a.w > W - m.l - m.r || a.h > H - m.t - m.b) return show(a);
+    // too small to read from here: closer, on all he has shown so far
+    if (c.z < 0.75) return show(around(now.current.list.filter((o) => o.id.startsWith(t.id.replace(/[^-]*$/, ""))).map(areaOf)) ?? a);
     const x = Math.max(a.x + a.w + m.r - W, Math.min(c.x, a.x - m.l)), y = Math.max(a.y + a.h + m.b - H, Math.min(c.y, a.y - m.t));
     if (Math.abs(x - c.x) + Math.abs(y - c.y) < 2) return;
     setGlide(true);
@@ -351,7 +354,7 @@ export default forwardRef<BoardHandle, {
         return (
           <div key={t.id} className={cls} style={{ ...place, width: s.w, height: s.h }}>
             <b>{s.title}</b>
-            <div data-scroll><MathText text={s.text} /></div>
+            <div data-scroll>{isTable(s.text) ? <Rich text={s.text} onLink={() => {}} /> : <MathText text={s.text} />}</div>
           </div>
         );
       case "plot": {

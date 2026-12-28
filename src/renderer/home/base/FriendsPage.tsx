@@ -38,7 +38,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     void M.friends<{ screens: Screen[] }>({ do: "screens" }).then((x) => x.ok && setScreens(x.screens), () => {});
     const r = await M.friends<{ rooms: RoomRow[]; practice: boolean }>({ do: "list" }).catch(() => null);
     if (r?.ok) (setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
-    else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
+    else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
   }, [M]);
   useEffect(() => {
     if (!at) void list();

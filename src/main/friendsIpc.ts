@@ -109,7 +109,11 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
   /** What has nothing to do with a friend: the student's own screens, and files from the Mac. */
   const alone = async (a: FriendAsk): Promise<unknown> => {
     const text = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
-    if (a.do === "screens") return { ok: true, screens: own().all() };
+    if (a.do === "screens") return { ok: true, screens: own().all().filter((x) => x.things > 0 || x.topic) }; // (one that was opened and left empty is not worth a row)
+    if (a.do === "screen") {
+      const cls = text(a.className, 120) || "My screen", empty = text(a.topic, 200) ? undefined : own().all().find((x) => !x.things && !x.topic && x.className === cls);
+      if (empty) return { ok: true, id: empty.id }; // the empty one from before, not one more
+    }
     if (a.do === "screen") return mine.create(text(a.className, 120) || "My screen", text(a.topic, 200), text(need.name(), 40) || "You");
     if (a.do === "file_drop") return files.drop(a.ids), { ok: true };
     if (a.do === "file_put") {

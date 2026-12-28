@@ -134,7 +134,7 @@ export function nudge(o: { lines: RoomLine[]; things: Thing[]; friend: string; n
     if (n) return n;
   }
   if ((o.drawn ?? 0) >= 8) {
-    const n = say({ key: `look:${Math.floor(o.drawn! / 16)}`, does: "look", label: "Look at our work", text: "Want me to look at what you have so far?" });
+    const n = say({ key: `look:${Math.floor(o.drawn! / 16)}`, does: "look", label: o.friend ? "Look at our work" : "Look at my work", text: "Want me to look at what you have so far?" });
     if (n) return n;
   }
   if (!o.friend) return null;

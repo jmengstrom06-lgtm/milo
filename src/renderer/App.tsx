@@ -6630,6 +6630,12 @@ export default function App() {
     window.milo.home.echo("sweep", { on: sweepOn, done: sweepHas, of: sweepAll });
   }, [sweepOn, sweepHas, sweepAll]);
   // One Milo (src/renderer/oneMilo.ts): he is in Home base or on this screen, never both. His body only.
+  // typed at home and still working on it: he stays quiet until it's done (speaking to him ends it, as before)
+  useEffect(() => {
+    if (!working && !busy) return;
+    const t = window.setInterval(() => Date.now() < homeQuietUntil.current && (homeQuietUntil.current = Math.max(homeQuietUntil.current, Date.now() + 60e3)), 15e3);
+    return () => window.clearInterval(t);
+  }, [working, busy]);
   const newBase = useBase();
   newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
