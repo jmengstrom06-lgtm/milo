@@ -202,6 +202,8 @@ const norm = (said: string) =>
     .trim();
 const YES = /^(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|correct|right|do it|go ahead|please do|sounds good|that one|yes please|yeah do it|yes do it)(?: please| thanks| thank you)?$/;
 const NO = /^(?:no|nope|nah|not that|cancel|never ?mind|nvm|don'?t|no thanks|no thank you|forget it)$/;
+/** Also "no" to "Which one?" only (never to a yes / no question). */
+const NONE_OF = /^(?:none(?: of (?:those|them|these))?|neither(?: one)?|not any of those)$/;
 const ORD_WORDS: Record<string, number> = { first: 1, "1st": 1, second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, last: -1 };
 const ORD_NOUN = "one|assignment|item|thing|quiz|class|course|option|discussion|lab|essay|test|exam|paper|project|homework";
 /** "the second one", "the last assignment", "2nd one". Never "the first problem" or "the first 5" (worksheets). */
@@ -214,6 +216,14 @@ const WINDOW = /\b(today|tonight|tomorrow|this week|next week|this month|weekend
 /** A question about class data that may point at the thing just talked about. */
 const DATA = /\b(due|grades?|graded|scores?|points?|worth|weighted|weight|rubric|late|feedback|instructions|submitted|turned in|turn it in|deadline|time limit|attempts?|covers?|how long|when'?s)\b/;
 const PRONOUN = /\b(it|that|this|that one|this one)\b(?! (?:week|weekend|month|semester|term|year|class|course)\b)/;
+/** "..., that's it" / "that's all" closing a line: a sign-off, not a pointer at an item. */
+const CLOSER = /\bthat(?:'?s| is) (?:it|all)$/;
+const LIST_ASK = /\b(?:list|show|give|tell|read|name|say)\b|\bwhat(?:'?s)?\b.*\bdue\b/;
+const ALL_WORD = /\b(?:everything|every (?:single )?one|each one|(?:whole|full) list|(?<!\b(?:at|that'?s|that is) )all)\b/;
+/** "that one", "everything about it": one item is meant, even with an all-word. */
+const ONE_ITEM = /\b(?:that|this) one\b|\b(?:everything|all) (?:about|on) (?:it|that|this)\b/;
+/** "list everything due, that's it": the whole list is wanted, so there is no "Which one?" to ask. */
+const wantsWholeList = (t: string) => LIST_ASK.test(t) && ALL_WORD.test(t) && !ONE_ITEM.test(t);
 const SWITCH = /^(?:(?:and|so|ok|okay|now)\s+)?(?:what about|how about|what abt|same (?:thing )?for|do the same for|and for|and in|and)\s+(?:for\s+|in\s+)?(?:my\s+|the\s+)?(.{2,60}?)(?:\s+(?:class|course|one|instead|too|then))?$/;
 const CORRECT = /^(?:(?:no|nah|nope|wait|sorry|oops|actually|not that one|wrong (?:one|class))[ ,!.-]+)+(?:(?:i|i'?d) (?:meant|mean|said|wanted)\s+)?(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?(?:\s+(?:instead|not\s+.+|please))?$|^(?:i meant|i mean)\s+(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$|^not\s+(?:the\s+)?[\w ]{2,30}?[, ]+(?:the\s+|my\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$/;
 
@@ -335,7 +345,7 @@ export function resolveRefs<C extends ClassLike>(said: string, st: ConvoSnapshot
       if (YES.test(t) && p.yes && yesOk(p.yes)) return { kind: "rewrite", text: p.yes, why: "yes", item: p.options[0] ?? null };
       if (NO.test(t)) return { kind: "reply", text: "Okay, I won't." };
     } else {
-      if (NO.test(t)) return { kind: "reply", text: "Okay." };
+      if (NO.test(t) || NONE_OF.test(t)) return { kind: "reply", text: "Okay." };
       const ord = ordinalIn(t) ?? (t.match(/^(?:number |#)?(\d{1,2})$/) ? { n: Number(t.match(/(\d{1,2})$/)![1]), phrase: t } : null);
       let hits: Entity[] = ord ? [pick(p.options, ord.n)].filter((x): x is Entity => !!x) : [];
       if (!hits.length && YES.test(t) && p.options.length === 1 && yesOk(p.ask)) hits = [p.options[0]];
@@ -420,7 +430,7 @@ export function resolveRefs<C extends ClassLike>(said: string, st: ConvoSnapshot
   }
 
   // 6. "when is it due", "what's that worth": the thing just talked about (never a doc that's open since)
-  if (DATA.test(t) && PRONOUN.test(t)) {
+  if (DATA.test(t) && PRONOUN.test(t.replace(CLOSER, "")) && !wantsWholeList(t)) {
     if (courses.length) {
       const r = resolveClass(t, courses);
       if (r.course || r.ambiguous) return { kind: "none" }; // a class is named: nothing to fill in
