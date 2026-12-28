@@ -1,6 +1,7 @@
 // The new Home base's own pieces: the sidebar, the top line, home itself, the message box with Deploy, the tools, and the
 // library with the work Milo brought home. HomeApp.tsx keeps all the data and does everything; these only show it.
 import MathText from "../../MathText";
+import { pasted } from "./files";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
 import type { LibItem, Note } from "../../kit/types";
@@ -376,7 +377,7 @@ export function AskBox(p: {
       <label htmlFor="bx-ask" className="hb-sr">
         Message Milo
       </label>
-      <textarea id="bx-ask" ref={p.inputRef} rows={1} value={p.draft} placeholder={p.deploy ? "Or tell him in your own words" : p.placeholder} onChange={(e) => p.setDraft(e.target.value)} onPaste={(e) => !p.deploy && e.clipboardData.files.length > 0 && (e.preventDefault(), void p.files.add([...e.clipboardData.files]))} onKeyDown={key} />
+      <textarea id="bx-ask" ref={p.inputRef} rows={1} value={p.draft} placeholder={p.deploy ? "Or tell him in your own words" : p.placeholder} onChange={(e) => p.setDraft(e.target.value)} onPaste={(e) => !p.deploy && pasted(e.clipboardData).length > 0 && (e.preventDefault(), void p.files.add(pasted(e.clipboardData)))} onKeyDown={key} />
       {p.deploy && (
         <div className="bx-mission">
           {!own && (

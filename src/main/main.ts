@@ -155,8 +155,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
 // (sweep-step and sweep-read write their own lines: counts and milliseconds, never what is on the page)
 const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:own-voice", "milo:own-voice-hear", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
-// a student's own file: that it was read is noted by friendsIpc, never a word of what is in it
-const hushed = (channel: string, args: unknown[]) => channel === "milo:friends" && /^(file_|recap|learned|peek)/.test(String((args[0] as { do?: unknown } | undefined)?.do ?? ""));
+// (the open screens and files: friendsIpc writes its own line, never a word of what is on them)
+QUIET.add("milo:friends");
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -183,7 +183,7 @@ const REC_SKIP = new Set(["milo:own-voice", "milo:own-voice-hear", "milo:wake-fe
       try {
         const out = await fn(e, ...args);
         const ms = done();
-        if (!QUIET.has(channel) && !hushed(channel, args)) bb("ipc", channel.replace("milo:", ""), { ms, args: brief(args), out: brief(out) });
+        if (!QUIET.has(channel)) bb("ipc", channel.replace("milo:", ""), { ms, args: brief(args), out: brief(out) });
         if (rec && !REC_SKIP.has(channel)) rec.ask(channel, args, out, ms);
         return out;
       } catch (err) {

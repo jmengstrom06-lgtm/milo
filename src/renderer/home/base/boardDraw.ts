@@ -141,7 +141,7 @@ export async function pictureOf(list: Thing[], a: Area, wide = 1200, type: "imag
 }
 /** A photo or screenshot, made small enough to share. */
 export async function shrink(f: Blob, first = 1400): Promise<{ src: string; w: number; h: number } | null> {
-  const i = await createImageBitmap(f).catch(() => null); // (never an address: the page may only show pictures it holds itself)
+  const i = await createImageBitmap(f, { imageOrientation: "from-image" }).catch(() => null); // (never an address: the page may only show pictures it holds itself)
   if (!i || !i.width) return null;
   try {
     for (const [side, q] of [[first, 0.82], [1100, 0.75], [800, 0.7], [600, 0.6]] as const) {

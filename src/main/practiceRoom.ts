@@ -23,6 +23,8 @@ const firstWords = (things: unknown[]) => {
   const line = String(hit ?? "").trim().split("\n")[0].replace(/[$*]/g, "");
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 };
+/** Pictures on one screen, all together: about 100 pages. It is saved whole. */
+const PICS_MOST = 40e6;
 export type LocalRooms = RoomServer & { has: (id: string) => boolean; /** the open screens there are, newest first */ all: () => { id: string; className: string; topic: string; at: string; things: number }[] };
 
 /** `alone`: no Sam. The same room as a student's own open screen, kept on this Mac: an answer is shown at once, since nobody waits. */
@@ -105,6 +107,8 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     study_room_draw: (a) => {
       const r = mine(a.p_room), l = a.p_shapes as unknown as { id: string; data: Shape | null }[];
       if (l.some((x) => x.data && !r.board.has(x.id)) && [...r.board.values()].filter((x) => !x.gone).length + l.length > 4000) throw new RoomError("screen_full");
+      const pics = (x: unknown[]) => x.reduce((n: number, d) => n + (typeof (d as { src?: unknown } | null)?.src === "string" ? (d as { src: string }).src.length : 0), 0);
+      if (pics(l.map((x) => (r.board.has(x.id) ? null : x.data))) && pics([...r.board.values()].map((x) => (x.gone ? null : x.data))) + pics(l.map((x) => x.data)) > PICS_MOST) throw new RoomError("screen_full");
       for (const x of l) {
         const fresh = !r.board.has(x.id);
         draw(r, ME, x.id, x.data);

@@ -32,7 +32,7 @@ export class BoardStore {
   private again: Set<string> | null = null;
   going: Promise<{ why: string; code: string; changed: boolean; more: boolean }> | null = null;
   open = false;
-  constructor(private meet: (since: number, shapes: { id: string; data: Shape | null }[]) => Promise<{ ok: true; things: BoardThing[]; rev: number; more: boolean } | { ok: false; code: string; text: string }>, private now: () => number = Date.now) {}
+  constructor(private meet: (since: number, shapes: { id: string; data: Shape | null }[]) => Promise<{ ok: true; things: BoardThing[]; rev: number; more: boolean; /** mine that can't go up */ refused?: string[]; say?: string } | { ok: false; code: string; text: string }>, private now: () => number = Date.now) {}
   set(id: string, data: Shape | null) {
     const had = this.things.get(id);
     if (data) this.things.set(id, had && sameWords(had.data, data) ? { ...had, data } : { id, who: "me", data });
@@ -62,6 +62,7 @@ export class BoardStore {
       return { why: r.text, code: r.code, changed: false, more: false };
     }
     for (const x of out) if (this.dirty.get(x.id) === x.data) this.dirty.delete(x.id);
+    for (const id of r.refused ?? []) if (!this.dirty.has(id)) this.things.delete(id);
     this.met = this.now();
     let changed = false;
     for (const t of r.things) {
@@ -85,7 +86,7 @@ export class BoardStore {
       if (this.again) for (const id of [...this.things.keys()]) if (!this.again.has(id) && !this.dirty.has(id)) (this.things.delete(id), (changed = true));
       this.again = null;
     }
-    return { why: "", code: "", changed: changed || out.length > 0, more: r.more || this.dirty.size > 0 };
+    return { why: r.say ?? "", code: r.say ? "bad_shapes" : "", changed: changed || out.length > 0, more: r.more || this.dirty.size > 0 };
   }
   /** What can be seen now, and what Milo is about to put up. */
   seen(at = this.now()): { list: Thing[]; next: number; playing: Thing | null; marks: Map<string, Marks> } {
@@ -142,7 +143,7 @@ async function drain(room: string, st: BoardStore) {
 }
 export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string) => void): Board {
   const store = useRef<BoardStore | null>(null);
-  store.current ??= stores.get(room) ?? new BoardStore((since, shapes) => M.friends<{ things: BoardThing[]; rev: number; more: boolean }>({ do: "board", room, since, shapes }).catch(() => ({ ok: false as const, code: "offline", text: "" })));
+  store.current ??= stores.get(room) ?? new BoardStore((since, shapes) => M.friends<{ things: BoardThing[]; rev: number; more: boolean; refused?: string[]; say?: string }>({ do: "board", room, since, shapes }).catch(() => ({ ok: false as const, code: "offline", text: "" })));
   const st = store.current;
   const [, setN] = useState(0);
   const draw = useCallback(() => setN((n) => n + 1), []);

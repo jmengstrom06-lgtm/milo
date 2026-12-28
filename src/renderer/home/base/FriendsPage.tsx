@@ -25,7 +25,8 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   const [note, setNote] = useState("");
   const [screens, setScreens] = useState<Screen[]>([]);
   const [first, setFirst] = useState<"invite" | undefined>(undefined);
-  const enter = (id: string | null, then?: "invite") => (setFirst(then), setAt(id));
+  const [mine, setMine] = useState(false); // the one that is open is my own
+  const enter = (id: string | null, then?: "invite" | "own") => (setMine(then === "own"), setFirst(then === "invite" ? then : undefined), setAt(id));
   const [busy, setBusy] = useState(false);
   const began = useRef(onStarted);
   began.current = onStarted;
@@ -53,7 +54,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     if (!open) return;
     opened.current();
     if ("id" in open) return enter(open.id);
-    void M.friends<{ id: string }>({ do: "screen", className: open.className, topic: open.topic ?? "" }).then((x) => (x.ok ? enter(x.id) : setNote(x.text)), () => setNote("I couldn't open a screen. Try again."));
+    void M.friends<{ id: string }>({ do: "screen", className: open.className, topic: open.topic ?? "" }).then((x) => (x.ok ? enter(x.id, "own") : setNote(x.text)), () => setNote("I couldn't open a screen. Try again."));
   }, [open, M]);
   /** From my own screen to one with a friend: a new room, with what I chose to bring. "" when it worked. */
   const bringFriend = async (r: { className: string; topic: string; myName: string }, shapes: Shape[]): Promise<string> => {
@@ -75,11 +76,12 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     return "";
   };
 
+  const own = mine || screens.some((x) => x.id === at);
   if (at)
     return (
       <>
-        {practice && !screens.some((x) => x.id === at) && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
-        <RoomGuard key={at} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then((x) => (x.ok ? forget(at) : setNote(x.text), setAt(null)), () => setAt(null))}>
+        {practice && !own && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
+        <RoomGuard key={at} alone={own} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then((x) => (x.ok ? forget(at) : setNote(x.text), setAt(null)), () => setAt(null))}>
         <Room classes={classes} start={first} onBring={bringFriend} chats={chats} onRecording={onRecording} M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
         </RoomGuard>
       </>
@@ -129,7 +131,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
           aria-label="A screen of my own"
           onSubmit={(e) => {
             e.preventDefault();
-            void run<{ id: string }>({ do: "screen", className: cls, topic }).then((r) => r && (setMode(""), enter(r.id)));
+            void run<{ id: string }>({ do: "screen", className: cls, topic }).then((r) => r && (setMode(""), enter(r.id, "own")));
           }}
         >
           <label htmlFor="bx-cls">Which class?</label>

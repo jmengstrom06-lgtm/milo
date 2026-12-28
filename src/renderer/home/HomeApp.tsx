@@ -429,7 +429,8 @@ export default function HomeApp() {
   const startIn = useRef<string | null>(null); // the class page a new chat is started from
   const appendToChat = (m: Msg, into?: string | null) => {
     // Pick the chat first (outside the state update, which React may run twice)
-    let id = into && loadChats().some((c) => c.id === into) ? into : chatIdRef.current;
+    if (into && !loadChats().some((c) => c.id === into)) return; // (they deleted that chat meanwhile)
+    let id = into || chatIdRef.current;
     let fresh: Chat | null = null;
     if (!id) {
       if (m.role !== "user") return; // Milo talking to the frog, with no Home chat open: not a new chat
@@ -504,12 +505,17 @@ export default function HomeApp() {
     appendToChat({ role: "milo", text: r?.ok ? r.text : r?.text ?? "I couldn't answer that. Try again.", at: Date.now() }, id);
   };
   /** The files in the box become this chat's files: every question in it can use them. */
+  const keeping = useRef(false);
   const sendWithFiles = async (text: string) => {
-    const list = await files.keep();
+    if (keeping.current) return; // (Enter twice is one question)
+    keeping.current = true;
+    const at0 = view === "chat" ? chatIdRef.current : null; // (where it was asked, even if they look elsewhere while a scan is read)
+    const list = await files.keep().finally(() => (keeping.current = false));
     if (!list) return; // (it says why, and the words stay in the box)
-    const here = view === "chat" ? chatIdRef.current : null;
+    const here = at0 && loadChats().some((c) => c.id === at0) ? at0 : null;
     const id = here ?? `c${Date.now().toString(36)}`, cls = view === "class" ? classId : null;
     const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list].slice(-10);
+    if (had.length + list.length > 10) void M.friends({ do: "file_drop", ids: [...had, ...list].slice(0, -10).map((f) => f.id) }).catch(() => {});
     const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();
     const next: Chat[] = here ? l.map((c) => (c.id === id ? { ...c, files: all } : c)) : [{ id, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all }, ...l];
     saveChats(next);
@@ -519,6 +525,13 @@ export default function HomeApp() {
     void askFiles(id, words, all);
   };
   const [dropping, setDropping] = useState(false);
+  useEffect(() => {
+    // a file dropped beside the box does nothing, instead of opening itself in place of Aevos
+    const stop = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => (window.removeEventListener("dragover", stop), window.removeEventListener("drop", stop));
+  }, []);
   const newChat = () => {
     files.clear();
     startIn.current = null;
@@ -1015,7 +1028,7 @@ export default function HomeApp() {
             <div className="bx-crumb">{place === "chat" ? (() => {
               const k = chat && classes.find((c) => c.id === classOfChat(chat, classes));
               return <>{k && <><button className="bx-link" onClick={() => (setClassId(k.id), setView("class"))}>{k.name}</button> / </>}<b>{chat?.title ?? "New chat"}</b></>;
-            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : <b>{{ tools: "All tools", voice: "Write Like Me", friends: "Friends", library: "Library", settings: "Settings", class: cls?.name ?? "" }[place as string] ?? ""}</b>}</div>
+            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : <b>{{ tools: "All tools", voice: "Write Like Me", friends: "Open screens", library: "Library", settings: "Settings", class: cls?.name ?? "" }[place as string] ?? ""}</b>}</div>
             {mic && (
               <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
                 <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>

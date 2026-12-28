@@ -2,7 +2,7 @@
 import { isTable } from "./Rich";
 import { useEffect, useRef, useState } from "react";
 import type { Shape } from "../../../main/roomBoard";
-import { type Pages, pdfPictures, type Ready } from "./files";
+import { NO_SCAN, type Pages, pdfPictures, type Ready } from "./files";
 import { Icon } from "./Shell";
 
 type Milo = Window["milo"];
@@ -22,14 +22,14 @@ export const docOf = (title: string, all: string): PutUp => {
   const w = isTable(all) ? Math.max(460, Math.min(860, 40 + all.split("\n").find((l) => l.startsWith("|"))!.split("|").length * 100)) : 460; // (a table needs its columns side by side)
   return { w, h, make: (x, y) => [{ t: "doc", x, y, w, h, title: title.slice(0, 200), text }] };
 };
-function Thumb({ pages, n, on, onPick }: { pages: Pages; n: number; on: boolean; onPick: () => void }) {
+function Thumb({ pages, n, on, onPick, onBad }: { pages: Pages; n: number; on: boolean; onPick: () => void; onBad: () => void }) {
   const [src, setSrc] = useState(""), el = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let over = false;
     const io = new IntersectionObserver((e) => {
       if (!e.some((x) => x.isIntersecting)) return;
       io.disconnect();
-      void pages.draw(n, 150, 60_000).then((p) => !over && setSrc(p.src), () => {});
+      void pages.draw(n, 150, 60_000).then((p) => !over && setSrc(p.src), () => !over && onBad());
     });
     io.observe(el.current!);
     return () => ((over = true), io.disconnect());
@@ -54,6 +54,8 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
     pdfPictures(file.file).then((p) => (over ? p.close() : ((got = p), setPages(p))), () => !over && (file.parts.length ? setAs("words") : setNote("I couldn't draw its pages.")));
     return () => ((over = true), got?.close());
   }, [file]);
+  const here = useRef(true);
+  useEffect(() => ((here.current = true), () => void (here.current = false)), []);
   const flip = (i: number) =>
     setPicked((s) => {
       const n = new Set(s);
@@ -69,11 +71,13 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
       else {
         const pics = [];
         for (const i of list) pics.push({ ...(await pages!.draw(i + 1, 1300)), text: file.parts.find((p) => p.label === `Page ${i + 1}`)?.text ?? "" });
+        if (!here.current) return; // (closed meanwhile: they changed their mind)
         onPut(layPages(pics));
       }
       onDone();
     } catch {
-      setNote("I couldn't put that up. Try the words instead.");
+      if (!here.current) return;
+      setNote(file.parts.length ? "I couldn't put that up. Try the words instead." : NO_SCAN);
       setBusy(false);
     }
   };
@@ -95,7 +99,7 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
         </div>
       )}
       {as === "pages" ? (
-        <div className="bf-pages">{pages ? Array.from({ length: Math.min(300, count) }, (_, i) => <Thumb key={i} pages={pages} n={i + 1} on={picked.has(i)} onPick={() => flip(i)} />) : <p className="bx-sub">Opening it</p>}</div>
+        <div className="bf-pages">{pages ? Array.from({ length: Math.min(300, count) }, (_, i) => <Thumb key={i} pages={pages} n={i + 1} on={picked.has(i)} onPick={() => flip(i)} onBad={() => setNote(file.parts.length ? "Some pages can't be shown. Just the words still works." : NO_SCAN)} />) : <p className="bx-sub">Opening it</p>}</div>
       ) : (
         <div className="br-list bf-parts">
           {file.parts.map((p, i) => (
@@ -106,13 +110,14 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
           ))}
         </div>
       )}
+      {as === "pages" && count > 300 && <p className="bx-sub">The first 300 pages. For a later one, use Just the words.</p>}
       {note && <p className="bx-sub" role="status">{note}</p>}
       <footer>
         <button className="bx-go" disabled={!list.length || busy || full} onClick={() => void put()}>{busy ? "Putting it up" : full ? `${MOST} pages at a time` : list.length > 1 ? `Put up ${list.length} ${as === "pages" ? "pages" : "parts"}` : "Put it up"}</button>
         {count > 1 && as === "words" && list.length < count && <button className="bx-link" onClick={() => setPicked(new Set(file.parts.map((_, i) => i)))}>Pick all</button>}
         {more > 0 && <button className="bx-link" onClick={onDone}>Next file ({more})</button>}
       </footer>
-      {classId && KEEPS.test(file.kind) && !file.scan && (
+      {classId && KEEPS.test(file.kind) && /\.(pdf|pptx|docx|txt|md|html?)$/i.test(file.file.name) && !file.scan && (
         <p className="bf-keep">
           {kept === "done" ? <><Icon k="check" size={15} /> Saved to {className}. Only you have it there.</> : <button className="bx-link" disabled={kept === "busy"} onClick={() => void keep()}>Also save it to {className}, just for me</button>}
         </p>

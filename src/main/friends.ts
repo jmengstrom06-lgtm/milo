@@ -84,7 +84,7 @@ export const SAYS: Record<string, string> = {
   not_creator: "Only the one who started the room can close it.",
   too_many_messages: "This room is full of messages. Start a new one.",
   too_many_items: "There are 200 things in this room. Take some off first.",
-  screen_full: "This screen is full. Erase some things, or start a new room.",
+  screen_full: "This screen is full. Erase some things, or start a new one.",
   bad_shapes: "That can't go on the screen.",
   already_revealed: "You both answered already.",
   bad_answer: "That answer is too long.",
@@ -201,10 +201,12 @@ export function makeFriends(server: () => RoomServer) {
     /** What changed on the open screen since the last look, and what I changed. One trip for both. */
     board: (room: string, since: number, mine: { id: string; data: unknown }[]) =>
       out(async (s, me) => {
+        const refused: string[] = []; // (told, so it is never left on my screen as if it were up)
         const put = mine.slice(0, 60).flatMap((x) => {
           const data = x.data === null ? null : cleanShape(x.data);
           const id = x.id.startsWith("ptr-") ? `ptr-${me}`.slice(0, 40) : x.id; // one pointer each, however often the room is opened
-          return /^[A-Za-z0-9_-]{1,40}$/.test(id) && (data || x.data === null) ? [{ id, data }] : [];
+          if (/^[A-Za-z0-9_-]{1,40}$/.test(id) && (data || x.data === null)) return [{ id, data }];
+          return refused.push(x.id), [];
         });
         if (put.length) await s.rpc("study_room_draw", { p_room: room, p_shapes: put });
         const rows = await s.select("study_room_board", { cols: ["id", "added_by", "data", "gone", "rev"], eq: { room_id: room }, gt: { rev: String(Math.max(0, Math.floor(since) || 0)) }, order: "rev", limit: BOARD_ROWS });
@@ -212,7 +214,7 @@ export function makeFriends(server: () => RoomServer) {
           const who = x.added_by === null ? "milo" : x.added_by === me ? "me" : "friend", m = who === "milo" ? markOfMilo(x.data) : null; // (nobody but the server can make something Milo's)
           return { id: str(x.id), rev: Number(x.rev), who, data: x.gone ? null : cleanShape(x.data), ...(m ? { m } : {}) };
         });
-        return { things, rev: things.at(-1)?.rev ?? since, more: rows.length === BOARD_ROWS };
+        return { things, rev: things.at(-1)?.rev ?? since, more: rows.length === BOARD_ROWS, ...(refused.length ? { refused, say: SAYS.bad_shapes } : {}) };
       }),
 
     /** Everything in the room, as it is now. */

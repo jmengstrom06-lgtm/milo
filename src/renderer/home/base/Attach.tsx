@@ -1,6 +1,6 @@
 // Files on their way into a chat: picked, dropped or pasted, read on this Mac, shown as small tags above the words.
 import { useRef, useState } from "react";
-import { FILE_TYPES, pdfPictures, readFile, type Ready } from "./files";
+import { FILE_TYPES, NO_SCAN, pdfPictures, readFile, type Ready } from "./files";
 import { Icon } from "./Shell";
 
 type Milo = Window["milo"];
@@ -41,10 +41,12 @@ export function useAttach(M: Milo): Attached {
       if (f.scan) {
         // a scan has no words: its pages go along as pictures
         const p = await pdfPictures(f.file).catch(() => null);
-        for (let i = 1; p && i <= Math.min(SCAN_PAGES, p.count); i++) pics = [...pics, (await p.draw(i, 1200)).src];
+        for (let i = 1; p && i <= Math.min(SCAN_PAGES, p.count); i++) pics.push(...(await p.draw(i, 1200).then((x) => [x.src], () => [])));
         p?.close();
+        if (!pics.length) return setNote(`${f.title}: ${NO_SCAN}`), null;
       }
       const r = await M.friends<{ id: string }>({ do: "file_put", title: f.title, kind: f.kind, parts: f.parts, pics }).catch(() => null);
+      if (!r?.ok && out.length) void M.friends({ do: "file_drop", ids: out.map((x) => x.id) }).catch(() => {});
       if (!r?.ok) return setNote(`${f.title}: ${r?.text ?? "I couldn't keep that file."}`), null;
       out.push({ id: r.id, title: f.title });
     }

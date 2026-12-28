@@ -35,10 +35,41 @@ export function loadScreens(dir: string): KeptRoom[] {
 /** The screens, and `flush` for when the app quits. */
 export function ownScreens(o: { dir: () => string; milo: (seen: RoomSeen, how: RoomHow, item?: string) => Promise<unknown>; wait?: number }): LocalRooms & { flush: () => void } {
   const waiting = new Map<string, () => KeptRoom | null>();
-  let timer: NodeJS.Timeout | null = null;
+  let timer: NodeJS.Timeout | null = null, writing: string | null = null, big = 0, flushed = 0;
+  const known = new Map<string, () => KeptRoom | null>(); // (how to get each one, for the quit that comes while it is being written)
+  /** The usual save: the disk never holds the app up. A screen full of pictures is written less often. */
+  const save = async () => {
+    timer = null;
+    if (writing) return void later();
+    big = 0;
+    for (const [id, room] of [...waiting]) {
+      waiting.delete(id);
+      writing = id;
+      const before = flushed;
+      const file = path.join(o.dir(), `${id}.json`);
+      try {
+        const r = room();
+        if (r) {
+          const all = JSON.stringify(r);
+          big = Math.max(big, all.length);
+          await fs.promises.mkdir(o.dir(), { recursive: true });
+          await fs.promises.writeFile(`${file}.part`, all, { mode: 0o600 });
+          if (room() && before === flushed) await fs.promises.rename(`${file}.part`, file); // (all of it or none of it)
+          else await fs.promises.rm(`${file}.part`, { force: true }); // (deleted, or saved at quit, while it was being written)
+        } else await fs.promises.rm(file, { force: true });
+      } catch (e) {
+        bb("screens", "save_failed", { code: (e as NodeJS.ErrnoException).code ?? "" });
+        if (!waiting.has(id)) waiting.set(id, room); // still waiting: tried again with the next change
+      }
+    }
+    writing = null;
+  };
+  const later = () => void (timer ??= setTimeout(() => void save(), Math.max(o.wait ?? 1200, big / 2000)));
   const flush = () => {
     if (timer) clearTimeout(timer);
     timer = null;
+    flushed++;
+    if (writing && !waiting.has(writing)) waiting.set(writing, known.get(writing)!);
     for (const [id, room] of waiting) {
       const file = path.join(o.dir(), `${id}.json`);
       try {
@@ -60,7 +91,8 @@ export function ownScreens(o: { dir: () => string; milo: (seen: RoomSeen, how: R
       start: loadScreens(o.dir()),
       changed: (id, room) => {
         waiting.set(id, room);
-        timer ??= setTimeout(flush, o.wait ?? 1200);
+        known.set(id, room);
+        later();
       },
     },
   });

@@ -38,6 +38,9 @@ export function asTable(rows: string[][]): string {
   const line = (r: string[]) => `| ${Array.from({ length: wide }, (_, i) => r[i] ?? "").join(" | ")} |`;
   return l.length ? [line(l[0]), `|${" --- |".repeat(wide)}`, ...l.slice(1).map(line)].join("\n") : "";
 }
+/** The first of a long table, whole rows only, and it says so (Milo must not take it for all of it). */
+const firstOf = (t: string) => (t.length <= 60_000 ? t : `${t.slice(0, t.lastIndexOf("\n", 60_000))}\n\nThe table goes on. This is only the first part.`);
+const BIG_SHEET = "It's a big one. I read the first part of it, not every row.";
 /** A CSV's rows. Quotes can hold commas and line breaks. (pure) */
 export function csvRows(raw: string, by = ","): string[][] {
   const rows: string[][] = [[]];
@@ -54,30 +57,39 @@ export function csvRows(raw: string, by = ","): string[][] {
   return rows;
 }
 /** A spreadsheet's cells, a row a line. Formulas show what they worked out to. Bounded like the slides. */
-export function xlsxSheets(buf: Buffer): Part[] {
+export function xlsxSheets(buf: Buffer): { parts: Part[]; cut: boolean } {
   const files = zipEntries(buf);
-  let left = 40e6;
+  let left = 90e6, cut = false;
   const read = (n: string) => {
     const f = files.get(n);
     if (!f || left <= 0) return "";
-    try {
-      const raw = f.method === 0 ? f.data() : zlib.inflateRawSync(f.data(), { maxOutputLength: Math.min(15e6, left) });
-      left -= raw.length;
-      return raw.toString("utf8");
-    } catch {
-      return "";
+    // too big to open whole: its first part, as much as fits
+    for (let all = f.data(), n = all.length; n > 200 || n === all.length; n = Math.floor(n / 2)) {
+      try {
+        const raw = f.method === 0 ? all.subarray(0, 25e6) : zlib.inflateRawSync(all.subarray(0, n), { maxOutputLength: Math.min(25e6, left), finishFlush: zlib.constants.Z_SYNC_FLUSH });
+        left -= raw.length;
+        if (n < all.length || raw.length >= 25e6) cut = true;
+        return raw.toString("utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ERR_BUFFER_TOO_LARGE") return "";
+      }
     }
+    return "";
   };
   const tag = (x: string, t: string) => [...x.matchAll(new RegExp(`<${t}(?: [^>]*)?>([^<]*)</${t}>`, "g"))].map((m) => unxml(m[1])).join("");
   const shared = read("xl/sharedStrings.xml").split("</si>").map((s) => tag(s, "t"));
-  const names = [...read("xl/workbook.xml").matchAll(/<sheet [^>]*?name="([^"]*)"/g)].map((m) => unxml(m[1]));
-  const num = (n: string) => Number(/(\d+)\.xml$/.exec(n)?.[1] ?? 0);
-  return [...files.keys()]
-    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
-    .sort((a, b) => num(a) - num(b))
+  // which file each sheet is in is its own list: after sheets are moved around, the numbers don't say it
+  const attr = (x: string, a: string) => unxml(new RegExp(`\\b${a}="([^"]*)"`).exec(x)?.[1] ?? "");
+  const where = new Map([...read("xl/_rels/workbook.xml.rels").matchAll(/<Relationship [^>]*>/g)].map((m) => [attr(m[0], "Id"), attr(m[0], "Target").replace(/^\/?(?:xl\/)?/, "xl/")]));
+  const listed = [...read("xl/workbook.xml").matchAll(/<sheet [^>]*>/g)].map((m, i) => ({ name: attr(m[0], "name"), file: where.get(attr(m[0], "r:id")) ?? `xl/worksheets/sheet${i + 1}.xml` }));
+  if (listed.length > 20) cut = true;
+  const parts = listed
+    .filter((s) => files.has(s.file))
     .slice(0, 20)
-    .flatMap((n, i) => {
-      const rows = read(n).split("</row>").slice(0, 2000).map((row) => {
+    .flatMap(({ name, file }, i) => {
+      const all = read(file).split("</row>");
+      if (all.length > 2001) cut = true;
+      const rows = all.slice(0, 2000).map((row) => {
         const cells: string[] = [];
         row
           .split("</c>")
@@ -91,9 +103,11 @@ export function xlsxSheets(buf: Buffer): Part[] {
           });
         return cells; // (an empty cell keeps its place, so each number stays under its heading)
       });
-      const text = asTable(rows).slice(0, 60_000);
-      return text ? [{ label: names[i] || `Sheet ${i + 1}`, text }] : [];
+      const text = firstOf(asTable(rows));
+      if (text.endsWith("only the first part.")) cut = true;
+      return text ? [{ label: name || `Sheet ${i + 1}`, text }] : [];
     });
+  return { parts, cut };
 }
 const run = (cmd: string, args: string[]) => new Promise<string | null>((go) => execFile(cmd, args, { maxBuffer: 50e6, timeout: 20_000 }, (e, out) => go(e ? null : String(out))));
 /** Run one of the Mac's own tools on the bytes, in a private folder that is gone afterwards. */
@@ -141,12 +155,18 @@ export async function fileWords(name: string, buf: Buffer): Promise<FileWords> {
       const text = (kind === "docx" && docxText(buf)) || (await withFile(buf, ext || "docx", (f) => run("/usr/bin/textutil", ["-convert", "txt", "-stdout", f]))) || "";
       return done("word", inParts(text));
     }
-    if (/^xls[xm]$/.test(ext)) return done("sheet", xlsxSheets(buf));
+    if (/^xls[xm]$/.test(ext)) {
+      const x = xlsxSheets(buf);
+      return done("sheet", x.parts, x.cut ? { cut: BIG_SHEET } : {});
+    }
     if (/^(pages|key|numbers)$/.test(ext)) return no(`I can't open ${ext === "key" ? "Keynote" : ext === "pages" ? "Pages" : "Numbers"} files. In that app: File, Export To, PDF. Then add the PDF.`);
     if (/^(ppt|xls)$/.test(ext)) return no("That's an older Office file. Open it, save it as a new one or a PDF, then add that.");
     if (kind === "text") {
       const raw = buf.toString("utf8");
-      if (ext === "csv" || ext === "tsv") return done("sheet", [{ label: "", text: asTable(csvRows(raw, ext === "tsv" ? "\t" : ",")).slice(0, 60_000) }]);
+      if (ext === "csv" || ext === "tsv") {
+        const rows = csvRows(raw.slice(0, 2e6), ext === "tsv" ? "\t" : ","), text = firstOf(asTable(rows));
+        return done("sheet", [{ label: "", text }], raw.length > 2e6 || rows.length > 2000 || text.length > 60_000 ? { cut: BIG_SHEET } : {});
+      }
       const text = /^html?$/.test(ext) ? plainText(buf) : looksLikeText(raw) || (/^(txt|md|tex|py|js|java|c|cpp|r|sql|json)$/.test(ext) && !raw.includes("\u0000") && !raw.includes("\ufffd")) ? raw : "";
       if (text.trim()) return done("text", inParts(text));
     }

@@ -559,13 +559,51 @@ async function main() {
     return "offered for the class it came from, saved only on the click, opened in Home";
   });
 
+  // 7e. My own open screen, from a class: a real PDF put up as a page, a file in a chat, and all of it still there after.
+  await flow("own-screen", 90000, async () => {
+    const h = await newHome();
+    h.on("dialog", (d) => void d.accept().catch(() => {}));
+    await h.keyboard.press("Escape");
+    const lines = "BT /F1 24 Tf 60 700 Td (Chapter 4 Elasticity) Tj 0 -40 Td (Quantity moves when price moves) Tj ET";
+    const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", `<< /Length ${lines.length} >>\nstream\n${lines}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+    let pdf = "%PDF-1.4\n";
+    const at = objs.map((x, i) => { const n = pdf.length; pdf += `${i + 1} 0 obj\n${x}\nendobj\n`; return n; }), xref = pdf.length;
+    pdf += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    const file = { name: "Chapter 4.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) };
+    // in the chat bar first
+    await h.locator(".bx-box input[type=file]").setInputFiles(file);
+    await h.locator(".bx-files b", { hasText: "Chapter 4" }).waitFor({ timeout: 15000 });
+    await h.locator("#bx-ask").fill("what is this about?");
+    await h.locator("#bx-ask").press("Enter");
+    await h.locator(".bx-files [data-kept]").waitFor({ timeout: 20000 });
+    // then on a screen of my own
+    await h.locator(".bx-side").getByText(CLASS).first().click();
+    await h.locator(".bx-screens").getByText("Just me").click();
+    await h.locator(".br-bar input[type=file]").waitFor({ state: "attached", timeout: 10000 });
+    await h.locator(".br-bar input[type=file]").setInputFiles(file);
+    await h.locator(".bf-pages img").first().waitFor({ timeout: 20000 });
+    await h.getByRole("button", { name: "Page 1" }).click();
+    await h.getByRole("button", { name: "Put it up" }).click();
+    await h.locator(".bb-img").waitFor({ timeout: 15000 });
+    const wide = await h.locator(".bb-img").evaluate((x) => (x as HTMLImageElement).decode().then(() => (x as HTMLImageElement).naturalWidth));
+    if (wide < 600) throw new Error(`the page came out ${wide} wide`);
+    await shot("own-screen");
+    await h.getByRole("button", { name: "Back", exact: true }).click();
+    await h.locator(".bx-side").getByText("Friends").click();
+    await h.locator('section[aria-label="Your screens"] button').first().click({ timeout: 8000 });
+    await h.locator(".bb-img").waitFor({ timeout: 10000 });
+    await h.getByRole("button", { name: "Back", exact: true }).click();
+    await h.close();
+    return "a PDF read in a chat, its page put on a screen of my own, still there after leaving";
+  });
+
   // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
   await flow("friends-room", 150000, async () => {
     const h = await newHome();
     h.on("dialog", (d) => void d.accept().catch(() => {}));
     await h.keyboard.press("Escape");
     await h.locator(".bx-side").getByText(CLASS).first().click();
-    await h.getByText("Study with a friend").click();
+    await h.locator(".bx-screens").getByText("With a friend").click();
     await h.getByRole("button", { name: "Try it with Sam" }).click({ timeout: 15000 });
     await h.locator(".bx-pretend").first().waitFor({ timeout: 8000 });
     if (!(await h.locator("#bx-cls").count())) await h.getByText("Start a room").click();

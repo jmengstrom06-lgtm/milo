@@ -71,6 +71,7 @@ export function openHome(isDev: boolean) {
   if (process.platform === "darwin") void app.dock?.show();
   win.once("ready-to-show", () => win?.show());
   win.webContents.on("render-process-gone", () => onGone());
+  win.webContents.on("will-navigate", (e, url) => url.startsWith("http://127.0.0.1:5173/") && isDev ? undefined : e.preventDefault()); // (a file dropped beside the box never replaces Home)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };

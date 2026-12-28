@@ -8,7 +8,7 @@ import MathText from "../../MathText";
 import Board, { type BoardHandle, type Picked } from "./Board";
 import { pictureOf } from "./boardDraw";
 import FilePanel, { docOf } from "./FilePanel";
-import { blobOf, FILE_TYPES, readFile, type Ready } from "./files";
+import { blobOf, FILE_TYPES, pasted, readFile, type Ready } from "./files";
 import { forgetBoard, newId, useBoard } from "./boardSync";
 import { Glyph, ToolBar, type Use } from "./BoardTools";
 import { findChats, newest, has, type PastChat } from "./chats";
@@ -60,17 +60,17 @@ function useDesk<T>(desk: Desk, key: string, start: T): [T, (v: T | null) => voi
 }
 const teachKey = (t: RoomThing, step: string) => `teach ${topicOf(t).toLowerCase()} ${step}`;
 /** If something in a room can't be shown, the rest of Home stays, and there is a way out. */
-export class RoomGuard extends Component<{ children: ReactNode; onLeave: () => void; onList: () => void }, { broke: boolean }> {
+export class RoomGuard extends Component<{ children: ReactNode; /** my own screen: leaving would delete it */ alone: boolean; onLeave: () => void; onList: () => void }, { broke: boolean }> {
   state = { broke: false };
   static getDerivedStateFromError = () => ({ broke: true });
   render() {
     if (!this.state.broke) return this.props.children;
     return (
       <div className="bx-page bx-friends">
-        <p className="bx-problem" role="alert">Something in this room can't be shown.</p>
+        <p className="bx-problem" role="alert">Something on this screen can't be shown.</p>
         <footer className="bx-foot">
-          <button className="bx-go" onClick={this.props.onList}>Back to Friends</button>
-          <button className="bx-link" onClick={() => window.confirm("Leave this room for good?") && this.props.onLeave()}>Leave this room</button>
+          <button className="bx-go" onClick={this.props.onList}>Back to my screens</button>
+          {!this.props.alone && <button className="bx-link" onClick={() => window.confirm("Leave this room for good?") && this.props.onLeave()}>Leave this room</button>}
         </footer>
       </div>
     );
@@ -626,7 +626,7 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
   };
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
-      const f = [...(e.clipboardData?.files ?? [])];
+      const f = pasted(e.clipboardData);
       if (f.length) (e.preventDefault(), void addFiles(f));
     };
     window.addEventListener("paste", paste);
@@ -645,6 +645,7 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
     return () => window.clearTimeout(t);
   }, [newLine?.id]);
   const [mapped, setMapped] = useState<string | null>(() => classFor(id));
+  const [bringing, setBringing] = useState(false), wraps = useRef(0);
   const [recap, setRecap] = useState<{ text: string; busy: boolean }>({ text: "", busy: false });
   if (waiting)
     return (
@@ -804,12 +805,13 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
   };
   /** The note for next time: Milo writes a first draft from what is here, the student reads it and saves it. */
   const wrap = async () => {
+    const turn = ++wraps.current;
     setPanel({ k: "wrap" });
     const text = [wordsHere(), ...all.filter((t) => t.kind === "quiz").map((t) => `Quiz: ${t.title}. ${(sync.marks.get(t.id)?.topics ?? []).join(", ")}`), ...r.lines.slice(-60).map((l) => `${l.who === "milo" ? "Milo" : l.name}: ${l.body}`)].filter(Boolean).join("\n\n");
     if (!text.trim() || paused) return setRecap({ text: "", busy: false });
     setRecap({ text: "", busy: true });
     const x = await M.friends<{ text: string }>({ do: "recap", room: id, className: r.className, text: text.slice(-24_000) }).catch(() => null);
-    if (live.current) setRecap({ text: x?.ok ? x.text : "", busy: false });
+    if (live.current && turn === wraps.current) setRecap({ text: x?.ok ? x.text : "", busy: false });
   };
   const remember = async () => {
     const old = r.things.filter((t) => t.data.memory === true && t.mine);
@@ -819,7 +821,10 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
     flash("Saved. You'll start from here next time");
   };
   const invite = async (carry: boolean) => {
+    if (bringing) return;
+    setBringing(true);
     const why = await onBring(r, carry ? sync.list.filter((t) => t.data.t !== "card").map((t) => t.data) : []);
+    if (live.current) setBringing(false);
     if (why) setNote(why);
   };
 
@@ -847,8 +852,8 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
           <h2>Study this with a friend</h2>
           <p className="bx-sub">You get a code to send. This screen stays yours: the two of you get your own.</p>
           <footer>
-            <button className="bx-go" disabled={now.has("bring")} onClick={() => void invite(true)}>Bring what's on it</button>
-            <button className="bx-quiet" disabled={now.has("bring")} onClick={() => void invite(false)}>Start clean</button>
+            <button className="bx-go" disabled={bringing} onClick={() => void invite(true)}>Bring what's on it</button>
+            <button className="bx-quiet" disabled={bringing} onClick={() => void invite(false)}>Start clean</button>
           </footer>
           <p className="bx-sub">If you bring it, your friend sees everything that's on this screen now.</p>
         </div>

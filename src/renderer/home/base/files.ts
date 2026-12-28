@@ -27,28 +27,40 @@ export async function readFile(M: Milo, file: File, wide = 1400): Promise<Got> {
   return { ok: true, file: { key, file, title: w.title, kind: w.kind, parts: w.parts, scan: !!w.scan, cut: w.cut ?? "" } };
 }
 /** data: to a Blob, without fetch (the page may not load addresses). */
+/** The files in a paste. Word and Excel put a picture of the words next to the words: then it is the words they want. */
+export const pasted = (d: DataTransfer | null): File[] => (d && !d.getData("text/plain").trim() ? [...d.files] : []);
 export async function blobOf(src: string): Promise<Blob> {
   const at = src.indexOf(","), raw = atob(src.slice(at + 1)), b = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
   return new Blob([b], { type: src.slice(5, src.indexOf(";")) });
 }
 export type Pages = { count: number; draw: (page: number, wide: number, most?: number) => Promise<{ src: string; w: number; h: number }>; close: () => void };
+export const NO_SCAN = "I can't open this kind of scan. Take a screenshot of the page and add that.";
 /** The pages of a PDF as pictures. The reader is only loaded when it is needed, and runs nothing that is inside the file. */
 export async function pdfPictures(file: File): Promise<Pages> {
   const [lib, worker] = await Promise.all([import("pdfjs-dist/build/pdf.min.mjs"), import("pdfjs-dist/build/pdf.worker.min.mjs")]);
   (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker; // (in this window: a page opened from disk can't start a worker of its own)
-  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, useSystemFonts: true, disableFontFace: false, verbosity: 0 }).promise;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // JPEG 2000 scans need a decoder this page isn't allowed to run: their pages come out white, and that is said, never shown
+  const jpx = new TextDecoder("latin1").decode(bytes).includes("/JPXDecode");
+  const doc = await lib.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true, disableFontFace: false, verbosity: 0 }).promise;
   return {
     count: doc.numPages,
     close: () => void doc.destroy(),
     draw: async (page, wide, most = 390_000) => {
-      const p = await doc.getPage(page), one = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(4, wide / one.width) });
+      const p = await doc.getPage(page), one = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(4, wide / one.width, (wide * 2.4) / one.height) });
       const c = document.createElement("canvas");
       (c.width = Math.round(v.width)), (c.height = Math.round(v.height));
       const g = c.getContext("2d")!;
       (g.fillStyle = "#fff"), g.fillRect(0, 0, c.width, c.height);
       await p.render({ canvasContext: g, viewport: v }).promise;
       p.cleanup();
+      if (jpx) {
+        const px = g.getImageData(0, 0, c.width, c.height).data;
+        let ink = false;
+        for (let i = 0; i < px.length && !ink; i += 4) ink = px[i] < 235;
+        if (!ink) throw new Error("jpx");
+      }
       let q = 0.86, src = c.toDataURL("image/jpeg", q);
       while (src.length > most && q > 0.3) src = c.toDataURL("image/jpeg", (q -= 0.14));
       return { src, w: c.width, h: c.height };
