@@ -5582,7 +5582,7 @@ export default function App() {
       const e = guideFor(text), all = !e && asksWhatHeDoes(text);
       if (e || all) {
         const place = all ? ("tools" as const) : e?.place;
-        const line = `${all ? CAN_DO : guideSays(text, e!, spoken)}${place ? (all ? " Want me to open All tools?" : " Want me to open it?") : ""}`;
+        const line = `${all ? CAN_DO : guideSays(text, e!, spoken || Date.now() >= homeQuietUntil.current)}${place ? (all ? " Want me to open All tools?" : " Want me to open it?") : ""}`;
         if (place && !typedHome) guideOpen.current = { place, at: Date.now() };
         bb("route_instant", { kind: "guide", about: e?.id ?? "all" });
         setMessages((m) => [...m, ...(spoken || typedHome ? [{ role: "user" as const, content: text, at: Date.now() }] : []), { role: "assistant", content: line, at: Date.now() }]); // (so "how do I stop it?" next is about this)

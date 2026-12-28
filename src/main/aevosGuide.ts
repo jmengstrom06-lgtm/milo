@@ -238,7 +238,7 @@ const low = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s
 /** The words as they typed them: no "(for <class>)" from a class page, no "hey Milo". */
 const asked = (raw: string) => low(raw).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[?.!\s]+$/, "").replace(/^(?:(?:hey|hi|ok|okay|so|um+|uh+|wait|and|but|also|milo|please)[ ,]+)+/, "");
 const SYSTEM = /\b(?:in|on|with|inside|does|is|using|about|of|to) (?:this |the |your )?(?:aevos|milo)(?:'s)?(?: (?:system|app|software|program))?\b|\b(?:in|on|with|inside|using|about|does) (?:this|the|your) (?:app|system|software|program|platform)\b|\b(?:aevos|milo) (?:have|has|do|does|can)\b|\bin here\b/;
-const NOUN = "(?:tools?|features?|buttons?|options?|app|mode)";
+const NOUN = "(?:tools?|features?|buttons?|options?|mode)";
 const re = (l: readonly string[]) => new RegExp(`\\b(?:${l.join("|")})\\b`);
 const NAMES = GUIDE.map((e) => ({ e, name: re(e.names), word: e.words?.length ? re(e.words) : null }));
 /** The ways of asking about a tool, not asking for it. */

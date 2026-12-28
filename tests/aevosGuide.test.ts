@@ -113,7 +113,7 @@ describe("a question about him gets the true answer", () => {
     "how do I write a thesis statement", "what is opportunity cost", "how does supply and demand work", "do you have a favorite class", "what are my grades", "where is my exam",
     "how do I study for the bar exam", "what is a library card", "is there a lecture tomorrow", "is there a lecture on friday", "what did the professor say in the lecture", "can you listen to my lecture",
     "listen to my lecture", "open write like me", "what's due this week", "how do i use a semicolon", "what is the criminal justice system", "does milo ventimiglia have a brother", "is there a friend request", "what is a focus group", "",
-    "what are the due dates", "is there a due date for this", "what is the discussion post about", "where is the discussion board", "do you have the lecture notes", "what is on the whiteboard", "is there a study room", "where is the study room",
+    "is there a d2l app", "is there a google app", "what are the due dates", "is there a due date for this", "what is the discussion post about", "where is the discussion board", "do you have the lecture notes", "what is on the whiteboard", "is there a study room", "where is the study room",
     "how do i use a graphing calculator", "what is a works cited page", "what is privacy", "what is feedback", "what is dictation", "what is pomodoro", "what is undo", "how do i deploy", "what is deploy",
   ])("not about him: %s", (t) => expect(guideFor(t)).toBeNull());
   it("no line of the router bench is taken unless it is a question for his chat", () => {
@@ -162,7 +162,8 @@ describe("asking for the lecture listener starts it", () => {
   });
   it.each(["is there a lecture listener", "how do I record my lecture", "i need you to read my lecture slides", "summarize my lecture", "I need you to listen to me", "quiz me on my last lecture", "i recorded my class yesterday", "start recording my screen",
     "i need to listen to my lecture for tomorrow's quiz", "i want to listen to the lecture she posted", "i need you to listen to the lecture i missed", "will you take notes on the lecture slides", "um can you take notes on this lecture pdf",
-    "would you record my class grades in a table", "i need to record my class presentation", "let's listen to music in class", "could you record the lecture times in my calendar", "i need you to listen to my lecture and then quiz me", "listen to last week's lecture"])("not: %s", (t) => expect(lectureCommand(t)).toBeNull());
+    "would you record my class grades in a table", "i need to record my class presentation", "let's listen to music in class", "could you record the lecture times in my calendar", "i need you to listen to my lecture and then quiz me", "listen to last week's lecture",
+    "record my grades for the class", "i want you to record my grades for this class", "take notes on this chapter for class", "i need you to take notes on chapter 4 for class", "i need you to take notes during the movie for class"])("not: %s", (t) => expect(lectureCommand(t)).toBeNull());
   it("the mic goes on only for a line that is surely the student's, on both roads", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
     expect(app).toMatch(/lc\?\.do === "start"\) return void \(sureTurn \? startLecture/);

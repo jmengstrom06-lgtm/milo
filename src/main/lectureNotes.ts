@@ -14,7 +14,7 @@ export type LectureNotes = {
 const POLITE = /^(?:(?:hey|ok|okay|so|um+|uh+|milo|please|just|now)[ ,]+|(?:can|could|will|would) you (?:please )?|(?:i|we) (?:need|want|would like) you to |i'?d like you to |i'?m gonna need you to |let'?s |go ahead and )+/;
 const HEAR = /^(?:(?:start )?(?:listening|listen) to|(?:start )?record(?:ing)?|(?:start )?tak(?:e|ing) notes (?:on|for|during|in)|sit in on) (?:(?:my|the|this|our|a) )?(?:today'?s )?((?:[\w'&.-]+ ){0,7}?)(?:lecture|class|lesson|professor|prof)(?: (?:for me|now|right now|today|please))*$/;
 /** Words that make it something else: a file, a recording, a table, another day. */
-const NOT_LIVE = /\b(?:in|on|at|from|about|with|then|that|slides?|pdf|readings?|recordings?|videos?|presentation|music|songs?|last|yesterday'?s?|old|missed)\b/;
+const NOT_LIVE = /\b(?:for|this|chapters?|grades?|movies?|films?|notes?|schedule|attendance|homework|assignments?|quiz|exam|in|on|at|from|about|with|then|that|slides?|pdf|readings?|recordings?|videos?|presentation|music|songs?|last|yesterday'?s?|old|missed)\b/;
 /** "listen to my stats lecture", "I need you to record class", "start the lecture listener" -> start. "class is over" -> stop.
  *  It turns the mic on, so the whole line has to be this and nothing else; anything looser goes to the AI router. (pure) */
 export function lectureCommand(raw: string): { do: "start"; course: string } | { do: "stop" } | null {
