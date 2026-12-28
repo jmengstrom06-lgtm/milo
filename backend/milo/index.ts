@@ -44,6 +44,12 @@ async function claude(req: Request, uid: string) {
     headers: { "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" },
     body: JSON.stringify(body),
   });
+  if (!res.ok) {
+    // Anthropic said no: keep its reason in the function logs (no key, no prompt text) so a failing CI is explainable.
+    const text = await res.text();
+    console.error("anthropic_error", res.status, body.model, text.slice(0, 400));
+    return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
+  }
   return new Response(res.body, {
     status: res.status,
     headers: { "content-type": res.headers.get("content-type") ?? "application/json" },

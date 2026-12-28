@@ -39,6 +39,8 @@
     "eval:assignments": "vite-node --config vitest.config.ts evals/run-assignments.ts",
     "eval:wake": "tsx tools/wakeword/evalClips.ts",
     "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts",
+    "eval:aevos": "vite-node --config vitest.config.ts evals/run-aevos.ts",
+    "eval:rooms": "vite-node --config vitest.config.ts evals/run-rooms.ts",
     "eval:guide": "vite-node --config vitest.config.ts evals/run-guide.ts",
     "eval:student": "vite-node --config evals/student/vite.config.ts evals/student/run.ts",
     "eval:crowd": "cross-env STUDENT_SET=crowd vite-node --config evals/student/vite.config.ts evals/student/run.ts",

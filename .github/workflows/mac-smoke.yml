@@ -5,6 +5,11 @@
 name: mac-smoke
 on:
   workflow_dispatch:
+    inputs:
+      friend_build:
+        description: "Also keep the tested app, as a build for a friend to try: Aevos on, Friends on the TEST server, no self-updates"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - "src/**"
@@ -32,7 +37,7 @@ jobs:
       - name: Build Milo.app
         run: |
           npm run build
-          npx electron-builder --mac dir --arm64 --publish never
+          npx electron-builder --mac dir --arm64 --publish never ${{ inputs.friend_build && '-c.extraMetadata.friendsTest=true' || '' }}
           # signed the same way as a release without the signing key (ad-hoc)
           codesign --force --deep --sign - release/mac-arm64/Milo.app
       - name: Smoke test the built app
@@ -48,3 +53,16 @@ jobs:
             test-results/mac-smoke/
             status/
           if-no-files-found: ignore
+      - name: Zip the friend's build
+        if: inputs.friend_build
+        run: |
+          npx --yes @electron/asar extract-file release/mac-arm64/Milo.app/Contents/Resources/app.asar package.json
+          node -e 'if (require("./package.json").friendsTest !== true) { console.error("not a friend build"); process.exit(1); }'
+          ditto -c -k --keepParent release/mac-arm64/Milo.app Aevos-friend-test.zip
+          shasum -a 256 Aevos-friend-test.zip
+      - uses: actions/upload-artifact@v4
+        if: inputs.friend_build
+        with:
+          name: Aevos-friend-test
+          path: Aevos-friend-test.zip
+          retention-days: 14

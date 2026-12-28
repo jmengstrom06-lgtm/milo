@@ -1,11 +1,44 @@
 # Run by hand (Actions tab → preflight-eval → Run workflow) before turning "Check this" on for students.
 # 20 synthetic assignments through the real AI. Fails if false warnings are 5%+ or it misses too much.
+# "bench" runs one of the other by-hand checks instead: aevos (does Milo know his own app?) or rooms (Friends, start to finish, on the
+# Supabase TEST copy, with a few real answers from Milo on that project's own key).
 name: preflight-eval
 on:
   workflow_dispatch:
+    inputs:
+      bench:
+        type: choice
+        options: [preflight, aevos, rooms]
+        default: preflight
+      only:
+        description: "aevos: only the questions matching this (empty = all)"
+        default: ""
 
 jobs:
+  rooms:
+    if: inputs.bench == 'rooms'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Friends on the test server
+        env:
+          # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
+          MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
+          MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
+          MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
+        run: npm run eval:rooms
   preflight:
+    if: inputs.bench != 'rooms'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -26,20 +59,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
-        run: node tools/daily-spend.cjs check full '["preflight"]'
-      - name: Preflight evals (real AI)
+        run: node tools/daily-spend.cjs check full '["${{ inputs.bench }}"]'
+      - name: The questions, to the real AI
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          MILO_EVAL_MAX_USD: "3"
+          MILO_EVAL_MAX_USD: ${{ inputs.bench == 'aevos' && '0.90' || '3' }}
+          EVAL_FILTER: ${{ inputs.only }}
           MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
-        run: npm run eval:preflight
+        run: npm run ${{ inputs.bench == 'aevos' && 'eval:aevos' || 'eval:preflight' }}
       - name: AI cost vs the cap
         if: always()
-        run: node tools/cost-cap.cjs cost.jsonl "3"
+        run: node tools/cost-cap.cjs cost.jsonl "${{ inputs.bench == 'aevos' && '0.90' || '3' }}"
       # this job's measured cost, in the name of a small artifact (the budget guards add these up)
       - name: Record this job's AI cost
         id: costname
@@ -47,7 +81,7 @@ jobs:
         shell: bash
         run: |
           # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
-          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' preflight) || name=""
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' '${{ inputs.bench }}') || name=""
           if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4

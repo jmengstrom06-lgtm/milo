@@ -1,12 +1,15 @@
 // Friends, wired to the app: one channel for all of it. Nothing personal goes in by itself: a room gets only the class name,
 // the topic and the name the student typed, what they write, and what they put on the table with their own click.
+import fs from "node:fs";
 import path from "node:path";
 import { app, ipcMain } from "electron";
 import { log as bb } from "./blackbox";
 import { callClaude, callTool } from "./brain";
+import { builtFor } from "./friendBuild";
 import { makeFriends } from "./friends";
 import { friendAct, no, sharedSet, type ActDeps, type FriendAsk, type Made } from "./friendsAct";
-import { realRooms } from "./friendsNet";
+import { FRIENDS_TEST, friendsOnTest, guestDoor } from "./friendsDoor";
+import { realRooms, roomsThrough } from "./friendsNet";
 import { models } from "./gateway";
 import { addNote, allNotes } from "./kitipc";
 import { listItems } from "./library";
@@ -105,7 +108,10 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
   const own = () => (screens ??= ownScreens({ dir: () => path.join(app.getPath("userData"), "screens"), milo }));
   const files = chatFiles(() => path.join(app.getPath("userData"), "chat-files"));
   let pretend = false;
-  const real = makeFriends(() => realRooms), sams = makeFriends(() => practice), mine = makeFriends(own);
+  const doorFile = () => path.join(app.getPath("userData"), "account-friends-test.json");
+  const door = friendsOnTest(process.env, app.isPackaged, builtFor()) ? guestDoor(FRIENDS_TEST, { read: () => (fs.existsSync(doorFile()) ? fs.readFileSync(doorFile(), "utf8") : null), write: (s) => fs.writeFileSync(doorFile(), s, { mode: 0o600 }) }) : null;
+  const server = door ? roomsThrough(door) : realRooms;
+  const real = makeFriends(() => server), sams = makeFriends(() => practice), mine = makeFriends(own);
   /** What has nothing to do with a friend: the student's own screens, and files from the Mac. */
   const alone = async (a: FriendAsk): Promise<unknown> => {
     const text = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
@@ -147,6 +153,10 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       return r;
     }
     const isOwn = typeof a.room === "string" && own().has(a.room);
+    if (door && !isOwn && !pretend && !door.me()) {
+      if (a.do === "list" && a.asked !== true) return { ok: true, rooms: [], practice: false }; // (no account there until they open Friends)
+      if (!(await door.ready())) return no("offline");
+    }
     const f = isOwn ? mine : pretend ? sams : real;
     const r = (await friendAct(all, f, a).catch(() => no("failed"))) as { ok?: boolean; code?: string; room?: { alone?: true } | null };
     if (isOwn && r.room) r.room.alone = true;

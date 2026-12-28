@@ -1,6 +1,7 @@
 // First: smoke mode (only when MILO_SMOKE=1) must be set up before anything else reads the environment.
 import { snapCrop, snapToPt } from "./snap";
 import { smokeFakeMic, smokeOn } from "./smoke";
+import "./friendBuild"; // (a friend's test build, and only that)
 import {
   app,
   BrowserWindow,
