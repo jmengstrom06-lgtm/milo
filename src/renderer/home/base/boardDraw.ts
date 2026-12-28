@@ -140,23 +140,26 @@ export async function pictureOf(list: Thing[], a: Area, wide = 1200, type: "imag
   return undefined;
 }
 /** A photo or screenshot, made small enough to share. */
-export async function smallImage(f: Blob): Promise<{ src: string; w: number; h: number } | null> {
-  const url = URL.createObjectURL(f), i = await load(url);
-  URL.revokeObjectURL(url);
-  if (!i || !i.naturalWidth) return null;
-  for (const [side, q] of [[1400, 0.82], [1100, 0.75], [800, 0.7], [600, 0.6]] as const) {
-    const k = Math.min(1, side / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement("canvas");
-    c.width = Math.max(1, Math.round(i.naturalWidth * k));
-    c.height = Math.max(1, Math.round(i.naturalHeight * k));
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#fff"; // (a see-through screenshot would turn black)
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(i, 0, 0, c.width, c.height);
-    const src = c.toDataURL("image/jpeg", q);
-    if (src.length < 390_000) {
-      const show = Math.min(1, 560 / Math.max(c.width, c.height));
-      return { src, w: Math.max(40, Math.round(c.width * show)), h: Math.max(40, Math.round(c.height * show)) };
+export async function shrink(f: Blob, first = 1400): Promise<{ src: string; w: number; h: number } | null> {
+  const i = await createImageBitmap(f).catch(() => null); // (never an address: the page may only show pictures it holds itself)
+  if (!i || !i.width) return null;
+  try {
+    for (const [side, q] of [[first, 0.82], [1100, 0.75], [800, 0.7], [600, 0.6]] as const) {
+      const k = Math.min(1, side / Math.max(i.width, i.height)), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(i.width * k));
+      c.height = Math.max(1, Math.round(i.height * k));
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#fff"; // (a see-through screenshot would turn black)
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(i, 0, 0, c.width, c.height);
+      const src = c.toDataURL("image/jpeg", q);
+      if (src.length < 390_000) {
+        const show = Math.min(1, 560 / Math.max(c.width, c.height));
+        return { src, w: Math.max(40, Math.round(c.width * show)), h: Math.max(40, Math.round(c.height * show)) };
+      }
     }
+    return null;
+  } finally {
+    i.close();
   }
-  return null;
 }

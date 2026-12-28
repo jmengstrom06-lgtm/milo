@@ -181,7 +181,7 @@ async function room(req: Request, token: string, uid: string) {
   const [r, lines, recent, one, answers, drawn] = await Promise.all([
     db.from("study_rooms").select("class_name, topic").eq("id", id).single(),
     db.from("study_room_messages").select("author_name, kind, body").eq("room_id", id).order("created_at", { ascending: false }).limit(40),
-    db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).order("created_at", { ascending: false }).limit(50), // (all of them: roomPrompt picks)
+    db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).order("created_at", { ascending: false }).limit(200), // (all of them: roomPrompt picks)
     item ? db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).eq("id", item) : Promise.resolve({ data: [], error: null }),
     item ? db.from("study_room_answers").select("user_id, answer").eq("item_id", item) : Promise.resolve({ data: [], error: null }),
     db.from("study_room_board").select("id, added_by, data, rev").eq("room_id", id).eq("gone", "false").order("rev", { ascending: false }).limit(1000),
@@ -213,7 +213,7 @@ async function room(req: Request, token: string, uid: string) {
     body: JSON.stringify({ model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) }),
   });
   if (!res.ok) return (console.error("room", res.status), json(502, { error: "ai_failed" }));
-  const did = fromMilo((await res.json()).content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet" });
+  const did = fromMilo((await res.json()).content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet", ...(how === "over" ? { over: item } : {}) });
   const line = roomLine(did.say) || (did.shapes.length ? "It's on the screen." : "");
   if (!line) return json(502, { error: "ai_failed" });
   if (!(await inRoom()).some((m) => m.user_id === uid)) return json(403, { error: "not_in_room" }); // left while he was thinking

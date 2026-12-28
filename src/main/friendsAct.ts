@@ -27,19 +27,23 @@ export function sharedSet(data: unknown): Record<string, unknown> | null {
   return madeData("cards", { cards: (Array.isArray(items) ? items : []).map((i) => ({ front: i?.prompt ?? i?.front ?? i?.q, back: i?.answer ?? i?.back ?? i?.a })) });
 }
 
-export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown; since?: number; shapes?: unknown; view?: unknown; picture?: unknown };
+export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown; since?: number; shapes?: unknown; view?: unknown; picture?: unknown; results?: unknown; bytes?: unknown; ids?: unknown; parts?: unknown; pics?: unknown; history?: unknown; from?: unknown; alone?: unknown };
 
 
 export type ActDeps = {
   paused: () => boolean;
   /** the AI makes a quiz, cards or a guide from the class name and the words they typed: nothing Milo knows about this student */
-  make: (kind: RoomKind, className: string, about: string) => Promise<{ ok: true; data: Made } | { ok: false; text: string }>;
+  make: (kind: RoomKind, className: string, about: string, /** what is on their screen, when they want it made from that */ from?: string, alone?: boolean) => Promise<{ ok: true; data: Made } | { ok: false; text: string }>;
   /** what the student could put on the table from their own Library, by name */
   mine: () => { id: string; title: string; what: string }[];
   pick: (id: string) => { kind: RoomKind; title: string; data: Record<string, unknown> } | null;
   keep: (n: { title: string; course: string; body: string }) => void;
   /** what this Mac knows the student knows and doesn't, for them to look at: nothing is sent until they press Show */
   about: (className: string) => { strong: string[]; weak: string[] };
+  /** right or wrong, into the student's own study plan on this Mac. How many were new. */
+  learned?: (classId: string, l: { topic: string; right: boolean; item: string }[]) => number;
+  /** a first draft of what to remember from this session, for the student to read and change */
+  recap?: (className: string, text: string) => Promise<string | null>;
 };
 const topics = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => str(x, 80).replace(/\s+/g, " ")).filter(Boolean).slice(0, 6);
 /** The small marks the room's screen is made of (src/renderer/home/base/roomLogic.ts reads them). Only these shapes go out. (pure) */
@@ -51,6 +55,7 @@ export function markOf(a: { mark?: unknown; strong?: unknown; weak?: unknown; to
   }
   if (a.mark === "teach") return topic ? { title: `Teach: ${topic}`, data: { teach: true, topic, adderTeaches: a.me === true } } : null;
   if (a.mark === "explain" || a.mark === "back") return text && item ? { title: a.mark === "explain" ? "Taught" : "Said back", data: { [a.mark]: item, text } } : null;
+  if (a.mark === "memory") return text ? { title: "Where we left off", data: { memory: true, text } } : null;
   if (a.mark === "timer") return { title: "Timer", data: { timer: true, until: new Date(now + Math.min(90, Math.max(5, Number(a.minutes) || 25)) * 60_000).toISOString() } };
   return null;
 }
@@ -92,10 +97,10 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
     case "make": {
       if (d.paused()) return no("paused");
       const kind: RoomKind = a.kind === "cards" || a.kind === "guide" ? a.kind : "quiz";
-      const r = await d.make(kind, str(a.className, 200), str(a.text, 600) || str(a.topic, 300) || "the basics of this class");
+      const r = await d.make(kind, str(a.className, 200), str(a.text, 600) || (str(a.from, 40_000) ? "what is on the screen" : str(a.topic, 300)) || "the basics of this class", str(a.from, 40_000), a.alone === true);
       const data = r.ok ? madeData(kind, r.data) : null;
       if (!data) return { ok: false, code: "failed", text: r.ok ? "I couldn't make that. Try other words." : r.text };
-      return f.put(room, kind, str(r.ok && r.data.title, 120) || str(a.text, 120) || "Untitled", data);
+      return f.put(room, kind, str(r.ok && r.data.title, 120) || str(a.text, 120) || str(a.topic, 120) || "Untitled", data);
     }
     case "about_me":
       return { ok: true, ...d.about(str(a.className, 200)) };
@@ -118,6 +123,16 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
     case "share": {
       const x = d.pick(str(a.id, 80));
       return x ? f.put(room, x.kind, x.title, x.data) : no("empty");
+    }
+    case "learned": {
+      const l = (Array.isArray(a.results) ? (a.results as { topic?: unknown; right?: unknown; item?: unknown }[]) : []).slice(0, 12).flatMap((x) => (str(x?.topic, 80) && typeof x?.right === "boolean" && str(x?.item, 60) ? [{ topic: str(x.topic, 80), right: x.right, item: str(x.item, 60) }] : []));
+      return l.length && str(a.id, 80) && d.learned ? { ok: true, added: d.learned(str(a.id, 80), l) } : no("empty");
+    }
+    case "recap": {
+      if (d.paused()) return no("paused");
+      const text = str(a.text, 24_000);
+      const r = text && d.recap ? await d.recap(str(a.className, 200), text) : null;
+      return r ? { ok: true, text: r } : no(text ? "milo_failed" : "empty");
     }
     case "keep": {
       // my own copy, in my own Library

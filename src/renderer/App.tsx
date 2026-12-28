@@ -48,6 +48,7 @@ import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main
 import { readThrough } from "../main/readThrough";
 import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
+import { onlyTeach } from "./home/base/data";
 import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
@@ -2837,7 +2838,7 @@ export default function App() {
       previous = discussion.draft;
     }
     if (!change && (await heldBack("write", text))) return;
-    if (!portal) return void say("Connect your school's D2L first. Open Home base and add it.").then(() => setBubble(null));
+    if (!portal) return void say("Connect your school's D2L first. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     // a draft that isn't posted is never replaced silently: Milo asks first, and only that yes replaces it
     if (!change && discussion) {
       const ask = await window.milo.convo.draftGuard(text).catch(() => null);
@@ -2884,7 +2885,7 @@ export default function App() {
   };
   /** "What's my grade in stats", "did I turn in the lab", "when's my next quiz": one answer from real D2L data. */
   const askClasses = async (text: string, spoken = true) => {
-    if (!portal) return void say("Connect your school's D2L first. Open Home base and add it.").then(() => setBubble(null));
+    if (!portal) return void say("Connect your school's D2L first. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     hush();
     setChatOpen(false);
     closeWriting();
@@ -2994,8 +2995,8 @@ export default function App() {
     if (m.blocked) {
       say(
         m.blocked === "paused"
-          ? "I'm paused, so I'm not listening. Turn me back on in Home base first."
-          : `You turned off recording for ${m.course}, so I won't listen in this class. You can change that in Home base, Settings.`
+          ? "I'm paused, so I'm not listening. Turn me back on in Aevos first."
+          : `You turned off recording for ${m.course}, so I won't listen in this class. You can change that in Aevos, Settings.`
       ).then(() => setBubble(null));
       return;
     }
@@ -3263,7 +3264,7 @@ export default function App() {
     if (!a) return;
     await window.milo.lecture.allow(a.classId, allowed);
     if (allowed) return void startLecture(a.said, true);
-    say(`Got it. I won't record${a.course ? ` ${a.course}` : " this class"}. You can change that in Home base, Settings.`).then(() => setBubble(null));
+    say(`Got it. I won't record${a.course ? ` ${a.course}` : " this class"}. You can change that in Aevos, Settings.`).then(() => setBubble(null));
   };
   const notInThisClass = async () => {
     const rec = recRef.current;
@@ -3277,7 +3278,7 @@ export default function App() {
     if (earsBeforeClass.current === "always") await ears.current?.setMode("always");
     const r = await window.milo.lecture.discard();
     setMood("happy");
-    await say(r.remembered ? `Done. I deleted that recording and I won't listen in ${r.course} again. You can change that in Home base, Settings.` : "Done. I deleted that recording. Nothing was saved.");
+    await say(r.remembered ? `Done. I deleted that recording and I won't listen in ${r.course} again. You can change that in Aevos, Settings.` : "Done. I deleted that recording. Nothing was saved.");
     setBubble(null);
   };
 
@@ -3531,7 +3532,7 @@ export default function App() {
   };
   const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" } = {}) => {
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
-    if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Home base and add it.").then(() => setBubble(null));
+    if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
     closePlan();
     hush();
@@ -5554,7 +5555,7 @@ export default function App() {
     }
     if (/^(open|show|go to|pull up)( my| the)? (home|home ?base|dashboard)$/i.test(text.trim().replace(/[.!?]+$/, ""))) {
       void window.milo.home.open();
-      say("Opening Home base.").then(() => setBubble(null));
+      say("Opening Aevos.").then(() => setBubble(null));
       return;
     }
     if (offerAnswer(text)) return;
@@ -6045,11 +6046,11 @@ export default function App() {
           /* ignore */
         }
         void window.milo.home.open().then(() => window.setTimeout(() => window.milo.home.echo("week", {}), 400));
-        say("Looking at your whole week. It's in Home base.").then(() => setBubble(null));
+        say("Looking at your whole week. It's in Aevos.").then(() => setBubble(null));
         return;
       case "home":
         void window.milo.home.open();
-        say("Opening Home base.").then(() => setBubble(null));
+        say("Opening Aevos.").then(() => setBubble(null));
         return;
       case "activity":
         setActivityOpen(true);
@@ -6677,7 +6678,8 @@ export default function App() {
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         homeQuietUntil.current = Date.now() + 120e3;
         typedAsk.current = true; // clicked
-        if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
+        if ((a.kind === "together" || a.kind === "do") && a.item && onlyTeach(a.item)) void teachFirstRef.current(a.item); // (a test is theirs alone, whichever button it came from)
+        else if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
         else if (a.kind === "study_today")
           // Today's 10: the Study app opens as at every door (toolHost's own way), then today's questions for that class
@@ -8820,7 +8822,7 @@ export default function App() {
               ["✅", "Check this", "Find mistakes in my work", () => routeRef.current("check my work", false)],
               ["⬚", "Pick an area", "Drag a box over what you need (⌘⇧2)", () => setPicking({})],
               ["💬", "Chat", "Ask me anything", () => openChat()],
-              ["🏠", "Home base", "Everything in one place", () => void window.milo.home.open()],
+              ["🏠", "Aevos", "Everything in one place", () => void window.milo.home.open()],
               ["⏻", "Turn Milo off", "Quit Milo (⌘Q)", () => window.milo.quit()],
             ] as const
           ).map(([icon, label, sub, go]) => (
@@ -9100,7 +9102,7 @@ export default function App() {
             <button className="mc__icon" onClick={() => (closeChat(), setRingOpen(true))} title="Milo's apps: Study, Sketch, Notes, Sheet, Planner" aria-label="Milo's apps">
               <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M4 3h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm8 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4 11h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zm8 0h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z" /></svg>
             </button>
-            <button className="mc__icon" onClick={() => void window.milo.home.open()} title="Open Home base" aria-label="Open Home base">
+            <button className="mc__icon" onClick={() => void window.milo.home.open()} title="Open Aevos" aria-label="Open Aevos">
               <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M10 2.5 2.5 8.6V17a.8.8 0 0 0 .8.8h4.4v-5h4.6v5h4.4a.8.8 0 0 0 .8-.8V8.6z" /></svg>
             </button>
             <button className="mc__icon" onClick={() => window.milo.quit()} title="Turn Milo off (⌘Q)" aria-label="Turn Milo off">
@@ -9152,7 +9154,7 @@ export default function App() {
                 <input value={name} onChange={(e) => setNameState(e.target.value.slice(0, 30))} placeholder="So Milo can greet you" />
               </label>
               <div className="mc__foot">
-                <button onClick={() => void window.milo.home.open()}>Account &amp; more in Home base</button>
+                <button onClick={() => void window.milo.home.open()}>Account &amp; more in Aevos</button>
                 <button onClick={() => setWrong({ exchange: null, list: true })}>My “got it wrong” reports</button>
                 <span>
                   <button onClick={() => window.milo.openLogs()}>Logs</button>

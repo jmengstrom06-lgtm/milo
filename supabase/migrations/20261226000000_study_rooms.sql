@@ -315,7 +315,7 @@ begin
     select m.display_name into new.author_name from public.study_room_members m
       where m.room_id = new.room_id and m.user_id = new.author_id;
   end if;
-  if (select count(*) from public.study_room_messages x where x.room_id = new.room_id) >= 1000 then
+  if (select count(*) from public.study_room_messages x where x.room_id = new.room_id) >= 5000 then
     raise exception 'too_many_messages';
   end if;
   new.created_at := clock_timestamp(); -- set under the room's lock, so "newer than the last one I have" never skips one
@@ -334,7 +334,7 @@ begin
   new.added_by := public.study_room_enter(new.room_id);
   select m.display_name into new.added_by_name from public.study_room_members m
     where m.room_id = new.room_id and m.user_id = new.added_by;
-  if (select count(*) from public.study_room_items x where x.room_id = new.room_id) >= 50 then
+  if (select count(*) from public.study_room_items x where x.room_id = new.room_id) >= 200 then
     raise exception 'too_many_items';
   end if;
   new.created_at := clock_timestamp();

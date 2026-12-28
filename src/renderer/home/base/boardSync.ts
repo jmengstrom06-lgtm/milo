@@ -7,6 +7,7 @@ import type { MiloMark, Shape } from "../../../main/roomBoard";
 type Milo = Window["milo"];
 export type Thing = { id: string; who: "me" | "friend" | "milo"; data: Shape; m?: MiloMark };
 export type Change = { id: string; before: Shape | null; after: Shape | null };
+export type Marks = Extract<Shape, { t: "marks" }>;
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const FAST = 700, SLOW = 2200, HIDDEN = 12_000, AWAKE = 20_000, BYTES = 900_000, GAP = 90_000;
 /** How long between the things Milo puts up, so he can be followed. */
@@ -87,16 +88,18 @@ export class BoardStore {
     return { why: "", code: "", changed: changed || out.length > 0, more: r.more || this.dirty.size > 0 };
   }
   /** What can be seen now, and what Milo is about to put up. */
-  seen(at = this.now()): { list: Thing[]; next: number; playing: Thing | null } {
+  seen(at = this.now()): { list: Thing[]; next: number; playing: Thing | null; marks: Map<string, Marks> } {
     let next = 0, playing: Thing | null = null, last = 0;
+    const marks = new Map<string, Marks>();
     const list = [...this.things.values()].filter((t) => {
+      if (t.data.t === "marks") return t.who === "milo" && marks.set(t.data.item, t.data), false; // (from anyone but Milo it means nothing; the newest counts)
       const d = this.due.get(t.id);
       if (d === undefined) return true;
       if (d > at) return (next = next ? Math.min(next, d) : d), false;
       if (at - d < STEP_MS * 1.6 && d >= last) (last = d), (playing = t);
       return true;
     });
-    return { list, next, playing };
+    return { list, next, playing, marks };
   }
 }
 
@@ -122,6 +125,8 @@ export type Board = {
   flush: () => Promise<void>;
   ready: boolean;
   lost: boolean;
+  /** what was right in each quiz that is over, by its id */
+  marks: Map<string, Marks>;
 };
 /** Screens left with something that hasn't gone out yet (no wifi, a big picture): kept here, and it goes when it can. */
 const stores = new Map<string, BoardStore>();
@@ -196,7 +201,7 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
     awake.current = Date.now();
     if (slept && !over.current) (window.clearTimeout(timer.current), (timer.current = window.setTimeout(() => start.current(), 150)));
   };
-  const { list, next, playing } = st.seen();
+  const { list, next, playing, marks } = st.seen();
   useEffect(() => {
     if (!next && !playing) return;
     const t = window.setTimeout(draw, next ? Math.max(30, next - Date.now()) : STEP_MS);
@@ -239,5 +244,6 @@ export function useBoard(M: Milo, room: string, open: boolean, onWhy: (t: string
     },
     ready,
     lost,
+    marks,
   };
 }

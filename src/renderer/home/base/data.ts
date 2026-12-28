@@ -4,7 +4,7 @@ import type { WorkItem } from "../../../main/work";
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
 /** say = he does it right away. fill = it goes in the message box and the student finishes the sentence.
  *  inClass = the same words when the tool is opened in a class ({c} is the class). */
-export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string } | { /** opens a page of its own */ page: "voice" });
+export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string } | { /** opens a page of its own */ page: "voice" | "friends" });
 
 /** Every tool here is something Milo can already do today, said in words he already understands. A tool that isn't built
  *  is not on this list (claude/aevos-tool-map-dec25.md in the project has the whole plan). The first one in each room is its
@@ -29,6 +29,7 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
   ],
   Study: [
     { name: "Study guide", what: "From your class files", fill: "Make me a study guide for ", inClass: "Make me a study guide for {c} on " },
+    { name: "Open screen", what: "Draw, drop files, learn with Milo", page: "friends" },
     { name: "Flashcards", what: "On any topic", fill: "Make me flashcards for ", inClass: "Make me flashcards for {c} on " },
     { name: "Practice problems", what: "As many as you want", fill: "Make me five practice problems on ", inClass: "Make me five practice problems for {c} on " },
     { name: "Teach me", what: "Step by step", fill: "Teach me ", inClass: "For {c}, teach me " },
@@ -66,6 +67,15 @@ export function findTools(q: string): [ToolGroup, Tool[]][] {
 /** The message box on a class page tells Milo the class, once. */
 export const forClass = (text: string, course: string): string =>
   !text.trim() || text.toLowerCase().includes(course.toLowerCase()) || /\b(class|course)\b/i.test(text) || /^\s*graph\b/i.test(text) ? text : `${text} (for ${course})`;
+
+/** A test the student has to take alone: Milo gets them ready for it, he never does it. A practice one is fair game. */
+export function onlyTeach(i: { title: string; kind?: string }): boolean {
+  const t = i.title.toLowerCase();
+  if (/\b(practice|sample|mock|review|study guide|corrections?)\b/.test(t)) return false;
+  return i.kind === "exam" || i.kind === "quiz" || /\b(exams?|midterms?|quiz(?:zes)?|tests?)\b/.test(t) || (/\bfinals?\b/.test(t) && !/\b(papers?|projects?|drafts?|essays?|presentations?|reports?|portfolios?|reflections?|versions?)\b/.test(t));
+}
+/** How a job ended, in words a student reads. */
+export const endedWords = (status: string): string => ({ needs_you: "He needs you for the next part.", stuck: "He got stuck. Tell him what to try next.", stopped: "Stopped.", failed: "That didn't work. Try again, or say it another way." })[status] ?? "Finished.";
 
 // ---------- the words the water is made of ----------
 export type SeaWord = { t: string; k: string };

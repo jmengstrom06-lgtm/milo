@@ -9,10 +9,11 @@ export type Shape =
   | { t: "note"; x: number; y: number; w: number; h: number; c: number; text: string }
   | { t: "rect" | "oval"; x: number; y: number; w: number; h: number; c: number; text: string }
   | { t: "line" | "arrow"; x: number; y: number; x2: number; y2: number; c: number; text: string }
-  | { t: "img"; x: number; y: number; w: number; h: number; src: string }
+  | { t: "img"; x: number; y: number; w: number; h: number; src: string; /** the words on it, when it is a page of a file: what Milo reads */ text?: string }
   | { /** something longer: a piece of a chat or a note */ t: "doc"; x: number; y: number; w: number; h: number; title: string; text: string }
   | { /** where a quiz, a set of cards or a round of teaching sits */ t: "card"; x: number; y: number; w: number; item: string }
   | { t: "plot"; x: number; y: number; w: number; h: number; title: string; xl: string; yl: string; lines: { label: string; p: string }[] }
+  | { /** never drawn: what was right in a quiz, once everyone answered. Only counts when it is Milo's. */ t: "marks"; x: number; y: number; item: string; /** the right option of each question, from 0, or -1 */ right: number[]; /** what each question was about */ topics: string[] }
   | { /** where the other one is right now */ t: "ptr"; x: number; y: number };
 /** Milo's own marks on a shape he made: which of the two Milos, his place in the order, and which answer it belongs to. */
 export type MiloMark = { a: 0 | 1; n: number; batch: string };
@@ -49,7 +50,7 @@ export function cleanShape(v: unknown): Shape | null {
     }
     case "img": {
       const src = words(o.src, IMG_MAX);
-      return w && h && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src) && String(o.src).length <= IMG_MAX ? { t: "img", x, y, w, h, src } : null;
+      return w && h && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(src) && String(o.src).length <= IMG_MAX ? { t: "img", x, y, w, h, src, ...(words(o.text, 6000).trim() ? { text: words(o.text, 6000) } : {}) } : null;
     }
     case "doc":
       return words(o.text, 20_000).trim() ? { t: "doc", x, y, w: w ?? 420, h: h ?? 300, title: words(o.title, 200), text: words(o.text, 20_000) } : null;
@@ -58,6 +59,10 @@ export function cleanShape(v: unknown): Shape | null {
     case "plot": {
       const lines = (Array.isArray(o.lines) ? o.lines : []).slice(0, 4).map((l) => ({ label: words((l as { label?: unknown })?.label, 60), p: words((l as { p?: unknown })?.p, 4000) })).filter((l) => POINTS.test(l.p));
       return w && h && lines.length ? { t: "plot", x, y, w, h, title: words(o.title, 120), xl: words(o.xl, 60), yl: words(o.yl, 60), lines } : null;
+    }
+    case "marks": {
+      const right = (Array.isArray(o.right) ? o.right : []).slice(0, 12).map((n) => (Number.isInteger(n) && (n as number) >= 0 && (n as number) < 8 ? (n as number) : -1));
+      return /^[0-9a-f-]{36}$/i.test(words(o.item, 40)) && right.length ? { t: "marks", x, y, item: words(o.item, 40), right, topics: right.map((_, i) => words((Array.isArray(o.topics) ? o.topics : [])[i], 80).replace(/\s+/g, " ").trim()) } : null;
     }
     case "ptr":
       return { t: "ptr", x, y };
@@ -87,7 +92,7 @@ export function boundsOf(s: Shape): Area {
   if (s.t === "text") return { x: s.x, y: s.y, w: s.w, h: textHeight(s.text, s.s, s.w) };
   if (s.t === "note") return { x: s.x, y: s.y, w: s.w, h: Math.max(s.h, textHeight(s.text, 17, s.w - 28) + 30) };
   if (s.t === "card") return { x: s.x, y: s.y, w: s.w, h: 420 };
-  if (s.t === "ptr") return { x: s.x, y: s.y, w: 0, h: 0 };
+  if (s.t === "ptr" || s.t === "marks") return { x: s.x, y: s.y, w: 0, h: 0 };
   const r = s as Area;
   return { x: r.x, y: r.y, w: r.w, h: r.h };
 }
@@ -103,7 +108,7 @@ export function freeSpot(size: { w: number; h: number }, taken: Area[], view: Ar
 }
 
 // ---------- what Milo reads ----------
-const see = (b: Placed[]) => b.filter((p) => p.data.t !== "ptr");
+const see = (b: Placed[]) => b.filter((p) => p.data.t !== "ptr" && p.data.t !== "marks");
 /** Short names for what is on the screen, so he can point at one: s1, s2, ... in the order given. */
 export const shortIds = (b: Placed[]): Map<string, Placed> => new Map(see(b).filter((p) => p.data.t !== "ink").slice(-120).map((p, i) => [`s${i + 1}`, p]));
 /** The screen in words. What they drew by hand can't be said in words: that is in the picture that goes along. */
@@ -111,8 +116,8 @@ export function boardWords(b: Placed[]): { id: string; by: string; kind: string;
   const out = [...shortIds(b)].map(([id, { by, data: s }]) => ({
     id,
     by,
-    kind: { text: "text", note: "sticky note", rect: "box", oval: "circle", line: "line", arrow: "arrow", img: "picture", doc: "something from their own notes or chats", card: "an activity", plot: "graph", ink: "", ptr: "" }[s.t],
-    text: s.t === "plot" ? `${s.title} (${s.xl} by ${s.yl})` : s.t === "doc" ? `${s.title}\n${s.text.slice(0, 3000)}` : s.t === "card" ? `activity ${s.item}` : "text" in s ? s.text : "",
+    kind: { text: "text", note: "sticky note", rect: "box", oval: "circle", line: "line", arrow: "arrow", img: "picture", doc: "something from their own notes or chats", card: "an activity", plot: "graph", ink: "", ptr: "", marks: "" }[s.t],
+    text: s.t === "plot" ? `${s.title} (${s.xl} by ${s.yl})` : s.t === "doc" ? `${s.title}\n${s.text}` : s.t === "card" ? `activity ${s.item}` : "text" in s ? s.text ?? "" : "",
   }));
   const ink = see(b).filter((p) => p.data.t === "ink").length;
   return ink ? [...out, { id: "", by: "", kind: "drawing", text: `${ink} hand-drawn strokes (see the picture)` }] : out;
@@ -150,6 +155,13 @@ export const BOARD_TOOL = {
     required: ["say", "show"],
   },
 } as const;
+/** Only when a quiz is over: which option was right, so each student can see it on the quiz and send what they missed to their own study plan. */
+const MARKS = {
+  type: "array",
+  description: "For the quiz they just finished: one for EVERY question, in order. Work each one out yourself first.",
+  items: { type: "object", properties: { right: { type: "integer", description: "The right option, counted from 1. 0 when none is right or you are not sure." }, topic: { type: "string", description: "What it tests, 2 to 5 words, the way a course outline would name it" } }, required: ["right", "topic"] },
+} as const;
+export const boardTool = (marks: boolean) => (marks ? { ...BOARD_TOOL, input_schema: { ...BOARD_TOOL.input_schema, properties: { ...BOARD_TOOL.input_schema.properties, marks: MARKS }, required: ["say", "show", "marks"] } } : BOARD_TOOL);
 
 type Op = Record<string, unknown>;
 type Block = { w: number; h: number; make: (x: number, y: number) => Shape[]; a: 0 | 1 };
@@ -219,7 +231,7 @@ function blockOf(o: Op, a: 0 | 1): Block | null {
   return null;
 }
 /** Milo's answer (the AI's reply) as what he says and what goes on the screen, placed. `me`: whose Milo was asked. */
-export function fromMilo(content: unknown, board: Placed[], o: { view: Area; batch: string; me: 0 | 1; both: boolean }): { say: string; shapes: { id: string; data: Shape & { m: MiloMark } }[] } {
+export function fromMilo(content: unknown, board: Placed[], o: { view: Area; batch: string; me: 0 | 1; both: boolean; /** the quiz that is over */ over?: string }): { say: string; shapes: { id: string; data: Shape & { m: MiloMark } }[] } {
   const parts = Array.isArray(content) ? (content as { type?: string; name?: string; text?: string; input?: Op }[]) : [];
   const input = parts.find((b) => b?.type === "tool_use" && b.name === BOARD_TOOL.name)?.input ?? {};
   const spoken = parts.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n").trim();
@@ -251,6 +263,8 @@ export function fromMilo(content: unknown, board: Placed[], o: { view: Area; bat
   const spot = blocks.length ? freeSpot({ w: x + wide, h: full }, see(board).map((p) => boundsOf(p.data)), o.view) : { x: 0, y: 0 };
   let k = 0;
   const shapes = steps.flatMap((s, n) => (s.shapes ?? s.block!.make(spot.x + at.get(s.block!)![0], spot.y + at.get(s.block!)![1])).map((data) => ({ id: `m-${o.batch}-${k++}`, data: { ...data, m: { a: s.a, n, batch: o.batch } } })));
+  const graded = o.over && Array.isArray(input.marks) ? cleanShape({ t: "marks", x: 0, y: 0, item: o.over, right: (input.marks as Op[]).map((q) => Number(q?.right) - 1), topics: (input.marks as Op[]).map((q) => str(q?.topic, 80)) }) : null;
+  if (graded) shapes.push({ id: `m-${o.batch}-marks`, data: { ...graded, m: { a: 0, n: 0, batch: o.batch } } });
   return { say: str(input.say, 1200) || spoken, shapes };
 }
 

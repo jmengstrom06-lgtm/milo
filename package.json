@@ -83,6 +83,7 @@
     "cross-env": "^7.0.3",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
+    "pdfjs-dist": "^4.10.38",
     "playwright": "^1.49.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -96,7 +97,7 @@
   "build": {
     "appId": "app.milo.desktop",
     "productName": "Milo",
-    "copyright": "Copyright \u00a9 2026 Jake Engstrom",
+    "copyright": "Copyright © 2026 Jake Engstrom",
     "directories": {
       "output": "release",
       "buildResources": "build"

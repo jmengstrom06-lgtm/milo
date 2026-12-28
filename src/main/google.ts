@@ -62,7 +62,7 @@ async function tokenCall(params: Record<string, string>): Promise<{ access_token
   }
   const route = params.grant_type === "refresh_token" ? "refresh" : "token";
   const r = await googleBackend(route, route === "refresh" ? { refresh_token: params.refresh_token } : { code: params.code, code_verifier: params.code_verifier, redirect_uri: params.redirect_uri });
-  if (!r) return { error: "Sign in to Milo first (Home base, Settings, Account)." };
+  if (!r) return { error: "Sign in to Milo first (Aevos, Settings, Account)." };
   return r.data ?? { error: "server_error" };
 }
 /** Did this sign-in include Gmail? (Pilot sign-ins don't: email opens in Gmail for the student to send.) */

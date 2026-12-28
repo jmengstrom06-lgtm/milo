@@ -48,7 +48,9 @@ import { listItems, registerLibrary } from "./library";
 import { loadIndex } from "./classFiles";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
-import { registerFriends } from "./friendsIpc";
+import { registerFriends, saveScreens } from "./friendsIpc";
+import { addOwnFile } from "./ownFiles";
+import { remakeMap } from "./examMapStore";
 import { registerOwnVoice } from "./ownVoiceIpc";
 import { appRoad, END_OF_PAGE, WEBBY, helperSoon, noteLine, Repeats, sameScreen, thumb as screenThumb, type Thumb } from "./taskLoop";
 import { runReport } from "./reportRun";
@@ -153,6 +155,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
 // (sweep-step and sweep-read write their own lines: counts and milliseconds, never what is on the page)
 const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:own-voice", "milo:own-voice-hear", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
+// a student's own file: that it was read is noted by friendsIpc, never a word of what is in it
+const hushed = (channel: string, args: unknown[]) => channel === "milo:friends" && /^(file_|recap|learned|peek)/.test(String((args[0] as { do?: unknown } | undefined)?.do ?? ""));
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -179,7 +183,7 @@ const REC_SKIP = new Set(["milo:own-voice", "milo:own-voice-hear", "milo:wake-fe
       try {
         const out = await fn(e, ...args);
         const ms = done();
-        if (!QUIET.has(channel)) bb("ipc", channel.replace("milo:", ""), { ms, args: brief(args), out: brief(out) });
+        if (!QUIET.has(channel) && !hushed(channel, args)) bb("ipc", channel.replace("milo:", ""), { ms, args: brief(args), out: brief(out) });
         if (rec && !REC_SKIP.has(channel)) rec.ask(channel, args, out, ms);
         return out;
       } catch (err) {
@@ -2243,7 +2247,7 @@ ipcMain.handle("milo:d2l-subscribe-url", (_e, portal: string) => subscribePageUr
 /** "Open my stats class / grades / assignments on D2L": straight to the right page, no AI needed. */
 ipcMain.handle("milo:d2l-open-class", async (_e, portal: string, course: string, page: string) => {
   const p = String(portal ?? "");
-  if (!p) return { ok: false, text: "Connect D2L first (Home base, Settings)." };
+  if (!p) return { ok: false, text: "Connect D2L first (Aevos, Settings)." };
   const list = await d2lCourses(p).catch(() => []);
   const c = d2lMatch(String(course ?? ""), list);
   if (!c) return { ok: false, text: list.length ? `I couldn't find a class called "${course}" in D2L.` : "I couldn't reach D2L. Sign in to D2L in Chrome first." };
@@ -3521,16 +3525,26 @@ setClassMemo((text) => {
 registerOwnVoice(() => withEnv(prefs()).newHome === true);
 registerFriends(
   () => withEnv(prefs()).newHome === true,
-  (name) => {
-    const k = loadClasses().classes.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()), m = k && classAbout(k.id);
-    return { strong: m?.strong.slice(0, 5) ?? [], weak: m?.weak.slice(0, 5) ?? [] };
+  {
+    about: (name) => {
+      const k = loadClasses().classes.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()), m = k && classAbout(k.id);
+      return { strong: m?.strong.slice(0, 5) ?? [], weak: m?.weak.slice(0, 5) ?? [] };
+    },
+    classes: () => loadClasses().classes.map((c) => ({ id: c.id, name: c.name })),
+    name: () => String(getProfile().name ?? "").trim().split(/\s+/)[0] ?? "",
+    addToClass: async (id, name, buf) => {
+      if (!loadClasses().classes.some((c) => c.id === id)) return { ok: false, why: "Pick one of your classes first." };
+      const r = await addOwnFile(id, name, buf);
+      if (r.ok) remakeMap(id);
+      return r.ok ? { ok: true, title: r.title } : { ok: false, why: r.why };
+    },
   }
 );
 // ---------- Home base: the same agent as the frog, in a real window ----------
 ipcMain.handle("milo:open-home", () => void openHome(isDev));
 // typed in Home base -> the frog's command router (one agent); Milo's words come back as echoes
 ipcMain.on("milo:home-route", (_e, text: string) => {
-  const ask = String(text ?? "").slice(0, 4000);
+  const ask = String(text ?? "").slice(0, 40_000); // (Home says so when something is longer)
   const pass = () => void (overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:route-text", ask));
   if (isPaused()) pass();
   else asideFor(ask, pass);
@@ -4162,6 +4176,7 @@ app.on("before-quit", (e) => {
     ["ears", stopEarsForQuit],
     ["stream", () => closeFlux(true)],
     ["focus", () => stopFocus()],
+    ["screens", () => saveScreens()],
   ]);
   if (hold) e.preventDefault();
 });

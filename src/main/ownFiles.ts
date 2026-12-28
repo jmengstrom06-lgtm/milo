@@ -19,7 +19,7 @@ export type Added = { ok: true; key: string; title: string } | { ok: false; name
 const offs = new Map<string, number>();
 onFilesOff((id) => void offs.set(id, (offs.get(id) ?? 0) + 1));
 
-export async function addOwnFile(classId: string, file: string): Promise<Added> {
+export async function addOwnFile(classId: string, file: string, given?: Buffer): Promise<Added> {
   const name = path.basename(file);
   const no = (why: string): Added => ({ ok: false, name, why });
   const turn = offs.get(classId) ?? 0;
@@ -28,7 +28,9 @@ export async function addOwnFile(classId: string, file: string): Promise<Added> 
   if (!OWN_KINDS.includes(ext.replace(/^htm$/, "html"))) return no("I can read PDF, PowerPoint, Word, text and web page files.");
   let buf: Buffer;
   let open: fs.promises.FileHandle | undefined;
-  try {
+  if (given && given.length > MAX) return no("It's too big. 40 MB is the most I can read.");
+  if (given) buf = given; // (dropped on a window: it hands over the bytes, `file` is only its name)
+  else try {
     // (one open file for the check and the reading; a pipe is never waited for)
     open = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
     const st = await open.stat();

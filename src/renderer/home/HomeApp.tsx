@@ -22,7 +22,9 @@ import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type Too
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import type { ClassMemory } from "../../main/classMemory";
 import Rich, { isRich } from "./base/Rich";
-import FriendsPage from "./base/FriendsPage";
+import { endedWords, onlyTeach } from "./base/data";
+import FriendsPage, { type Screen } from "./base/FriendsPage";
+import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
 import { AskBox, Greeting, Icon as BaseIcon, LibraryPage, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
@@ -296,7 +298,7 @@ export default function HomeApp() {
         setJob(j);
         const doing = j.steps.find((s) => s.status === "doing" || s.status === "retrying");
         if (doing) addStep(doing.do.split("\n")[0]);
-        if (["done", "needs_you", "stuck", "stopped", "failed"].includes(j.status)) finishSteps(j.status === "done" ? j.summary || "Done" : j.question || j.status);
+        if (["done", "needs_you", "stuck", "stopped", "failed"].includes(j.status)) finishSteps(j.status === "done" ? j.summary || "Done" : j.question || endedWords(j.status));
       }),
       M.onPaperProgress((p) => {
         setPaper(p.stage === "done" || p.stage === "error" ? null : p);
@@ -307,7 +309,8 @@ export default function HomeApp() {
       M.home.onEcho((e) => {
         if (e.kind === "said") {
           const text = String(e.payload ?? "");
-          if (text) appendToChat({ role: "milo", text, at: Date.now() });
+          // (to the chat it was asked in, wherever they are by now)
+          if (text) appendToChat({ role: "milo", text, at: Date.now() }, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
         } else if (e.kind === "mic") {
@@ -409,6 +412,17 @@ export default function HomeApp() {
   const [mic, setMic] = useState(""); // his mic is on: "talk" (one request), "handsfree", "class"
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
+  const askedAt = useRef(0);
+  const busyNow = useRef(false); // he is at work on something: it can take a while
+  /** Typed or clicked in this chat, now. If nothing at all comes back, they are told, instead of looking at their own words. */
+  const asking = (id: string | null, wait = 100_000) => {
+    askedIn.current = id;
+    const at = (askedAt.current = Date.now());
+    window.setTimeout(() => {
+      const c = loadChats().find((x) => x.id === id), last = c?.messages[c.messages.length - 1];
+      if (askedAt.current === at && last?.role === "user" && !busyNow.current) appendToChat({ role: "milo", text: "I didn't get an answer to that one. Try again, or say it another way.", at: Date.now() }, id);
+    }, wait);
+  };
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
   /** `into`: the chat this belongs to, when it was asked a while ago and they may be in another one by now. */
@@ -443,13 +457,16 @@ export default function HomeApp() {
   const send = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    if (base && files.list.length) return void sendWithFiles(text);
+    const using = base && view === "chat" ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
     if (paused?.on) {
       setDraft("");
       setView("chat");
       appendToChat({ role: "user", text, at: Date.now() });
-      appendToChat({ role: "milo", text: "I'm paused right now, so I'm not looking at your screen, listening, or doing anything. Turn me back on (top of Today or in Settings) and ask again.", at: Date.now() + 1 });
+      appendToChat({ role: "milo", text: "I'm paused right now, so I'm not looking at your screen, listening, or doing anything. Turn me back on in Settings and ask again.", at: Date.now() + 1 });
       return;
     }
     if (WEEK_ASK.test(text)) {
@@ -465,11 +482,45 @@ export default function HomeApp() {
     setView("chat");
     setOverlay(null);
     appendToChat({ role: "user", text, at: Date.now() });
-    askedIn.current = chatIdRef.current;
+    if (text.length > 40_000) appendToChat({ role: "milo", text: "That's very long, so I'm working with the first part of it (about 6,000 words). For all of it, add it as a file.", at: Date.now() + 1 });
+    asking(chatIdRef.current);
     setSteps([]);
     M.home.route(text);
   };
+  // ---- files from the Mac, in a chat ----
+  const files = useAttach(M);
+  const askFiles = async (id: string, text: string, using: { id: string; title: string }[]) => {
+    const before = loadChats().find((c) => c.id === id)?.messages ?? [];
+    setDraft("");
+    setView("chat");
+    setOverlay(null);
+    appendToChat({ role: "user", text, at: Date.now() }, id);
+    if (paused?.on) return appendToChat({ role: "milo", text: "I'm paused right now. Turn me back on in Settings and ask again.", at: Date.now() + 1 }, id);
+    asking(id, 150_000);
+    const step = { text: using.length > 1 ? `Reading ${using.length} files` : `Reading ${using[0].title}`, at: Date.now(), state: "doing" as const, wait: true as const };
+    setSteps([step]);
+    const r = await M.friends<{ text: string }>({ do: "file_ask", ids: using.map((f) => f.id), text, history: before.filter((m) => m.role !== "work").slice(-16).map((m) => ({ role: m.role, text: m.text })) }).catch(() => null);
+    setSteps((s) => s.filter((x) => x !== step));
+    appendToChat({ role: "milo", text: r?.ok ? r.text : r?.text ?? "I couldn't answer that. Try again.", at: Date.now() }, id);
+  };
+  /** The files in the box become this chat's files: every question in it can use them. */
+  const sendWithFiles = async (text: string) => {
+    const list = await files.keep();
+    if (!list) return; // (it says why, and the words stay in the box)
+    const here = view === "chat" ? chatIdRef.current : null;
+    const id = here ?? `c${Date.now().toString(36)}`, cls = view === "class" ? classId : null;
+    const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list].slice(-10);
+    const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();
+    const next: Chat[] = here ? l.map((c) => (c.id === id ? { ...c, files: all } : c)) : [{ id, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all }, ...l];
+    saveChats(next);
+    setChats(next);
+    chatIdRef.current = id;
+    setChatId(id);
+    void askFiles(id, words, all);
+  };
+  const [dropping, setDropping] = useState(false);
   const newChat = () => {
+    files.clear();
     startIn.current = null;
     setChatId(null);
     chatIdRef.current = null;
@@ -679,7 +730,7 @@ export default function HomeApp() {
   const [libNotes, setLibNotes] = useState<Note[]>([]);
   const [libSets, setLibSets] = useState<LibItem[]>([]);
   const [deploy, setDeploy] = useState(false);
-  const [deployPick, setDeployPick] = useState<{ title: string; course: string; due: string } | null>(null);
+  const [deployPick, setDeployPick] = useState<{ title: string; course: string; due: string; kind?: string } | null>(null);
   const [toolGroup, setToolGroup] = useState<ToolGroup | null>(null);
   const [litTool, setLitTool] = useState<ToolGroup | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
@@ -713,6 +764,7 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered));
+  busyNow.current = isOut || steps.length > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
   const [screenOut, setScreenOut] = useState(false);
   const [gone, setGone] = useState(false);
@@ -734,6 +786,24 @@ export default function HomeApp() {
   useEffect(() => {
     if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording, open: win.seen });
   }, [base, win, gone, reads, screenOut, recording, asked]);
+  // the open screens: my own, and the rooms I share. Where to pick up again, on Home and on the class page
+  const [openScreen, setOpenScreen] = useState<{ id: string } | { className: string; topic?: string } | null>(null);
+  const [screens, setScreens] = useState<(Screen & { friend?: string })[]>([]);
+  const [review, setReview] = useState<{ name: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!base || (view !== "home" && view !== "class" && view !== "chat")) return;
+    let over = false;
+    void Promise.all([M.friends<{ screens: Screen[] }>({ do: "screens" }).catch(() => null), M.friends<{ rooms: { id: string; className: string; topic: string; friend: string; waiting: boolean; at: string }[] }>({ do: "list" }).catch(() => null)]).then(([own, shared]) => {
+      if (over) return;
+      const l = [...(own?.ok ? own.screens.filter((x) => x.things > 0 || x.topic) : []), ...(shared?.ok ? shared.rooms.filter((x) => x.friend && !x.waiting).map((x) => ({ id: x.id, className: x.className, topic: x.topic, at: x.at, things: 1, friend: x.friend })) : [])].sort((a, b) => (a.at < b.at ? 1 : -1));
+      setScreens(l);
+      const k = l.map((x) => classes.find((c) => c.name.toLowerCase() === x.className.toLowerCase())).find(Boolean);
+      if (!k) return setReview(null);
+      void M.classAbout(k.id).then((m) => !over && setReview(m?.review ? { name: k.name, n: m.review } : null), () => {});
+    });
+    return () => void (over = true);
+  }, [base, view, classId, classes]);
+  const toScreen = (to: { id: string } | { className: string; topic?: string }) => (setOpenScreen(to), setView("friends"));
   const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
   const [toolCourse, setToolCourse] = useState<string | null>(null);
   useEffect(() => {
@@ -754,16 +824,17 @@ export default function HomeApp() {
   const words = useMemo(() => seaWords({ classes, due: due ?? [], notes: libNotes, chats }), [classes, due, libNotes, chats]);
 
   const [picking, setPicking] = useState<string | null>(null);
-  const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due });
+  const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due, kind: next.kind });
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
-  const startItem = (kind: "together" | "do" | "teach", next: { title: string; course: string; due: string }) => {
+  const startItem = (how: "together" | "do" | "teach", next: { title: string; course: string; due: string; kind?: string }) => {
+    const kind = onlyTeach(next) ? "teach" : how; // (a test is theirs alone)
     startIn.current = classOf(next.course)?.id ?? null;
     setPicking(null);
     setView("chat");
     setChatId(null);
     chatIdRef.current = null;
     appendToChat({ role: "user", text: kind === "together" ? `Help me do ${next.title}` : kind === "teach" ? `Teach me what I need for ${next.title}` : `Do ${next.title} for me`, at: Date.now() });
-    askedIn.current = chatIdRef.current;
+    asking(chatIdRef.current);
     setSteps([]);
     M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due } });
   };
@@ -803,7 +874,7 @@ export default function HomeApp() {
       const words = toolWords(t, course);
       setRoom(null);
       setLitTool(null);
-      if ("page" in t) return setView(t.page);
+      if ("page" in t) return t.page === "friends" && course ? toScreen({ className: course }) : setView(t.page);
       if (t.quiet && !DEMO && !paused?.on) {
         const at = place === "class" ? cls : place === "tools" ? classes.find((c) => c.name === toolCourse) : null;
         if (at) M.home.action({ kind: "snap_for", id: at.id, name: at.name }); // what he solves can be saved in this class
@@ -846,7 +917,7 @@ export default function HomeApp() {
               ? { head: hello, text: `${fresh.title}: ${workLine(fresh).replace(/^All/, "all")}`, action: { label: "Look it over", go: () => lookOver(fresh) } }
               : exam
                 ? { head: hello, text: `${exam.title} is ${whenShort(exam.due_iso) === "TODAY" ? "today" : "tomorrow"}. Everything else can wait.`, action: { label: "Plan it with me", go: () => send(`Make me a study plan for ${exam.title} in ${exam.course} tonight`) } }
-                : { head: hello, text: sub, ...(next ? { action: { label: `Start ${next.title}`, go: () => (setDeployPick({ title: next.title, course: next.course, due: next.due }), setDeploy(true)) } } : {}) };
+                : { head: hello, text: sub, ...(next ? { action: { label: `Start ${next.title}`, go: () => (setDeployPick({ title: next.title, course: next.course, due: next.due, kind: next.kind }), setDeploy(true)) } } : {}) };
     const dueIn = (id: string) => {
       const d = thisWeek.find((x) => classOf(x.course)?.id === id);
       if (!d?.due_iso) return "";
@@ -861,6 +932,9 @@ export default function HomeApp() {
         setDraft={setDraft}
         placeholder={place === "class" && cls ? `Ask about ${cls.name}` : "Ask anything, or tell Milo what to do"}
         onSend={(t) => send(place === "class" && cls ? forClass(t, cls.name) : t)}
+        files={files}
+        using={place === "chat" ? chat?.files ?? [] : []}
+        onUnuse={(fid: string) => (editChats((all) => all.map((c) => (c.id === chatId ? { ...c, files: c.files?.filter((f) => f.id !== fid) } : c))), void M.friends({ do: "file_drop", ids: [fid] }))}
         onScreen={() => send("Look at my screen and help me with this")}
         onVoice={openVoice}
         M={M}
@@ -869,7 +943,7 @@ export default function HomeApp() {
         talking={overlay === "voice" ? { lines: voiceLines, again: () => M.home.talk(), end: endVoice } : null}
         deploy={deploying}
         setDeploy={(on) => (setDeployPick(null), setDeploy(on))}
-        items={(place === "class" && cls ? week.filter((d) => classOf(d.course)?.id === cls.id) : week).slice(0, 3).map((d) => ({ title: d.title, course: d.course, due: d.due }))}
+        items={(place === "class" && cls ? week.filter((d) => classOf(d.course)?.id === cls.id) : week).slice(0, 3).map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind }))}
         picked={deployPick}
         onStart={(k: Kind, i) => startItem(k, i)}
         out={isOut ? doing || "He's out working" : null}
@@ -897,7 +971,7 @@ export default function HomeApp() {
           chats={chats}
           onFile={(id, k) => editChats((all) => all.map((c) => (c.id === id ? { ...c, classId: k, set: true } : c)))}
           onName={(id, title) => editChats((all) => all.map((c) => (c.id === id ? { ...c, title } : c)))}
-          onDrop={(id) => (editChats((all) => all.filter((c) => c.id !== id)), id === chatId && newChat())}
+          onDrop={(id) => (void M.friends({ do: "file_drop", ids: chats.find((c) => c.id === id)?.files?.map((f) => f.id) ?? [] }), editChats((all) => all.filter((c) => c.id !== id)), id === chatId && newChat())}
           name={name}
           under={school}
           onNew={newChat}
@@ -907,7 +981,18 @@ export default function HomeApp() {
           onChat={(id) => (setChatId(id), setView("chat"))}
         />
         <div className="bx-shade" onClick={() => setSideOpen(false)} />
-        <main className="hb-main">
+        <main
+          className="hb-main"
+          data-drop={dropping && hasBox ? "" : undefined}
+          onDragOver={(e) => hasBox && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDropping(true))}
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+          onDrop={(e) => {
+            setDropping(false);
+            if (!hasBox || !e.dataTransfer.files.length) return;
+            e.preventDefault();
+            void files.add([...e.dataTransfer.files]);
+          }}
+        >
           <Scene
             box={askRef}
             hop={hopRef}
@@ -930,13 +1015,13 @@ export default function HomeApp() {
             <div className="bx-crumb">{place === "chat" ? (() => {
               const k = chat && classes.find((c) => c.id === classOfChat(chat, classes));
               return <>{k && <><button className="bx-link" onClick={() => (setClassId(k.id), setView("class"))}>{k.name}</button> / </>}<b>{chat?.title ?? "New chat"}</b></>;
-            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : null}</div>
+            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : <b>{{ tools: "All tools", voice: "Write Like Me", friends: "Friends", library: "Library", settings: "Settings", class: cls?.name ?? "" }[place as string] ?? ""}</b>}</div>
             {mic && (
               <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
                 <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>
               </button>
             )}
-            <span className={`bx-state ${school === "School connected" ? "ok" : ""}`}>{school}</span>
+            {school === "School signed out" || school === "School not connected" ? <button className="bx-state bx-link" onClick={connect} title={school === "School signed out" ? "Sign back in" : "Connect your school"}>{school}. {school === "School signed out" ? "Sign in" : "Connect"}</button> : <span className={`bx-state ${school === "School connected" ? "ok" : ""}`}>{school}</span>}
           </header>
           {place === "home" ? (
             <div className="bx-home">
@@ -950,6 +1035,17 @@ export default function HomeApp() {
               />
               {box}
               {!deploying && rooms}
+              {!deploying && !room && screens.length > 0 && (
+                <div className="bx-resume" role="group" aria-label="Pick up where you left off">
+                  <span>Pick up</span>
+                  {screens.slice(0, 2).map((x) => (
+                    <button key={x.id} onClick={() => toScreen({ id: x.id })}>
+                      <b>{x.friend ? `You and ${x.friend}` : "Your screen"}</b> {[x.className, x.topic].filter(Boolean).join(", ")}
+                    </button>
+                  ))}
+                  {review && <button onClick={() => (setToolCourse(review.name), send(`Quiz me on what I'm shaky on in ${review.name}`))}><b>{review.n} to review</b> {review.name}</button>}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -957,7 +1053,7 @@ export default function HomeApp() {
                 {place === "class" && cls ? classPage(rooms) : pages}
                 {place === "tools" && <ToolsPage first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
-                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
+                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} open={openScreen} onOpened={() => setOpenScreen(null)} start={withFriend} onStarted={() => setWithFriend(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
                 {place === "library" && <LibraryPage chats={chats} onChat={(id) => (setChatId(id), setView("chat"))} onLink={(u) => M.openUrl(u)} work={workItems} notes={libNotes} sets={libSets} classes={classes} openId={openWork} onOpen={setOpenWork} onRemove={(id) => void M.work.remove(id)} onSay={send} />}
               </div>
               {hasBox && <div className="bx-ask">{box}</div>}
@@ -970,7 +1066,7 @@ export default function HomeApp() {
   }
 
   // ---------------- what both looks share: the pages, and what lies over them ----------------
-  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} work={workItems.filter((w) => w.classId === cls!.id)} onWork={(id) => (setOpenWork(id), setView("library"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
+  const classPage = (tools?: React.ReactNode) => <ClassPage key={tools ? cls!.id : undefined} tools={tools} onStart={startItem} screens={screens.filter((x) => x.className.toLowerCase() === cls!.name.toLowerCase())} onScreen={toScreen} onFriend={() => (setWithFriend(cls!.name), setView("friends"))} work={workItems.filter((w) => w.classId === cls!.id)} onWork={(id) => (setOpenWork(id), setView("library"))} cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={tools && !due ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   const pages = (
     <>
       {DEMO && (
@@ -1099,7 +1195,7 @@ export default function HomeApp() {
                     </button>
                   )}
                   <button className="hb-ghost" onClick={dismissWelcome}>
-                    {next ? "Show me Home base" : "Got it"}
+                    {next ? "Show me around" : "Got it"}
                   </button>
                 </div>
               </div>
@@ -1140,12 +1236,12 @@ export default function HomeApp() {
 
           {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
 
-          {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
+          {online && (welcomed || base) && !dueErr && due && duePending === 0 && !thisWeek.length && (
             <section className="hb-clear" aria-label="Nothing due this week">
               <MiloFrog size={96} mood="happy" outfit={outfit} />
               <div className="hb-cleartext">
                 <h2>You're clear for the next 7 days.</h2>
-                <p>{growth.streak ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
+                <p>{growth.streak && !base ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
                 <div className="hb-clearlist">
                   {laterDue.map((d) => (
                     <button key={d.title + d.due} onClick={() => send(`Start ${d.title} for ${d.course}`)}>
@@ -1159,7 +1255,7 @@ export default function HomeApp() {
                   </button>
                   <button onClick={() => send("Lock in for 25 minutes")}>
                     <span>Lock in for 25 minutes</span>
-                    <em>+{XP.focusDay} XP</em>
+                    <em>{base ? "Quiet, no pings" : `+${XP.focusDay} XP`}</em>
                   </button>
                 </div>
               </div>
@@ -1172,7 +1268,7 @@ export default function HomeApp() {
                 <i className={working ? "hb-live" : "hb-idle"} aria-hidden="true" />
                 MILO · {paused?.on ? "PAUSED" : working ? "LIVE" : "READY"}
               </span>
-              <span className="hb-muted">{running.length ? `${running.length} running` : "Say or type anything"}</span>
+              <span className="hb-muted">{running.length ? `${running.length} running` : base ? "Nothing running" : "Say or type anything"}</span>
             </div>
             {running.map((r, i) => (
               <div className="hb-job" key={i}>
@@ -1192,8 +1288,8 @@ export default function HomeApp() {
             <div className="hb-job">
               <span className="hb-dotok" aria-hidden="true" />
               <span className="hb-jobtext">
-                <b>Keeping an eye on D2L</b>
-                <em> · warns you before anything's due</em>
+                <b>{school === "School connected" ? "Keeping an eye on D2L" : school}</b>
+                <em> · {school === "School connected" ? "warns you before anything's due" : "I can't see what's due until it's connected"}</em>
               </span>
               <span className="hb-bar" aria-hidden="true">
                 <i style={{ width: "100%", background: "#2E2A3D" }} />
@@ -1320,7 +1416,7 @@ export default function HomeApp() {
             <section className="hb-card" aria-label="This week">
               <div className="hb-cardhead">
                 <span className="hb-kicker">COMING UP</span>
-                <span className="hb-muted">tap one to start it</span>
+                <span className="hb-muted">click one to start it</span>
               </div>
               {week.slice(0, 7).map((d, i) => (
                 <div key={i}>
@@ -1335,7 +1431,7 @@ export default function HomeApp() {
                   </span>
                   <span className="hb-time2">{timeOf(d.due_iso)}</span>
                 </button>
-                {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={startItem} />}
+                {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={startItem} />}
                 </div>
               ))}
               {due && !week.length && <p className="hb-empty">{duePending > 0 ? "Still checking D2L…" : "Nothing due in the next 10 days."}</p>}
@@ -1356,6 +1452,7 @@ export default function HomeApp() {
                 <p>I can see your classes, your due dates and your notes, and I can do the work, not just talk about it.</p>
               </div>
             )}
+            {base && !!chat?.files?.length && <p className="bx-using">Using {chat.files.map((f) => f.title).join(", ")}</p>}
             {chat?.messages.map((m, i) =>
               m.role === "user" ? (
                 <div key={i} className="hb-you">
@@ -1539,7 +1636,7 @@ export default function HomeApp() {
           <section className="hb-card" aria-label="Moments Milo remembers">
             <div className="hb-cardhead">
               <span className="hb-kicker">MOMENTS MILO REMEMBERS</span>
-              <span className="hb-muted">tap one to share it</span>
+              <span className="hb-muted">click one to share it</span>
             </div>
             {moments.map((m) => (
               <div key={m.id} className="hb-moment">
@@ -1628,7 +1725,7 @@ export default function HomeApp() {
             <div className="hb-set">
               <div>
                 <b>Demo mode</b>
-                <span>Show Home base with a sample student's week. Good for showing friends or filming Milo without your real classes on screen.</span>
+                <span>Shows a sample student's week, so your own classes and grades aren't on screen.</span>
               </div>
               <button role="switch" aria-checked={DEMO} aria-label="Demo mode" className={`hb-switch ${DEMO ? "on" : ""}`} onClick={() => setDemo(!DEMO)}>
                 <i aria-hidden="true" />
@@ -2007,7 +2104,7 @@ export default function HomeApp() {
             <div className="hb-set">
               <div>
                 <b>Shortcuts</b>
-                <span>Talk to Milo: ⌘⇧Space · Look at my screen: ⌘⇧Y · Pick an area: ⌘⇧2 · Open Home base: ⌘⇧H · Search: ⌘K</span>
+                <span>Talk to Milo: ⌘⇧Space · Look at my screen: ⌘⇧Y · Pick an area: ⌘⇧2 · Open Aevos: ⌘⇧H · Search: ⌘K</span>
               </div>
             </div>
             <div className="hb-set">
@@ -2662,7 +2759,7 @@ function RulesCard({ cls }: { cls: Klass }) {
       <div className="hb-set">
         <div>
           <b>Follow my syllabus AI rules</b>
-          <span>{busy ? "Reading your syllabus… (a few seconds)" : r ? (r.quote ? RULE_DOES[r.level] : "On, but I still need the syllabus. See below.") : "Off. Milo works like any AI tool here. Turn on and he'll read this class's syllabus and follow its AI policy."}</span>
+          <span>{busy ? "Reading your syllabus… (a few seconds)" : r ? (r.quote ? RULE_DOES[r.level] : "On, but I still need the syllabus. See below.") : "Off. Turn this on and Milo reads this class's syllabus and follow its AI policy."}</span>
         </div>
         <button role="switch" aria-checked={!!r} aria-label="Follow my syllabus AI rules" disabled={busy} className={`hb-switch ${r ? "on" : ""}`} onClick={() => void toggle()}>
           <i aria-hidden="true" />
@@ -2706,30 +2803,31 @@ function RulesCard({ cls }: { cls: Klass }) {
 }
 
 /** Tap an assignment, then pick how: Milo helps, does it, or teaches it first. */
-function StartChoice({ item, onPick }: { item: { title: string; course: string; due: string }; onPick: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string }) => void }) {
+function StartChoice({ item, onPick }: { item: { title: string; course: string; due: string; kind?: string }; onPick: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string; kind?: string }) => void }) {
   const go = (kind: "together" | "do" | "teach") => onPick(kind, item);
+  if (onlyTeach(item))
+    return (
+      <div className="hb-choice" role="group" aria-label={`Get ready for ${item.title}`}>
+        <button className="hb-primary" onClick={() => go("teach")}>Get me ready for it</button>
+        <span className="hb-muted">You take this one yourself.</span>
+      </div>
+    );
   return (
     <div className="hb-choice" role="group" aria-label={`Start ${item.title}`}>
-      <button className="hb-primary" onClick={() => go("together")}>
-        Help me do it
-      </button>
-      <button className="hb-ghost" onClick={() => go("do")}>
-        Do it for me
-      </button>
-      <button className="hb-ghost" onClick={() => go("teach")}>
-        Teach me first
-      </button>
+      <button className="hb-primary" onClick={() => go("together")}>Help me do it</button>
+      <button className="hb-ghost" onClick={() => go("do")}>Do it for me</button>
+      <button className="hb-ghost" onClick={() => go("teach")}>Teach me first</button>
     </div>
   );
 }
 
 /** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
-function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onFriend?: () => void; /** what Milo worked out for this class, newest first */ work?: WorkItem[]; onWork?: (id: string) => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+function ClassPage({ onStart, screens = [], onScreen, tools, onFriend, work = [], onWork, cls, grade, due, checking = 0, chats, onAsk, onChat }: { /** the new Home base: the rooms, already on this class */ tools?: React.ReactNode; onStart?: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string; kind?: string }) => void; screens?: (Screen & { friend?: string })[]; onScreen?: (to: { id: string } | { className: string; topic?: string }) => void; onFriend?: () => void; /** what Milo worked out for this class, newest first */ work?: WorkItem[]; onWork?: (id: string) => void; cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
   useEffect(() => {
-    void M.kit.notes().then((n) => setNotes(n.filter((x) => x.course === cls.name || x.course.startsWith(cls.name.split(" ")[0])).slice(0, 6)));
+    void M.kit.notes().then((n) => setNotes(n.filter((x) => x.course === cls.name || x.course.startsWith(`${cls.name} `) || cls.name.startsWith(`${x.course} `)).slice(0, 6)));
     void M.lib.list({ classId: cls.id, app: "study" }).then((l) => setSets(l.slice(0, 6) as { id: string; title: string; data: unknown }[]));
   }, [cls.id, cls.name]);
   const [about, setAbout] = useState<ClassMemory | null>(null); // the heart (src/main/classMemory.ts), for the new Home base
@@ -2760,7 +2858,7 @@ function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checki
                 </span>
                 <span />
               </button>
-              {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={(kind, item) => (setPick(null), M.home.action({ kind, item }))} />}
+              {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(kind, item) => (setPick(null), onStart ? onStart(kind, item) : M.home.action({ kind, item }))} />}
             </div>
           ))}
           {!due.length && <p className="hb-empty">{checking > 0 ? "Still checking D2L…" : "Nothing due right now."}</p>}
@@ -2794,12 +2892,29 @@ function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checki
       {!tools && <RulesCard cls={cls} />}
       {tools && dueCard}
       {tools}
-      {tools && onFriend && (
-        <button className="bx-withfriend" onClick={onFriend}>
-          <b>Study with a friend</b>
-          <small>Send a code. You two and Milo, in one room</small>
-        </button>
+      {tools && onScreen && onFriend && (
+        <section className="bx-list bx-screens" aria-label="Open screens for this class">
+          <h2>Open screen</h2>
+          <div className="bx-ways">
+            <button onClick={() => onScreen({ className: cls.name })}>
+              <b>Just me</b>
+              <small>Drop in files, draw, let Milo teach on it</small>
+            </button>
+            <button onClick={onFriend}>
+              <b>With a friend</b>
+              <small>Send a code. You two and Milo, on one screen</small>
+            </button>
+          </div>
+          {screens.slice(0, 5).map((x) => (
+            <button key={x.id} onClick={() => onScreen({ id: x.id })}>
+              <b>{x.topic || "No topic yet"}</b>
+              <span>{x.friend ? `With ${x.friend}` : "Just you"}</span>
+              <em>{new Date(x.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</em>
+            </button>
+          ))}
+        </section>
       )}
+      {tools && <RulesCard cls={cls} />}
       {tools && work.length > 0 && (
         <section className="bx-list bx-classwork" aria-label="Your work in this class">
           <h2>Your work</h2>
@@ -2850,7 +2965,7 @@ function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checki
               <i style={{ background: cls.color }} aria-hidden="true" />
               <span className="hb-duetext">
                 <b>{n.title}</b>
-                <em>tap to get quizzed on it</em>
+                <em>click to get quizzed on it</em>
               </span>
               <span />
             </button>
@@ -2865,15 +2980,15 @@ function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checki
             <span className="hb-muted">{sets.length} sets</span>
           </div>
           {sets.map((s) => (
-            <div key={s.id} className="hb-due">
+            <button key={s.id} className="hb-due" onClick={() => onAsk(`Quiz me on ${s.title.replace(/^Lesson: /, "")}`)}>
               <span className="hb-when">SET</span>
               <i style={{ background: cls.color }} aria-hidden="true" />
               <span className="hb-duetext">
                 <b>{s.title}</b>
-                <em>{cards(s.data)} cards</em>
+                <em>{cards(s.data)} cards. Click to get quizzed</em>
               </span>
               <span />
-            </div>
+            </button>
           ))}
           {!sets.length && <p className="hb-empty">Flashcards from lectures and study sessions land here.</p>}
         </section>
@@ -2899,7 +3014,6 @@ function ClassPage({ tools, onFriend, work = [], onWork, cls, grade, due, checki
         </section>
         )}
       </div>
-      {tools && <RulesCard cls={cls} />}
     </div>
   );
 }

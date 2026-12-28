@@ -1,0 +1,134 @@
+// A file the student picked or dropped, turned into words Milo can read, in parts with a name ("Page 3", "Slide 2", "Sheet1").
+// Everything happens on this Mac. Said plainly when one can't be read. The window hands over the bytes, never a path.
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { log as bb } from "./blackbox";
+import { fileKind, looksLikeText, plainText, pptxText, unxml, zipEntries } from "./officeText";
+import { pdfPages } from "./pdfText";
+import { docxText } from "./syllabus";
+
+export const FILE_MAX = 40 * 1024 * 1024;
+export type Part = { label: string; text: string };
+export type FileWords =
+  | { ok: true; title: string; kind: "pdf" | "slides" | "word" | "sheet" | "text"; parts: Part[]; /** pages that are pictures: they can still be put up as pictures */ scan?: true; /** what was left out */ cut?: string }
+  | { ok: true; title: string; kind: "picture"; parts: []; /** a picture this window can't open, made into one it can */ src?: string }
+  | { ok: false; title: string; why: string };
+
+const PART = 3000, ALL = 400_000;
+/** Long words in pieces of about a page, cut between paragraphs. (pure) */
+export function inParts(text: string, name = "Part"): Part[] {
+  const out: string[] = [];
+  let now = "";
+  for (const p of text.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().split(/\n(?=\n)|\n/)) {
+    if (now.length + p.length > PART && now.trim()) (out.push(now.trim()), (now = ""));
+    let rest = p;
+    while (rest.length > PART) (out.push(rest.slice(0, PART)), (rest = rest.slice(PART)));
+    now += `${rest}\n`;
+  }
+  if (now.trim()) out.push(now.trim());
+  return out.map((t, i) => ({ label: out.length > 1 ? `${name} ${i + 1}` : "", text: t }));
+}
+/** A spreadsheet's cells, a row a line. Formulas show what they worked out to. Bounded like the slides. */
+export function xlsxSheets(buf: Buffer): Part[] {
+  const files = zipEntries(buf);
+  let left = 40e6;
+  const read = (n: string) => {
+    const f = files.get(n);
+    if (!f || left <= 0) return "";
+    try {
+      const raw = f.method === 0 ? f.data() : zlib.inflateRawSync(f.data(), { maxOutputLength: Math.min(15e6, left) });
+      left -= raw.length;
+      return raw.toString("utf8");
+    } catch {
+      return "";
+    }
+  };
+  const tag = (x: string, t: string) => [...x.matchAll(new RegExp(`<${t}(?: [^>]*)?>([^<]*)</${t}>`, "g"))].map((m) => unxml(m[1])).join("");
+  const shared = read("xl/sharedStrings.xml").split("</si>").map((s) => tag(s, "t"));
+  const names = [...read("xl/workbook.xml").matchAll(/<sheet [^>]*?name="([^"]*)"/g)].map((m) => unxml(m[1]));
+  const num = (n: string) => Number(/(\d+)\.xml$/.exec(n)?.[1] ?? 0);
+  return [...files.keys()]
+    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+    .sort((a, b) => num(a) - num(b))
+    .slice(0, 20)
+    .flatMap((n, i) => {
+      const rows = read(n).split("</row>").slice(0, 2000).map((row) =>
+        row
+          .split("</c>")
+          .flatMap((c) => {
+            const at = c.lastIndexOf("<c ");
+            if (at < 0) return [];
+            const cell = c.slice(at), t = /^<c [^>]*?\bt="(\w+)"/.exec(cell)?.[1], v = tag(cell, "v");
+            const text = t === "s" ? shared[Number(v)] ?? "" : t === "inlineStr" ? tag(cell, "t") : v;
+            const ref = /\br="([A-Z]+\d+)"/.exec(cell)?.[1] ?? "";
+            return text.trim() ? [`${ref}: ${text.trim()}`] : [];
+          })
+          .join(" | ")
+      );
+      const text = rows.filter(Boolean).join("\n").slice(0, 60_000);
+      return text ? [{ label: names[i] || `Sheet ${i + 1}`, text }] : [];
+    });
+}
+const run = (cmd: string, args: string[]) => new Promise<string | null>((go) => execFile(cmd, args, { maxBuffer: 50e6, timeout: 20_000 }, (e, out) => go(e ? null : String(out))));
+/** Run one of the Mac's own tools on the bytes, in a private folder that is gone afterwards. */
+async function withFile<T>(buf: Buffer, ext: string, f: (file: string, dir: string) => Promise<T>): Promise<T> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "milo-file-"));
+  try {
+    const file = path.join(dir, `in.${ext}`);
+    await fs.promises.writeFile(file, buf, { mode: 0o600 });
+    return await f(file, dir);
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+const PICTURES = /^(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/;
+
+export async function fileWords(name: string, buf: Buffer): Promise<FileWords> {
+  const base = path.basename(String(name ?? "")).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 200);
+  const ext = path.extname(base).slice(1).toLowerCase(), title = (ext ? base.slice(0, -ext.length - 1) : base).trim() || "A file";
+  const no = (why: string): FileWords => ({ ok: false, title: base || title, why });
+  if (!buf.length) return no("It's empty.");
+  if (buf.length > FILE_MAX) return no("It's too big. 40 MB is the most I can read.");
+  const done = (kind: "pdf" | "slides" | "word" | "sheet" | "text", parts: Part[], more: { scan?: true; cut?: string } = {}): FileWords => {
+    let left = ALL;
+    const kept = parts.filter((p) => p.text.trim()).flatMap((p) => (left > 0 ? [{ label: p.label, text: p.text.slice(0, (left -= p.text.length) < 0 ? p.text.length + left : undefined) }] : []));
+    if (!kept.length && !more.scan) return no("I couldn't find any words in it.");
+    bb("file", "read", { kind, parts: kept.length, bytes: buf.length, scan: !!more.scan });
+    return { ok: true, title, kind, parts: kept, ...more, ...(left <= 0 && !more.cut ? { cut: "It's very long. I kept the first part." } : {}) };
+  };
+  try {
+    if (PICTURES.test(ext)) {
+      if (!/^(heic|heif|tiff?|bmp)$/.test(ext)) return { ok: true, title, kind: "picture", parts: [] }; // (the window opens it itself)
+      const src = await withFile(buf, ext, async (f, dir) => ((await run("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "2000", f, "--out", path.join(dir, "out.jpg")])) === null ? null : fs.promises.readFile(path.join(dir, "out.jpg")).catch(() => null)));
+      return src ? { ok: true, title, kind: "picture", parts: [], src: `data:image/jpeg;base64,${src.toString("base64")}` } : no("I couldn't open that picture.");
+    }
+    const kind = fileKind(buf, ext);
+    if (kind === "pdf") {
+      const r = await pdfPages(buf);
+      if (r.why === "locked") return no("It's locked with a password. Save a copy without one, then add that.");
+      const pages = r.pages.map((t, i) => ({ label: `Page ${i + 1}`, text: t }));
+      if (r.why && r.why !== "scanned" && !pages.some((p) => p.text.trim())) return no("I couldn't open it. The file looks damaged.");
+      return done("pdf", pages, { ...(r.why === "scanned" ? { scan: true as const } : {}), ...(r.cut ? { cut: `I read ${r.cut.read} of its ${r.total} pages.` } : {}) });
+    }
+    if (kind === "pptx") return done("slides", (await pptxText(buf)).split(/\n\n(?=Slide \d+: )/).map((s) => ({ label: /^Slide \d+/.exec(s)?.[0] ?? "", text: s.replace(/^Slide \d+: /, "") })));
+    if (kind === "docx" || /^(docx?|rtf|odt)$/.test(ext)) {
+      const text = (kind === "docx" && docxText(buf)) || (await withFile(buf, ext || "docx", (f) => run("/usr/bin/textutil", ["-convert", "txt", "-stdout", f]))) || "";
+      return done("word", inParts(text));
+    }
+    if (/^xls[xm]$/.test(ext)) return done("sheet", xlsxSheets(buf));
+    if (/^(pages|key|numbers)$/.test(ext)) return no(`I can't open ${ext === "key" ? "Keynote" : ext === "pages" ? "Pages" : "Numbers"} files. In that app: File, Export To, PDF. Then add the PDF.`);
+    if (/^(ppt|xls)$/.test(ext)) return no("That's an older Office file. Open it, save it as a new one or a PDF, then add that.");
+    if (kind === "text") {
+      const raw = buf.toString("utf8");
+      const text = /^html?$/.test(ext) ? plainText(buf) : ext === "csv" || ext === "tsv" ? raw : looksLikeText(raw) || (/^(txt|md|tex|py|js|java|c|cpp|r|sql|json)$/.test(ext) && !raw.includes("\u0000") && !raw.includes("\ufffd")) ? raw : "";
+      if (text.trim()) return done("text", inParts(text));
+    }
+    return no("I can read PDF, Word, PowerPoint, Excel, text files and pictures.");
+  } catch (e) {
+    bb("file", "failed", { error: (e as Error).name });
+    return no("I couldn't open it. The file looks damaged.");
+  }
+}

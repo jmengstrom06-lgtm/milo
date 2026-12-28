@@ -115,7 +115,7 @@ export function createTray(h: TrayHooks) {
         ...(h.micToggle
           ? [{ label: h.micLive?.() ? "Stop listening (mic is on)" : "Start listening", accelerator: "CommandOrControl+Shift+0", click: () => h.micToggle?.() }]
           : []),
-        { label: "Open Home base", accelerator: "CommandOrControl+Shift+H", click: () => h.home?.() },
+        { label: "Open Aevos", accelerator: "CommandOrControl+Shift+H", click: () => h.home?.() },
         { label: "What Milo did…", click: () => h.activity?.() },
         { label: "Send feedback…", click: () => h.feedback?.() },
         { type: "separator" },

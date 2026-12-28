@@ -60,4 +60,4 @@ export function setPause(on: boolean, minutes?: number, onPause?: () => void): P
   return state;
 }
 
-export const PAUSED_TEXT = "I'm paused, so I'm not looking at your screen or listening. Turn me back on in Home base whenever you want.";
+export const PAUSED_TEXT = "I'm paused, so I'm not looking at your screen or listening. Turn me back on in Aevos whenever you want.";

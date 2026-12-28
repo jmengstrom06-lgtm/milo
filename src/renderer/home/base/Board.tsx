@@ -24,8 +24,9 @@ export default forwardRef<BoardHandle, {
   /** erased with the keyboard or the eraser: a card is taken off its own way */
   onEraseCard: (item: string) => void;
   milos: [string, string];
-  onImage: (f: Blob, at: { x: number; y: number }) => void;
-}>(function Board({ sync, pick, setPick, friend, card, onEraseCard, milos, onImage }, ref) {
+  /** files dropped on the screen, and where */
+  onFiles: (f: File[], at: { x: number; y: number }) => void;
+}>(function Board({ sync, pick, setPick, friend, card, onEraseCard, milos, onFiles }, ref) {
   const box = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null);
   const [v, setV] = useState<View>({ x: 0, y: 0, z: 1 });
   const vv = useRef(v);
@@ -142,7 +143,7 @@ export default forwardRef<BoardHandle, {
     if (!edit) return;
     const e = edit;
     setEdit(null);
-    const words = "text" in e.data ? e.data.text.trim() : "x", empty = !words && (e.data.t === "text" || (e.data.t === "note" && !e.was));
+    const words = "text" in e.data ? (e.data.text ?? "").trim() : "x", empty = !words && (e.data.t === "text" || (e.data.t === "note" && !e.was));
     if (empty) return e.was ? sync.change([{ id: e.id, before: e.was, after: null }]) : undefined;
     if (JSON.stringify(e.was) !== JSON.stringify(e.data)) sync.change([{ id: e.id, before: e.was, after: e.data }]);
   };
@@ -428,8 +429,7 @@ export default forwardRef<BoardHandle, {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
-        if (f) onImage(f, at(e));
+        if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files], at(e));
       }}
     >
       <div ref={world} className={`bb-world${glide ? " glide" : ""}`} style={{ transform: `scale(${v.z}) translate(${-v.x}px, ${-v.y}px)` }}>

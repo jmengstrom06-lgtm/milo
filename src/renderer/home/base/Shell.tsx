@@ -7,10 +7,11 @@ import type { LibItem, Note } from "../../kit/types";
 import Rich, { isRich } from "./Rich";
 import { Speaking, useDictation, joined } from "./Dictate";
 import { classOfChat, findChats, has, newest, type PastChat } from "./chats";
-import { findTools, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
+import { type Attached, type ChatFile, Tags } from "./Attach";
+import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
-type Item = { title: string; course: string; due: string; due_iso?: string };
+type Item = { title: string; course: string; due: string; due_iso?: string; kind?: string };
 type Cls = { id: string; name: string };
 
 const P: Record<string, ReactNode> = {
@@ -29,6 +30,7 @@ const P: Record<string, ReactNode> = {
   next: <path d="M9 5l7 7-7 7" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   check: <path d="M5 12.500l4.500 4.500L19 7.500" />,
+  file: <path d="M19 11.500l-7.300 7.300a4.600 4.600 0 0 1-6.500-6.500l8-8a3.100 3.100 0 0 1 4.400 4.400l-8 8a1.500 1.500 0 0 1-2.200-2.200l7.300-7.300" />,
   dots: (<><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></>),
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
   duo: (<><circle cx="8.500" cy="9" r="3" /><circle cx="16.500" cy="10" r="2.400" /><path d="M3.500 19c.5-3.500 2.300-5 5-5s4.500 1.500 5 5M15.500 14.600c2.700-.4 4.500 1 5 4.400" /></>),
@@ -288,6 +290,10 @@ export function AskBox(p: {
   setDraft: (t: string) => void;
   placeholder: string;
   onSend: (t: string) => void;
+  /** files being added, and the ones this chat already uses */
+  files: Attached;
+  using: ChatFile[];
+  onUnuse: (id: string) => void;
   onScreen: () => void;
   onVoice: () => void;
   M: Window["milo"];
@@ -311,6 +317,7 @@ export function AskBox(p: {
   const [item, setItem] = useState<Item | null>(p.picked);
   const [how, setHow] = useState<Kind>("together");
   const own = p.draft.trim();
+  const can = !!own || (!p.deploy && p.files.list.length > 0); // a file alone is a question too
   const d = useDictation(p.M, p.paused, (t) => (p.setDraft(joined(p.draft, t)), window.setTimeout(() => p.inputRef.current?.focus(), 30)), p.onRecording);
   const talk = !!p.talking;
   useEffect(() => {
@@ -346,7 +353,7 @@ export function AskBox(p: {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (p.deploy) go();
-      else p.onSend(p.draft);
+      else if (!p.files.reading) p.onSend(p.draft);
     }
   };
   const last = p.talking?.lines.at(-1);
@@ -364,10 +371,12 @@ export function AskBox(p: {
     );
   return (
     <section className="bx-box" ref={(el) => void (p.boxRef.current = el)} aria-label={p.deploy ? "Send Milo to do something" : "Message Milo"}>
+      {!p.deploy && <Tags a={p.files} using={p.using} onDrop={p.onUnuse} />}
+      {p.files.input}
       <label htmlFor="bx-ask" className="hb-sr">
         Message Milo
       </label>
-      <textarea id="bx-ask" ref={p.inputRef} rows={1} value={p.draft} placeholder={p.deploy ? "Or tell him in your own words" : p.placeholder} onChange={(e) => p.setDraft(e.target.value)} onKeyDown={key} />
+      <textarea id="bx-ask" ref={p.inputRef} rows={1} value={p.draft} placeholder={p.deploy ? "Or tell him in your own words" : p.placeholder} onChange={(e) => p.setDraft(e.target.value)} onPaste={(e) => !p.deploy && e.clipboardData.files.length > 0 && (e.preventDefault(), void p.files.add([...e.clipboardData.files]))} onKeyDown={key} />
       {p.deploy && (
         <div className="bx-mission">
           {!own && (
@@ -388,8 +397,8 @@ export function AskBox(p: {
             <div className="bx-pick" role="group" aria-label="How far">
               <span>How far</span>
               <div>
-                {HOW.map(([k, label]) => (
-                  <button key={k} aria-pressed={how === k} onClick={() => setHow(k)}>
+                {HOW.filter(([k]) => k === "teach" || !item || !onlyTeach(item)).map(([k, label]) => (
+                  <button key={k} aria-pressed={how === k || (!!item && onlyTeach(item))} onClick={() => setHow(k)}>
                     {label}
                   </button>
                 ))}
@@ -411,6 +420,9 @@ export function AskBox(p: {
       {!p.deploy && (d.on || d.busy) && <Speaking d={d} />}
       {!p.deploy && !d.on && !d.busy && (
         <div className="bx-row">
+          <button className="bx-ic" onClick={p.files.pick} aria-label="Add files" title="Add files from your Mac, or drop them here">
+            <Icon k="file" size={20} />
+          </button>
           <button className="bx-ic" onClick={p.onScreen} aria-label="Look at my screen" title="Look at my screen">
             <Icon k="screen" size={20} />
           </button>
@@ -428,13 +440,13 @@ export function AskBox(p: {
           <button className="bx-ic" onClick={d.start} aria-label="Speak into the box" title="Speak, and your words show up here">
             <Icon k="mic" size={20} />
           </button>
-          {!own && !p.out && (
+          {!can && !p.out && (
             <button className="bx-withmilo" onClick={p.onVoice} title="Talk with Milo out loud">
               <Icon k="voice" size={18} /> Talk to Milo
             </button>
           )}
-          {own ? (
-            <button className="bx-ic bx-send" onClick={() => p.onSend(p.draft)} aria-label="Send">
+          {can ? (
+            <button className="bx-ic bx-send" onClick={() => p.onSend(p.draft)} disabled={p.files.reading > 0} aria-label="Send">
               <Icon k="up" size={19} />
             </button>
           ) : (
@@ -597,7 +609,7 @@ export function LibraryPage({ chats, onChat, onLink, work, notes, sets, classes,
           {sets.slice(0, 60).map((s) => (
             <button key={s.id} onClick={() => onSay(`Quiz me on ${s.title.replace(/^Lesson: /, "")}`)}>
               <b>{s.title}</b>
-              <span>Tap to get quizzed on it</span>
+              <span>Click to get quizzed on it</span>
               <em>{[nameOf(s.classId), day(s.updated)].filter(Boolean).join(", ")}</em>
             </button>
           ))}

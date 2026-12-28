@@ -58,7 +58,7 @@ export function tame(v: unknown, deep = 0): unknown {
   return Object.fromEntries(Object.entries(v).filter(([k]) => !/^(toString|valueOf|toJSON|constructor|__proto__|then|\$\$typeof)$/.test(k)).slice(0, 50).map(([k, x]) => [k, tame(x, deep + 1)]));
 }
 export type RoomThing = { id: string; kind: RoomKind; title: string; data: Record<string, unknown>; mine: boolean; by: string; at: string; shown: boolean; myAnswer?: unknown; theirAnswer?: unknown };
-export type RoomView = { id: string; className: string; topic: string; myName: string; friend: string; waiting: { id: string; name: string } | null; creator: boolean; full: boolean; lines: RoomLine[]; things: RoomThing[] };
+export type RoomView = { id: string; className: string; topic: string; myName: string; friend: string; waiting: { id: string; name: string } | null; creator: boolean; full: boolean; /** my own screen, on this Mac: nobody else is ever in it */ alone?: true; lines: RoomLine[]; things: RoomThing[] };
 /** One thing on the open screen. data null: erased. */
 export type BoardThing = { id: string; rev: number; who: "me" | "friend" | "milo"; data: Shape | null; m?: MiloMark };
 export type RoomRow = { id: string; className: string; topic: string; friend: string; waiting: boolean; /** someone with my code wants to come in */ knock: string; at: string };
@@ -83,7 +83,7 @@ export const SAYS: Record<string, string> = {
   not_in_room: "This room is closed, or you're not in it any more.",
   not_creator: "Only the one who started the room can close it.",
   too_many_messages: "This room is full of messages. Start a new one.",
-  too_many_items: "There are 50 things on the table. Take one off first.",
+  too_many_items: "There are 200 things in this room. Take some off first.",
   screen_full: "This screen is full. Erase some things, or start a new room.",
   bad_shapes: "That can't go on the screen.",
   already_revealed: "You both answered already.",

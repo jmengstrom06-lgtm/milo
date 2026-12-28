@@ -438,9 +438,9 @@ select public.study_room_invite(:'room') ->> 'code' as code \gset
 select t.be('d');
 select t.is(public.study_room_join(:'code', 'Dee') ->> 'error', 'too_many_rooms', 'joining counts too');
 select t.be('a');
-insert into public.study_room_items (room_id, kind, title, data) select :'room', 'cards', 'c' || g, '{}' from generate_series(1, 50) g;
+insert into public.study_room_items (room_id, kind, title, data) select :'room', 'cards', 'c' || g, '{}' from generate_series(1, 200) g;
 select t.fails(format('insert into public.study_room_items (room_id, kind, title, data) values (%L, %L, %L, %L)', :'room', 'cards', 'x', '{}'), 'too_many_items');
-insert into public.study_room_messages (room_id, body) select :'room', 'm' || g from generate_series(1, 1000) g;
+insert into public.study_room_messages (room_id, body) select :'room', 'm' || g from generate_series(1, 5000) g;
 select t.fails(format('insert into public.study_room_messages (room_id, body) values (%L, %L)', :'room', 'x'), 'too_many_messages');
 
 -- ---- a deleted account ------------------------------------------------------------------------------------------

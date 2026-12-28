@@ -282,8 +282,8 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
       ) : (
         <div className="bx-ways">
           <button onClick={() => setTalk(true)}>
-            <b>Talk to Milo</b>
-            <small>Five questions, about 5 minutes</small>
+            <b>Answer five questions out loud</b>
+            <small>About 5 minutes</small>
           </button>
           <button disabled={!!busy} onClick={() => void files()}>
             <b>Add your papers</b>
@@ -455,7 +455,7 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
           )}
         </section>
       )}
-      <p className="bx-fine">Kept in one file on this Mac. Milo's AI reads your pieces when you press Learn, and a few passages each time he writes for you. Read every change before you use it. No promises about AI detectors.</p>
+      <p className="bx-fine">Kept in one file on this Mac. Milo's AI reads your pieces when you press Learn, and a few passages each time he writes for you. Read every change before you use it, and follow your class's rules on AI.</p>
     </div>
   );
 }
