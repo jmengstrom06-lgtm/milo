@@ -34,10 +34,14 @@ const EXPECTED = {
   full: { writing: 0.11, doc: 0.55, classes: 0.27, assignments: 1.62, area: 0.06, guide: 0.38, sweep: 0.78, student: 0.75, crowd: 1.0, router: 0.02, preflight: 0.1 },
   pr: { writing: 0.06, doc: 0.2, classes: 0.1, assignments: 1.13, area: 0.06, guide: 0.19, sweep: 0.39, student: 0.35, crowd: 0.65, router: 0.02 },
 };
+/** Checks run by hand (preflight-eval.yml, "bench"). aevos counts at its own hard stop, so it can never take a cap past its line; rooms at
+ *  what it writes down (three answers at $0.05). Apart from the table above: that one is also the nightly's list. */
+const BY_HAND = { aevos: 0.5, rooms: 0.15 };
 /** A nightly sample: 20% of each category with at least one per category, so about a third of the cost. */
 const SAMPLE_SHARE = 0.35;
 function expectedCost(mode, suites) {
   const one = (s) => {
+    if (Object.prototype.hasOwnProperty.call(BY_HAND, s)) return BY_HAND[s];
     if (mode === "sample") return (EXPECTED.full[s] ?? 1) * SAMPLE_SHARE;
     const t = mode === "pr" ? EXPECTED.pr : EXPECTED.full;
     return t[s] ?? 1;
@@ -219,7 +223,8 @@ function jobCost(workflow, name) {
   // a nightly suite's job is named after the suite; its mode isn't in the name, so it counts as full (the safe side)
   if (workflow === "nightly" && Object.prototype.hasOwnProperty.call(EXPECTED.full, n)) return expectedCost("full", [n]);
   if (workflow === "checks" && n === "checks") return expectedCost("pr", ["router"]);
-  if (workflow === "preflight-eval" && n === "preflight") return expectedCost("full", ["preflight"]);
+  if (workflow === "preflight-eval" && n === "preflight") return BY_HAND.aevos; // (its name doesn't say which bench: the dearer one)
+  if (workflow === "preflight-eval" && n === "rooms") return BY_HAND.rooms;
   return UNKNOWN_JOB;
 }
 
