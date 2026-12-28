@@ -222,12 +222,14 @@ const LIST_ASK = /\b(?:list|show|give|tell|read|name|say)\b|\bwhat(?:'?s)?\b.*\b
 const ALL_WORD = /\b(?:everything|every (?:single )?one|each one|(?:whole|full) list|(?<!\b(?:at|that'?s|that is) )all)\b/;
 /** A list ask's own wording, taken out before looking for a pointer. The sign-off closing the line: */
 const LIST_CLOSER = /\bthat(?:'?s| is) (?:it|all)(?:[ ,.!]+(?:i (?:want|need)|please|thanks|thank you))*$/;
-/** "all of it" as the thing listed (not "for all of it"). */
-const ALL_OF = /(?<!\b(?:for|on|about|in|of|with) )\b(?:all of (?:it|that|them)|them all|any of it)\b/g;
+/** "all of it" as the thing listed (not "for all of it"), and only where it ends its clause: in "all of that
+ *  rubric" the "that" belongs to the next word. */
+const ALL_OF = /(?<!\b(?:for|on|about|in|of|with) )\b(?:all of (?:it|that|them)|them all|any of it)(?=$| ?[,.?!;:–—]| -|- | (?:that(?:'?s| is| are| i have) )?due\b)/g;
 /** "everything that's due", "the ones that i have due" (never "when is that due"). */
 const THAT_IS_DUE = /\b(everything|all|every (?:single )?one|each one|ones|list|stuff|things|work|assignments) that(?:'?s| is| are| i have) due\b/g;
-/** "..., can you do that" ending the line points at the request, not at an item. */
-const REQUEST_TAIL = /\b(?:i need it|do it|can you do that|just do that|please do that)$/;
+/** "..., can you do that" ending the line points at the request, not at an item. Only as its own last clause, right
+ *  after punctuation: in "so i can do it" the "it" is real. (A hyphen inside a word, "re-do it", is not a dash.) */
+const REQUEST_TAIL = /(?:[,.?!;:–—]| -|- ) ?(?:i need it|(?:just )?do it|can you do that|just do that|please do that)(?:[ ,.?!]+(?:please|thanks|now))?$/;
 /** Is there a real "it" / "that" / "this" about one item? "list everything due, that's it" has none, so there is no
  *  "Which one?" to ask; "show me all the points for that" still has one. */
 const pointsAtOne = (t: string) =>
