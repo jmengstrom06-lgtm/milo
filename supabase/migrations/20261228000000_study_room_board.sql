@@ -6,7 +6,7 @@
 -- * Who made a thing is worked out here, never sent by the app. A student who changes the words of a thing becomes its
 --   author (nobody can put words in someone else's mouth, or in Milo's); moving it changes nothing.
 --
--- NEW migration (not on live, not on the test copy). Applying it anywhere is Jake's call, after study_rooms.sql.
+-- On the test copy ("milo-test") since Dec 28 2026, not on live. Applying it anywhere is Jake's call, after study_rooms.sql.
 -- Tested by tests/roomBoard.test.ts on a throwaway Postgres.
 create sequence public.study_room_board_rev;
 create table public.study_room_board (

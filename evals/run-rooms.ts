@@ -1,6 +1,7 @@
 // `npm run eval:rooms` : Friends on the real TEST server ("milo-test"), start to finish: the app's own code, two guest accounts and a
 // third who tries to get in everywhere. Then Milo answers in the room for real (a few cents, on the test project's key).
 // Needs MILO_SUPABASE_URL + MILO_SUPABASE_ANON of the test copy; refuses live. Everything it makes in rooms is deleted at the end.
+import fs from "node:fs";
 import { makeFriends, type RoomThing, type RoomView } from "../src/main/friends";
 import { friendAct, type ActDeps, type FriendAsk } from "../src/main/friendsAct";
 import { guestDoor } from "../src/main/friendsDoor";
@@ -104,6 +105,7 @@ async function main() {
     if (AI) {
       const view = { x: 0, y: 0, w: 1200, h: 800 };
       for (const [who, s, a] of [["ask", ben, { how: "ask" }], ["over the quiz", ann, { how: "over", item }], ["two Milos", ben, { how: "duet" }]] as [string, S, Partial<FriendAsk>][]) {
+        if (process.env.MILO_COST_LOG) fs.appendFileSync(process.env.MILO_COST_LOG, `${JSON.stringify({ at: new Date().toISOString(), model: "room", usd: 0.05 })}\n`); // (before asking: a crash still counts)
         const before = (await see(ann, room)).lines.length, at = Date.now();
         const r = await s.act({ do: "milo", room, view, ...a } as FriendAsk);
         const v = await see(ann, room), last = v.lines.at(-1);
@@ -112,6 +114,7 @@ async function main() {
         console.log(`  MILO (${who}): ${last?.body}\n  ON SCREEN: ${JSON.stringify(his.map((x) => x.data)).slice(0, 1800)}`);
       }
     }
+    else console.log("Milo's own answers: not asked this time (the AI budget is used up, or ROOMS_AI=0).");
     check("Ben leaves", (await ben.act({ do: "leave", room })).ok);
     check("he can't look back in", (await ben.act({ do: "room", room })).code === "not_in_room");
     check("nobody new gets in after that", (await ann.act({ do: "invite", room })).code === "someone_left");

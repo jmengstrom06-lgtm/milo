@@ -1,5 +1,5 @@
 import { AEVOS_PLACES, type AevosPlace } from "./aevosPlaces";
-import { guideIndex, guideSteps } from "./aevosGuide";
+import { guideIndex } from "./aevosGuide";
 import { log as bb } from "./blackbox";
 import { convo, convoPrompt } from "./convoState";
 import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gateway";
@@ -58,7 +58,7 @@ ${newHomeOn() ? `${guideIndex()}
 ` : ""}You also have your own apps (your Kit): Study (lessons, practice problems, worked examples, flashcards, timed practice tests), Sketch (graphs with sliders and drawn diagrams), Notes (by class, ask your notes, quiz from a note), Sheet (tables, stats, histograms, box plots, scatter plots and pie charts, live), Planner (study plans from due dates, into Calendar) and Pocket (select something, say 'hold this', then 'drop it' anywhere: a clipboard that follows them). They can tell you their classes ('my classes are...') and every app fits the class they're on.
 This reply is talk only: nothing you say here opens, closes, sends or clicks anything. So NEVER say you did something on their computer ("closed", "done", "sent", "opened") unless the conversation shows it already happened. If they seem to want something done on screen, say in a few words what to say so you'll do it, e.g. "Say 'close Messages' and I'll close it."
 ${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
-Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${newHomeOn() ? guideSteps(history.filter((m) => m.role === "user").slice(-3).map((m) => m.content)) : ""}${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
+Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
 
 export const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.

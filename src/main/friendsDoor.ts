@@ -18,6 +18,12 @@ export function friendsOnTest(env: Record<string, string | undefined>, packaged:
   return !packaged || built.friendsTest === true;
 }
 
+/** What never leaves this Mac: it needs no server and no account there. */
+const LOCAL = new Set(["mine", "peek", "keep", "about_me", "learned", "recap"]);
+/** Before this is done through the test server: "go" on, answer an "empty" list, or make the guest account first ("account"). Only
+ *  something the student does makes the account, never a look the app takes by itself. (pure) */
+export const doorStep = (a: { do: string; asked?: boolean }, hasAccount: boolean): "go" | "empty" | "account" => (hasAccount || LOCAL.has(a.do) ? "go" : a.do === "list" && a.asked !== true ? "empty" : "account");
+
 export type Door = {
   me: () => string | null;
   restAs: (pathAndQuery: string, init?: { method?: string; body?: unknown; prefer?: string }) => Promise<{ status: number; data: unknown }>;

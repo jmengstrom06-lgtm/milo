@@ -122,7 +122,7 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "screen", name: "Open screens and Friends",
-    what: "One big screen to draw, write and drop files on, with me on it. Use it alone or with a friend.",
+    what: "One big screen to draw, write and drop files on, with me on it. Use it alone or with one friend (two people, no more).",
     how: "Click Friends, then Just me, With a friend (you get a code to send) or Enter a code. Each class page has it too. Or say “open friends”. If it says studying with a friend isn't switched on yet, you can try it with a pretend friend, Sam.",
     clicks: ["Friends", "Just me", "With a friend", "Enter a code"], names: ["open screens?", "(?:study|work) with (?:a |my )?friends?", "friends? (?:code|room|page|tool)", "invite (?:a |my )?friends?"], words: ["white ?boards?", "study rooms?", "friends?", "shared screen"],
     tools: ["Open screen"], place: "friends",
@@ -227,11 +227,12 @@ export const GUIDE: readonly GuideEntry[] = [
   },
 ] as const;
 
-const line = (e: GuideEntry) => `- ${e.name}: ${e.what}`;
-/** For his chat: everything there is, one line each. The same every time, so it is read from the cache. */
+const line = (e: GuideEntry) => `- ${e.name}: ${e.what} HOW: ${e.how}`;
+/** For his chat: everything there is and the way in, one line each. The same every time, so it is read from the cache. (The steps used
+ *  to go in only when a question used certain words; "can something sit in class with me" got none, so he had to guess the way in.) */
 export const guideIndex = (): string => `Aevos is the app they are using, and you are its agent. These are its tools and pages:
 ${GUIDE.map(line).join("\n")}
-Questions about you or Aevos are answered from this list and the steps below it, never from a guess. Never say you don't have something that is on it. If they ask for a tool or page that isn't on it, say you don't know of one in Aevos and name the closest thing that is. That is only about tools: anything you can simply answer, explain, write or do on their Mac, you still do. Aevos is a Mac app with a dark look; there is no phone, web or Windows version yet. Never make up a button, menu, page or shortcut: when you don't have the steps, say to look in All tools or ask you to do it.`;
+Questions about you or Aevos are answered from this list, never from a guess: say what it does and the way in, with the button or the words to say exactly as written after HOW. Pick the one they need, never list several. Never say you don't have something that is on it. If they ask for a tool or page that isn't on it, say you don't know of one in Aevos and name the closest thing that is. That is only about tools: anything you can simply answer, explain, write or do on their Mac, you still do. Aevos is a Mac app with a dark look; there is no phone, web or Windows version yet. Never make up a button, menu, page or shortcut. When they are asking about school or how they feel, just answer: no tour of the app.`;
 
 // ---------- reading a question ----------
 const low = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
@@ -269,15 +270,6 @@ const OFFER = "Want me to open it?", OFFER_ALL = "Want me to open All tools?";
 /** The page his last line offered to open, from the chat itself: what they asked, and what he said. */
 export const offered = (question: string, said: string) => (said.endsWith(OFFER_ALL) ? ("tools" as const) : said.endsWith(OFFER) ? guideFor(question)?.place ?? null : null);
 
-/** The steps his chat needs for this question: the entries it may be about, from what was just said. "" for anything else. */
-export function guideSteps(said: string[]): string {
-  const t = said.map(asked).join(" . ");
-  if (!t) return "";
-  const now = asked(said[said.length - 1] ?? "");
-  const point = (e: (typeof NAMES)[number]) => (e.name.test(now) ? 4 : 0) + (e.word?.test(now) ? 2 : 0) + (e.name.test(t) ? 2 : 0) + (e.word?.test(t) ? 1 : 0);
-  const l = NAMES.map((x) => ({ x, n: point(x) })).filter(({ n }) => n > 1).sort((a, b) => b.n - a.n).slice(0, 4);
-  return l.length ? `\nHow the ones they may mean work (the exact buttons, and the words to say in quotes). Use it only if they ask about you or Aevos:\n${l.map(({ x }) => `- ${x.e.name}: ${x.e.how}`).join("\n")}` : "";
-}
 /** "What can you do?", in Aevos. */
 export const CAN_DO = "I can help with homework, write with you in your own style, make study guides and flashcards, listen to lectures, find sources, plan your week, and do things on your Mac. All tools has everything in one place. Ask me how any of it works.";
 export const asksWhatHeDoes = (raw: string): boolean => /^(?:what (?:all )?can (?:you|milo|aevos|i|this(?: app| system)?|the app)(?: all| even| actually)? (?:do|help(?: me)? with|use (?:you|this|it) for)(?: (?:for me|here|in here|in aevos|in this app|with (?:you|aevos)))?|what (?:do|does) (?:you|aevos|milo|this app)(?: actually| even)? do|what (?:tools|features) (?:do you have|does (?:aevos|this app|this|milo) have|are (?:there|in (?:here|aevos|this app)))|how (?:do i|can i|to) use (?:aevos|milo|this app|this system|you)|how does (?:aevos|this app|this system|milo) work|(?:show me|what are) (?:all )?your (?:tools|features))$/.test(asked(raw));

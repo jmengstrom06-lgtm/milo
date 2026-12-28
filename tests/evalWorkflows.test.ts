@@ -147,8 +147,11 @@ describe("PR bench workflows", () => {
     expect(checks.indexOf("run: npm run typecheck")).toBeLessThan(checks.indexOf("Real-AI budget"));
     expect(checks).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);
     const pre = wf("preflight-eval.yml");
-    expect(pre).toContain("node tools/daily-spend.cjs check full '[\"preflight\"]'");
-    expect(pre).toContain("node tools/daily-spend.cjs name cost.jsonl");
+    // both of its jobs: checked before, written down after. Over the budget, rooms still runs, without Milo's paid answers.
+    expect(pre).toMatch(/\n\s+run: node tools\/daily-spend\.cjs check full '\["\$\{\{ inputs\.bench \}\}"\]'\n/);
+    expect(pre).toContain(`node tools/daily-spend.cjs check full '["rooms"]' || echo "ROOMS_AI=0" >> "$GITHUB_ENV"`);
+    expect(pre.match(/node tools\/daily-spend\.cjs name cost\.jsonl/g)?.length).toBe(2);
+    expect(pre.match(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/g)?.length).toBe(2);
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
     expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);

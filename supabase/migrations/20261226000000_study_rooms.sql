@@ -11,7 +11,7 @@
 -- * Functions that change a room lock the room's row first, so "is there a place", "are you still in" and "has it
 --   been revealed" can't be raced.
 --
--- NEW migration (not on live, not on the test copy). Applying it anywhere is Jake's call (schema change = high risk,
+-- On the test copy ("milo-test") since Dec 28 2026, not on live. Applying it anywhere is Jake's call (schema change = high risk,
 -- docs/engineering/MILO_AUTOMATION_RUNBOOK.md).
 -- Tested by supabase/tests/study_rooms.test.sql (tests/studyRoomsSql.test.ts runs it on a throwaway Postgres).
 

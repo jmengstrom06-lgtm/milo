@@ -8,7 +8,7 @@ import { callClaude, callTool } from "./brain";
 import { builtFor } from "./friendBuild";
 import { makeFriends } from "./friends";
 import { friendAct, no, sharedSet, type ActDeps, type FriendAsk, type Made } from "./friendsAct";
-import { FRIENDS_TEST, friendsOnTest, guestDoor } from "./friendsDoor";
+import { doorStep, FRIENDS_TEST, friendsOnTest, guestDoor } from "./friendsDoor";
 import { realRooms, roomsThrough } from "./friendsNet";
 import { models } from "./gateway";
 import { addNote, allNotes } from "./kitipc";
@@ -153,10 +153,9 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       return r;
     }
     const isOwn = typeof a.room === "string" && own().has(a.room);
-    if (door && !isOwn && !pretend && !door.me()) {
-      if (a.do === "list" && a.asked !== true) return { ok: true, rooms: [], practice: false }; // (no account there until they open Friends)
-      if (!(await door.ready())) return no("offline");
-    }
+    const step = door && !isOwn && !pretend ? doorStep(a, !!door.me()) : "go";
+    if (step === "empty") return { ok: true, rooms: [], practice: false };
+    if (step === "account" && !(await door!.ready())) return no("offline");
     const f = isOwn ? mine : pretend ? sams : real;
     const r = (await friendAct(all, f, a).catch(() => no("failed"))) as { ok?: boolean; code?: string; room?: { alone?: true } | null };
     if (isOwn && r.room) r.room.alone = true;

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { asksWhatHeDoes, CAN_DO, GUIDE, guideFor, guideIndex, guideSays, guideSteps, offered } from "../src/main/aevosGuide";
+import { asksWhatHeDoes, CAN_DO, GUIDE, guideFor, guideIndex, guideSays, offered } from "../src/main/aevosGuide";
 import { AEVOS_PLACES } from "../src/main/aevosPlaces";
 import { chatPrompt, setNewHome } from "../src/main/brain";
 import { lectureCommand } from "../src/main/lectureNotes";
@@ -130,23 +130,19 @@ describe("a question about him gets the true answer", () => {
 
 describe("his chat is given the guide", () => {
   const ask = (...l: string[]) => chatPrompt(l.map((content) => ({ role: "user" as const, content })));
-  it("with Aevos on, every tool is in it, and the steps for the one they ask about", () => {
+  it("with Aevos on, every tool is in it with the way in, however they ask", () => {
     setNewHome(() => true);
     const p = ask("could this thing sit through my econ lecture for me and write notes?");
-    for (const e of GUIDE) expect(p, e.name).toContain(`- ${e.name}: `);
+    for (const e of GUIDE) expect(p, e.name).toContain(`- ${e.name}: ${e.what} HOW: ${e.how}`);
     expect(p).toContain("Never say you don't have something that is on it");
     expect(p).toContain("“listen to my lecture”");
-    // a follow-up keeps the subject
-    expect(ask("tell me about the lecture listener", "ok how do i stop it")).toContain("“class is over”");
     // the part that is the same every time comes first, so it is read from the cache
     expect(p.indexOf("Lecture listener")).toBeLessThan(p.indexOf("Right now it is"));
     setNewHome(() => false);
   });
   it("without Aevos nothing of it is said", () => expect(ask("is there a lecture listener")).not.toContain("Write Like Me"));
   it("it stays small: every chat pays for it", () => {
-    expect(guideIndex().length).toBeLessThan(4200);
-    expect(guideSteps(["what is a derivative"])).toBe("");
-    expect(guideSteps(["lecture notes flashcards paper essay worksheet snap and solve grades due dates library"]).length).toBeLessThan(2200);
+    expect(guideIndex().length).toBeLessThan(10_500); // (about 2,500 tokens, read from the cache)
     expect(CAN_DO.length).toBeLessThan(330);
   });
 });

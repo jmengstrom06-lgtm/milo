@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # this month's real-AI spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -30,13 +31,37 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Milo's three real answers count against the same budget: over it, everything else is still checked, without them.
+      - name: Real-AI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "15"
+          MILO_MONTH_MAX_USD: "250"
+        run: node tools/daily-spend.cjs check full '["rooms"]' || echo "ROOMS_AI=0" >> "$GITHUB_ENV"
       - name: Friends on the test server
         env:
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
         run: npm run eval:rooms
+      # his answers are paid on the server, which doesn't say what they cost: each asked one is written down as $0.05 (more than it is)
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' rooms) || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40
+          if-no-files-found: ignore
   preflight:
     if: inputs.bench != 'rooms'
     runs-on: ubuntu-latest

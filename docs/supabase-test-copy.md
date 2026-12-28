@@ -63,6 +63,16 @@ Tests and nightly runs use a separate free Supabase project, never live.
    student, `milo.tester.app@gmail.com` (password from `MILO_TEST_STUDENT_PASSWORD`, else random).
    It refuses to run without a test ref, or with anything that belongs to live.
 
+## Friends (on since Dec 28 2026, here only)
+
+- Applied: `20261226000000_study_rooms.sql`, then `20261228000000_study_room_board.sql`; the whole `backend/milo` folder is deployed.
+- `npm run dev` sends Friends (and only Friends) here, with a guest account of its own (`src/main/friendsDoor.ts`). Nothing to set.
+  Sign-in, mail, classes and Milo's other work stay on the normal account. A released app doesn't do this.
+- A friend's Mac: run `mac-smoke` by hand with "friend_build" ticked. The tested app is kept 14 days as `Aevos-friend-test` (Apple chip
+  Macs). It isn't signed by Apple: the first time, System Settings, Privacy & Security, Open Anyway. Quit a released Milo first, and
+  don't put it over one.
+- Check it end to end: run `preflight-eval` by hand with bench `rooms`. Each run leaves three guest accounts here (their rooms are deleted).
+
 ## Keep it awake
 
 Free projects pause after 7 days with no activity. The nightly run talks to it every night once the secrets

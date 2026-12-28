@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { FRIENDS_TEST, friendsOnTest, guestDoor } from "../src/main/friendsDoor";
+import { doorStep, FRIENDS_TEST, friendsOnTest, guestDoor } from "../src/main/friendsDoor";
 import { LIVE_URL, refFromKey, refFromUrl } from "../src/main/supabaseTarget";
 
 const reply = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), { status });
@@ -42,6 +42,14 @@ describe("which server Friends uses", () => {
   });
 });
 
+describe("when the guest account is made", () => {
+  it("by something the student does with a friend, never by a look the app takes, or by what stays on this Mac", () => {
+    expect(doorStep({ do: "list" }, false)).toBe("empty");
+    for (const a of [{ do: "list", asked: true }, { do: "preview" }, { do: "create" }]) expect(doorStep(a, false)).toBe("account");
+    for (const d of ["mine", "peek", "keep", "about_me", "learned", "recap"]) expect(doorStep({ do: d }, false)).toBe("go");
+    for (const d of ["list", "say", "create"]) expect(doorStep({ do: d }, true)).toBe("go");
+  });
+});
 describe("the guest account", () => {
   it("is made once, kept, and used again after a restart", async () => {
     const s = server(), b = box(), d = guestDoor(FRIENDS_TEST, b, s.f);
@@ -62,8 +70,10 @@ describe("the guest account", () => {
     expect(s.calls.filter((c) => c.url.includes("/signup"))).toHaveLength(0);
   });
   it("a guest that is gone: a new one. No wifi: the same one is kept", async () => {
-    const gone = guestDoor(FRIENDS_TEST, box(old), server({ refresh: 400 }).f);
+    const g = box(old), gs = server({ refresh: 400 }), gone = guestDoor(FRIENDS_TEST, g, gs.f);
     expect(await gone.ready()).toBe(true);
+    expect(gs.calls.filter((c) => c.url.includes("/signup"))).toHaveLength(1);
+    expect(g.v).not.toBe(old);
     const b = box(old), off = guestDoor(FRIENDS_TEST, b, server({ down: true }).f);
     expect(await off.restAs("a")).toEqual({ status: 0, data: null });
     expect(off.me()).toBe("g1");
