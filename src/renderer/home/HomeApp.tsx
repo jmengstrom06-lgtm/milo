@@ -11,6 +11,7 @@ import ExamNight from "./ExamNight";
 import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
+import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
@@ -309,8 +310,9 @@ export default function HomeApp() {
       M.home.onEcho((e) => {
         if (e.kind === "said") {
           const text = String(e.payload ?? "");
+          const moved = goLine.current.text === text && Date.now() - goLine.current.at < 20e3; // ("Here's your week." is said, never kept in a chat)
           // (to the chat it was asked in, wherever they are by now)
-          if (text) appendToChat({ role: "milo", text, at: Date.now() }, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
+          if (text && !moved) appendToChat({ role: "milo", text, at: Date.now() }, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
         } else if (e.kind === "mic") {
@@ -356,6 +358,10 @@ export default function HomeApp() {
     return () => offs.forEach((o) => o());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Drawn and listening: if Milo opened this window to go somewhere in it, he tells it where now (App.tsx tellAevos)
+  // (the real bridge, in the demo too: these two are the app's own)
+  useEffect(() => window.milo.home.onEcho((e) => e.kind === "go" && tripRef.current(e.payload)), []);
+  useEffect(() => window.milo.home.action({ kind: "ready" }), [base]);
   useEffect(() => {
     void M.pause.get().then(setPaused);
     return M.pause.onChange(setPaused);
@@ -461,7 +467,11 @@ export default function HomeApp() {
     const text = raw.trim();
     if (base && files.list.length) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
-    const using = base && view === "chat" ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    // "open my library", "start a new chat in stats": he goes there, and no chat is made of it. (Two classes that fit: he asks, below)
+    const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
+    const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
+    if (trip?.ok) return setDraft(""), goTo(trip.to);
+    const using = !go && base && view === "chat" ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
@@ -542,6 +552,73 @@ export default function HomeApp() {
     setView(base ? "home" : "chat");
     setSteps([]);
     window.setTimeout(() => inputRef.current?.focus(), 50);
+  };
+  // ---- Milo goes somewhere in here for them (src/renderer/aevosGo.ts). Only moves: nothing is sent, changed or deleted. ----
+  const goLine = useRef({ text: "", at: 0 });
+  const lastTrip = useRef(0);
+  /** The message box, ready to type in, as soon as it is drawn (a window that just opened is still loading its classes). */
+  const focusBox = (tries = 40) =>
+    window.setTimeout(() => {
+      const box = inputRef.current;
+      if (box?.isConnected) return box.focus();
+      if (tries) focusBox(tries - 1);
+    }, 80);
+  const goTo = (to: AevosTo) => {
+    const at = to.classId ?? (view === "class" ? classId : null); // ("start a new chat" on a class page: in that class)
+    if (to.classId && !classes.some((c) => c.id === to.classId)) void M.kit.classes().then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []));
+    setOverlay(null);
+    setSteps((s) => s.filter((x) => !x.wait));
+    if (!base) return setView(to.place === "settings" ? "settings" : "today"); // (the look before the new Home has none of these pages)
+    switch (to.place) {
+      case "class":
+      case "new_chat":
+        if (to.place === "new_chat" && !at) return newChat();
+        // (a chat started in a class: its page has the box, and what is asked there is a new chat filed under it)
+        startIn.current = null;
+        setChatId(null);
+        chatIdRef.current = null;
+        setClassId(at);
+        setView("class");
+        return void focusBox();
+      case "chat":
+        if (!loadChats().some((c) => c.id === to.chatId)) return setView("library");
+        setChatId(to.chatId!);
+        chatIdRef.current = to.chatId!;
+        setView("chat");
+        return void focusBox();
+      case "screen": {
+        const className = classes.find((c) => c.id === at)?.name;
+        // their latest screen of this class, or a new one when there is none
+        return void Promise.all([M.friends<{ screens: Screen[] }>({ do: "screens" }).catch(() => null), className ?? M.kit.classes().then((s: { classes?: Klass[] }) => s?.classes?.find((c) => c.id === at)?.name)]).then(([r, name]) => {
+          if (!name) return setView("friends");
+          const mine = (r?.ok ? r.screens : []).filter((x) => x.className.toLowerCase() === name.toLowerCase()).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+          toScreen(mine ? { id: mine.id, own: true } : { className: name });
+        });
+      }
+      case "tools":
+        setToolGroup(null);
+        setToolCourse(null);
+        return setView("tools");
+      case "home":
+        return newChat();
+      default:
+        return setView(({ friends: "friends", library: "library", week: "today", settings: "settings" } as const)[to.place as "friends"] ?? "home");
+    }
+  };
+  /** Sent here by Milo: go, then say it was done. The line that asked for it isn't a chat, so it leaves none behind. */
+  const tripRef = useRef<(p: unknown) => void>(() => {});
+  tripRef.current = (p) => {
+    const t = p as { id?: number; base?: boolean; to?: AevosTo; text?: string; line?: string } | null;
+    if (!t?.id || !t.to || !!t.base !== base) return; // (still finding out which Home it is: "ready" is said again then)
+    goLine.current = { text: String(t.line ?? ""), at: Date.now() };
+    if (lastTrip.current !== t.id) {
+      lastTrip.current = t.id;
+      const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), said = flat(String(t.text ?? ""));
+      const only = chatsRef.current.find((c) => c.messages.length === 1 && c.messages[0].role === "user" && !c.files?.length && Date.now() - c.messages[0].at < 60e3 && !!said && flat(c.messages[0].text).endsWith(said));
+      if (only) editChats((all) => all.filter((c) => c.id !== only.id));
+      goTo(t.to);
+    }
+    window.milo.home.action({ kind: "went", id: t.id });
   };
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });

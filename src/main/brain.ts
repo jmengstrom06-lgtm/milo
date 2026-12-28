@@ -1,3 +1,4 @@
+import { AEVOS_PLACES, type AevosPlace } from "./aevosPlaces";
 import { log as bb } from "./blackbox";
 import { convo, convoPrompt } from "./convoState";
 import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gateway";
@@ -1198,11 +1199,11 @@ ${profileText()}
 // Router: decides what the student wants, knowing what's open on screen right now.
 export type RouteKind =
   | "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop"
-  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson";
+  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson" | "aevos";
 /** What the student wants done INSIDE the homework lesson that is open (kind "lesson"). */
 export const LESSON_ACTIONS = ["question", "next", "back", "part", "repeat", "explain_again", "do_it", "restart", "stop"] as const;
 export type LessonAction = (typeof LESSON_ACTIONS)[number];
-export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean; lesson_action?: LessonAction; part?: string };
+export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean; lesson_action?: LessonAction; part?: string; /** kind "aevos": where in Aevos, and the class or chat they named */ place?: AevosPlace; class_name?: string; chat?: string };
 export type RouteCtx = {
   researchOpen?: boolean;
   researchTopic?: string;
@@ -1220,6 +1221,8 @@ export type RouteCtx = {
   quizOpen?: boolean;
   lockinOn?: boolean;
   lastCommand?: string;
+  /** The new Home (Aevos) is on: the student's classes there. */
+  aevos?: { classes: { name: string }[] };
   /** What's in play in the conversation (convoState.routeLine): the item / class just talked about, the last list, what Milo just did. */
   convo?: string;
 };
@@ -1232,8 +1235,9 @@ const ROUTE_TOOL = {
     properties: {
       kind: {
         type: "string",
-        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson"],
+        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson", "aevos"],
         description: [
+          "aevos = ONLY when 'Right now' says Aevos is on: the student wants Milo to go somewhere in AEVOS, their own home window (also called home base, home, home page, the app), and nothing else: open it, a class (Aevos keeps one page, or project, per class), a new chat, a past chat, their own open screen, or one of its pages. Set place, and class_name / chat if they named one. Several steps to one spot are ONE aevos with the last place: 'open up home page and go to criminal justice and open a chat' = place new_chat, class_name 'criminal justice', no after. 'and wait there for me' is part of it. Something else they also want goes in after ('go to my bio class and quiz me on chapter 3' = place class, after 'quiz me on chapter 3'). 'home page', 'my project', 'my class', 'the criminal justice chat' mean Aevos when a class of theirs or Aevos is named. NOT aevos: D2L, Brightspace, Canvas, Chrome, a website, ChatGPT or any other app, even with a class named (task or classes); grades, due dates or what a syllabus says (classes, brief); studying, quizzes, notes, homework in a class (kit, look, quiz). Changing something in Aevos (delete or rename a chat, invite or let in a friend, leave a room, send, change a setting) = aevos with place not_mine. NEVER task for Aevos's own window.",
           "lesson = ONLY when a homework lesson is OPEN (see 'Right now'), and what they said is about that lesson or its problem, in any words. Set lesson_action: question = they ask about the problem, a step, a word or why something is done ('why do we divide', 'wait, where did 1.96 come from', 'what's a point estimate') - Milo answers about the part he is on and the lesson stays open; next / back = move one part; part = go to a part they name (set part to its letter or number: 'take me to c', 'let's see the second one'); repeat = say it again; explain_again = they didn't get it and want it another way; do_it = they want him to just solve it or give the answer for the part or the problem ('do part b for me', 'just give me the answer', 'solve it'); restart = start this same problem over from the top ('teach me problem 38' when 38 IS the open lesson, 'start over'); stop = stop talking / be quiet / hold on. A lesson that is open is never left for something that is about it: prefer lesson over look, chat, in_app, kit and ask. NOT lesson: a DIFFERENT problem or page (look), closing the lesson (close), and anything that has nothing to do with it (research, task, move, classes...).",
           "in_app = ONLY when one of Milo's apps is open (see 'Right now'): the request is something to do INSIDE that open app. Sheet: change the data or chart ('make it a box plot', 'add a z-score column', 'sort by score', 'who's above average', 'more bins', 'make another example'). Study: answer the problem, next, hint, another one, harder, explain. Sketch: change the drawing/graph ('shade above 80', 'add labels'). Notes: add to / ask about / quiz on the open note. Planner: change the plan. NOT in_app: closing it, opening a different app, anything outside the app (Chrome, moving, research).",
           "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') or for a report or sources on a topic ('research X and report back', 'find me 5 scholarly sources on X'), even if they say to use Chrome or a browser for it. Shown in Milo's own research tool.",
@@ -1262,6 +1266,9 @@ const ROUTE_TOOL = {
       mode: { type: "string", enum: ["teach", "help", "do"], description: "For look: teach (explain), help (hint), do (solve/complete it)." },
       lesson_action: { type: "string", enum: [...LESSON_ACTIONS], description: "For lesson: what to do inside the open lesson." },
       part: { type: "string", description: "For lesson with lesson_action part (or do_it for one part): the part's letter or number as printed, e.g. 'b'." },
+      place: { type: "string", enum: [...AEVOS_PLACES], description: "For aevos: home; class = a class's page; new_chat = a new chat (in class_name if they named one); chat = a past chat; screen = their own open screen, 'just me', for a class; friends = the open screens page; library; week = my week; tools = all tools; settings; not_mine = they want something changed there, not opened." },
+      class_name: { type: "string", description: "For aevos: the class, in the student's own words (never one they didn't name)." },
+      chat: { type: "string", description: "For aevos with place chat: 'last' for the latest one, else what that chat was about, in their words." },
       followUp: { type: "boolean", description: "For research: true if this continues the topic in the open research box (uses he/she/it/that, or asks more about the same subject)." },
       where: {
         type: "string",
@@ -1304,6 +1311,10 @@ function routeSystem(ctx: RouteCtx) {
   if (ctx.quizOpen) now.push("A quiz is open.");
   if (ctx.lockinOn) now.push("A lock-in focus session is RUNNING. 'I'm done' / 'stop' / 'end it' about studying = lockin with on:false.");
   if (ctx.lastCommand) now.push(`The student's previous command was: "${ctx.lastCommand}".`);
+  if (ctx.aevos) {
+    const names = (Array.isArray(ctx.aevos.classes) ? ctx.aevos.classes : []).slice(0, 12).map((c) => String(c?.name ?? "").replace(/[\s"]+/g, " ").trim().slice(0, 80)).filter(Boolean);
+    now.push(`Aevos is on (the student's home window).${names.length ? ` Their classes in it: ${names.map((n) => `"${n}"`).join(", ")}.` : ""}`);
+  }
   if (ctx.convo) now.push(`${ctx.convo.slice(0, 600)} A question about what Milo just did ('did you do it?', 'what did you put?') is chat, not doing it again.`);
   return [
     "You route requests for Milo, a desktop study companion (an animated frog that lives on the student's screen).",
@@ -1331,7 +1342,14 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
   }
   if (!r.ok) r = await callTool<Route>(body, ROUTE_TOOL.name);
   if (!r.ok) bb("router", "failed", { text, why: r.text });
-  return r.ok && r.data?.kind ? cleanLesson(cleanAsk(r.data), ctx) : { kind: "chat", failed: true };
+  return r.ok && r.data?.kind ? cleanAevos(cleanLesson(cleanAsk(r.data), ctx), ctx) : { kind: "chat", failed: true };
+}
+
+/** "aevos" only means something with the new Home on, with a place there is. Without one it is his window, opened. (pure) */
+export function cleanAevos(rt: Route, ctx: RouteCtx): Route {
+  if (rt.kind !== "aevos") return rt;
+  const place = ctx.aevos && AEVOS_PLACES.includes(rt.place as AevosPlace) ? rt.place : "home";
+  return { kind: "aevos", place, ...(rt.class_name ? { class_name: String(rt.class_name).slice(0, 120) } : {}), ...(rt.chat ? { chat: String(rt.chat).slice(0, 120) } : {}), ...(rt.after ? { after: String(rt.after) } : {}) };
 }
 
 /** "lesson" only means something while a lesson is open, with a known action; anything else is read as a plain

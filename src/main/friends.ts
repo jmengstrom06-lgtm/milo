@@ -99,7 +99,7 @@ export const SAYS: Record<string, string> = {
 export const FAILED = "That didn't work. Try again.";
 const sayOf = (code: string) => SAYS[code] ?? FAILED;
 
-const LINES = 200, BOARD_ROWS = 400;
+const LINES = 200, BOARD_ROWS = 400, OFF_REST = 24 * 3600_000;
 const COLS = {
   room: ["id", "class_name", "topic", "created_by", "created_at"],
   member: ["room_id", "user_id", "display_name", "status", "joined_at"],
@@ -117,16 +117,20 @@ export function makeFriends(server: () => RoomServer) {
   const kept = new Map<string, Kept>();
   const seenWaiting = new Map<string, { className: string; topic: string; friend: string }>(); // a room I wait at shows me nothing yet: from its preview
   const codes = new Map<string, { code: string; until: string }>(); // the code I already sent: asking again for a new one would kill it
+  let offAt = 0; // the server said Friends isn't on: the looks the app makes by itself stop asking (Dec 28: 19 times in 20 minutes)
   const forget = (id: string) => (kept.delete(id), codes.delete(id), void seenWaiting.delete(id));
 
   async function out<T extends object>(f: (s: RoomServer, me: string) => Promise<T>): Promise<Out<T>> {
     try {
       const s = server(), me = s.me();
       if (!me) throw new RoomError("signed_out");
-      return { ok: true, ...(await f(s, me)) };
+      const r = await f(s, me);
+      offAt = 0;
+      return { ok: true, ...r };
     } catch (e) {
       const code = e instanceof RoomError ? e.code : "failed";
-      return { ok: false, code, text: sayOf(code) };
+      if (code === "off") offAt = Date.now();
+      return code === "known_off" ? { ok: false, code: "off", text: sayOf("off") } : { ok: false, code, text: sayOf(code) };
     }
   }
   /** {ok:false, error} is how the code calls say no. */
@@ -137,9 +141,11 @@ export function makeFriends(server: () => RoomServer) {
   };
 
   return {
-    /** The rooms I'm in or waiting at, newest first. */
-    list: () =>
+    /** The rooms I'm in or waiting at, newest first. `asked`: the student opened Friends. Any other look, while it is known
+     *  to be off, is answered here: the server is asked once, then again when they come to look (or tomorrow). */
+    list: (asked = false) =>
       out(async (s, me) => {
+        if (!asked && offAt && Date.now() - offAt < OFF_REST) throw new RoomError("known_off");
         const mine = await s.select("study_room_members", { cols: COLS.member, eq: { user_id: me } });
         const ids = mine.filter((m) => m.status === "active").map((m) => str(m.room_id));
         const [rooms, people] = ids.length ? await Promise.all([s.select("study_rooms", { cols: COLS.room, in: { id: ids } }), s.select("study_room_members", { cols: COLS.member, in: { room_id: ids } })]) : [[], []];

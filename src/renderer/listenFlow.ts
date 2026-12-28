@@ -32,7 +32,7 @@ const CHANGES =
 /** What the router can answer that changes nothing on its own. ("look" in "do" mode fills answers: not here.) */
 const HARMLESS_KINDS = new Set(["chat", "look", "research", "move", "quiz", "screen_question", "classes", "brief", "reading", "ask", "kit_menu", "open_result", "checkwork"]);
 
-export type RouteHint = { kind: string; mode?: string; failed?: boolean; lesson_action?: string } | null | undefined;
+export type RouteHint = { kind: string; mode?: string; failed?: boolean; lesson_action?: string; place?: string; after?: string } | null | undefined;
 
 /** Does this request change, fill in or send something? Without the router's answer, only the words can say
  *  yes; they can never say no. (pure) */
@@ -44,6 +44,8 @@ export function changesSomething(text: string, route?: RouteHint): boolean {
   // ("why did you add 5?"). Only do mode shows answers. (Dec 8, the fake student: "Milo" ... "why do we divide?"
   // sat on a card waiting for a click.)
   if (route && !route.failed && route.kind === "lesson") return !lessonActionHarmless(route.lesson_action);
+  // Going somewhere in Aevos opens a page and nothing more ("open" and "start a new chat" are only how it is said)
+  if (route && !route.failed && route.kind === "aevos" && !route.after) return false;
   if (CHANGES.test(t)) return true;
   if (!route || route.failed) return false;
   return !HARMLESS_KINDS.has(route.kind) || (route.kind === "look" && route.mode === "do");

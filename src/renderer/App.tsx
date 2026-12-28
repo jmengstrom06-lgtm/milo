@@ -20,6 +20,8 @@ import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
+import { aboutAevos, aevosLocal, answerGo, goFrom, NOT_MINE, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
+import type { PastChat } from "./home/base/chats";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, fillAloud, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
@@ -254,6 +256,16 @@ async function stepTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
 }
 
 const SNAP_ASK = "Solve what is in the box I picked, one step at a time, with the answer.";
+
+/** Their past chats in Aevos (HomeApp.tsx keeps them; both windows read the same ones). */
+const savedChats = (): PastChat[] => {
+  try {
+    const l = JSON.parse(localStorage.getItem("milo.home.chats") || "[]");
+    return Array.isArray(l) ? l.filter((c) => c && typeof c.title === "string" && Array.isArray(c.messages)) : [];
+  } catch {
+    return [];
+  }
+};
 
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
@@ -551,6 +563,13 @@ export default function App() {
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
   const fromHome = useRef(false);
   const newBaseRef = useRef(false);
+  // Moving around in Aevos (aevosGo.ts): their classes there, the place he is on his way to, and his question about it
+  const aevosClasses = useRef<GoClass[]>([]);
+  const aevosTrip = useRef<{ id: number; base: boolean; to: AevosTo; text: string; line: string; done: () => void; late: number } | null>(null);
+  const aevosWent = useRef<{ key: string; at: number }>({ key: "", at: 0 });
+  const aevosRun = useRef(0);
+  const homeFront = useRef(false); // Aevos is the window in front
+  const aevosAsk = useRef<{ go: AevosGo; at: number } | null>(null);
   const homeOpen = useRef(false); // Home base is open and can be seen
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
   const [lectureLevel, setLectureLevel] = useState(0);
@@ -5222,6 +5241,7 @@ export default function App() {
     kitOpen: kitApp ? kitRef.current?.describe() || `Milo's ${kitApp} app` : undefined,
     quizOpen: !!quiz,
     lockinOn: lockOn,
+    ...(newBaseRef.current ? { aevos: { classes: aevosClasses.current.map((c) => ({ id: c.id, name: c.name, code: c.code })), inHome: homeFront.current } } : {}),
     lastCommand: (lastCommandSure.current && lastCommand.current) || undefined, // (an untrusted line never rides in the router context)
   });
   /** Something on screen is already waiting for an answer of its own (Milo's buttons, the radar card, a problem
@@ -5519,6 +5539,23 @@ export default function App() {
       bb("route_instant", { text, kind: "sweep_redo" });
       void runSweep(true, true);
       return;
+    }
+    // Aevos itself: "go to criminal justice and start a new chat". He goes there, in one step, on this Mac. (Before
+    // anything that would read it as a computer task: Dec 28, it went to D2L in Chrome.)
+    {
+      const asked = aevosAsk.current, home = fromHome.current;
+      aevosAsk.current = null;
+      const d = { classes: aevosClasses.current, chats: savedChats() };
+      const said = asked && Date.now() - asked.at < 60e3 ? asked.go : null;
+      const no = !!said && /^(?:no|nope|nah|never ?mind|cancel|stop|forget it|none(?: of them)?)[\s.!]*$/i.test(text.trim());
+      const go = no || !newBaseRef.current ? null : aevosLocal(text, d.classes, { inHome: home || homeFront.current }) ?? (said && pickSpoken(text, chipsRef.current?.options ?? []) < 0 ? answerGo(said, text, d) : null);
+      if (no || go) {
+        if (said) (chipsRef.current = null), setOffer(null);
+        if (!home) homeQuietUntil.current = 0; // (said out loud: answered out loud)
+        fromHome.current = false;
+        if (!go) return void say("Okay.").then(() => setBubble(null));
+        return void goAevos(go, text, spoken, sureTurn);
+      }
     }
     // Home base shows what you said to the frog; typed there = answered quietly there, spoken = out loud
     if (!fromHome.current) {
@@ -6389,6 +6426,11 @@ export default function App() {
   };
   const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent, sureLine: boolean) => {
     switch (rt.kind) {
+      case "aevos": {
+        const go = goFrom(rt);
+        if (!go) return void notMine(); // (something to change there: theirs to click)
+        return void goAevos(go, text, spoken, sureLine, rt.after);
+      }
       case "edit_paper":
         if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
         return void startEdit(text);
@@ -6485,6 +6527,7 @@ export default function App() {
         }
         return;
       case "task":
+        if (newBaseRef.current && aboutAevos(text)) return void notMine(); // (his own window: never clicked by the computer agent)
         if (local.kind === "chain") runChain(local.steps, spoken, sureLine);
         else void work(text, spoken);
         return;
@@ -6595,6 +6638,66 @@ export default function App() {
     }
   };
 
+  // ---- moving around in Aevos (aevosGo.ts) ----
+  /** Go to a place in Aevos: open its window, tell it where, and say one short line once it is there. Two classes that
+   *  fit, or none: he asks, and goes nowhere. */
+  const goAevos = async (go: AevosGo, text: string, spoken: boolean, sure: boolean, after?: string, picked?: AevosTo) => {
+    progress.current.answered(); // (something shows right away: no progress line)
+    setMood("idle");
+    const run = ++aevosRun.current;
+    aevosClasses.current = await window.milo.kit.classes().then((s) => s.classes, () => aevosClasses.current); // (a class added a minute ago counts)
+    if (run !== aevosRun.current) return; // (the rest of the sentence came in meanwhile: that one goes)
+    const base = newBaseRef.current;
+    const r = !base ? { ok: true as const, to: { place: "home" as const }, say: "Opening Aevos." } : picked ? { ok: true as const, to: picked, say: "Here's that chat." } : resolveGo(go, { classes: aevosClasses.current, chats: savedChats() });
+    if (!r.ok) {
+      bb("aevos_ask", { place: go.place, options: r.options.length });
+      aevosAsk.current = { go, at: Date.now() };
+      const options = r.options.map((o) => ({ label: o.label, say: "", run: () => ((aevosAsk.current = null), (chipsRef.current = null), void goAevos(o.go, text, spoken, sure, after, o.to)) }));
+      if (options.length) (chipsRef.current = { seen: r.ask, options }), setOffer({ seen: r.ask, options });
+      return void say(r.ask).then(() => setBubble(null));
+    }
+    const key = JSON.stringify(r.to);
+    const again = aevosWent.current.key === key && Date.now() - aevosWent.current.at < 15e3; // (speech comes in pieces: the same place twice is one trip, said once)
+    aevosWent.current = { key, at: Date.now() };
+    window.clearTimeout(aevosTrip.current?.late);
+    const trip = {
+      id: Date.now(),
+      base,
+      to: r.to,
+      text,
+      line: r.say,
+      done: () => {
+        sw.mark("done");
+        window.milo.convo.note({ type: "did", what: `Opened ${r.to.place.replace("_", " ")} in Aevos` });
+        const then = () => after && routeAgain(after, spoken, sure);
+        if (again) return void then();
+        void say(r.say).then(() => (setBubble(null), then()));
+      },
+      late: window.setTimeout(() => {
+        if (aevosTrip.current !== trip) return;
+        aevosTrip.current = null;
+        aevosWent.current = { key: "", at: 0 };
+        bb("aevos_late", { place: r.to.place });
+        void say("Aevos didn't open. Ask me once more.").then(() => setBubble(null));
+      }, 12e3),
+    };
+    aevosTrip.current = trip;
+    bb("aevos_go", { place: r.to.place, class: !!r.to.classId, again });
+    void window.milo.home.open().then(tellAevos, () => {});
+  };
+  /** Home takes this when it is drawn and listening. A window still loading says "ready" and is told again. */
+  const tellAevos = () => {
+    const t = aevosTrip.current;
+    if (t) window.milo.home.echo("go", { id: t.id, base: t.base, to: t.to, text: t.text, line: t.line });
+  };
+  const tellAevosRef = useRef(tellAevos);
+  tellAevosRef.current = tellAevos;
+  const notMine = () => {
+    progress.current.answered();
+    setMood("idle");
+    void say(NOT_MINE).then(() => setBubble(null));
+  };
+
   /** Mark this moment in the black-box log, so the bug is easy to find. */
   const flagNow = (note = "") => {
     window.milo.flag(note).then(() => {
@@ -6650,6 +6753,10 @@ export default function App() {
   const homeNow = newBase ? homeSays : NOT_HOME;
   const homeIsOpen = useRef(false);
   homeIsOpen.current = homeSays.open;
+  homeFront.current = homeNow.front;
+  useEffect(() => {
+    void window.milo.kit.classes().then((s) => void (aevosClasses.current = s.classes), () => {});
+  }, [newBase, homeSays.open]);
   homeOpen.current = homeNow.open;
   useEffect(() => ears.current?.setDeaf(homeNow.rec), [homeNow.rec]); // (off with the new Home base: never stuck)
   const needed = screenNeeds(
@@ -6684,6 +6791,14 @@ export default function App() {
     () =>
       window.milo.home.onAction((a) => {
         if ((a as { kind: string }).kind === "mic_off") return void ((micStopped.current = true), micLiveNow() && (closeTalk("home") ? (pendingRef.current && cancelPending(), setBubble(null)) : void micOff("home")));
+        if ((a as { kind: string }).kind === "ready") return void tellAevosRef.current(); // (Aevos is drawn and listening)
+        if ((a as { kind: string }).kind === "went") {
+          const t = aevosTrip.current;
+          if (!t || t.id !== (a as unknown as { id: number }).id) return;
+          aevosTrip.current = null;
+          window.clearTimeout(t.late);
+          return void t.done();
+        }
         if ((a as { kind: string }).kind === "snap_for") {
           const k = a as unknown as { id: string; name: string };
           return void (snapFor.current = { id: String(k.id), name: String(k.name).slice(0, 120), at: Date.now() });

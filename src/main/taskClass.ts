@@ -20,6 +20,8 @@ import { resolveClass } from "./classResolve";
 export type TaskSubject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
 export type TaskClass = { id: string; name: string; code: string; subject: TaskSubject; color?: string };
 export type How = "named" | "card" | "screen-course" | "screen-title" | "topic" | "screen-topic" | "recent" | "only" | "tab" | "none";
+/** A note in their own words ("make a note to call the bank"), not one about what is on the screen. (pure) */
+export const plainNote = (said: string) => !/\b(?:on|from|about|of|for|out of|with) (?:this|that|these|those)\b(?! (?:week|weekend|month|semester|year|morning|afternoon|evening)\b)|\bthis (?:page|lecture|chapter|slides?|article|video|reading|problem|section|pdf)\b|\bmy screen\b|\b(?:the|these) (?:page|screen|slides?|lecture|reading|chapter|article|video|pdf)\b|\bstudy guide\b|\bsummar/i.test(said);
 export type ClassAsk = { question: string; options: TaskClass[] };
 export type Decision = {
   classId: string | null;
@@ -104,7 +106,7 @@ export function classQuestion(options: TaskClass[]): string {
 }
 
 /** Decide the class for one task. `recentClassId`: the last task's class, only if it is still fresh. (pure) */
-export function decideClass(q: { said: string; classes: TaskClass[]; screen?: ScreenHints; recentClassId?: string | null; soft?: boolean }): Decision {
+export function decideClass(q: { said: string; classes: TaskClass[]; screen?: ScreenHints; recentClassId?: string | null; soft?: boolean; /** a note they dictate: with no class in its words it is a General one, never a question or a guess */ general?: boolean }): Decision {
   const classes = q.classes;
   const said = String(q.said ?? "");
   const byId = (id: string | null | undefined) => (id ? classes.find((c) => c.id === id) ?? null : null);
@@ -148,8 +150,9 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
     const hits = ofSubject(saidSubject);
     const allKnown = classes.every((c) => !!c.subject && c.subject !== "other");
     if (hits.length === 1 && allKnown) return got(hits[0], "topic", 0.75, `topic ${saidSubject}`);
-    if (hits.length) return ask(hits, hits.length > 1 ? `two ${saidSubject} classes` : `topic ${saidSubject}, but a class has no known subject`);
+    if (hits.length && !q.general) return ask(hits, hits.length > 1 ? `two ${saidSubject} classes` : `topic ${saidSubject}, but a class has no known subject`);
   }
+  if (q.general) return { classId: null, how: "none", confidence: 0, ask: null, why: "a note with no class" };
   const votes: { c: TaskClass; w: number; how: How; why: string }[] = [];
   const several: TaskClass[] = [];
   const onCourse = byId(s.courseClassId);

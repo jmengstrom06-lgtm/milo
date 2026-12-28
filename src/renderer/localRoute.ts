@@ -11,6 +11,7 @@
 import { stripWake, HANDLE } from "./commands";
 import { controlWords } from "./micPolicy";
 import { whereGoes } from "./exact";
+import { aevosLocal, type GoClass } from "./aevosGo";
 
 export type LocalCtx = {
   inLesson?: boolean;
@@ -19,10 +20,12 @@ export type LocalCtx = {
   quizOpen?: boolean;
   toolOpen?: boolean | string;
   lockinOn?: boolean;
+  /** the new Home (Aevos) is on: the student's classes in it */
+  aevos?: { classes: GoClass[]; inHome?: boolean };
 };
 export type Where = "top-left" | "top-right" | "bottom-left" | "bottom-right" | "left" | "right" | "top" | "bottom" | "center" | "away";
 export type LocalRoute = {
-  kind: "move" | "look" | "brief" | "quiz";
+  kind: "move" | "look" | "brief" | "quiz" | "aevos";
   where?: Where;
   mode?: "teach" | "help" | "do";
   request?: string;
@@ -96,6 +99,8 @@ const MODE_OF = (raw: string): "teach" | "help" | "do" => {
 
 /** The instant route for these words, or null (the AI router decides). (pure) */
 export function localRoute(raw: string, ctx: LocalCtx = {}): LocalRoute | null {
+  // moving around in Aevos, however many steps are in the line (src/renderer/aevosGo.ts). App.tsx takes it before the router.
+  if (ctx.aevos && aevosLocal(raw, ctx.aevos.classes, ctx.aevos)) return { kind: "aevos", via: "own", skipCard: true, why: "aevos" };
   const t = clean(raw);
   if (!t || t.split(" ").length > 16) return null;
   // several things in one breath ("move to the bottom left and open your notes"): the router splits those

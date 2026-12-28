@@ -15,6 +15,8 @@ export type Ctx = {
   kitOpen?: string;
   quizOpen?: boolean;
   lastCommand?: string;
+  /** The new Home (Aevos) is on, with the student's classes. */
+  aevos?: { classes: { name: string }[] };
   /** What's in play in the conversation (src/main/convoState.ts routeLine), as the app sends it. */
   convo?: string;
 };
@@ -31,6 +33,7 @@ const RESEARCH: Ctx = { researchOpen: true, researchTopic: "When does TCU play n
 const SWEPT: Ctx = { convo: "Milo just did: Answered 5 questions on the worksheet, typed 5 into the boxes (just now).", lastCommand: "solve problems 1-5 on this worksheet" };
 const PSYCH: Ctx = { convo: "The student was just talking about General Psychology.", lastCommand: "whats my grade in psych" };
 const LAB4: Ctx = { convo: 'The student was just talking about "Lab 4: Rock Cycle Report" in Understanding the Earth Lab. Milo just showed a list of 8: 1. Lab 4: Rock Cycle Report; 2. Chapter 11 Quiz; 3. Essay 2: Rhetorical Analysis.', lastCommand: "whats due this week" };
+const AEVOS: Ctx = { aevos: { classes: [{ name: "Introduction to Criminal Justice" }, { name: "Elementary Statistics" }, { name: "Writing and Rhetoric" }] } };
 const UFC: Ctx = { researchOpen: true, researchTopic: "Who is Usman Nurmagomedov?" };
 
 export const CASES: Case[] = [
@@ -176,6 +179,16 @@ export const CASES: Case[] = [
   { say: "wait did you actually fill them in?", ctx: SWEPT, expect: { kind: ["chat", "screen_question"] }, note: "RC1: a question about what Milo did is never a new sweep (the 'nothing was done' failure)" },
   { say: "whats my grade in Calculus I", ctx: PSYCH, expect: { kind: "classes" }, note: "RC1: 'what about calc?' after the psych grade, resolved" },
   { say: "and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab))", ctx: LAB4, expect: { kind: ["classes", "brief"] }, note: "RC1: 'it' resolved to the item just talked about" },
+  // ---- moving around in Aevos (Dec 28 2026): his own window, never the computer agent -------------------------
+  { real: true, say: "open up home page and go to introduction to criminal justice. Project and open a Chat?", ctx: AEVOS, expect: { kind: "aevos" }, note: "went to the computer agent, which tried D2L in Chrome for 25 seconds" },
+  { say: "get me into the crim justice one and have a fresh conversation ready for me to type in", ctx: AEVOS, expect: { kind: "aevos" } },
+  { say: "where did we talk about z scores, bring that chat back up", ctx: AEVOS, expect: { kind: "aevos" } },
+  { say: "go to my stats class and quiz me on chapter 3", ctx: AEVOS, expect: { kind: "aevos", after: true } },
+  { say: "delete my last chat in aevos", ctx: AEVOS, expect: { kind: "aevos" }, note: "place not_mine: theirs to click" },
+  { say: "open criminal justice on D2L", ctx: AEVOS, expect: { kind: ["task", "classes"] }, note: "D2L named: the web" },
+  { say: "open chrome and go to the TCU home page", ctx: AEVOS, expect: { kind: "task" } },
+  { say: "what's my grade in criminal justice", ctx: AEVOS, expect: { kind: "classes" } },
+  { say: "teach me about criminal justice", ctx: AEVOS, expect: { kind: "kit", app: "study" } },
   // reviewed "Milo got this wrong" reports (evals/regressions/router/*.json, approved only)
   ...routerRegressions<Case>(),
 ];

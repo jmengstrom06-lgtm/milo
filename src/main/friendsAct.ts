@@ -27,7 +27,7 @@ export function sharedSet(data: unknown): Record<string, unknown> | null {
   return madeData("cards", { cards: (Array.isArray(items) ? items : []).map((i) => ({ front: i?.prompt ?? i?.front ?? i?.q, back: i?.answer ?? i?.back ?? i?.a })) });
 }
 
-export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown; since?: number; shapes?: unknown; view?: unknown; picture?: unknown; results?: unknown; bytes?: unknown; ids?: unknown; parts?: unknown; pics?: unknown; history?: unknown; from?: unknown; alone?: unknown };
+export type FriendAsk = { do: string; /** list: the student opened Friends (not a look the app makes by itself) */ asked?: boolean; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown; since?: number; shapes?: unknown; view?: unknown; picture?: unknown; results?: unknown; bytes?: unknown; ids?: unknown; parts?: unknown; pics?: unknown; history?: unknown; from?: unknown; alone?: unknown };
 
 
 export type ActDeps = {
@@ -65,7 +65,7 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
   const room = str(a.room, 60);
   switch (a.do) {
     case "list":
-      return f.list();
+      return f.list(a.asked === true);
     case "create":
       return f.create(str(a.className, 200), str(a.topic, 300), str(a.name, 80));
     case "invite":

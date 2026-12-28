@@ -598,6 +598,72 @@ async function main() {
     return "a PDF read in a chat, its page put on a screen of my own, still there after leaving";
   });
 
+  // 7e. Milo works Aevos himself (Dec 28, Jake's sentence): from a closed window to a new chat in the class, then every place
+  // there is, and one question when two classes fit. The lines go in where a typed or spoken one does (the overlay's router).
+  await flow("aevos-go", 120000, async () => {
+    const o = overlay!;
+    let h = await newHome();
+    await h.close();
+    await sleep(500);
+    const hits = stub.hits.length;
+    const tell = (t: string) => o.evaluate((x) => (window as unknown as { milo: { home: { route: (t: string) => void } } }).milo.home.route(x), t);
+    const at = (place: string, title?: string) => h.locator(`.hb--base[data-place="${place}"]`, title ? { has: h.locator(".bx-crumb", { hasText: title }) } : undefined).waitFor({ timeout: 15000 });
+    const ready = () => h.waitForFunction(() => document.activeElement?.id === "bx-ask", undefined, { timeout: 8000 });
+    const chats = () => h.evaluate(() => JSON.parse(localStorage.getItem("milo.home.chats") || "[]") as { title: string; classId: string | null }[]);
+    const opening = app!.waitForEvent("window", { timeout: 15000 });
+    await tell(`open up home page and go to ${CLASS.toLowerCase()}. Project and open a Chat?`);
+    h = await opening;
+    await at("class", CLASS);
+    await ready();
+    await tell(`open up home page and go to ${CLASS.toLowerCase()} project and open a chat`); // (speech sends it twice: nothing more happens)
+    await sleep(800);
+    await at("class", CLASS);
+    await ready();
+    await shot("aevos-go");
+    await h.keyboard.type("what is a z score");
+    await h.keyboard.press("Enter");
+    await at("chat");
+    const kept = await chats();
+    if (kept[0]?.title !== "what is a z score" && !kept[0]?.title.startsWith("what is a z score")) throw new Error(`the newest chat is "${kept[0]?.title}"`);
+    if (kept[0].classId !== "smk1") throw new Error(`the new chat is filed under ${kept[0].classId}`);
+    if (kept.some((c) => /home page/i.test(c.title))) throw new Error("his orders were kept as a chat");
+    for (const [line, place, title] of [
+      ["go to my library", "library", ""],
+      ["open my week", "today", ""],
+      ["show me all tools", "tools", ""],
+      ["open the aevos settings", "settings", ""],
+      ["go to the friends page", "friends", ""],
+      ["go to smoke history", "class", "Smoke History"],
+      ["open my last chat", "chat", "z score"],
+      ["take me home", "home", ""],
+    ]) {
+      await tell(line);
+      await at(place, title || undefined);
+    }
+    await ready();
+    await tell(`open just me in ${CLASS}`);
+    await h.locator(".br-bar").waitFor({ timeout: 15000 });
+    await tell("go home");
+    await at("home");
+    // typed in his own box: he goes, and no chat is made of it
+    const before = (await chats()).length;
+    await h.locator("#bx-ask").fill("open my library");
+    await h.locator("#bx-ask").press("Enter");
+    await at("library");
+    if ((await chats()).length !== before) throw new Error("a typed order was kept as a chat");
+    // two classes fit: he asks, stays where he is, and goes when it is picked
+    await tell("go to my smoke class");
+    const pick = o.getByRole("button", { name: "Smoke History" });
+    await pick.waitFor({ timeout: 10000 });
+    await at("library");
+    await pick.click();
+    await at("class", "Smoke History");
+    const asked = stub.hits.slice(hits).filter((x) => x.tool === "route").length;
+    if (asked) throw new Error(`${asked} clear lines were sent to the AI router`);
+    await h.close();
+    return "his sentence, every page, a past chat, his own screen, one question for two classes";
+  });
+
   // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
   await flow("friends-room", 150000, async () => {
     const h = await newHome();

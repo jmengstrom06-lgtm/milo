@@ -38,6 +38,9 @@ export function progressText(kind: string, o: { problem?: string; app?: string; 
       return "Starting your paper";
     case "research":
       return "Looking it up";
+    case "aevos":
+    case "home":
+      return "Opening Aevos";
     case "task":
     case "chain":
       return "On it";

@@ -9,7 +9,7 @@ import { bridgeConnected, call as ext } from "./bridge";
 import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileMissing } from "./library";
 import { askedWhichClass, convo } from "./convoState";
-import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
+import { classForCourse, courseIdInUrl, decideClass, fileClash, plainNote, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { aboutProblem, buildClassGuide, type GuideFocus, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { classRoad, REFERS_TO_SCREEN } from "./classSet";
@@ -346,11 +346,12 @@ export function registerKit(d: Deps) {
     if (q && "classId" in q && q.classId !== undefined) return done(q.classId && classById(q.classId) ? q.classId : null, "card", 1, "picked on the card");
     const said = answered();
     if (said) return done(said, "named", 0.9, "answered which class");
-    const screen = await screenHints(String(q?.portal ?? ""), request).catch((): ScreenHints => ({}));
+    const general = q?.app === "notes" && !q?.followUp && !wantsClassGuide(request) && plainNote(request);
+    const screen = general ? ({} as ScreenHints) : await screenHints(String(q?.portal ?? ""), request).catch((): ScreenHints => ({}));
     // a lesson is about its own guide: the section's words count as what's on screen, and the class of whatever
     // Kit task came before it does not count at all
     if (q?.followUp) screen.text = `${String(q.context ?? "").slice(0, 4000)}\n${screen.text ?? ""}`;
-    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: q?.followUp ? null : kitTask.recent(), soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
+    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: q?.followUp ? null : kitTask.recent(), general, soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
     suggest = (dec.suggest ?? []).map((c) => ({ id: c.id, label: c.name }));
     if (dec.ask) {
       asked = Date.now();
