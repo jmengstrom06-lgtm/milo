@@ -386,7 +386,7 @@ async function main() {
   await flow("home-base", 30000, async () => {
     const o = overlay!;
     const next = app!.waitForEvent("window", { timeout: 20000 });
-    await o.locator('.mc__head button[aria-label="Open Home base"]').click();
+    await o.locator('.mc__head button[aria-label="Open Aevos"]').click();
     const home = await next;
     await home.locator(".hb").waitFor({ state: "visible", timeout: 20000 });
     await shot("home-base");
@@ -571,6 +571,7 @@ async function main() {
     pdf += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
     const file = { name: "Chapter 4.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) };
     // in the chat bar first
+    await h.locator(".bx-side").getByText("New chat").click();
     await h.locator(".bx-box input[type=file]").setInputFiles(file);
     await h.locator(".bx-files b", { hasText: "Chapter 4" }).waitFor({ timeout: 15000 });
     await h.locator("#bx-ask").fill("what is this about?");
@@ -609,7 +610,7 @@ async function main() {
     if (!(await h.locator("#bx-cls").count())) await h.getByText("Start a room").click();
     if (!(await h.locator("#bx-who").inputValue())) await h.locator("#bx-who").fill("Smokey");
     await h.getByRole("button", { name: "Open the room" }).click();
-    await h.getByRole("button", { name: "Invite a friend" }).click({ timeout: 10000 });
+    await h.locator(".br-code").waitFor({ timeout: 10000 }); // (the code is there by itself)
     await h.getByRole("button", { name: "Let them in" }).click({ timeout: 20000 });
     await h.locator('.br-bubble[data-who="friend"]').waitFor({ timeout: 15000 });
     const tool = async (t: string) => {
