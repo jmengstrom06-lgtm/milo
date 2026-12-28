@@ -231,7 +231,7 @@ const line = (e: GuideEntry) => `- ${e.name}: ${e.what}`;
 /** For his chat: everything there is, one line each. The same every time, so it is read from the cache. */
 export const guideIndex = (): string => `Aevos is the app they are using, and you are its agent. These are its tools and pages:
 ${GUIDE.map(line).join("\n")}
-Questions about you or Aevos are answered from this list and the steps below it, never from a guess. Never say you don't have something that is on it. If they ask for a tool or page that isn't on it, say you don't know of one in Aevos and name the closest thing that is. That is only about tools: anything you can simply answer, explain, write or do on their Mac, you still do. Never make up a button, menu, page or shortcut: when you don't have the steps, say to look in All tools or ask you to do it.`;
+Questions about you or Aevos are answered from this list and the steps below it, never from a guess. Never say you don't have something that is on it. If they ask for a tool or page that isn't on it, say you don't know of one in Aevos and name the closest thing that is. That is only about tools: anything you can simply answer, explain, write or do on their Mac, you still do. Aevos is a Mac app with a dark look; there is no phone, web or Windows version yet. Never make up a button, menu, page or shortcut: when you don't have the steps, say to look in All tools or ask you to do it.`;
 
 // ---------- reading a question ----------
 const low = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
