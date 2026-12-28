@@ -1,7 +1,7 @@
 // What each click on the Friends page does, with everything it needs from the app passed in (friendsIpc.ts wires it; the tests
 // run it for two pretend students).
 import { FAILED, SAYS, type Friends, type Out, type RoomKind } from "./friends";
-import { ROOM_HOWS, type RoomHow } from "./roomMilo";
+import { PICTURE, ROOM_HOWS, viewOf, type RoomHow } from "./roomMilo";
 
 export type Made = { title?: unknown; questions?: unknown; text?: unknown; cards?: unknown };
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
@@ -27,7 +27,7 @@ export function sharedSet(data: unknown): Record<string, unknown> | null {
   return madeData("cards", { cards: (Array.isArray(items) ? items : []).map((i) => ({ front: i?.prompt ?? i?.front ?? i?.q, back: i?.answer ?? i?.back ?? i?.a })) });
 }
 
-export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown };
+export type FriendAsk = { do: string; room?: string; id?: string; code?: string; name?: string; className?: string; topic?: string; seen?: { className: string; topic: string; friend: string }; yes?: boolean; text?: string; title?: string; kind?: RoomKind; data?: Record<string, unknown>; how?: RoomHow; item?: string; answer?: unknown; on?: boolean; n?: number; mark?: string; strong?: string[]; weak?: string[]; me?: boolean; minutes?: number; questions?: unknown; since?: number; shapes?: unknown; view?: unknown; picture?: unknown };
 
 
 export type ActDeps = {
@@ -76,7 +76,9 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
     case "say":
       return f.say(room, String(a.text ?? ""));
     case "milo":
-      return d.paused() ? no("paused") : ROOM_HOWS.includes(a.how!) ? f.milo(room, a.how!, str(a.item, 60) || undefined) : no("milo_failed");
+      return d.paused() ? no("paused") : ROOM_HOWS.includes(a.how!) ? f.milo(room, a.how!, str(a.item, 60) || undefined, { view: viewOf(a.view), ...(typeof a.picture === "string" && PICTURE.test(a.picture) ? { picture: a.picture } : {}) }) : no("milo_failed");
+    case "board":
+      return f.board(room, Number(a.since) || 0, (Array.isArray(a.shapes) ? a.shapes : []).filter((x) => typeof x?.id === "string"));
     case "answer":
       return f.answer(str(a.item, 60), a.answer);
     case "take":

@@ -2,11 +2,12 @@
 // answers hidden until both have answered) is the server's (supabase/migrations/20261226000000_study_rooms.sql); this only
 // asks, and says plainly what came back. The server is passed in, so tests run it against the real rules on a throwaway
 // Postgres (tests/friendsTwo.test.ts), and a student can try it with a pretend friend (practiceRoom.ts).
-import { ROOM_LINE_MAX, type RoomHow } from "./roomMilo";
+import { cleanShape, markOfMilo, type MiloMark, type Shape } from "./roomBoard";
+import { ROOM_LINE_MAX, type RoomHow, type RoomLook } from "./roomMilo";
 import { tidyRoomCode } from "./roomCode";
 
-export type Table = "study_rooms" | "study_room_members" | "study_room_messages" | "study_room_items" | "study_room_answers";
-export type Ask = { cols: string[]; eq?: Record<string, string>; in?: Record<string, string[]>; gte?: Record<string, string>; order?: string; desc?: boolean; limit?: number };
+export type Table = "study_rooms" | "study_room_members" | "study_room_messages" | "study_room_items" | "study_room_answers" | "study_room_board";
+export type Ask = { cols: string[]; eq?: Record<string, string>; in?: Record<string, string[]>; gte?: Record<string, string>; gt?: Record<string, string>; order?: string; desc?: boolean; limit?: number };
 export type RoomServer = {
   /** the signed-in student, or null */
   me: () => string | null;
@@ -14,7 +15,7 @@ export type RoomServer = {
   select: (t: Table, q: Ask) => Promise<Record<string, unknown>[]>;
   insert: (t: "study_room_messages" | "study_room_items", row: Record<string, unknown>) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  milo: (room: string, how: RoomHow, item?: string) => Promise<void>;
+  milo: (room: string, how: RoomHow, item?: string, look?: RoomLook) => Promise<void>;
 };
 /** A failure with the server's own word for it. */
 export class RoomError extends Error {
@@ -30,6 +31,7 @@ export function askPath(t: string, a: Ask): string {
   for (const [k, v] of Object.entries(a.eq ?? {})) p.push(`${k}=eq.${q(v)}`);
   for (const [k, v] of Object.entries(a.in ?? {})) p.push(`${k}=in.(${v.map((x) => q(`"${x.replace(/["\\]/g, "")}"`)).join(",")})`);
   for (const [k, v] of Object.entries(a.gte ?? {})) p.push(`${k}=gte.${q(v)}`);
+  for (const [k, v] of Object.entries(a.gt ?? {})) p.push(`${k}=gt.${q(v)}`);
   if (a.order) p.push(`order=${a.order}.${a.desc ? "desc" : "asc"}`);
   if (a.limit) p.push(`limit=${a.limit}`);
   return `${t}?${p.join("&")}`;
@@ -57,6 +59,8 @@ export function tame(v: unknown, deep = 0): unknown {
 }
 export type RoomThing = { id: string; kind: RoomKind; title: string; data: Record<string, unknown>; mine: boolean; by: string; at: string; shown: boolean; myAnswer?: unknown; theirAnswer?: unknown };
 export type RoomView = { id: string; className: string; topic: string; myName: string; friend: string; waiting: { id: string; name: string } | null; creator: boolean; full: boolean; lines: RoomLine[]; things: RoomThing[] };
+/** One thing on the open screen. data null: erased. */
+export type BoardThing = { id: string; rev: number; who: "me" | "friend" | "milo"; data: Shape | null; m?: MiloMark };
 export type RoomRow = { id: string; className: string; topic: string; friend: string; waiting: boolean; /** someone with my code wants to come in */ knock: string; at: string };
 export type Out<T> = ({ ok: true } & T) | { ok: false; code: string; text: string };
 
@@ -80,6 +84,8 @@ export const SAYS: Record<string, string> = {
   not_creator: "Only the one who started the room can close it.",
   too_many_messages: "This room is full of messages. Start a new one.",
   too_many_items: "There are 50 things on the table. Take one off first.",
+  screen_full: "This screen is full. Erase some things, or start a new room.",
+  bad_shapes: "That can't go on the screen.",
   already_revealed: "You both answered already.",
   bad_answer: "That answer is too long.",
   too_long: "That's too long for one message. Send it in two.",
@@ -93,7 +99,7 @@ export const SAYS: Record<string, string> = {
 export const FAILED = "That didn't work. Try again.";
 const sayOf = (code: string) => SAYS[code] ?? FAILED;
 
-const LINES = 200;
+const LINES = 200, BOARD_ROWS = 400;
 const COLS = {
   room: ["id", "class_name", "topic", "created_by", "created_at"],
   member: ["room_id", "user_id", "display_name", "status", "joined_at"],
@@ -191,7 +197,22 @@ export function makeFriends(server: () => RoomServer) {
       }),
     take: (room: string, item: string) => out(async (s) => (await s.remove(item), kept.get(room)?.items.delete(item), {})),
     answer: (item: string, answer: unknown) => out(async (s) => ({ shown: (await s.rpc("study_room_answer", { p_item: item, p_answer: answer })) === true })),
-    milo: (room: string, how: RoomHow, item?: string) => out(async (s) => (await s.milo(room, how, item), {})),
+    milo: (room: string, how: RoomHow, item?: string, look?: RoomLook) => out(async (s) => (await s.milo(room, how, item, look), {})),
+    /** What changed on the open screen since the last look, and what I changed. One trip for both. */
+    board: (room: string, since: number, mine: { id: string; data: unknown }[]) =>
+      out(async (s, me) => {
+        const put = mine.slice(0, 60).flatMap((x) => {
+          const data = x.data === null ? null : cleanShape(x.data);
+          return /^[A-Za-z0-9_-]{1,40}$/.test(x.id) && (data || x.data === null) ? [{ id: x.id, data }] : [];
+        });
+        if (put.length) await s.rpc("study_room_draw", { p_room: room, p_shapes: put });
+        const rows = await s.select("study_room_board", { cols: ["id", "added_by", "data", "gone", "rev"], eq: { room_id: room }, gt: { rev: String(Math.max(0, Math.floor(since) || 0)) }, order: "rev", limit: BOARD_ROWS });
+        const things = rows.map((x): BoardThing => {
+          const who = x.added_by === null ? "milo" : x.added_by === me ? "me" : "friend", m = who === "milo" ? markOfMilo(x.data) : null; // (nobody but the server can make something Milo's)
+          return { id: str(x.id), rev: Number(x.rev), who, data: x.gone ? null : cleanShape(x.data), ...(m ? { m } : {}) };
+        });
+        return { things, rev: things.at(-1)?.rev ?? since, more: rows.length === BOARD_ROWS };
+      }),
 
     /** Everything in the room, as it is now. */
     room: (id: string) =>

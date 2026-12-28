@@ -12,7 +12,7 @@ import { listItems } from "./library";
 import { isPaused } from "./pause";
 import { makePracticeRoom } from "./practiceRoom";
 import { work } from "./work";
-import { roomLine, roomPrompt } from "./roomMilo";
+import { roomPrompt } from "./roomMilo";
 
 const MAKE = {
   name: "make",
@@ -68,7 +68,7 @@ export function registerFriends(on: () => boolean, about: ActDeps["about"]) {
   const practice = makePracticeRoom({
     milo: async (seen, how, item) => {
       const r = await callClaude({ model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) }, AbortSignal.timeout(60_000));
-      return r.ok ? roomLine(r.data) : "";
+      return r.ok ? r.data : null;
     },
   });
   let pretend = false;
@@ -78,7 +78,7 @@ export function registerFriends(on: () => boolean, about: ActDeps["about"]) {
     if (a.do === "practice") return (pretend = a.on === true), { ok: true };
     const f = pretend ? sams : real;
     const r = (await friendAct(all, f, a).catch(() => no("failed"))) as { ok?: boolean; code?: string };
-    if (a.do !== "room" && a.do !== "list") bb("friends", a.do, { ok: r?.ok !== false, ...(r?.code ? { code: r.code } : {}), practice: pretend }); // (never a word of what was written)
+    if (a.do !== "room" && a.do !== "list" && a.do !== "board") bb("friends", a.do, { ok: r?.ok !== false, ...(r?.code ? { code: r.code } : {}), practice: pretend }); // (never a word of what was written)
     return a.do === "list" ? { ...r, practice: pretend } : r;
   });
 }

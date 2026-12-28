@@ -17,9 +17,9 @@ export const realRooms: RoomServer = {
   },
   insert: async (t, row) => void (await call(t, { method: "POST", body: row, prefer: "return=minimal" })),
   remove: async (id) => void (await call(`study_room_items?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" })),
-  milo: async (room, how, item) => {
+  milo: async (room, how, item, look) => {
     if (!ROOM_HOWS.includes(how)) throw new RoomError("milo_failed");
-    const res = await backend("room", { body: JSON.stringify({ room_id: room, how, ...(item ? { item_id: item } : {}) }), signal: AbortSignal.timeout(60_000) }).catch(() => null);
+    const res = await backend("room", { body: JSON.stringify({ room_id: room, how, ...(item ? { item_id: item } : {}), ...(look ? { view: look.view, picture: look.picture } : {}) }), signal: AbortSignal.timeout(60_000) }).catch(() => null);
     if (!res) throw new RoomError("offline");
     if (res.ok) return;
     const e = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "";

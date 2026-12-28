@@ -33,9 +33,9 @@ describe("the server", () => {
     expect(await makeFriends(() => ({ me: () => null }) as unknown as RoomServer).list()).toMatchObject({ code: "signed_out" });
   });
   it("the server's part of Milo is the same file, reads as the student and writes only the finished line", () => {
-    expect(read("backend/milo/roomMilo.ts")).toBe(read("src/main/roomMilo.ts"));
+    expect(read("backend/milo/roomMilo.ts")).toBe(read("src/main/roomMilo.ts").replace('"./roomBoard"', '"./roomBoard.ts"'));
     const fn = read("backend/milo/index.ts").match(/async function room\([^]*?\n}\n/)![0];
-    expect([...fn.matchAll(/admin\s*\.?from\("(\w+)"\)\.(\w+)/g)].map((m) => m.slice(1).join("."))).toEqual(["study_room_messages.insert"]);
+    expect([...fn.matchAll(/admin\s*\.?from\("(\w+)"\)\.(\w+)/g)].map((m) => m.slice(1).join("."))).toEqual(["study_room_board.insert", "study_room_messages.insert"]);
     expect(fn.indexOf("not_in_room")).toBeLessThan(fn.indexOf("api.anthropic.com"));
   });
 });
@@ -66,9 +66,8 @@ describe("what Milo is told", () => {
     expect(c).toContain("SAID BACK");
   });
   it("a reply is one line that fits", () => {
-    expect(roomLine([{ type: "thinking", thinking: "x" }, { type: "text", text: " hi " }])).toBe("hi");
-    expect(roomLine([{ type: "text", text: "word ".repeat(2000) }]).length).toBeLessThanOrEqual(ROOM_LINE_MAX);
-    expect(roomLine(null)).toBe("");
+    expect(roomLine(" hi ")).toBe("hi");
+    expect(roomLine("word ".repeat(2000)).length).toBeLessThanOrEqual(ROOM_LINE_MAX);
   });
 });
 
@@ -96,7 +95,7 @@ describe("practice with Sam", () => {
   const start = () => {
     vi.useFakeTimers();
     const asked: string[] = [];
-    const f = makeFriends(((s) => () => s)(makePracticeRoom({ milo: async (seen, how) => (asked.push(`${how}:${seen.answers?.length ?? 0}`), "Here is a hint.") })));
+    const f = makeFriends(((s) => () => s)(makePracticeRoom({ milo: async (seen, how) => (asked.push(`${how}:${seen.answers?.length ?? 0}`), [{ type: "text", text: "Here is a hint." }]) })));
     const see = async (id: string) => ((await f.room(id)) as { room: RoomView }).room;
     return { f, see, asked };
   };

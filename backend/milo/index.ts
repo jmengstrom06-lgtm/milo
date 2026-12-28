@@ -5,7 +5,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
-import { ROOM_HOWS, roomLine, roomPrompt, type RoomHow, type RoomSeen } from "./roomMilo.ts";
+import { fromMilo, type Placed } from "./roomBoard.ts";
+import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
@@ -177,19 +178,25 @@ async function room(req: Request, token: string, uid: string) {
   const inRoom = async () => (await db.from("study_room_members").select("user_id, display_name, status").eq("room_id", id)).data?.filter((m) => m.status === "active") ?? [];
   const people = await inRoom();
   if (!people.some((m) => m.user_id === uid)) return json(403, { error: "not_in_room" });
-  const [r, lines, recent, one, answers] = await Promise.all([
+  const [r, lines, recent, one, answers, drawn] = await Promise.all([
     db.from("study_rooms").select("class_name, topic").eq("id", id).single(),
     db.from("study_room_messages").select("author_name, kind, body").eq("room_id", id).order("created_at", { ascending: false }).limit(40),
     db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).order("created_at", { ascending: false }).limit(50), // (all of them: roomPrompt picks)
     item ? db.from("study_room_items").select("id, added_by_name, kind, title, data, revealed_at").eq("room_id", id).eq("id", item) : Promise.resolve({ data: [], error: null }),
     item ? db.from("study_room_answers").select("user_id, answer").eq("item_id", item) : Promise.resolve({ data: [], error: null }),
+    db.from("study_room_board").select("id, added_by, data, rev").eq("room_id", id).eq("gone", "false").order("rev", { ascending: false }).limit(1000),
   ]);
-  if (r.error || lines.error || recent.error || one.error || answers.error) return json(500, { error: "server_error" });
+  if (r.error || lines.error || recent.error || one.error || answers.error || drawn.error) return json(500, { error: "server_error" });
   const on = one.data[0], things = [...recent.data.filter((t) => t.id !== item).reverse(), ...one.data];
   if (item && (!on || (how === "over" && !on.revealed_at))) return json(409, { error: "not_ready" });
   if (!(await allow(uid, "claude", 1))) return json(429, { error: "limit", text: LIMIT_TEXT });
   const nameOf = (u: string) => people.find((m) => m.user_id === u)?.display_name ?? "someone who left";
+  const board = drawn.data.reverse().map((x) => ({ id: x.id, by: x.added_by ? nameOf(x.added_by) : "Milo", milo: !x.added_by, data: x.data })) as Placed[];
+  const picture = typeof b.picture === "string" && PICTURE.test(b.picture) ? b.picture : undefined;
   const seen: RoomSeen = {
+    board,
+    picture,
+    asker: nameOf(uid),
     className: r.data.class_name,
     topic: r.data.topic ?? "",
     names: people.map((m) => m.display_name),
@@ -203,9 +210,14 @@ async function room(req: Request, token: string, uid: string) {
     body: JSON.stringify({ model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) }),
   });
   if (!res.ok) return (console.error("room", res.status), json(502, { error: "ai_failed" }));
-  const line = roomLine((await res.json()).content);
+  const did = fromMilo((await res.json()).content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet" });
+  const line = roomLine(did.say) || (did.shapes.length ? "It's on the screen." : "");
   if (!line) return json(502, { error: "ai_failed" });
   if (!(await inRoom()).some((m) => m.user_id === uid)) return json(403, { error: "not_in_room" }); // left while he was thinking
+  if (did.shapes.length) {
+    const put = await admin.from("study_room_board").insert(did.shapes.map((s) => ({ room_id: id, id: s.id, data: s.data })));
+    if (put.error) return json(409, { error: /^(not_in_room|screen_full)$/.test(put.error.message) ? put.error.message : "server_error" });
+  }
   const { error } = await admin.from("study_room_messages").insert({ room_id: id, kind: "milo", body: line });
   if (error) return json(409, { error: /^(not_in_room|too_many_messages)$/.test(error.message) ? error.message : "server_error" });
   return json(200, { ok: true });

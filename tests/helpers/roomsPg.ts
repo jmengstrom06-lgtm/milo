@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { makeFriends, RoomError, roomCode, type RoomServer } from "../../src/main/friends";
 import { friendAct, type ActDeps, type FriendAsk } from "../../src/main/friendsAct";
+import { fromMilo, type Placed } from "../../src/main/roomBoard";
 import { roomPrompt, type RoomSeen } from "../../src/main/roomMilo";
 
 const ROOT = path.join(__dirname, "../..");
@@ -29,7 +30,7 @@ export function startRooms() {
   run("pg_ctl", ["-D", data, "-w", "-o", `-k ${dir} -p ${port} -c listen_addresses=''`, "-l", path.join(dir, "log"), "start"]);
   const PSQL = ["-h", dir, "-p", port, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-X", "-q", "-A", "-t"];
   const read = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8");
-  run("psql", PSQL, [read("supabase/tests/supabase-shim.sql"), "alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;", read("supabase/migrations/20261226000000_study_rooms.sql"), ...["a", "b", "c"].map((n) => `insert into auth.users (id, email) values ('${uid(n)}', '${n}@x.edu');`)].join("\n"));
+  run("psql", PSQL, [read("supabase/tests/supabase-shim.sql"), "alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;", read("supabase/migrations/20261226000000_study_rooms.sql"), read("supabase/migrations/20261228000000_study_room_board.sql"), ...["a", "b", "c"].map((n) => `insert into auth.users (id, email) values ('${uid(n)}', '${n}@x.edu');`)].join("\n"));
 
   const sql = (q: string) =>
     new Promise<string>((ok, no) => {
@@ -46,7 +47,9 @@ export function startRooms() {
   const rows = async (q: Promise<string>) => JSON.parse((await q) || "[]") as Record<string, unknown>[];
 
   /** What the AI was asked, each time. It answers with a fixed line. */
-  const asked: { system: string; messages: { content: string }[] }[] = [];
+  const asked: { system: string; messages: { content: string | unknown[] }[] }[] = [];
+  /** what the pretend AI shows on the screen, if a test wants it to */
+  const shows: { next: unknown[] } = { next: [] };
   const server = (n: string): RoomServer => ({
     me: () => uid(n),
     rpc: async (name, args) => {
@@ -54,13 +57,13 @@ export function startRooms() {
       return out ? JSON.parse(out) : null;
     },
     select: (t, a) => {
-      const w = [...Object.entries(a.eq ?? {}).map(([k, v]) => `${k} = ${lit(v)}`), ...Object.entries(a.in ?? {}).map(([k, v]) => `${k} in (${v.map(lit).join(",") || "null"})`), ...Object.entries(a.gte ?? {}).map(([k, v]) => `${k} >= ${lit(v)}`)];
+      const w = [...Object.entries(a.eq ?? {}).map(([k, v]) => `${k} = ${lit(v)}`), ...Object.entries(a.in ?? {}).map(([k, v]) => `${k} in (${v.map(lit).join(",") || "null"})`), ...Object.entries(a.gte ?? {}).map(([k, v]) => `${k} >= ${lit(v)}`), ...Object.entries(a.gt ?? {}).map(([k, v]) => `${k} > ${lit(v)}`)];
       return rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select ${a.cols.join(",")} from public.${t}${w.length ? ` where ${w.join(" and ")}` : ""}${a.order ? ` order by ${a.order} ${a.desc ? "desc" : "asc"}` : ""}${a.limit ? ` limit ${a.limit}` : ""}) x`));
     },
     insert: async (t, row) => void (await asUser(n, `insert into public.${t} (${Object.keys(row).join(",")}) values (${Object.values(row).map(lit).join(",")})`)),
     remove: async (id) => void (await asUser(n, `delete from public.study_room_items where id = ${lit(id)}`)),
     // the server's own part (backend/milo/index.ts "room"), with a pretend AI: read as the student, written as Milo
-    milo: async (room, how, item) => {
+    milo: async (room, how, item, look) => {
       const people = await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select user_id, display_name from public.study_room_members where room_id = ${lit(room)} and status = 'active') x`));
       if (!people.some((p) => p.user_id === uid(n))) throw new RoomError("not_in_room");
       const [r] = await rows(asUser(n, `select json_agg(x) from (select class_name, topic from public.study_rooms where id = ${lit(room)}) x`));
@@ -69,7 +72,10 @@ export function startRooms() {
       if (how === "over" && !things.find((t) => t.id === item)?.revealed_at) throw new RoomError("not_ready");
       const answers = item ? await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select user_id, answer from public.study_room_answers where item_id = ${lit(item)}) x`)) : [];
       const seen: RoomSeen = { className: String(r.class_name), topic: String(r.topic ?? ""), names: people.map((p) => String(p.display_name)), lines: lines.map((l) => ({ by: String(l.author_name), milo: l.kind === "milo", body: String(l.body) })), things: things.map((t) => ({ id: String(t.id), by: String(t.added_by_name), kind: String(t.kind), title: String(t.title), data: t.data })), answers: answers.map((a) => ({ by: String(people.find((p) => p.user_id === a.user_id)?.display_name), answer: a.answer })) };
-      asked.push(roomPrompt(seen, how, item));
+      const board = (await rows(asUser(n, `select coalesce(json_agg(x), '[]') from (select id, added_by, data from public.study_room_board where room_id = ${lit(room)} and not gone order by rev) x`))).map((x) => ({ id: x.id, by: String(people.find((p) => p.user_id === x.added_by)?.display_name ?? "Milo"), milo: !x.added_by, data: x.data })) as Placed[];
+      asked.push(roomPrompt({ ...seen, board, picture: look?.picture, asker: String(people.find((p) => p.user_id === uid(n))?.display_name) }, how, item));
+      const did = fromMilo([{ type: "tool_use", name: "board", input: { say: "", show: shows.next } }], board, { view: look?.view ?? { x: 0, y: 0, w: 1200, h: 800 }, batch: Math.random().toString(36).slice(2, 10), me: people[1]?.user_id === uid(n) ? 1 : 0, both: how === "duet" });
+      for (const s of did.shapes) await asUser(n, `insert into public.study_room_board (room_id, id, data) values (${lit(room)}, ${lit(s.id)}, ${lit(s.data)})`, "service_role");
       await asUser(n, `insert into public.study_room_messages (room_id, kind, body) values (${lit(room)}, 'milo', ${lit(`Milo (${how}): think of price as a signal. $Q_d = Q_s$ is where they meet.`)})`, "service_role");
     },
   });
@@ -89,6 +95,7 @@ export function startRooms() {
     asUser,
     sql,
     asked,
+    shows,
     kept,
     stop: () => {
       try {

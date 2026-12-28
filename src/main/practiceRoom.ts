@@ -4,17 +4,18 @@
 import { randomUUID } from "node:crypto";
 import { RoomError, type RoomServer } from "./friends";
 import { ROOM_CODE_LETTERS } from "./roomCode";
-import type { RoomHow, RoomSeen } from "./roomMilo";
+import { boundsOf, fromMilo, freeSpot, type Placed, type Shape } from "./roomBoard";
+import { roomLine, type RoomHow, type RoomSeen } from "./roomMilo";
 
 const ME = "you", SAM = "sam";
 /** Sam's own code, to try the other way in. */
 export const SAMS_CODE = "SAM222";
 type Row = Record<string, unknown>;
-type Room = { room: Row; people: Row[]; lines: Row[]; items: Row[]; answers: Row[]; code: string };
+type Room = { room: Row; people: Row[]; lines: Row[]; items: Row[]; answers: Row[]; code: string; board: Map<string, Row>; rev: number; drew: number };
 
 const HELLO = ["Hey! Ready when you are.", "Okay, that makes sense. Can you put it in your own words? I'll do the next one.", "Wait, how did you get that part?", "Let's quiz each other on it.", "Got it. Your turn."];
 
-export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?: string) => Promise<string>; later?: (f: () => void, ms: number) => void; now?: () => number }): RoomServer {
+export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?: string) => Promise<unknown>; later?: (f: () => void, ms: number) => void; now?: () => number }): RoomServer {
   const rooms = new Map<string, Room>();
   const later = o.later ?? ((f, ms) => void setTimeout(f, ms));
   let tick = 0;
@@ -28,7 +29,7 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
   };
   const make = (cls: string, topic: string) => {
     const id = randomUUID();
-    const r: Room = { room: { id, class_name: cls, topic: topic || null, created_by: ME, created_at: stamp() }, people: [], lines: [], items: [], answers: [], code: "" };
+    const r: Room = { room: { id, class_name: cls, topic: topic || null, created_by: ME, created_at: stamp() }, people: [], lines: [], items: [], answers: [], code: "", board: new Map(), rev: 0, drew: 0 };
     rooms.set(id, r);
     return r;
   };
@@ -48,6 +49,30 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     if (d.teach && !d.adderTeaches) samPuts(r, "Taught", { explain: item.id, text: `Okay, ${d.topic}. (Sam is pretend, so this is a stand-in.) I start with what it means in plain words, then I do one small example, then I check it.` }, 5000);
     if (d.explain) samPuts(r, "Said back", { back: d.explain, text: "So you start with the main idea, then work it through step by step. I'm still not sure when you'd use it, though." }, 5000);
   };
+  const draw = (r: Room, u: string | null, id: string, data: unknown) => {
+    const had = r.board.get(id);
+    if (data === null && (!had || had.gone)) return;
+    const core = (d: unknown) => JSON.stringify({ ...(d as object), x: 0, y: 0, x2: 0, y2: 0, w: 0, h: 0, c: 0 });
+    r.board.set(id, { room_id: r.room.id, id, added_by: had && !had.gone && (data === null || core(had.data) === core(data)) ? had.added_by : u, data: data ?? {}, gone: data === null, rev: ++r.rev });
+  };
+  const placed = (r: Room): Placed[] => {
+    const name = (u: unknown) => (u === null ? "Milo" : String(r.people.find((p) => p.user_id === u)?.display_name ?? "someone"));
+    return [...r.board.values()].filter((x) => !x.gone).sort((a, b) => Number(a.rev) - Number(b.rev)).map((x) => ({ id: String(x.id), by: name(x.added_by), milo: x.added_by === null, data: x.data as Shape }));
+  };
+  /** Sam uses the screen too: he comes over to what you drew, and asks about it. */
+  const samDraws = (r: Room, last: Shape) => {
+    const n = ++r.drew, b = boundsOf(last), here = () => rooms.has(String(r.room.id)) && active(r, SAM);
+    if (!active(r, SAM) || last.t === "ptr" || last.t === "card") return;
+    const go = (ms: number, x: number, y: number) => later(() => here() && draw(r, SAM, "ptr-sam", { t: "ptr", x, y }), ms);
+    go(900, b.x + b.w + 60, b.y + b.h + 40);
+    if (n !== 2 && n % 8) return;
+    go(2200, b.x + b.w + 20, b.y + b.h / 2);
+    later(() => {
+      if (!here()) return;
+      const at = freeSpot({ w: 200, h: 110 }, placed(r).map((p) => boundsOf(p.data)), { x: b.x - 60, y: b.y - 90, w: b.w + 600, h: b.h + 500 });
+      draw(r, SAM, `sam-${n}`, { t: "note", x: at.x, y: at.y, w: 200, h: 110, c: 4, text: n === 2 ? "Oh nice. Why does that part work?" : "Can you do one more like this?" });
+    }, 3600);
+  };
   const samAnswers = (r: Room, item: Row) =>
     later(() => {
       if (!r.items.includes(item) || !active(r, SAM) || r.answers.some((a) => a.item_id === item.id && a.user_id === SAM)) return;
@@ -57,6 +82,16 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     }, 6000);
 
   const rpc: Record<string, (a: Record<string, string>) => unknown> = {
+    study_room_draw: (a) => {
+      const r = mine(a.p_room), l = a.p_shapes as unknown as { id: string; data: Shape | null }[];
+      if (r.board.size + l.length > 4000) throw new RoomError("screen_full");
+      for (const x of l) {
+        const fresh = !r.board.has(x.id);
+        draw(r, ME, x.id, x.data);
+        if (fresh && x.data) samDraws(r, x.data);
+      }
+      return null;
+    },
     study_room_create: (a) => {
       const r = make(a.p_class_name, a.p_topic);
       r.people.push(person(String(r.room.id), ME, a.p_display_name, "active"));
@@ -120,6 +155,7 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     if (t === "study_rooms") return open.map((r) => r.room);
     if (t === "study_room_members") return all.flatMap((r) => (active(r, ME) ? r.people : r.people.filter((p) => p.user_id === ME)));
     if (t === "study_room_messages") return open.flatMap((r) => r.lines);
+    if (t === "study_room_board") return open.flatMap((r) => [...r.board.values()]);
     if (t === "study_room_items") return open.flatMap((r) => r.items);
     return open.flatMap((r) => r.answers.filter((a) => a.user_id === ME || (r.items.find((i) => i.id === a.item_id)?.revealed_at && r.answers.some((x) => x.item_id === a.item_id && x.user_id === ME))));
   };
@@ -127,8 +163,8 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     me: () => ME,
     rpc: async (name, args) => rpc[name](args as Record<string, string>),
     select: async (t, q) => {
-      let l = readable(t).filter((x) => Object.entries(q.eq ?? {}).every(([k, v]) => x[k] === v) && Object.entries(q.in ?? {}).every(([k, v]) => v.includes(String(x[k]))) && Object.entries(q.gte ?? {}).every(([k, v]) => String(x[k]) >= v));
-      if (q.order) l = [...l].sort((a, b) => (String(a[q.order!]) < String(b[q.order!]) ? -1 : 1) * (q.desc ? -1 : 1));
+      let l = readable(t).filter((x) => Object.entries(q.eq ?? {}).every(([k, v]) => x[k] === v) && Object.entries(q.in ?? {}).every(([k, v]) => v.includes(String(x[k]))) && Object.entries(q.gte ?? {}).every(([k, v]) => String(x[k]) >= v) && Object.entries(q.gt ?? {}).every(([k, v]) => Number(x[k]) > Number(v)));
+      if (q.order) l = [...l].sort((a, b) => (typeof a[q.order!] === "number" ? Number(a[q.order!]) - Number(b[q.order!]) : String(a[q.order!]) < String(b[q.order!]) ? -1 : 1) * (q.desc ? -1 : 1));
       return l.slice(0, q.limit ?? l.length).map((x) => ({ ...x }));
     },
     insert: async (t, row) => {
@@ -146,14 +182,18 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
     remove: async (id) => {
       for (const r of rooms.values()) if (active(r, ME)) r.items = r.items.filter((i) => i.id !== id || i.added_by !== ME);
     },
-    milo: async (id, how, itemId) => {
+    milo: async (id, how, itemId, look) => {
       const r = mine(id), item = r.items.find((i) => i.id === itemId);
       const names = r.people.filter((p) => p.status === "active").map((p) => String(p.display_name));
-      const text = await o.milo(
+      const board = placed(r), me = String(r.people.find((p) => p.user_id === ME)!.display_name);
+      const got = await o.milo(
         {
           className: String(r.room.class_name),
           topic: String(r.room.topic ?? ""),
           names,
+          board,
+          asker: me,
+          picture: look?.picture,
           lines: r.lines.slice(-40).map((l) => ({ by: String(l.author_name), milo: l.kind === "milo", body: String(l.body) })),
           things: r.items.map((i) => ({ id: String(i.id), by: String(i.added_by_name), kind: String(i.kind), title: String(i.title), data: i.data })),
           answers: item?.revealed_at ? r.answers.filter((a) => a.item_id === itemId).map((a) => ({ by: String(r.people.find((p) => p.user_id === a.user_id)?.display_name), answer: a.answer })) : [],
@@ -161,8 +201,11 @@ export function makePracticeRoom(o: { milo: (seen: RoomSeen, how: RoomHow, item?
         how,
         itemId
       );
-      if (!text) throw new RoomError("milo_failed");
-      if (rooms.has(id)) line(r, "milo", null, "Milo", text);
+      const did = fromMilo(got, board, { view: look?.view ?? { x: 0, y: 0, w: 1200, h: 800 }, batch: randomUUID().slice(0, 8), me: names[1] === me ? 1 : 0, both: how === "duet" });
+      if (!did.say && !did.shapes.length) throw new RoomError("milo_failed");
+      if (!rooms.has(id)) return;
+      for (const s of did.shapes) draw(r, null, s.id, s.data);
+      line(r, "milo", null, "Milo", roomLine(did.say) || "It's on the screen.");
     },
   };
 }

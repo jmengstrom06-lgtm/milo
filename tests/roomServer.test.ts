@@ -4,13 +4,14 @@
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
 import type { Friends, RoomView } from "../src/main/friends";
 import { pgBin, startRooms, uid } from "./helpers/roomsPg";
 
 const has = !!pgBin();
 type Res = { data: unknown; error: { message: string } | null };
-const lit = (v: unknown) => (v === null || v === undefined ? "null" : `'${String(v).replace(/'/g, "''")}'`);
+const lit = (v: unknown) => (v === null || v === undefined ? "null" : `'${(typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/'/g, "''")}'`);
 
 describe.runIf(has)("Milo in a room, the server's own code", () => {
   let pg: ReturnType<typeof startRooms>, ann: Friends, ben: Friends, room = "", handler: (r: Request) => Promise<Response>;
@@ -36,7 +37,11 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
         order: (c: string, o: { ascending: boolean }) => (tail.push(`order by ${c} ${o.ascending ? "asc" : "desc"}`), q),
         limit: (n: number) => (tail.push(`limit ${n}`), q),
         single: () => ((one = true), q),
-        insert: (row: Record<string, unknown>) => ((ins = true), (sql = `insert into public.${t} (${Object.keys(row).join(",")}) values (${Object.values(row).map(lit).join(",")})`), q),
+        insert: (r: Record<string, unknown> | Record<string, unknown>[]) => {
+          const l = Array.isArray(r) ? r : [r];
+          (ins = true), (sql = `insert into public.${t} (${Object.keys(l[0]).join(",")}) values ${l.map((x) => `(${Object.values(x).map(lit).join(",")})`).join(",")}`);
+          return q;
+        },
         then: (ok: (r: Res) => unknown, no?: (e: unknown) => unknown) => run().then(ok, no),
       };
       return q;
@@ -60,7 +65,7 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
       await ai.during?.();
       return new Response(JSON.stringify(ai.body), { status: ai.status });
     };
-    new Function("Deno", "createClient", "fetch", "console", ...Object.keys(roomMilo), "rateDecision", "readCapped", "REPORT_MAX_BYTES", "validateReportBody", js)(Deno, createClient, fetchAi, { error: () => {} }, ...Object.values(roomMilo), null, null, 0, null);
+    new Function("Deno", "createClient", "fetch", "console", ...Object.keys(roomMilo), ...Object.keys(roomBoard), "rateDecision", "readCapped", "REPORT_MAX_BYTES", "validateReportBody", js)(Deno, createClient, fetchAi, { error: () => {} }, ...Object.values(roomMilo), ...Object.values(roomBoard), null, null, 0, null);
     [ann, ben] = [pg.friends("a"), pg.friends("b")];
   }, 60_000);
   afterAll(() => pg?.stop());
@@ -87,10 +92,25 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     const { body } = sentToAi[0] as { body: { model: string; max_tokens: number; output_config: unknown; system: string; messages: { content: string }[] } };
     expect(body).toMatchObject({ model: "claude-sonnet-5-5", output_config: { effort: "low" } });
     const c = body.messages[0].content;
-    expect(c).toContain('<room class="Micro" topic="Supply">');
+    expect(c).toContain('<room class="Micro" topic="Supply" asked_by="Ben">');
     expect(c.indexOf("what is a shortage?")).toBeLessThan(c.indexOf("Milo, help"));
     expect(c).toContain("Part one");
     expect(used).toEqual([{ p_user: uid("b"), p_kind: "claude", p_amount: 1 }]);
+  });
+  it("shows things on the open screen as Milo, for both, off the students' work, and reads the screen first", async () => {
+    await ann.board(room, 0, [{ id: "n1", data: { t: "note", x: 60, y: 100, w: 200, h: 140, c: 2, text: "Demand slopes up" } }]);
+    ai.body = { content: [{ type: "tool_use", name: "board", input: { say: "Look at the arrow.", show: [{ do: "mark", on: "s1", how: "look", text: "Which way?" }, { who: "a", do: "write", text: "Price up, buy less" }] } }] };
+    expect(await ask("b", { how: "duet", view: { x: 0, y: 0, w: 1300, h: 800 }, picture: `data:image/jpeg;base64,${"A".repeat(200)}` })).toEqual({ status: 200, ok: true });
+    const content = (sentToAi[0].body.messages as { content: { type: string; text?: string }[] }[])[0].content;
+    expect(content.map((c) => c.type)).toEqual(["image", "text"]);
+    expect(content[1].text).toContain('<screen id="s1" kind="sticky note" by="Ann">Demand slopes up</screen>');
+    for (const f of [ann, ben]) {
+      const { things } = (await f.board(room, 0, [])) as { ok: true; things: { who: string; data: { t: string }; m?: { a: number } }[] };
+      expect(things.filter((t) => t.who === "milo").map((t) => [t.data.t, t.m?.a])).toEqual([["oval", 1], ["text", 1], ["text", 0]]);
+      expect((await see(f)).lines.at(-1)).toMatchObject({ who: "milo", body: "Look at the arrow." });
+    }
+    await ask("b", { picture: "https://x.com/a.png" }); // not a picture of the screen: left out
+    expect(typeof (sentToAi[1].body.messages as { content: unknown }[])[0].content).toBe("string");
   });
   it("someone outside, someone waiting, someone signed out: nothing, and no AI call", async () => {
     expect(await ask("c", {})).toMatchObject({ status: 403, error: "not_in_room" });
