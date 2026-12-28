@@ -3,7 +3,7 @@
 // he does (steps, jobs, papers, lectures, undo) shows up here live.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { firstOffer } from "../decide";
+import { firstOffer, stripFiller } from "../decide";
 import MiloFrog, { type FrogMood, type FrogOutfit } from "./MiloFrog";
 import { levelSeen, markLevelSeen, OUTFITS, readGrowth, readMoments, setOutfit, unlocked, XP } from "./growth";
 import SchoolPicker from "./SchoolPicker";
@@ -338,6 +338,7 @@ export default function HomeApp() {
           const text = String(e.payload ?? "");
           askedIn.current = null; // said out loud: whatever chat is open
           setVoiceLines((v) => [...v.slice(-4), { who: "you", text }]);
+          if (!chatIdRef.current && onClass.current) startIn.current = onClass.current; // (asked out loud on a class page: a chat of that class)
           if (document.hasFocus()) appendToChat({ role: "user", text, at: Date.now() });
         } else if (e.kind === "week") {
           setView("today");
@@ -360,7 +361,7 @@ export default function HomeApp() {
   }, []);
   // Drawn and listening: if Milo opened this window to go somewhere in it, he tells it where now (App.tsx tellAevos)
   // (the real bridge, in the demo too: these two are the app's own)
-  useEffect(() => window.milo.home.onEcho((e) => e.kind === "go" && tripRef.current(e.payload)), []);
+  useEffect(() => window.milo.home.onEcho((e) => (e.kind === "go" ? tripRef.current(e.payload) : e.kind === "go_line" && (goLine.current = { text: String(e.payload ?? ""), at: Date.now() }))), []);
   useEffect(() => window.milo.home.action({ kind: "ready" }), [base]);
   useEffect(() => {
     void M.pause.get().then(setPaused);
@@ -554,6 +555,8 @@ export default function HomeApp() {
     window.setTimeout(() => inputRef.current?.focus(), 50);
   };
   // ---- Milo goes somewhere in here for them (src/renderer/aevosGo.ts). Only moves: nothing is sent, changed or deleted. ----
+  const onClass = useRef<string | null>(null);
+  onClass.current = view === "class" ? classId : null;
   const goLine = useRef({ text: "", at: 0 });
   const lastTrip = useRef(0);
   /** The message box, ready to type in, as soon as it is drawn (a window that just opened is still loading its classes). */
@@ -568,15 +571,15 @@ export default function HomeApp() {
     if (to.classId && !classes.some((c) => c.id === to.classId)) void M.kit.classes().then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []));
     setOverlay(null);
     setSteps((s) => s.filter((x) => !x.wait));
-    if (!base) return setView(to.place === "settings" ? "settings" : "today"); // (the look before the new Home has none of these pages)
+    if (!base) return; // (the look before the new Home: it is only brought to the front, as before)
+    /** No chat open, and what they typed or attached stays in the box. */
+    const clean = () => ((startIn.current = null), setChatId(null), (chatIdRef.current = null));
     switch (to.place) {
       case "class":
       case "new_chat":
-        if (to.place === "new_chat" && !at) return newChat();
+        if (!at) return clean(), setView("home"), void focusBox();
         // (a chat started in a class: its page has the box, and what is asked there is a new chat filed under it)
-        startIn.current = null;
-        setChatId(null);
-        chatIdRef.current = null;
+        clean();
         setClassId(at);
         setView("class");
         return void focusBox();
@@ -600,7 +603,7 @@ export default function HomeApp() {
         setToolCourse(null);
         return setView("tools");
       case "home":
-        return newChat();
+        return clean(), setView("home"), void focusBox();
       default:
         return setView(({ friends: "friends", library: "library", week: "today", settings: "settings" } as const)[to.place as "friends"] ?? "home");
     }
@@ -608,14 +611,19 @@ export default function HomeApp() {
   /** Sent here by Milo: go, then say it was done. The line that asked for it isn't a chat, so it leaves none behind. */
   const tripRef = useRef<(p: unknown) => void>(() => {});
   tripRef.current = (p) => {
-    const t = p as { id?: number; base?: boolean; to?: AevosTo; text?: string; line?: string } | null;
+    const t = p as { id?: number; base?: boolean; to?: AevosTo; words?: string[]; asks?: string[]; line?: string } | null;
     if (!t?.id || !t.to || !!t.base !== base) return; // (still finding out which Home it is: "ready" is said again then)
     goLine.current = { text: String(t.line ?? ""), at: Date.now() };
     if (lastTrip.current !== t.id) {
       lastTrip.current = t.id;
-      const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), said = flat(String(t.text ?? ""));
-      const only = chatsRef.current.find((c) => c.messages.length === 1 && c.messages[0].role === "user" && !c.files?.length && Date.now() - c.messages[0].at < 60e3 && !!said && flat(c.messages[0].text).endsWith(said));
-      if (only) editChats((all) => all.filter((c) => c.id !== only.id));
+      // only a chat that is nothing but this order, word for word, and his question about it
+      const flat = (s: string) => stripFiller(s.replace(/\s*\(for [^()]+\)$/, "")).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      const words = new Set((t.words ?? []).map(flat)), asks = new Set(t.asks ?? []);
+      const only = chatsRef.current.find((c) => !!c.messages.length && !c.files?.length && Date.now() - c.messages[0].at < 180e3 && c.messages.every((m) => (m.role === "user" ? words.has(flat(m.text)) : m.role === "milo" && asks.has(m.text))));
+      if (only) {
+        editChats((all) => all.filter((c) => c.id !== only.id));
+        if (chatIdRef.current === only.id) (setChatId(null), (chatIdRef.current = null));
+      }
       goTo(t.to);
     }
     window.milo.home.action({ kind: "went", id: t.id });

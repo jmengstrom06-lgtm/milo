@@ -20,7 +20,7 @@ import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
-import { aboutAevos, aevosLocal, answerGo, goFrom, NOT_MINE, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
+import { aboutAevos, aevosLocal, answerGo, goFrom, joined, NOT_MINE, onlyWaits, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
 import type { PastChat } from "./home/base/chats";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, fillAloud, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
@@ -565,11 +565,12 @@ export default function App() {
   const newBaseRef = useRef(false);
   // Moving around in Aevos (aevosGo.ts): their classes there, the place he is on his way to, and his question about it
   const aevosClasses = useRef<GoClass[]>([]);
-  const aevosTrip = useRef<{ id: number; base: boolean; to: AevosTo; text: string; line: string; done: () => void; late: number } | null>(null);
+  const aevosTrip = useRef<{ id: number; base: boolean; to: AevosTo; words: string[]; asks: string[]; line: string; done: () => void; late: number } | null>(null);
   const aevosWent = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   const aevosRun = useRef(0);
   const homeFront = useRef(false); // Aevos is the window in front
-  const aevosAsk = useRef<{ go: AevosGo; at: number } | null>(null);
+  const aevosAsk = useRef<{ go: AevosGo; at: number; words: string[]; asks: string[]; one: (() => void) | null } | null>(null);
+  const aevosLast = useRef<{ go: AevosGo; at: number } | null>(null); // where the last line was going: speech comes in pieces
   const homeOpen = useRef(false); // Home base is open and can be seen
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
   const [lectureLevel, setLectureLevel] = useState(0);
@@ -5546,15 +5547,18 @@ export default function App() {
       const asked = aevosAsk.current, home = fromHome.current;
       aevosAsk.current = null;
       const d = { classes: aevosClasses.current, chats: savedChats() };
-      const said = asked && Date.now() - asked.at < 60e3 ? asked.go : null;
+      const open = asked && Date.now() - asked.at < 60e3 ? asked : null, said = open?.go ?? null;
+      const last = spoken && aevosLast.current && Date.now() - aevosLast.current.at < 20e3 ? aevosLast.current.go : null;
+      if (newBaseRef.current && last && onlyWaits(text)) return void ((aevosAsk.current = asked), progress.current.answered(), setMood("idle")); // ("and wait there for me": he is there)
+      if (open?.one && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead)(?: please)?[\s.!]*$/i.test(text.trim())) return void ((chipsRef.current = null), setOffer(null), open.one());
       const no = !!said && /^(?:no|nope|nah|never ?mind|cancel|stop|forget it|none(?: of them)?)[\s.!]*$/i.test(text.trim());
       const go = no || !newBaseRef.current ? null : aevosLocal(text, d.classes, { inHome: home || homeFront.current }) ?? (said && pickSpoken(text, chipsRef.current?.options ?? []) < 0 ? answerGo(said, text, d) : null);
       if (no || go) {
         if (said) (chipsRef.current = null), setOffer(null);
         if (!home) homeQuietUntil.current = 0; // (said out loud: answered out loud)
         fromHome.current = false;
-        if (!go) return void say("Okay.").then(() => setBubble(null));
-        return void goAevos(go, text, spoken, sureTurn);
+        if (!go) return void aevosSay("Okay.", home).then(() => setBubble(null));
+        return void goAevos(joined(go, last), text, spoken, sureTurn, undefined, undefined, open ?? undefined);
       }
     }
     // Home base shows what you said to the frog; typed there = answered quietly there, spoken = out loud
@@ -6429,7 +6433,7 @@ export default function App() {
       case "aevos": {
         const go = goFrom(rt);
         if (!go) return void notMine(); // (something to change there: theirs to click)
-        return void goAevos(go, text, spoken, sureLine, rt.after);
+        return void goAevos(joined(go, spoken && aevosLast.current && Date.now() - aevosLast.current.at < 20e3 ? aevosLast.current.go : null), text, spoken, sureLine, rt.after);
       }
       case "edit_paper":
         if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
@@ -6527,7 +6531,7 @@ export default function App() {
         }
         return;
       case "task":
-        if (newBaseRef.current && aboutAevos(text)) return void notMine(); // (his own window: never clicked by the computer agent)
+        if (aboutAevos(text, newBaseRef.current && homeFront.current)) return void (newBaseRef.current ? notMine() : (window.milo.home.open(), say("Opening Aevos.").then(() => setBubble(null)))); // (his own window: never clicked by the computer agent)
         if (local.kind === "chain") runChain(local.steps, spoken, sureLine);
         else void work(text, spoken);
         return;
@@ -6639,34 +6643,43 @@ export default function App() {
   };
 
   // ---- moving around in Aevos (aevosGo.ts) ----
+  /** A line of his about getting around. Said out loud, it belongs to no chat: Aevos shows it and keeps it out of them. */
+  const aevosSay = (line: string, typedAtHome = Date.now() < homeQuietUntil.current) => {
+    if (!typedAtHome) window.milo.home.echo("go_line", line);
+    return say(line);
+  };
   /** Go to a place in Aevos: open its window, tell it where, and say one short line once it is there. Two classes that
    *  fit, or none: he asks, and goes nowhere. */
-  const goAevos = async (go: AevosGo, text: string, spoken: boolean, sure: boolean, after?: string, picked?: AevosTo) => {
+  const goAevos = async (go: AevosGo, text: string, spoken: boolean, sure: boolean, after?: string, picked?: AevosTo, before?: { words: string[]; asks: string[] }) => {
     progress.current.answered(); // (something shows right away: no progress line)
     setMood("idle");
     const run = ++aevosRun.current;
+    aevosLast.current = { go, at: Date.now() };
+    const words = [...(before?.words ?? []), text], asks = before?.asks ?? [];
     aevosClasses.current = await window.milo.kit.classes().then((s) => s.classes, () => aevosClasses.current); // (a class added a minute ago counts)
     if (run !== aevosRun.current) return; // (the rest of the sentence came in meanwhile: that one goes)
     const base = newBaseRef.current;
     const r = !base ? { ok: true as const, to: { place: "home" as const }, say: "Opening Aevos." } : picked ? { ok: true as const, to: picked, say: "Here's that chat." } : resolveGo(go, { classes: aevosClasses.current, chats: savedChats() });
     if (!r.ok) {
       bb("aevos_ask", { place: go.place, options: r.options.length });
-      aevosAsk.current = { go, at: Date.now() };
-      const options = r.options.map((o) => ({ label: o.label, say: "", run: () => ((aevosAsk.current = null), (chipsRef.current = null), void goAevos(o.go, text, spoken, sure, after, o.to)) }));
+      const told = { words, asks: [...asks, r.ask] };
+      const options = r.options.map((o) => ({ label: o.label, say: "", run: () => ((aevosAsk.current = null), (chipsRef.current = null), void goAevos(o.go, text, spoken, sure, after, o.to, told)) }));
+      aevosAsk.current = { go, at: Date.now(), ...told, one: options.length === 1 ? options[0].run : null };
       if (options.length) (chipsRef.current = { seen: r.ask, options }), setOffer({ seen: r.ask, options });
-      return void say(r.ask).then(() => setBubble(null));
+      return void aevosSay(r.ask).then(() => setBubble(null));
     }
     const key = JSON.stringify(r.to);
     const again = aevosWent.current.key === key && Date.now() - aevosWent.current.at < 15e3; // (speech comes in pieces: the same place twice is one trip, said once)
-    aevosWent.current = { key, at: Date.now() };
     window.clearTimeout(aevosTrip.current?.late);
     const trip = {
-      id: Date.now(),
+      id: Date.now() + run, // (never the same twice)
       base,
       to: r.to,
-      text,
+      words,
+      asks,
       line: r.say,
       done: () => {
+        aevosWent.current = { key, at: Date.now() };
         sw.mark("done");
         window.milo.convo.note({ type: "did", what: `Opened ${r.to.place.replace("_", " ")} in Aevos` });
         const then = () => after && routeAgain(after, spoken, sure);
@@ -6676,9 +6689,8 @@ export default function App() {
       late: window.setTimeout(() => {
         if (aevosTrip.current !== trip) return;
         aevosTrip.current = null;
-        aevosWent.current = { key: "", at: 0 };
         bb("aevos_late", { place: r.to.place });
-        void say("Aevos didn't open. Ask me once more.").then(() => setBubble(null));
+        void aevosSay("Aevos didn't open. Ask me once more.").then(() => setBubble(null));
       }, 12e3),
     };
     aevosTrip.current = trip;
@@ -6688,14 +6700,14 @@ export default function App() {
   /** Home takes this when it is drawn and listening. A window still loading says "ready" and is told again. */
   const tellAevos = () => {
     const t = aevosTrip.current;
-    if (t) window.milo.home.echo("go", { id: t.id, base: t.base, to: t.to, text: t.text, line: t.line });
+    if (t) window.milo.home.echo("go", { id: t.id, base: t.base, to: t.to, words: t.words, asks: t.asks, line: t.line });
   };
   const tellAevosRef = useRef(tellAevos);
   tellAevosRef.current = tellAevos;
   const notMine = () => {
     progress.current.answered();
     setMood("idle");
-    void say(NOT_MINE).then(() => setBubble(null));
+    void aevosSay(NOT_MINE).then(() => setBubble(null));
   };
 
   /** Mark this moment in the black-box log, so the bug is easy to find. */

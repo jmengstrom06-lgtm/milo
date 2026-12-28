@@ -41,8 +41,10 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     if (r?.ok) (setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
     else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
   }, [M]);
+  const came = useRef(true);
   useEffect(() => {
-    if (!at) void list(true);
+    if (!at) void list(came.current);
+    came.current = !!at; // (the server is asked when they come here, not again because it said no)
     wide(!!at);
     const t = at || off ? 0 : window.setInterval(() => !document.hidden && void list(), 5000); // (someone may be knocking)
     return () => window.clearInterval(t);

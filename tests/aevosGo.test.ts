@@ -1,7 +1,7 @@
 // Milo moves around in Aevos himself (src/renderer/aevosGo.ts). What a clear line means, what must still go to Chrome or
 // D2L, and one short question when two classes fit or none does. No AI.
 import { describe, expect, it } from "vitest";
-import { aboutAevos, aevosLocal, answerGo, goFrom, resolveGo, type AevosGo } from "../src/renderer/aevosGo";
+import { aboutAevos, aevosLocal, answerGo, goFrom, joined, onlyWaits, resolveGo, type AevosGo } from "../src/renderer/aevosGo";
 import { parse } from "../src/renderer/commands";
 import { changesSomething } from "../src/renderer/listenFlow";
 import { localRoute } from "../src/renderer/localRoute";
@@ -28,7 +28,7 @@ const goes = (t: string) => {
   return r.ok ? r.to : r.ask;
 };
 
-describe("Jake's sentence (Dec 28, by voice)", () => {
+describe("the sentence that failed (Dec 28, by voice)", () => {
   it.each([
     "open up home page and go to introduction to criminal justice. Project and open a Chat?",
     "Open up home page and go to introduction to criminal justice project and open a chat",
@@ -202,5 +202,50 @@ describe("Friends off: asked once, then left alone (Dec 28: 19 asks in 20 minute
     expect(await f.list(true)).toMatchObject({ ok: true });
     expect(await f.list()).toMatchObject({ ok: true }); // (on: looks go on as before)
     expect(asks).toBe(4);
+  });
+});
+
+describe("found in review", () => {
+  const more = (...names: string[]) => names.map((name, i) => ({ id: `n${i}`, name, code: "" }));
+  it.each([
+    "open a new chat in groupme", "start a new chat in snapchat", "start a new chat for my essay", "start a new chat for exam 2", "start a new chat in spanish",
+    "open a screen for my presentation", "make a new board in trello", "i need to go to the library", "let's go to the library", "i wanna go home", "i want to go home",
+    "open criminal justice and statistics",
+  ])("not read here: %s", (t) => expect(say(t)).toBeNull());
+  it("one word of a longer name could be anything, unless the line says it is a class or goes on in Aevos", () => {
+    const l = more("Study Skills", "Music Theory", "Photoshop Basics", "Reading and Writing", "Maps and Society", "Music", "Marketing");
+    for (const t of ["open study", "open music", "switch to music", "open photoshop", "open the reading", "pull up the reading", "open maps"]) expect(aevosLocal(t, l), t).toBeNull();
+    expect(aevosLocal("open music theory", l)).toEqual({ place: "class", cls: "Music Theory" });
+    expect(aevosLocal("open my photoshop class", l)).toMatchObject({ place: "class" });
+    expect(aevosLocal("open marketing", l)).toEqual({ place: "class", cls: "Marketing" });
+    expect(aevosLocal("go to photoshop and start a new chat", l)).toMatchObject({ place: "new_chat" });
+  });
+  it("the sentence in pieces: the second piece keeps the class", () => {
+    const first = say("open up home page and go to introduction to criminal justice.");
+    for (const t of ["Project and open a Chat?", "and open a chat", "and start a new chat there"]) expect(resolveGo(joined(say(t)!, first), { classes, chats }), t).toMatchObject({ ok: true, to: { place: "new_chat", classId: "cj" } });
+    expect(joined({ place: "library" }, first)).toEqual({ place: "library" });
+    expect(joined({ place: "new_chat", cls: "stats" }, first)).toEqual({ place: "new_chat", cls: "stats" });
+    for (const t of ["and wait there for me", "wait for me", "Project."]) expect(onlyWaits(t), t).toBe(true);
+    for (const t of ["wait", "stop", "hold on", "wait, what's due"]) expect(onlyWaits(t), t).toBe(false);
+  });
+  it("numbers in names, and a chat in a class whose name is in the line", () => {
+    const l = more("Calculus 1", "Calculus II"), d = { classes: l, chats: [] };
+    const g = aevosLocal("open my calculus class", l)!;
+    expect(resolveGo(g, d)).toMatchObject({ ok: false });
+    expect(answerGo(g, "calculus two", d)).toMatchObject({ cls: "Calculus II" });
+    expect(resolveGo(aevosLocal("open calculus 2", l)!, d)).toMatchObject({ to: { classId: "n1" } });
+    expect(aevosLocal("open the chat about the chain rule in calculus 1", l)).toEqual({ place: "chat", cls: "Calculus 1", chat: "the chain rule" });
+  });
+  it("after his question about a chat, only a real answer is one", () => {
+    const d = { classes, chats };
+    for (const t of ["help me", "the", "a", "is", "what is due", "yes"]) expect(answerGo({ place: "chat" }, t, d), t).toBeNull();
+    expect(answerGo({ place: "chat" }, "the supply and demand one", d)).toEqual({ place: "chat", chat: "What is supply and demand" });
+  });
+  it("changing something in Aevos while it is in front is theirs to click", () => {
+    for (const t of ["delete this chat", "leave the room", "rename this chat"]) (expect(aboutAevos(t, true), t).toBe(true), expect(aboutAevos(t), t).toBe(false));
+  });
+  it("notes that are about the screen or a lecture are not plain ones", () => {
+    for (const t of ["save this to my notes", "note this down", "take notes", "turn this into notes", "make notes on what's on screen", "take notes on what i'm reading", "make notes from my lecture"]) expect(plainNote(t), t).toBe(false);
+    for (const t of ["write down that I have a flight", "make a note: call mom", "work really hard on developing the system"]) expect(plainNote(t), t).toBe(true);
   });
 });

@@ -46,7 +46,7 @@ function routeKinds(): string[] {
 }
 
 // ======================================================================================================================
-// P2. HARMLESS table (behavior): all 28 router kinds through the real changesSomething.
+// P2. HARMLESS table (behavior): all 29 router kinds through the real changesSomething.
 // ======================================================================================================================
 // "harmless" = the "Got it" card may run it after one short beat. Anything else waits the long pause (a chance to say
 // "cancel"). Written out from listenFlow.ts HARMLESS_KINDS today. Text with no change words, so only the kind decides.
@@ -80,14 +80,15 @@ const HARMLESS_TODAY: Record<string, boolean> = {
   undo: false,
   classes: true,
   lesson: true, // (no lesson_action given; only do_it changes something: tested below)
+  aevos: true, // (it opens a page in Aevos and changes nothing; with something more after it, the words decide: tests/aevosGo.test.ts)
 };
 // among the tool routes in the registry, the only ones that may ever be harmless
 const TOOL_ROUTES_MAY_BE_HARMLESS = ["research", "brief", "checkwork"];
 
 describe("P2: which router answers may run without a long pause (real listenFlow logic)", () => {
-  it("the table covers exactly the router's 28 kinds, so a new kind must be added here on purpose", () => {
+  it("the table covers exactly the router's 29 kinds, so a new kind must be added here on purpose", () => {
     expect(Object.keys(HARMLESS_TODAY).sort()).toEqual([...routeKinds()].sort());
-    expect(routeKinds().length).toBe(28);
+    expect(routeKinds().length).toBe(29);
   });
 
   it("every kind answers as the table says (changesSomething on a neutral line)", () => {

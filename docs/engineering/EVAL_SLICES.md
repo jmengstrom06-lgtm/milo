@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 52 of 127
+## router: 55 of 136
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -20,7 +20,7 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | research | what are the library hours today {} |
 | x | chat | How are you today? {} |
 |  | task | open a Chrome tab for me with depogram.com on it {} |
-| x | task | open ChatGPT and ask it to write a short story about a frog {} |
+|  | task | open ChatGPT and ask it to write a short story about a frog {} |
 |  | task | close ChatGPT and then open Chrome and find out when the next TCU basketball game is {} |
 |  | screen_question | Um, access my screen in Chrome. It has D2L open and find out when my next exam is. {} |
 |  | task | um, would you open a Microsoft... or actually, no. Let's not do Microsoft. Let's do a Google Doc, and I want y |
@@ -32,7 +32,7 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | close | would you now close that note and Open ChatGPT and have it write me a story? {"kitOpen":"Milo's Notes app, not |
 |  | kit | I would like you to open my notes and make a note that says I have a math exam on Tuesday. {} |
 |  | task | I would like you to open ChatGPT. Have it write me a story, and then copy that story and paste it into my Clau |
-| x | task | I would like you to open up a Chrome tab and open up Google Docs. I would like you to open a blank Google Doc  |
+|  | task | I would like you to open up a Chrome tab and open up Google Docs. I would like you to open a blank Google Doc  |
 |  | task | I would like you to close the Chrome tab that's open, and then I would like you to go to my Claude and ask it  |
 | x | kit | Um, I would like you to open up one of your animated note guides and make a statistics problem so I can study. |
 | x | kit_menu | what can you do? {} |
@@ -63,7 +63,7 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | task | open google sheets {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 ro |
 |  | move | move to the bottom left {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\":  |
 | x | task | close the chrome tab {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30  |
-|  | kit | open your notes {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 rows, |
+| x | kit | open your notes {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 rows, |
 | x | research | what's the weather tomorrow {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores |
 |  | kit | now give me practice problems on this in study {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example |
 |  | in_app | point zero five {"kitOpen":"Milo's Study app (class: Statistics), practice mode on \"Normal distribution: P(X  |
@@ -143,6 +143,15 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | chat | wait did you actually fill them in? {"convo":"Milo just did: Answered 5 questions on the worksheet, typed 5 in |
 |  | classes | whats my grade in Calculus I {"convo":"The student was just talking about General Psychology.","lastCommand":" |
 | x | classes | and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab)) {"convo":"The student was just ta |
+|  | aevos | open up home page and go to introduction to criminal justice. Project and open a Chat? {"aevos":{"classes":[{" |
+| x | aevos | get me into the crim justice one and have a fresh conversation ready for me to type in {"aevos":{"classes":[{" |
+|  | aevos | where did we talk about z scores, bring that chat back up {"aevos":{"classes":[{"name":"Introduction to Crimin |
+| x | aevos | go to my stats class and quiz me on chapter 3 {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"} |
+|  | aevos | delete my last chat in aevos {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":"Element |
+| x | task | open criminal justice on D2L {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":"Element |
+| x | task | open chrome and go to the TCU home page {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"nam |
+|  | classes | what's my grade in criminal justice {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":" |
+|  | kit | teach me about criminal justice {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":"Elem |
 
 ## preflight: 7 of 20
 

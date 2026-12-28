@@ -659,7 +659,7 @@ async function main() {
     await pick.click();
     await at("class", "Smoke History");
     const asked = stub.hits.slice(hits).filter((x) => x.tool === "route").length;
-    if (asked) throw new Error(`${asked} clear lines were sent to the AI router`);
+    if (asked > 1) throw new Error(`${asked - 1} clear lines were sent to the AI router`); // (the one is his question about z scores)
     await h.close();
     return "his sentence, every page, a past chat, his own screen, one question for two classes";
   });

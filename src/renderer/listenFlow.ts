@@ -44,8 +44,9 @@ export function changesSomething(text: string, route?: RouteHint): boolean {
   // ("why did you add 5?"). Only do mode shows answers. (Dec 8, the fake student: "Milo" ... "why do we divide?"
   // sat on a card waiting for a click.)
   if (route && !route.failed && route.kind === "lesson") return !lessonActionHarmless(route.lesson_action);
-  // Going somewhere in Aevos opens a page and nothing more ("open" and "start a new chat" are only how it is said)
-  if (route && !route.failed && route.kind === "aevos" && !route.after) return false;
+  // Going somewhere in Aevos opens a page and nothing more: "open" and "make a new chat" are only how it is said. Any
+  // other changing word in the line still counts.
+  if (route && !route.failed && route.kind === "aevos" && !route.after) return CHANGES.test(t.replace(/\b(?:open|create|make|click)\b/gi, " "));
   if (CHANGES.test(t)) return true;
   if (!route || route.failed) return false;
   return !HARMLESS_KINDS.has(route.kind) || (route.kind === "look" && route.mode === "do");
