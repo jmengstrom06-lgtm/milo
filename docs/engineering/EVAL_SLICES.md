@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 58 of 143
+## router: 59 of 145
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -154,6 +154,8 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | kit | teach me about criminal justice {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name":"Elem |
 |  | chat | is there a lecture listener in this aevos system {"aevos":{"classes":[{"name":"Introduction to Criminal Justic |
 |  | chat | can I get you to help me and my roommate study together in here somehow {"aevos":{"classes":[{"name":"Introduc |
+|  | chat | i keep ending up on tiktok when im supposed to be studying, got anything for that {"aevos":{"classes":[{"name" |
+| x | lockin | keep me off tiktok for the next hour {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"name": |
 |  | chat | where do the notes from my lecture end up {"aevos":{"classes":[{"name":"Introduction to Criminal Justice"},{"n |
 |  | chat | how would I make papers sound more like me with this {"aevos":{"classes":[{"name":"Introduction to Criminal Ju |
 |  | lecture | i need you to listen to my lecture (for Introduction to Criminal Justice) {"aevos":{"classes":[{"name":"Introd |

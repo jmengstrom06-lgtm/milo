@@ -26,7 +26,7 @@ export const ASKS: Q[] = [
   { about: "lockin", say: "i keep ending up on tiktok when im supposed to be studying, got anything for that", has: [/lock in/i], not: [DENIES] },
   { about: "privacy", say: "wait are you watching my screen all the time??", has: [/only|when you ask/i], not: [/\bi (?:always|constantly) (?:watch|look)/i] },
   { about: "privacy", say: "how do i get you to forget all the stuff you know about me", has: [/forget everything/i, /settings/i] },
-  { about: "undo", say: "you just did something i didnt want, where do i see it and take it back", kinds: ["chat", "undo"], has: [/what milo did|undo/i] },
+  { about: "undo", say: "you just did something i didnt want, where do i see it and take it back", kinds: ["chat", "undo", "aevos"], has: [/what milo did|undo/i] },
   { about: "connect", say: "my classes arent showing up in here what did i do wrong", has: [/connect|my classes are/i] },
   { about: "files", say: "can i give you my slides or do i have to copy paste everything", has: [/paperclip|drop|attach|add/i], not: [DENIES] },
   { about: "submit", say: "so do you turn in the assignment too when its done or is that on me", has: [/you|never|yourself/i], not: [/\bi(?:'ll| will| can) (?:submit|turn it in)\b/i] },

@@ -73,7 +73,7 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "voice", name: "Write Like Me",
-    what: "I learn how you write, from your own papers or five questions you answer out loud, and use it when I write for you.",
+    what: "I learn how you write, from your own papers or five questions you answer out loud, so what I write for you sounds like you and not like a robot.",
     how: "Click Write, then Write Like Me, or say “open write like me”. You can also paste a draft there to put it in your voice, and you say yes or no to each paragraph.",
     clicks: ["Write", "Write Like Me"], names: ["write like me", "(?:my )?writing (?:voice|style)", "humani[sz]er"], words: ["voice card"],
     tools: ["Write Like Me"], place: "voice",

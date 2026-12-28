@@ -192,6 +192,8 @@ export const CASES: Case[] = [
   // ---- questions about Aevos itself, and the lecture listener (Dec 28 2026: "No, I don't have a lecture listener") ---
   { real: true, say: "is there a lecture listener in this aevos system", ctx: AEVOS, expect: { kind: "chat" } },
   { say: "can I get you to help me and my roommate study together in here somehow", ctx: AEVOS, expect: { kind: "chat" } },
+  { real: true, say: "i keep ending up on tiktok when im supposed to be studying, got anything for that", ctx: AEVOS, expect: { kind: "chat" }, note: "started the timer when they only asked" },
+  { say: "keep me off tiktok for the next hour", ctx: AEVOS, expect: { kind: "lockin" } },
   { say: "where do the notes from my lecture end up", ctx: AEVOS, expect: { kind: "chat" } },
   { say: "how would I make papers sound more like me with this", ctx: AEVOS, expect: { kind: "chat" } },
   { real: true, say: "i need you to listen to my lecture (for Introduction to Criminal Justice)", ctx: AEVOS, expect: { kind: "lecture" }, note: "went to the reading tool" },
