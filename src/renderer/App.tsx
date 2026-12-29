@@ -7333,7 +7333,9 @@ export default function App() {
     const here = typed || homeFront.current;
     if (here) {
       const last = madeIn(c), going = [...fileRuns.current.values()].some((x) => x.chat === chat);
-      if (last && FILES.includes(last.app) && undoesIt(text)) {
+      // "make it shorter" is about the paper when that is what was just talked about; "make the intro stronger" always is
+      const said = c?.messages.filter((m) => m.role === "milo").at(-1), near = going || !c || !!(said && (said.made?.id === last?.id || (fileSaid.current?.chat === chat && fileSaid.current.text === said.text)));
+      if (last && near && FILES.includes(last.app) && undoesIt(text)) {
         void window.milo.friends({ do: "file_undo", id: last.id }).then((r) => tell(!r.ok ? (r as FileRun).text ?? "There is nothing to undo on that one." : (r as FileRun).hand ? "Put back how it was before my change. What you typed after it went too. Say undo again to bring it all back." : "Put back how it was.", spoken, chat, r.ok ? { made: last } : {}), () => tell("I couldn't undo that.", spoken, chat));
         return true;
       }
@@ -7342,8 +7344,6 @@ export default function App() {
         const kind = last.app === "slides" ? "slides" : last.app === "sheet" ? "spreadsheet" : "document", ask = /^(?:about|on|for|of)\b/i.test(more) ? more : `about ${more}`;
         return void makeFile({ ...(fileAsk(`make a ${kind} ${ask}`) ?? { what: last.app as "doc", kind: "", google: false, as: "" as const }), text, bare: false, open: false, from: false }, spoken, text), true;
       }
-      // "make it shorter" is about the paper when that is what was just talked about; "make the intro stronger" always is
-      const said = c?.messages.filter((m) => m.role === "milo").at(-1), near = going || !c || !!(said && (said.made?.id === last?.id || (fileSaid.current?.chat === chat && fileSaid.current.text === said.text)));
       if ((last || going) && !kitApp && (changesIt(text, { app: last?.app ?? "", title: last?.title, near }) || (last && near && asksIt(text))) && !splitPasted(text)) return bb("route_instant", { kind: "change_file", app: last?.app ?? "" }), changeHere(text, spoken);
       if (c?.files?.length && changesFile(text)) return bb("route_instant", { kind: "change_file", app: "file" }), changeHere(text, spoken);
     }

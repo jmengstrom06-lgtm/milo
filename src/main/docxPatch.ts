@@ -80,7 +80,7 @@ export function patchPara(p: string, text: string): string {
   if (was === text) return p;
   if (!l.length) {
     // no words yet: they go in as a run of their own, before the paragraph closes
-    const mark = p.match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "", run = `<w:r>${mark}${T(text)}</w:r>`;
+    const mark = noChange(p).match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0].replace(/<w:(?:ins|del|moveFrom|moveTo)\b[^>]*\/>/g, "") ?? "", run = `<w:r>${mark}${T(text)}</w:r>`;
     return /\/>$/.test(p) && !/<\/w:p>$/.test(p) ? p.replace(/\/>$/, `>${run}</w:p>`) : p.replace(/<\/w:p>$/, `${run}</w:p>`);
   }
   const next = l.map((x) => ({ ...x, now: x.text })), starts: number[] = [];
@@ -108,7 +108,7 @@ export function patchPara(p: string, text: string): string {
   for (const x of next) (out += p.slice(at, x.at) + (x.now === x.text ? p.slice(x.at, x.end) : T(x.now))), (at = x.end);
   out += p.slice(at);
   if (!tail) return out;
-  const plain = [...out.replace(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>|<w:hyperlink\b[^>]*>[\s\S]*?<\/w:hyperlink>/g, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].at(-1)?.[0].match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
+  const plain = [...noChange(out).replace(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>|<w:hyperlink\b[^>]*>[\s\S]*?<\/w:hyperlink>/g, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].at(-1)?.[0].match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
   return out.replace(/<\/w:p>$/, `<w:r>${plain}${T(tail)}</w:r></w:p>`);
 }
 /** One paragraph cut in two at a letter: every run, link and footnote stays with its words. null: it can't be. */
@@ -120,10 +120,18 @@ export function splitPara(p: string, off: number): [string, string] | null {
   const x = l[i], k = off - n, open: string[] = [], tag = /<(\/?)([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
   for (let m = tag.exec(p); m && m.index < x.at; m = tag.exec(p)) if (m[1]) open.pop(); else if (!m[4]) open.push(m[0]);
   if (!/^<w:p[\s>]/.test(open[0] ?? "") || !/^<w:r[\s>]/.test(open.at(-1) ?? "")) return null;
-  const run = p.lastIndexOf(open.at(-1)!, x.at), rpr = p.slice(run, x.at).match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "", ppr = p.match(/^<w:p(?:\s[^>]*)?>\s*(<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>)/)?.[1] ?? "", SECT = /<w:sectPr\b[\s\S]*?<\/w:sectPr>/;
+  const run = p.lastIndexOf(open.at(-1)!, x.at), rpr = noChange(p.slice(run, x.at)).match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "", ppr = p.match(/^<w:p(?:\s[^>]*)?>\s*(<w:pPr(?:\s[^>]*[^/>])?>(?:(?!<\/w:pPr>|<w:pPrChange\b)[\s\S])*(?:<w:pPrChange\b[\s\S]*?<\/w:pPrChange>\s*)?<\/w:pPr>)/)?.[1] ?? "", SECT = /<w:sectPr\b[\s\S]*?<\/w:sectPr>/;
   const first = `${p.slice(0, x.at)}${k ? T(x.text.slice(0, k)) : ""}${[...open].reverse().map((t) => `</${t.match(/^<([\w:.-]+)/)![1]}>`).join("")}`;
-  const second = `${open.map((t, j) => (j ? t : t.replace(/\sw14:(?:paraId|textId)="[^"]*"/g, "") + ppr.replace(/<w:pageBreakBefore\b[^>]*\/>/g, ""))).join("")}${rpr}${k ? T(x.text.slice(k)) : p.slice(x.at, x.end)}${p.slice(x.end)}`;
+  const second = `${open.map((t, j) => (j ? t : t.replace(/\sw14:(?:paraId|textId)="[^"]*"/g, "") + noChange(ppr).replace(/<w:pageBreakBefore\b[^>]*\/>/g, ""))).join("")}${rpr}${k ? T(x.text.slice(k)) : p.slice(x.at, x.end)}${p.slice(x.end)}`;
   return [ppr ? first.replace(ppr, ppr.replace(SECT, "")) : first, second];
+}
+/** Without the notes Word keeps on how it looked before (Track Changes): a copy of a look is only the look. */
+const noChange = (x: string) => x.replace(/<w:(pPr|rPr|sectPr|tcPr|trPr|tblPr)Change\b[\s\S]*?<\/w:\1Change>/g, "");
+/** Does every tag that opens close? Nothing else is ever saved. */
+export function wellFormed(x: string): boolean {
+  const open: string[] = [];
+  for (const m of x.matchAll(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([\w:.-]+)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g)) { if (!m[2] || m[4]) continue; if (!m[1]) open.push(m[2]); else if (open.pop() !== m[2]) return false; }
+  return !open.length;
 }
 const styleOf = (p: string) => p.match(/<w:pStyle w:val="([^"]+)"/)?.[1] ?? "";
 function typeOf(p: string, text: string): Block["t"] {
@@ -197,7 +205,9 @@ function patchTable(xml: string, was: string[][], now: string[][]): string {
   const rows = now.map((r, j) => {
     const i = from[j];
     if (i !== null) near = i;
-    const base = trs[i ?? near];
+    // (a new row is like the nearest one that has all its cells, never like a merged header)
+    const size = (k: number) => [...(trs[k] ?? "").matchAll(TC)].length, whole = i === null && wide && size(near) < r.length ? trs.map((_, k) => k).filter((k) => size(k) === r.length).sort((p, q) => Math.abs(p - near) - Math.abs(q - near))[0] : undefined;
+    const base = trs[i ?? whole ?? near];
     if (wide) return fill(i === null ? fresh(base) : base, i === null ? null : was[i], r);
     // other columns: cells like the ones that are there
     const tcs = [...base.matchAll(TC)].map((m) => m[0].replace(/<w:(?:gridSpan|vMerge|tcW)\b[^>]*\/>/g, ""));
@@ -228,7 +238,7 @@ export async function patchDocx(buf: Buffer, blocks: Block[]): Promise<Buffer | 
   const like = (t: Block["t"], near: number): string => {
     const same = [...orig.values()].filter((o) => o.t === t && b.parts[o.at!].k === "p").sort((p, q) => Math.abs(p.at! - near) - Math.abs(q.at! - near))[0], any = same ?? [...orig.values()].filter((o) => o.t === "p").sort((p, q) => Math.abs(p.at! - near) - Math.abs(q.at! - near))[0];
     if (!any) return "<w:p></w:p>";
-    const from = b.parts[any.at!].xml, ppr = (from.match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0] ?? "").replace(/<w:pageBreakBefore\b[^>]*\/>|<w:sectPr\b[\s\S]*?<\/w:sectPr>/g, "");
+    const from = noChange(b.parts[any.at!].xml), ppr = (from.match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0] ?? "").replace(/<w:pageBreakBefore\b[^>]*\/>|<w:sectPr\b[\s\S]*?<\/w:sectPr>/g, "");
     const run = [...from.replace(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => /<w:t[\s>]/.test(r));
     let rpr = run?.match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
     if (!same && /^h\d$/.test(t)) rpr = rpr ? (/<w:b\/>/.test(rpr) ? rpr : rpr.replace(/<w:rPr(?:\s[^>]*)?>(?:<w:rStyle\b[^>]*\/>)?(?:<w:rFonts\b[^>]*\/>)?/, (m) => `${m}<w:b/>`)) : "<w:rPr><w:b/></w:rPr>";
@@ -271,6 +281,7 @@ export async function patchDocx(buf: Buffer, blocks: Block[]): Promise<Buffer | 
     else if (x.text) out += patchPara(like(x.t, near), bare(x.text)); // (a second half with no first one is a paragraph like any other)
   }
   out += tails(Infinity) + [...after.values()].join("") + end;
+  if (!wellFormed(b.head + out + b.tail)) return null;
   const z = await JSZip.loadAsync(buf);
   z.file(DOC, b.head + out + b.tail);
   return z.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });

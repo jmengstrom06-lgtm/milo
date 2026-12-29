@@ -83,10 +83,10 @@ function work(src: string, cell: (r: number, c: number) => Val): Val {
       if (t[i]?.k === "id" && t[i + 1]?.v === ":" && t[i + 2]?.k === "id") {
         const [r1, c1] = ref(t[i].v), [r2, c2] = ref(t[i + 2].v), l: Val[] = [];
         if ((Math.abs(r2 - r1) + 1) * (Math.abs(c2 - c1) + 1) > 20_000) throw new Error("big");
-        for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) l.push(cell(r, c));
+        for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) l.push(dry ? 1 : cell(r, c));
         i += 3;
         out.push(l);
-      } else if (t[i]?.k === "id" && (t[i + 1]?.v === "," || t[i + 1]?.v === ")")) out.push(Object.assign([cell(...ref(t[i++].v))], { ref: true as const }));
+      } else if (t[i]?.k === "id" && (t[i + 1]?.v === "," || t[i + 1]?.v === ")")) out.push(Object.assign([dry ? (ref(t[i++].v), 1) : cell(...ref(t[i++].v))], { ref: true as const }));
       else out.push([test()]);
       if (is(",")) i++;
       else if (!is(")")) throw new Bad();
@@ -122,7 +122,7 @@ function work(src: string, cell: (r: number, c: number) => Val): Val {
       if (!Number.isFinite(v)) { if (dry) return 1; throw new Error("none"); }
       return v;
     }
-    if (x.k === "id") return cell(...ref(x.v));
+    if (x.k === "id") { const at = ref(x.v); return dry ? 1 : cell(...at); }
     throw new Bad();
   };
   const post = (): Val => { let v = atom(); while (is("%")) (i++, (v = num(v) / 100)); return v; };
@@ -163,7 +163,7 @@ export function calc<T extends Grid>(g: T): T {
     if (busy.has(key)) throw new Error("circle");
     busy.add(key);
     try {
-      const v = work(f, cell), out = typeof v === "number" ? Math.round(v * 1e10) / 1e10 : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
+      const v = work(f, cell), out = typeof v === "number" ? Math.round(v * 1e10) / 1e10 : v;
       done.set(key, out);
       return out;
     } finally {
@@ -175,7 +175,7 @@ export function calc<T extends Grid>(g: T): T {
     if (!rows[r]) continue;
     let v: Val;
     try { v = cell(r + 1, c); } catch { v = "-"; }
-    rows[r][c] = v as string | number;
+    rows[r][c] = typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : v;
   }
   return { ...g, rows };
 }
@@ -209,7 +209,7 @@ export function shiftRows(f: Record<string, string>, at: number, by: 1 | -1): Re
     let bad = false;
     const move = (_a: string, col: string, d: string, n: string) => { const row = Number(n) - 2; if (by < 0 && row === at) bad = true; return `${col}${d}${row >= at && !(by < 0 && row === at) ? Number(n) + by : n}`; };
     // (the end of a range that was the row taken out moves up to the one before it)
-    const now = x.split(/("(?:[^"]|"")*")/).map((s, i) => (i % 2 ? s : s.replace(/(\$?[A-Za-z]{1,2})(\$?)(\d{1,4}):(\$?[A-Za-z]{1,2})(\$?)(\d{1,4})/g, (_m, a, d, n, b, e, o) => { const p = Number(n) - 2, q = Number(o) - 2; return by < 0 ? `${a}${d}${p > at ? Number(n) - 1 : n}\u0000${b}${e}${q >= at ? Number(o) - 1 : o}` : `${a}${d}${p >= at ? Number(n) + 1 : n}\u0000${b}${e}${q >= at ? Number(o) + 1 : o}`; }).split(/([^\s,()+*/^&=<>-]*\u0000[^\s,()+*/^&=<>-]*)/).map((u, j) => (j % 2 ? u.replace("\u0000", ":") : u.replace(/(\$?[A-Za-z]{1,2})(\$?)(\d{1,4})\b/g, move))).join(""))).join("");
+    const now = x.split(/("(?:[^"]|"")*")/).map((s, i) => (i % 2 ? s : s.replace(/(\$?[A-Za-z]{1,2})(\$?)(\d{1,4}):(\$?[A-Za-z]{1,2})(\$?)(\d{1,4})/g, (_m, a, d, n, b, e, o) => { const p = Number(n) - 2, q = Number(o) - 2; if (by < 0 && p === at && q === at) bad = true; return by < 0 ? `${a}${d}${p > at ? Number(n) - 1 : n}\u0000${b}${e}${q >= at ? Number(o) - 1 : o}` : `${a}${d}${p >= at ? Number(n) + 1 : n}\u0000${b}${e}${q >= at ? Number(o) + 1 : o}`; }).split(/([^\s,()+*/^&=<>-]*\u0000[^\s,()+*/^&=<>-]*)/).map((u, j) => (j % 2 ? u.replace("\u0000", ":") : u.replace(/(\$?[A-Za-z]{1,2})(\$?)(\d{1,4})\b/g, move))).join(""))).join("");
     return bad ? [] : [[`${r + (r >= at ? by : 0)},${c}`, now]];
   }));
 }
@@ -220,7 +220,7 @@ export function readGrid(v: unknown): Grid | null {
   const f: Record<string, string> = {}, kept = (o.f && typeof o.f === "object" ? o.f : {}) as Record<string, unknown>;
   const rows = (Array.isArray(o.rows) ? o.rows : []).slice(0, 1000).map((r, i) =>
     columns.map((_, j): string | number => {
-      const c = Array.isArray(r) ? r[j] : "", k = `${i},${j}`, had = kept[k];
+      const c = Array.isArray(r) ? r[j] : "", k = `${i},${j}`, had = typeof kept[k] === "string" ? fixUp(`=${kept[k]}`).slice(1) : undefined;
       if (typeof had === "string" && formulaOk(had)) f[k] = had;
       if (typeof c === "number") return Number.isFinite(c) ? c : "";
       const s = fixUp(String(c ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 1000));

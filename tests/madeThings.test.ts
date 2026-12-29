@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { contrast, layoutSlide, sizeOf, THEME } from "../src/main/deckLayout";
 import { before, changeDeck, changeDoc, docCount, docFromWords, noDash, plainMath, readChart, readDeck, readDoc, gone, lastName, readSlide, runs, settle, spotsIn, THEMES, tidy, typeOver, undoOnce, type Deck, type Doc } from "../src/main/docShape";
 import { chartSvg, docHtml, docPage, sheetOf, slideHtml, spotName } from "../src/main/docHtml";
-import { docxBlocks, hunks, patchDocx, patchPara, paraText } from "../src/main/docxPatch";
+import { docxBlocks, hunks, patchDocx, patchPara, paraText, wellFormed } from "../src/main/docxPatch";
 import { docxFile } from "../src/main/docxFile";
 import { pptxFile } from "../src/main/pptxFile";
 import { calc, formulaOk, loops, numberIn, readGrid, shiftRows, shown } from "../src/main/sheetMath";
@@ -149,6 +149,12 @@ describe("the sums, as Excel does them", () => {
     expect(v("=IF(B2=0,0,C2/B2)", ["x", 0, 5, ""])).toBe(0); expect(v("=SUM(B2,C2)", ["x", 4, "n/a", ""])).toBe(4); expect(v("=IF(B2>=0,1,2)", ["x", "", 5, ""])).toBe(1); expect(v("=IF(B2=0,1,2)", ["x", "", 5, ""])).toBe(1);
     expect(v("=ROUND(B2/3)", ["x", 10, 5, ""])).toBe(3); expect(readGrid({ columns: ["a"], rows: [["=ROUND(SUM(A3,1))"], [2]] })!.f!["0,0"]).toBe("ROUND(SUM(A3,1),0)"); expect(v("=IF(B2>99,5)", ["x", 1, 5, ""])).toBe("FALSE");
   });
+  it("a test in another cell, a side not taken that can't be worked out, and an old ROUND", () => {
+    const g = readGrid({ columns: ["a", "b", "c", "d"], rows: [["x", 1, 0, "=B2>5"], ["y", "=IF(D2,\"yes\",\"no\")", "=IF(C2=0,0,D3)", "=B2/C2"]] })!;
+    expect(g.rows[0][3]).toBe("FALSE"); expect(g.rows[1].slice(1)).toEqual(["no", 0, "-"]);
+    expect(readGrid({ columns: ["a"], rows: [[3], [2]], f: { "1,0": "ROUND(A2/2)" } })!.f).toEqual({ "1,0": "ROUND(A2/2,0)" });
+    expect(shiftRows({ "3,1": "SUM(B3:B3)" }, 1, -1)).toEqual({});
+  });
   it("one 8% among plain numbers is only itself", async () => {
     const g = readGrid({ columns: ["a", "b"], rows: [["Price", 100], ["Tax rate", "8%"], ["Tax", "=B2*B3"]] })!;
     expect(g.rows.map((r) => r[1])).toEqual([100, 0.08, 8]); expect(g.fmt![1]).toBe("text"); expect(g.cf).toEqual({ "1,1": "percent" }); expect(readGrid(g)!.cf).toEqual(g.cf);
@@ -254,6 +260,12 @@ describe("their own Word file", () => {
   it("words after a link are not part of it, and a star is a star", async () => {
     const buf = await file(`<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:hyperlink w:anchor="x"><w:r><w:t>here</w:t></w:r></w:hyperlink></w:p>${p("a *this* b")}`), d = await own(buf), two = typeOver(typeOver(d, "blocks.0.text", "See here now")!, "blocks.1.text", "a *this* c")!, out = await xml(await patchDocx(buf, two.blocks) as Buffer, "word/document.xml");
     expect(out).toMatch(/<\/w:hyperlink><w:r><w:t xml:space="preserve"> now/); expect(out).toContain("*this*"); expect(well(out)).toBe(true);
+  });
+  it("tracked changes to the look: a half and a new paragraph copy the look, not its history", async () => {
+    const buf = await file(`<w:p><w:pPr><w:jc w:val="center"/><w:pPrChange w:id="1" w:author="a"><w:pPr><w:jc w:val="left"/></w:pPr></w:pPrChange></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="a"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>One two three.</w:t></w:r></w:p>${p("Next")}`), d = await own(buf);
+    const cut = await xml(await patchDocx(buf, settle(typeOver(d, "blocks.0.text", "One two\u2029three.")!).blocks) as Buffer, "word/document.xml"), add = await xml(await patchDocx(buf, changeDoc(d, [{ op: "add", after: 1, blocks: [{ t: "center", text: "New" }] }])!.blocks) as Buffer, "word/document.xml");
+    for (const x of [cut, add]) { expect(well(x)).toBe(true); expect(x.match(/pPrChange w:id/g)).toHaveLength(1); }
+    expect(cut.match(/<w:jc w:val="center"\/>/g)).toHaveLength(2); expect(wellFormed("<a><b></a>")).toBe(false);
   });
   it("a chart or a picture can't be put in it", async () => { const d = await own(await file(p("One"))); expect(changeDoc(d, [{ op: "add", after: 1, blocks: [{ t: "chart", text: "c", chart: { type: "bar", labels: ["a", "b"], series: [{ name: "n", values: [1, 2] }] } }] }])).toBeNull(); });
 });
