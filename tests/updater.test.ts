@@ -16,7 +16,7 @@ describe("updater", () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "swap-"));
     const script = path.join(d, "swap.sh");
     // ditto/xattr/open are Mac tools: stand them in with cp for the test
-    fs.writeFileSync(script, SWAP_SCRIPT.replace(/ditto "\$NEW" "\$APP"/, 'cp -R "$NEW" "$APP"'), { mode: 0o755 });
+    fs.writeFileSync(script, SWAP_SCRIPT.replace(/ditto "\$NEW" "\$APP\.new"/, 'cp -R "$NEW" "$APP.new"'), { mode: 0o755 });
     const app = path.join(d, "Milo.app");
     const neu = path.join(d, "new", "Milo.app");
     fs.mkdirSync(app, { recursive: true });
