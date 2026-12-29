@@ -25,7 +25,7 @@ import type { More } from "../../main/classSet";
 import type { Look } from "../../main/studyToday";
 import type { MapTopic } from "../../main/examMap";
 import { cleanSet, isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
-import { readGrid, type Grid } from "../../main/sheetMath";
+import { readGrid, shiftRows, type Grid } from "../../main/sheetMath";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { inKit, KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
@@ -34,9 +34,16 @@ import { inKit, KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type K
 export function keepSums(was: unknown, t: Table): Table {
   const w = was as (Table & Grid) | null;
   if (!w?.f && !w?.fmt) return t;
-  const same = w.columns.length === t.columns.length && w.rows.length === t.rows.length; // (a row or a column more, and every place has moved)
-  const f = same ? Object.fromEntries(Object.entries(w.f ?? {}).filter(([k]) => { const [r, c] = k.split(",").map(Number); return t.rows[r]?.[c] === w.rows[r]?.[c]; })) : {};
-  const out = { ...t, f, fmt: t.columns.map((c, i) => w.fmt?.[w.columns.indexOf(c)] ?? (same ? w.fmt?.[i] : undefined) ?? "text") }, g = readGrid(out);
+  if (w.columns.length !== t.columns.length) return { ...t, fmt: t.columns.map((c) => w.fmt?.[w.columns.indexOf(c)] ?? "text") } as Table; // (a column more or less, and every place has moved)
+  const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b), d = t.rows.length - w.rows.length;
+  // one row put in or taken out: the formulas move with their rows. Rows added at the end move nothing.
+  let base = w.rows, f = w.f ?? {}, k = 0;
+  while (k < Math.min(w.rows.length, t.rows.length) && eq(w.rows[k], t.rows[k])) k++;
+  if (d === 1 && k < w.rows.length && eq(w.rows.slice(k), t.rows.slice(k + 1))) ((f = shiftRows(f, k, 1)), (base = t.rows));
+  else if (d === -1 && eq(w.rows.slice(k + 1), t.rows.slice(k))) ((f = shiftRows(f, k, -1)), (base = t.rows));
+  else if (d < 0) f = {};
+  f = Object.fromEntries(Object.entries(f).filter(([key]) => { const [r, c] = key.split(",").map(Number); return eq(t.rows[r]?.[c], base[r]?.[c]); }));
+  const g = readGrid({ ...t, f, fmt: w.fmt, ...(d ? {} : { cf: w.cf }) });
   return g ? { ...t, ...g } : t;
 }
 export type KitHandle = {

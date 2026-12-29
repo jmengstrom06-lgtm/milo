@@ -89,14 +89,19 @@ export type CiteSource = { title: string; author?: string; site?: string; date?:
 const MONTHS = ["Jan.", "Feb.", "Mar.", "Apr.", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."];
 const FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function parts(date?: string): { y?: number; m?: number; d?: number } {
-  const m = (date ?? "").match(/(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/);
+  // "May 14, 2023", "14 May 2023"
+  const w = (date ?? "").match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?/i), y = (date ?? "").match(/\b(1[5-9]|20)\d{2}\b/);
+  if (w && y) { const d = (date ?? "").replace(y[0], "").match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/); return { y: Number(y[0]), m: "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(w[1].toLowerCase()) / 3 + 1, ...(d && Number(d[1]) > 0 && Number(d[1]) < 32 ? { d: Number(d[1]) } : {}) }; }
+  const m = (date ?? "").match(/(\d{4})(?:-(0?[1-9]|1[0-2])(?!\d)(?:-(0?[1-9]|[12]\d|3[01])(?!\d))?)?/);
   return m ? { y: Number(m[1]), m: m[2] ? Number(m[2]) : undefined, d: m[3] ? Number(m[3]) : undefined } : {};
 }
 // "Stickgold, R. (Neuron review)" -> "Stickgold, R."; "cdc.gov (Preventing Chronic Disease)" -> "cdc.gov"
 const clean = (s?: string) => (s ?? "").replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim().replace(/[.,]$/, "");
+/** Not a person, comma or not: "University of California, Berkeley". */
+const OFFICE = /\b(?:universit(?:y|ies)|college|school|institutes?|departments?|dept|ministry|office|bureau|agency|association|society|committee|commission|council|foundation|cent(?:er|re)s?|library|museum|hospital|clinic|press|inc|llc|ltd|corp|company|group|staff|editors?|board|bank|times|news|national|united|state|states)\b/i;
 /** People given as "Last, First M.; Last, First" the way each style writes them. Anything else (an office, a newspaper) stays as it is. */
 export function namesIn(author: string, style: Style): string {
-  const l = author.split(/\s*;\s*/).filter(Boolean), one = l.map((a) => a.match(/^([\p{Lu}][\p{L}'’ -]+), ([\p{Lu}][\p{L}.'’ -]*)$/u));
+  const l = author.split(/\s*;\s*/).filter(Boolean), one = l.map((a) => (OFFICE.test(a) ? null : a.match(/^((?:(?:van|von|de|del|della|der|den|di|da|la|le|du|bin|al|el|ter|ten|dos)[ -])*\p{Lu}[\p{L}'’ -]+), (\p{Lu}[\p{L}.'’ -]*)$/u)));
   if (!l.length || one.some((m) => !m)) return l.length > 1 ? l.join(", ") : author;
   const last = (i: number) => one[i]![1], first = (i: number) => one[i]![2], turned = (i: number) => `${first(i)} ${last(i)}`;
   if (style === "APA") { const a = one.map((_, i) => `${last(i)}, ${first(i).split(/[\s.]+/).filter(Boolean).map((x) => x.split("-").map((y) => `${y[0]}.`).join("-")).join(" ")}`); return a.length > 1 ? `${a.slice(0, -1).join(", ")}, & ${a.at(-1)}` : a[0]; }
@@ -126,13 +131,15 @@ export function citeEntry(s: CiteSource, style: Style, accessed = new Date()): s
   const bits = [by && author !== site ? `${by}.` : "", quoted, [site, when, s.url.replace(/^https?:\/\//, "")].filter(Boolean).join(", ") + ".", p.y ? "" : `Accessed ${acc}.`];
   return bits.filter(Boolean).join(" ").replace(/\.\./g, ".");
 }
+/** Where an entry stands in the list: "The Apple" stands under A. */
+const byWord = (s: string) => s.replace(/^["“']+/, "").replace(/^(?:a|an|the)\s+/i, "");
 /** All entries, alphabetical, no duplicates. (pure) */
 export function citeList(sources: CiteSource[], style: Style, accessed = new Date()): string[] {
   const seen = new Set<string>();
   return sources
     .filter((s) => s.url && !seen.has(s.url) && seen.add(s.url))
     .map((s) => citeEntry(s, style, accessed))
-    .sort((a, b) => a.replace(/^["“]/, "").localeCompare(b.replace(/^["“]/, ""), "en", { sensitivity: "base" }));
+    .sort((a, b) => byWord(a).localeCompare(byWord(b), "en", { sensitivity: "base" }));
 }
 
 export const countWords = (s: string) => (s.match(/\b[\w'’-]+\b/g) ?? []).length;

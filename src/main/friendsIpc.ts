@@ -87,6 +87,8 @@ export type FriendsNeeds = {
   self: () => { name: string; school: string; facts: string };
   /** what he is doing right now, shown in the chat. "" ends it */
   step: (what: string, text: string, done?: boolean) => void;
+  /** a class the student had follow its syllabus AI rules: the line he says when it says no. "" when it doesn't */
+  held: (act: "study" | "write", ...about: string[]) => string;
   /** an own file into a class, for its exam map and study guide */
   addToClass: (classId: string, name: string, buf: Buffer) => Promise<{ ok: true; title: string } | { ok: false; why: string }>;
 };
@@ -94,6 +96,8 @@ const say = (text: string) => ({ ok: false as const, code: "failed", text });
 const bytesOf = (v: unknown): Buffer | null => (v instanceof ArrayBuffer ? Buffer.from(v) : ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : null);
 /** What he is making right now. "Stop" ends all of it. */
 const making = new Set<AbortController>();
+/** What he is changing right now: it can't be undone under his hands. */
+const busyOn = new Set<string>();
 export const stopMaking = () => { for (const c of making) c.abort(); };
 let screens: ReturnType<typeof ownScreens> | null = null;
 /** The last changes to the student's own screens, before the app quits. */
@@ -159,6 +163,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     if (a.do === "file_open") return openSaved(a.id, a.show === true);
     if (a.do === "file_google") return toGoogle(text(a.id, 80), text(a.kind, 20));
     if (a.do === "file_undo") {
+      if (busyOn.has(String(a.id))) return { ...say("I'm still changing that one. Say stop first, or ask me again when it's done."), busy: true };
       const it = listItems({}).find((x) => x.id === a.id), d = it?.app === "doc" ? readDoc(it.data) : it?.app === "slides" ? readDeck(it.data) : it?.app === "sheet" ? (it.data as SheetData) : null, was = d && undoOnce<{ title: string; was?: unknown }>(d);
       const kept = it && was ? saveItem({ id: it.id, app: it.app, title: it.title.startsWith("Resume: ") ? it.title : was.title, data: was }) : null;
       if (kept && (d as { hand?: true }).hand) return { ok: true, hand: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } };
@@ -173,6 +178,14 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       if (isPaused()) return no("paused");
       const ask = text(a.text, 20_000), ctl = new AbortController(), what = text(a.what, 20) as MakeKind, change = a.do === "file_change";
       if (!ask) return say("Tell me what to make.");
+      {
+        // a class whose rules say no keeps its rule here, whichever button or line it came from. (a resume or a letter is no class's work, a budget neither)
+        const it = a.from ? listItems({}).find((x) => x.id === a.from) : undefined, look = (it?.data as { look?: string } | null)?.look ?? "", kind = text(a.kind, 40), WORK = /\b(?:essay|paper|report|article|discussion|homework|assignment|lab)\b/i;
+        const free = change ? it?.app === "sheet" || (["resume", "letter"].includes(look) && !WORK.test(ask)) : what === "sheet" || /resume|cover letter|letter$|bio$|agenda|contract|minutes/.test(kind);
+        const about = [ask, text(a.className, 120), need.classes().find((x) => x.id === it?.classId)?.name ?? "", change ? it?.title ?? "" : ""];
+        const no = free ? "" : need.held(!change && /study guide|review sheet|cheat|practice/i.test(kind) ? "study" : "write", ...about);
+        if (no) return say(no);
+      }
       const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), from = a.from ? listItems({}).find((x) => x.id === a.from) ?? null : null, note = a.from && !from ? allNotes().find((n) => n.id === a.from) ?? null : null;
       const who = need.self(), label = change ? "Changing it" : what === "slides" ? "Making slides" : what === "sheet" ? "Building a spreadsheet" : what === "code" ? "Writing code" : "Writing it";
       const talk = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
@@ -189,6 +202,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
         c.from = { title: n.notes.map((x) => x.title).join(", ").slice(0, 200), words };
       }
       making.add(ctl);
+      if (change && from) busyOn.add(from.id);
       try {
         if (!change) {
           const r = await makeThing({ what: ["slides", "sheet", "code"].includes(what) ? what : "doc", kind: text(a.kind, 40), text: ask }, c);
@@ -202,9 +216,17 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
         if (!r.ok) return say(r.text);
         if ("answer" in r) return { ok: true, answer: r.answer };
         if (f && raw && own!.look === "own") keepRaw(f.id, raw);
+        // they typed in it while he worked: his change goes on top of that, or beside it, never over it
+        const cur = from && listItems({}).find((x) => x.id === from.id);
+        if (from && !cur) return say("That one was deleted while I was working on it, so I left it alone.");
+        if (from && cur && cur.updated !== from.updated && JSON.stringify(cur.data) !== JSON.stringify(from.data)) {
+          const on = r.redo?.(cur.data) ?? null;
+          return on ? keepMade(on, cur.title, r.say, undefined, cur.id) : keepMade(r.made, `${r.title} (Milo's version)`, `${r.say} You changed it while I worked, so mine is a separate copy and yours is just as you left it.`, cur.classId);
+        }
         return keepMade(r.made, from?.title.startsWith("Resume: ") ? from.title : r.title, f ? `${r.say} This is a new copy. Your own file hasn't changed.` : r.say, from ? undefined : text(a.classId, 80) || null, from?.id);
       } finally {
         making.delete(ctl);
+        if (change && from) busyOn.delete(from.id);
         if (!making.size) need.step("", "", true);
       }
     }

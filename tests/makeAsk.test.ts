@@ -1,6 +1,6 @@
 // What counts as "make me a file", in a student's own words, and what doesn't.
 import { describe, expect, it } from "vitest";
-import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, forMaker, undoesIt, whatFor } from "../src/renderer/makeAsk";
+import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, forMaker, stopsIt, undoesIt, whatFor } from "../src/renderer/makeAsk";
 const LINE = "can you create me a google doc inside this chat so i can access it from here - inside the doc i want a research article in mla format on why fortnite is the best game ever made";
 
 describe("Jake's chat of Dec 28, word for word", () => {
@@ -67,6 +67,25 @@ describe("the answer to his question", () => {
   it.each(["ok", "yes", "idk", "thanks", "sure"])("not a topic, asked again: %s", (t) => expect(answerTo(w, t)).toHaveProperty("again"));
   it.each(["open d2l", "quiz me on chapter 3", "set a timer for 10 minutes", "2x + 4 = 10", "what time is it", "add my exam to the calendar", "remind me to call mom", "solve the third one", "what is due today"])("something else: %s", (t) => expect(answerTo(w, t)).toBeNull());
   it("it doesn't wait forever", () => expect(answerTo({ ...w, at: Date.now() - 11 * 60e3 }, "rome")).toBeNull());
+});
+describe("what students really type (review of Dec 29)", () => {
+  const w = { ask: fileAsk("make me a presentation")!, at: Date.now() };
+  it.each(["what are some good topics", "i dont have a topic yet", "help me pick", "give me some ideas", "wait", "hold on", "one sec"])("asked, not started: %s", (t) => expect(answerTo(w, t)).toHaveProperty("again"));
+  it.each(["i changed my mind", "forget the presentation", "never mind i figured it out", "sorry wrong chat", "dont make it"])("drops it: %s", (t) => expect(answerTo(w, t)).toEqual({ drop: true }));
+  it.each(["im tired", "fix my essay", "i need help with calc", "what does chapter 2 say", "whats mitosis", "make me flashcards on chapter 3", "i have a test tomorrow"])("something else: %s", (t) => expect(answerTo(w, t)).toBeNull());
+  it.each(["how social media affects my generation", "why we sleep", "what i did over the summer", "why i want to go to med school", "can you make it about nike", "im writing about the cold war"])("a topic: %s", (t) => expect(answerTo(w, t)).toMatchObject({ ask: { what: "slides", bare: false } }));
+  it("another kind, with a no in front", () => { expect(answerTo(w, "no i want a paper on dogs")).toMatchObject({ ask: { what: "doc", bare: false } }); expect(answerTo(w, "wait no make me a paper")).toMatchObject({ ask: { what: "doc", bare: true } }); });
+  it.each(["i have to write a paper tonight but im so tired", "i need to write my paper but i dont know where to start", "i have to do an essay on hamlet what should i write about", "start my essay for english", "do my essay for my english class", "do my lab report for chem", "do my paper for dr smith", "do my worksheet for math", "i need articles on sharks", "looking for an article about sharks", "i need the article about dogs from class", "get me the slides from last class", "i need help understanding this article", "make me understand this article", "give my paper a grade", "give my essay a title", "get me a paper towel", "presentation on friday", "essay on my desk"])("not a thing to make: %s", (t) => expect(fileAsk(t)).toBeNull());
+  it.each([["slides about mitosis", "slides"], ["essay on sleep 500 words", "doc"], ["powerpoint on the roman empire 10 slides", "slides"], ["write a program in java that sorts names", "code"], ["write 3 paragraphs about osmosis in a word doc", "doc"], ["i need a summary of the great gatsby in a word doc", "doc"], ["make a table in excel with my expenses", "sheet"], ["gimme a slideshow on this", "slides"], ["slides about this", "slides"], ["can i get this as a powerpoint", "slides"], ["i need this as a pdf", "doc"], ["we need a presentation on whales", "slides"]])("made: %s", (t, what) => expect(fileAsk(t)).toMatchObject({ what, bare: false }));
+  const doc = { app: "doc", title: "Rome", near: true }, far = { ...doc, near: false }, slides = { app: "slides", title: "Rome", near: true };
+  it.each(["give an example of a metaphor", "give two examples of irony", "simplify this 3x + 2x", "combine these 2x + 3x + 4", "translate this: donde esta la biblioteca", "sort the numbers 5 3 9 1", "finish the table for question 4", "turn this in", "turn in my paper", "cite this website", "move my essay to friday", "set it for 5pm", "fix my code: for i in range", "update my resume", "sort of", "undo", "undo please"])("leaves the document alone: %s", (t) => { expect(changesIt(t, doc)).toBe(false); expect(changesIt(t, slides)).toBe(false); });
+  it.each(["rephrase that", "simpler", "put that in simpler words", "make it make sense", "make it shorter", "its too long"])("only when it was just talked about: %s", (t) => expect(changesIt(t, far)).toBe(false));
+  it.each(["make it shorter", "its too long", "the intro is weak", "expand on the second point", "write a new intro", "add a picture of a dog", "no make it about cats instead", "make the intro stronger"])("changes it: %s", (t) => expect(changesIt(t, doc)).toBe(true));
+  it("names a part of it, later on", () => { for (const t of ["make the intro stronger", "shorten my essay"]) expect(changesIt(t, far), t).toBe(true); expect(changesIt("slide 3 has a typo", slides)).toBe(true); expect(changesIt("change rent to 900", { app: "sheet", near: true })).toBe(true); expect(changesIt("shorten my essay", slides)).toBe(false); });
+  it.each(["is my answer right", "what is the main point of the odyssey", "what's the average of 4 5 and 6", "how long is the paper supposed to be"])("no question about it: %s", (t) => expect(asksIt(t)).toBe(false));
+  it.each(["undo please", "undo it please", "undo that last change", "undo the last edit"])("undo: %s", (t) => expect(undoesIt(t)).toBe(true));
+  it("stop", () => { for (const t of ["stop", "cancel", "never mind", "forget it", "nvm", "dont make it", "stop writing the paper"]) expect(stopsIt(t), t).toBe(true); for (const t of ["stop using big words", "make it stop signs"]) expect(stopsIt(t), t).toBe(false); });
+  it.each(["write a conclusion for this", "write a better intro", "tailor this resume to a marketing job", "add my new job to my resume", "can you make edits to my essay"])("a file they added, changed: %s", (t) => expect(changesFile(t)).toBe(true));
 });
 describe("a chat with files in it: who answers", () => {
   const c = { id: "c1", filesAt: 100, messages: [{ at: 200, made: { app: "doc" } }] }, older = { ...c, filesAt: 300 };

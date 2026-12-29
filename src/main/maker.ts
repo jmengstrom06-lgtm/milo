@@ -354,7 +354,13 @@ const CHANGE_DECK = {
   },
 };
 type Change = { answer?: string; cant?: string; ops?: unknown[]; say?: string };
-export type Changed = Out | { ok: true; answer: string };
+/** `redo`: the same change on how it is by now. null: what it touches was changed meanwhile. */
+export type Changed = (Out & { redo?: (now: unknown) => MadeThing | null }) | { ok: true; answer: string };
+/** Were the numbered things these changes touch left alone since, and is nothing put in or taken out? (pure) */
+export function untouched(was: unknown[], now: unknown[], ops: { n?: unknown; to?: unknown }[]): boolean {
+  if (was.length !== now.length) return false;
+  return ops.every((o) => { const n = Math.floor(Number(o?.n)); if (!n) return true; for (let i = n; i <= Math.max(n, Math.floor(Number(o.to)) || n); i++) if (JSON.stringify(was[i - 1]) !== JSON.stringify(now[i - 1])) return false; return true; });
+}
 const KEEP = `- Do what they asked, all of it, and touch nothing else. "Fix the grammar" changes only mistakes, never the voice. "Shorter" keeps the argument. "Better" fixes what is weak and says what that was.
 - It is the student's own work: keep how they sound.
 - A change to a paragraph is the whole new paragraph in "set".
@@ -383,10 +389,10 @@ export async function changeThing(app: "doc" | "slides" | "sheet", data: unknown
     const say = x.say?.trim().slice(0, 500) || "Changed.";
     if (doc) {
       const next = changeDoc(doc, ops as DocOp[], m.pics);
-      return next ? { ok: true, made: { app: "doc", data: { ...next, say } }, title: next.title, say } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
+      return next ? { ok: true, made: { app: "doc", data: { ...next, say } }, title: next.title, say, redo: (v) => { const cur = readDoc(v), l = ops as DocOp[], out = cur && untouched(doc.blocks, cur.blocks, l) ? changeDoc(cur, l, m.pics) : null; return out && { app: "doc", data: { ...out, say } }; } } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
     }
     const next = changeDeck(deck!, ops as DeckOp[], m.pics);
-    return next ? { ok: true, made: { app: "slides", data: { ...next, say: say + cutLine(next) } }, title: next.title, say: say + cutLine(next) } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
+    return next ? { ok: true, made: { app: "slides", data: { ...next, say: say + cutLine(next) } }, title: next.title, say: say + cutLine(next), redo: (v) => { const cur = readDeck(v), l = ops as DeckOp[], out = cur && untouched(deck!.slides, cur.slides, l) ? changeDeck(cur, l, m.pics) : null; return out && { app: "slides", data: { ...out, say: say + cutLine(out) } }; } } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
   } catch (e) {
     if (c.signal.aborted) return { ok: false, text: STOPPED };
     bb("make", "change_failed", { app, error: (e as Error).name });

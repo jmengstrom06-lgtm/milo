@@ -28,12 +28,12 @@ const SHEET = "(?:spread ?sheets?|excel(?: (?:file|sheet|spreadsheet|doc(?:ument
 const PAPER = "(?:(?:[a-z]+ )?research (?:papers?|articles?|essays?|reports?)|term papers?|(?:argumentative|persuasive|expository|narrative|analytical|compare and contrast|comparison|cause and effect|rhetorical analysis|literary analysis|synthesis|critical|reflective|five paragraph|5 paragraph|college|scholarship|admissions?|history|english|short|long|full|mla|apa|chicago) (?:papers?|essays?|articles?)|papers?|essays?|articles?|lit(?:erature)? reviews?|annotated bibliograph(?:y|ies))";
 const DOC = `(?:${PAPER}|resumes?|résumés?|c\\.?v\\.?|curriculum vitae|cover letters?|letters? of (?:recommendation|intent|interest|resignation)|recommendation letters?|thank.?you letters?|letters?|lab reports?|lab write.?ups?|book reports?|(?:business|progress|field|case|technical|incident|formal|group|project|research|market(?:ing)?|financial|company|summary) reports?|reports?|(?:project |research |business |grant )?proposals?|business plans?|marketing plans?|lesson plans?|(?:project |group |team )?(?:contracts?|charters?)|memos?|case stud(?:y|ies)|swot analys[ie]s|executive summar(?:y|ies)|one.?pagers?|fact sheets?|handouts?|work ?sheets?|speech(?:es)?|scripts?|personal statements?|statements? of purpose|reflections?|journal entr(?:y|ies)|abstracts?|(?:essay |paper |speech |research )?outlines?|press releases?|blog posts?|agendas?|meeting minutes|position papers?|policy briefs?|briefs?(?=\\s*(?:on|about|for|of)\\b|\\s*[.!?]|\\s*$)|(?:professional|short|speaker|author|linkedin|artist) bios?|(?:movie|film|book|article|peer) reviews?|critiques?|short stor(?:y|ies)|poems?|syllabus|instructions|user manuals?|manuals?|rubrics?)`;
 const PLAIN_DOC = "(?:google docs?|(?:ms |microsoft )?word (?:docs?|documents?|files?)|docx?(?: files?)?|documents?|docs?|pdfs?(?: files?)?|text files?)";
-const CODE = "(?:(?:python|java ?script|java|c\\+\\+|c#|c|r|sql|html|css|type ?script|swift|matlab|bash|shell|php|ruby|go|rust|kotlin) (?:files?|scripts?|programs?|code|class|functions?)|\\.?(?:py|js|java|cpp|html|css|sql|r) files?|code files?)";
+const CODE = "(?:(?:programs?|scripts?|functions?|class(?:es)?|code) in (?:python|java ?script|java|c\\+\\+|c#|c|r|sql|html|matlab|swift|ruby|go|rust|kotlin)|(?:python|java ?script|java|c\\+\\+|c#|c|r|sql|html|css|type ?script|swift|matlab|bash|shell|php|ruby|go|rust|kotlin) (?:files?|scripts?|programs?|code|class|functions?)|\\.?(?:py|js|java|cpp|html|css|sql|r) files?|code files?)";
 const MAKE = "(?:make|create|write|draft|generate|build|prepare|put together|type up|type|design|produce|start|whip up|give|get|do|compose|develop|craft|print out|cook up)";
 const LEAD = "(?:(?:please|can you|could you|would you|will you|can u|could u|pls|help me(?: to)?|go ahead and|i (?:want|need|would like|'d like) you to|i'?d like you to|let'?s|now|then|also|just|actually|instead|try to|you can)[\\s,]+)*";
 const FOR_ME = "(?:\\s+(?:me|us))?";
 const DET = "(?:\\s+(?:up))?(?:\\s+(?:a|an|the|my|our|some|one|another|this|new|real|actual|full|complete|quick|nice|good|great|simple|short|long|detailed|professional|proper|basic|clean|small|big|whole|sample|blank|working|well written|(?:\\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)(?:\\s*(?:-|to)\\s*\\d{1,4})?[\\s-]*(?:pages?|words?|slides?|minutes?|mins?|paragraphs?|full)?|double.spaced|mla|apa|chicago(?: style)?|formatted|format|formal|class|school|college|group|final))*";
-const WANT = "(?:i (?:want|need|have to (?:make|write|do|create)|gotta (?:make|write)|must (?:make|write)|need to (?:make|write|create|do)|would like|'d like)|i'?d like|need|want|looking for)";
+const WANT = "(?:i (?:want|need|have to (?:make|write|do|create)|gotta (?:make|write)|must (?:make|write)|need to (?:make|write|create|do)|would like|'d like)|i'?d like|need|want)";
 const re = (noun: string) => new RegExp(`^${LEAD}(?:${MAKE}${FOR_ME}|${WANT})${DET}\\s+(${noun})\\b`, "i");
 /** "a slideshow about X", with no verb at all. */
 const bareNoun = (noun: string) => new RegExp(`^(?:a|an|another|one more|\\d{1,2}[\\s-](?:slide|page|minute))${DET}\\s+(${noun})\\b(?=.*\\b(?:on|about|for|of|over|explaining|comparing|arguing)\\b)`, "i");
@@ -46,8 +46,8 @@ const NOT = /^(?:don'?t|do not|never|stop|no\b)/i;
 const ELSEWHERE = /\b(?:e-?mail|text message|discussion (?:post|board|reply)|post (?:it )?(?:on|to) d2l|calendar|reminder|alarm|timer|tweet|instagram|tik ?tok|in chrome|on (?:the )?(?:web|website)|website|web ?page|app|game)\b/i;
 const STUDY = /\b(?:flash ?cards?|quiz(?:zes)?|practice (?:test|exam|problems|questions)|study guide|review sheet|cheat ?sheet|study notes|notes)\b/i;
 const EDITING = /^(?:(?:please|can you|could you|will you|would you|help me|i (?:want|need) you to)[\s,]+)*(?:fix|edit|proof ?read|revise|improve|polish|correct|check|grade|review|rewrite|reword|rephrase|shorten|cut|trim|expand|lengthen|format|reformat|tighten|clean up|finish|continue|add|insert|remove|delete|replace|change|update|swap|move|simplify|strengthen|critique|humanize|paraphrase|translate)\b/i;
-const FROM = /\b(?:(?:from|of|out of|based on|using|with) (?:this|that|these|those|it|them|what (?:you|i) (?:just )?(?:said|wrote|made|told me|have|sent)|the (?:file|files|pdf|reading|article|chapter|notes?|doc|document|paper|essay|slides?|chat|above|attached|attachment|assignment|rubric|answer|summary|table|spreadsheet|outline)|my (?:file|files|notes?|pdf|slides|outline|draft|paper|essay|lecture|document|doc|reading|resume|data))|(?:this|that|these|the attached|the above|my) (?:files?|pdf|readings?|chapter|assignment|notes|outline|rubric|prompt)|(?:this|that) (?:article|document|doc|paper|essay)|attached|above)\b/i;
-const TURN = new RegExp(`^${LEAD}(?:turn|convert|change|make|put|export|save|transform|get|give me|send me|download)\\s+(?:me\\s+)?(?:this|that|it|these|those|them|the (?:\\w+ ){0,3}\\w+|my (?:\\w+ ){0,3}\\w+)(?: up)?\\s+(?:in|into|to|as|in the form of)\\s+(?:a |an |some |the )?(?:\\w+ ){0,2}?(${SLIDES}|${POSTER}|${SHEET}|${DOC}|${PLAIN_DOC})\\b`, "i");
+const FROM = /\b(?:(?:about|on) (?:this|that|these|those|it)(?=[\s.!?]*$| (?:for|please|in|with)\b)|(?:from|of|out of|based on|using|with) (?:this|that|these|those|it|them|what (?:you|i) (?:just )?(?:said|wrote|made|told me|have|sent)|the (?:file|files|pdf|reading|article|chapter|notes?|doc|document|paper|essay|slides?|chat|above|attached|attachment|assignment|rubric|answer|summary|table|spreadsheet|outline)|my (?:file|files|notes?|pdf|slides|outline|draft|paper|essay|lecture|document|doc|reading|resume|data))|(?:this|that|these|the attached|the above|my) (?:files?|pdf|readings?|chapter|assignment|notes|outline|rubric|prompt)|(?:this|that) (?:article|document|doc|paper|essay)|attached|above)\b/i;
+const TURN = new RegExp(`^${LEAD}(?:turn|convert|change|make|put|export|save|transform|get|give me|send me|download|i need|i want|need|want)\\s+(?:me\\s+)?(?:this|that|it|these|those|them|the (?:\\w+ ){0,3}\\w+|my (?:\\w+ ){0,3}\\w+)(?: up)?\\s+(?:in|into|to|as|in the form of)\\s+(?:a |an |some |the )?(?:\\w+ ){0,2}?(${SLIDES}|${POSTER}|${SHEET}|${DOC}|${PLAIN_DOC})\\b`, "i");
 /** "make it a powerpoint", "make that a one pager" */
 const MAKE_IT = new RegExp(`^${LEAD}(?:make|do) (?:it|this|that|these|those) (?:a |an |some )(?:\\w+ ){0,2}?(${SLIDES}|${POSTER}|${SHEET}|${DOC}|${PLAIN_DOC})(?=[\\s.!?]*$| (?:instead|please|now|for)\\b)`, "i");
 /** "make my paper better" is a change to it. */
@@ -58,7 +58,9 @@ const PLACE = /[\s,]*\b(?:(?:right )?(?:here|inside|in|within|into)(?: of)? (?:t
 const ACCESS = /[\s,]*\bso (?:that )?(?:i|we) can (?:access|see|open|find|get to|use|edit|read|download) (?:it|that)(?: (?:from )?here| later| easily| in here)?/gi;
 const GOOGLE = /\bgoogle (?:docs?|slides?|sheets?|drive|documents?)\b/i;
 
-const clean = (raw: string) => stripFiller(raw).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[“”]/g, '"').replace(/’/g, "'").replace(/\s+/g, " ").trim();
+/** "gimme", "can i get", "we need": said the plain way. */
+const plainly = (t: string) => t.replace(/\b(?:gimme|lemme (?:get|have)|(?:can|could|may) (?:i|we) (?:please )?(?:get|have))\b/gi, "give me").replace(/^we (need|want)\b/i, "i $1");
+const clean = (raw: string) => plainly(stripFiller(raw).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[“”]/g, '"').replace(/’/g, "'").replace(/\s+/g, " ").trim());
 /** The ask without its small talk, and without where it should be made. */
 export const askOnly = (raw: string) => clean(raw).replace(ACCESS, "").replace(PLACE, "").replace(/\s+([,.?!])/g, "$1").replace(/\s+/g, " ").trim();
 
@@ -83,8 +85,8 @@ export function fileAsk(raw: string): FileAsk | null {
   if (into) return build(kindOf(into[1]), new RegExp(`^(?:${PLAIN_DOC}|${SLIDES}|${SHEET})$`, "i").test(into[1]) ? (kindOf(into[1]) === "slides" ? "slides" : kindOf(into[1]) === "sheet" ? "spreadsheet" : "summary") : one(into[1]), t, { from: true });
   const second = GIVEN.test(t) ? t.match(THEN_MAKE)?.[1] : undefined, then = second ? fileAsk(second) : null;
   if (then) return { ...then, text: t, from: true, bare: false };
-  if (THEIRS.test(t) && !TOPIC.test(t.replace(THEIRS, ""))) return null;
-  if (HAVE_IT.test(t) || LOOKING.test(t)) return null;
+  if (THEIRS.test(t) && !TOPIC.test(noFor(t.replace(THEIRS, "")))) return null;
+  if (HAVE_IT.test(t) || LOOKING.test(t) || VENTING.test(t) || CLASS_HAS.test(t) || /\bunderstand(?:ing)?\b/i.test(t.slice(0, 60)) || new RegExp(`^${LEAD}(?:give|get)\\s+my\\b`, "i").test(t)) return null;
   // turned into something else
   const turn = t.match(TURN) ?? t.match(MAKE_IT);
   if (turn && !STUDY.test(turn[1])) {
@@ -114,7 +116,7 @@ export function fileAsk(raw: string): FileAsk | null {
   const file = new RegExp(`\\b(?:${PLAIN_DOC}|word|pdf|printable|power ?point)\\b`, "i").test(t);
   if (STUDY.test(head) && !new RegExp(`\\b${SLIDES}\\b|\\b(?:paper|essay|article|report|resume)\\b`, "i").test(head)) return file && /\b(?:study guide|review sheet|cheat ?sheet|practice (?:test|exam))\b/i.test(head) && MAKES.test(t) ? build("doc", head.match(/study guide|review sheet|cheat ?sheet|practice (?:test|exam)/i)![0].toLowerCase(), t) : hit(PLAIN_DOC, false) && FROM.test(t) ? build("doc", "", t) : null;
   // "do my paper", "start my essay": the one that is due, which another part of him works on
-  if (new RegExp(`^${LEAD}(?:do|start) my\\b`, "i").test(t) && !TOPIC.test(t)) return null;
+  if (new RegExp(`^${LEAD}(?:do|start) my\\b`, "i").test(t) && !TOPIC.test(noFor(t))) return null;
   for (const n of [SLIDES, POSTER, SHEET, DOC]) if ((m = hit(n)) && ABOUT_IT.test(t.slice(m.index! + m[0].length))) return null; // ("give me essay topics")
   if ((m = hit(CODE))) return finish(build("code", "code", t), m);
   if ((m = hit(SLIDES))) return finish(build("slides", "slides", t), m);
@@ -126,6 +128,8 @@ export function fileAsk(raw: string): FileAsk | null {
     return finish(build("doc", better ? one(better) : "", t), m);
   }
   if ((m = t.match(re("files?(?! (?:cabinet|folder))")))) return { ...finish(build("doc", nounIn(t, m) ? one(nounIn(t, m)) : "", t), m), open: true };
+  if ((m = t.match(JUST_NAMED))) return build(kindOf(m[1]), kindOf(m[1]) === "slides" && new RegExp(`^${SLIDES}$`, "i").test(m[1]) ? "slides" : one(m[1]), t);
+  if ((m = t.match(IN_FILE))) { const w = /excel|sheets?/i.test(m[1]) ? "sheet" : new RegExp(`^${SLIDES}$`, "i").test(m[1]) ? "slides" : "doc"; return build(w, w === "sheet" ? "spreadsheet" : w === "slides" ? "slides" : "", t); }
   return null;
 }
 const kindOf = (n: string): FileAsk["what"] => (new RegExp(`^(?:${SLIDES}|${POSTER})$`, "i").test(n) ? "slides" : new RegExp(`^${SHEET}$`, "i").test(n) ? "sheet" : "doc");
@@ -137,10 +141,20 @@ const THEN_MAKE = new RegExp(`(?:\\b(?:and|then|to|so)\\s+(?:then\\s+)?|[,.;:!-]
 const THEIRS = new RegExp(`^${LEAD}(?:(?:do|get|finish|complete|give me|show me|open|answer|fill out|help me with)\\s+(?:the|my|this|that|our)\\s+(?!.*\\b(?:into|in|as|to)\\s+(?:a |an )?(?:${PLAIN_DOC}|${SLIDES}|${SHEET})\\b)|${WANT}\\s+(?:the|my|our)\\s+(?:\\w+ ){0,2}(?:syllabus|agenda|slides|worksheet|rubric|instructions|manual)\\b)`, "i");
 /** "i want my paper to sound better", "i need my resume reviewed", "answers to the worksheet" */
 const HAVE_IT = new RegExp(`^${LEAD}(?:${WANT}|get|have)\\s+(?:my|the|this|our)\\s+(?:[\\w'-]+ ){0,4}?(?:to (?:be|sound|look|read|flow|have|feel|get)\\b|(?:reviewed|checked|edited|graded|proof ?read|fixed|corrected|done|finished|formatted|better|shorter|longer)\\b)|\\banswers?(?: key)? (?:to|for|of|on)\\b`, "i");
+/** "for english", "for dr smith": who it is for is not what it is about. */
+const noFor = (t: string) => t.replace(/\bfor\b.*$/i, "");
+/** Telling him about it, not asking for it. */
+const VENTING = /\bbut (?:i|i'?m|im|it)\b|\bwhat (?:should|do|can) i\b|\bwhere (?:do i|to|should i) (?:even )?(?:start|begin)\b|\b(?:don'?t|dont|do not) (?:even )?know (?:how|where|what)\b|\bso (?:tired|stressed|behind)\b|\bno (?:idea|clue)\b/i;
+/** Something the class gave them. */
+const CLASS_HAS = new RegExp(`^${LEAD}(?:${WANT}|get(?: me)?|give me|find(?: me)?)\\s+(?:the|my|our)\\b.*\\bfrom (?:(?:last|my|the|today'?s|yesterday'?s|this|our)\\s+)*(?:class|lecture|week|d2l|canvas|brightspace|professor|teacher)\\b`, "i");
+/** "slides about mitosis", "essay on sleep 500 words": no verb, and nothing else it could be. */
+const JUST_NAMED = new RegExp(`^(${SLIDES}|${POSTER}|${PAPER}|${DOC})\\s+(?:about|on|over|comparing|explaining)\\s+(?!(?:my (?:desk|laptop|computer)|the (?:table|desk|floor|screen|website|board)|d2l|canvas|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|time|how to)\\b)(?!.*\\b(?:is|was|are|were|due|got|won'?t|isn'?t)\\b).{3,}$`, "i");
+/** "write 3 paragraphs about osmosis in a word doc" */
+const IN_FILE = new RegExp(`^${LEAD}(?:${MAKE}${FOR_ME}|${WANT})\\s+.{4,}?\\s(?:in|as|into|on) (?:a |an )?(${PLAIN_DOC}|excel|google sheets?|${SLIDES})\\b`, "i");
 /** Sources to read are looked for, not written: "i need 5 scholarly articles on sleep". */
-const LOOKING = new RegExp(`^${LEAD}(?:${WANT}|give(?: me)?|get(?: me)?|find(?: me)?)\\s+(?:me\\s+)?(?:(?:some|a few|a couple(?: of)?|more|\\d{1,2}|two|three|four|five|six|seven|eight|ten)\\s+(?:[\\w-]+ ){0,3}?(?:articles|papers|reports|case studies|essays|sources|studies)\\b|(?:[\\w-]+ ){0,3}?(?:scholarly|peer.?reviewed|academic|journal|news)\\s+(?:[\\w-]+ )?(?:articles?|papers?|sources?|stud(?:y|ies))\\b)`, "i");
+const LOOKING = new RegExp(`^${LEAD}(?:${WANT}|give(?: me)?|get(?: me)?|find(?: me)?)\\s+(?:me\\s+)?(?:(?:some|a few|a couple(?: of)?|more|\\d{1,2}|two|three|four|five|six|seven|eight|ten)\\s+(?:[\\w-]+ ){0,3}?(?:articles|papers|reports|case studies|essays|sources|studies)\\b|(?:[\\w-]+ ){0,2}?(?:articles|sources)\\b|(?:[\\w-]+ ){0,3}?(?:scholarly|peer.?reviewed|academic|journal|news)\\s+(?:[\\w-]+ )?(?:articles?|papers?|sources?|stud(?:y|ies))\\b)`, "i");
 /** Something about one, not one. */
-const ABOUT_IT = /^['’]?s?\s+(?:due dates?|deadlines?|topics?|prompts?|rubrics?|questions?|ideas?|titles?|grades?|scores?|feedback|tips|help|advice|names?|requirements?|examples?)\b/i;
+const ABOUT_IT = /^['’]?s?\s+(?:towels?|clips?|bags?|cups?|plates?|planes?|due dates?|deadlines?|topics?|prompts?|rubrics?|questions?|ideas?|titles?|grades?|scores?|feedback|tips|help|advice|names?|requirements?|examples?)\b/i;
 const MAKES = new RegExp(`^${LEAD}(?:${MAKE}|${WANT})\\b`, "i");
 
 // ---------- his one question, and what comes back ----------
@@ -157,23 +171,37 @@ export function whatFor(a: FileAsk): string {
   if (/letter/.test(a.kind)) return `Sure. Who is the ${a.kind} to, and what is it for?`;
   return `Sure. What is the ${a.kind || "document"} about? Say how long and which format if it matters.`;
 }
-const DROP = /^(?:(?:oh|ok(?:ay)?|actually|um+|wait|no)[\s,]+)*(?:no|nope|nah|never ?mind|nvm|cancel(?: (?:it|that))?|stop|forget (?:about )?(?:it|that)|not (?:now|anymore|any more)|nothing|no thanks?(?: you)?|skip it|don'?t worry(?: about it)?|i'?m good|leave it)(?:[\s,]+(?:milo|thanks?|thank you|please|about (?:it|that)))*[\s.!]*$/i;
+const DROP = /^(?:(?:oh|ok(?:ay)?|actually|um+|wait|no|sorry)[\s,]+)*(?:(?:no|nope|nah|stop|cancel(?: (?:it|that))?|not (?:now|anymore|any more)|nothing|no thanks?(?: you)?|i'?m good)(?:[\s,]+(?:milo|thanks?|thank you|please|about (?:it|that)))*[\s.!]*$|(?:never ?mind|nvm|forget (?:about )?(?:it|that|this|the|my)|(?:i )?changed my mind|wrong chat|don'?t (?:make|write|do|bother|worry)|dont (?:make|write|do|bother|worry)|skip it|leave it)\b)/i;
+/** "Stop", while he is making something: everything he is making ends. */
+export const stopsIt = (raw: string): boolean => { const t = clean(raw); return t.length < 60 && /^(?:(?:ok(?:ay)?|wait|no|actually|please|milo|oh)[\s,]+)*(?:stop|cancel|quit|abort|never ?mind|nvm|forget (?:it|that|about it)|(?:don'?t|dont) (?:make|write|do) (?:it|that|this|the|them)|leave it)\b(?!.*\b(?:using|saying|signs?|words?|slides? \d)\b)/i.test(t); };
+/** They need a moment. */
+const HOLD = /^(?:(?:ok(?:ay)?|um+|oh)[\s,]+)*(?:wait|hold on|hang on|one (?:sec|second|min|minute|moment)|(?:give|gimme) (?:me )?a (?:sec|second|min|minute|moment)|brb|let me think|just a (?:sec|second|minute|moment))[\s.!]*$/i;
+/** They want him to think of a topic. */
+const NO_TOPIC = /\b(?:(?:don'?t|dont|do not) have (?:a|any) (?:topic|idea)s?|no (?:topic|idea)|(?:some|any|good|give me|need) (?:good |cool |easy |interesting |fun )?(?:topics?|ideas?|suggestions?)|help me (?:pick|choose|decide|think|find a topic)|what should (?:i|it) (?:do|be|write|make|pick)|you got any)\b/i;
+const IDEAS = "Three to pick from: how sleep changes grades, what AI is doing to college, or a person who changed your field. Say one, or tell me the class and I'll fit it.";
+/** About them, not a topic. */
+const ABOUT_ME = /^(?:i need help|help me|i have (?:a|an|my|to|no)\b|i'?ve got|i'?m\b|i am\b|i feel|i can'?t|i don'?t|i dont|i hate|this is (?:so|too|hard)|that'?s (?:so|too|hard)|ugh|lol)/i;
 /** Said, but it isn't a topic. */
 const FILLER = /^(?:ok(?:ay)?|k|yes|yeah|yep|yup|sure|please|thanks?|thank you|ty|cool|great|good|hi|hey|hello|hmm+|um+|idk|i do(?:n'?t| not) know|not sure|whatever|anything|any|you (?:pick|choose|decide)|surprise me|lol|perfect|do it|go ahead|sounds good)(?:[\s,]+(?:please|milo|yet|thanks|sure))*[\s.!?]*$/i;
 const ORDER = /^(?:(?:please|can you|could you|now|milo|just)[\s,]+)*(?:(?:open|close|check|search|start|play|set|add|delete|schedule|cancel|text|call|email|solve|find|look up|summari[sz]e|translate|explain|turn|switch|put|pause|resume|join|graph|draw)\s+(?:my|the|a|an|it|this|that|me|us|some|up|for|in|on|off|to|d2l|chrome|notes|out|and|x|y|\d+)\b|(?:go to|take me|show me|quiz me|quiz|teach me|remind me|help me (?:study|with)|tell me|log|sign)\b)/i;
-const OWN_QUESTION = /^(?:what|why|how|when|where|who|which|whose|is|are|was|does|did|do|am|can|could|should|will|would|have|has)\b/i;
+const OWN_QUESTION = /^(?:what'?s|who'?s|what|why|how|when|where|who|which|whose|is|are|was|does|did|do|am|can|could|should|will|would|have|has)\b/i;
 /** Does a line that starts like a question name a topic ("why rome fell", "should college be free"), or ask him something? */
 const isTopic = (t: string, q: boolean): boolean => {
-  if (/\b(?:i|i'm|my|me|you|your|we|our)\b/i.test(t) || /\b(?:time|weather|due|today|tomorrow|tonight|this week|date|capital of|homework)\b/i.test(t) || t.split(/\s+/).length < 3) return false;
-  return !q || (/^(?:is|are|does|do|should|can|could|will|has)\b/i.test(t) && t.split(/\s+/).length > 3 && !/^\w+ (?:it|this|that|there|he|she)\b/i.test(t));
+  if (/\b(?:time|weather|due|today|tomorrow|tonight|this week|date|capital of|homework)\b/i.test(t) || /^(?:what|who)'?s\b/i.test(t)) return false;
+  // "what does chapter 2 say" asks; "what whales eat" tells. "why do cats purr" can only be a topic here
+  const w = t.split(/\s+/).length, asks = /^(?:what|when|where|who|which|whose)\s+(?:is|are|was|were|does|did|do|can|should|would|will|has|have)\b/i.test(t), turned = /^\w+\s+(?:is|are|was|were|does|did|do|can|should|would|will|has|have|am)\b/i.test(t) || /^(?:is|are|does|do|should|can|could|will|has|was|did|am|would|have)\b/i.test(t), mine = /\b(?:i|i'm|im|my|me|you|your|we|our)\b/i.test(t);
+  if (asks || (mine && (turned || q)) || w < (/^(?:why|how)\b/i.test(t) ? 2 : 3)) return false;
+  return !q || (/^(?:is|are|does|do|should|can|could|will|has)\b/i.test(t) && w > 3 && !/^\w+ (?:it|this|that|there|he|she)\b/i.test(t));
 };
 /** The line after his question. null: something else, the question is over. `again`: they only said where it should be made. */
 export function answerTo(w: Wait, raw: string, now = Date.now()): { ask: FileAsk } | { again: string } | { drop: true } | null {
   if (now - w.at > WAIT_MS) return null;
-  const said = clean(raw), t = askOnly(raw), ask = w.ask.open ? "What should I make, and what about?" : whatFor(w.ask).replace(/^Sure\. /, "");
-  if (DROP.test(said)) return { drop: true };
-  if (FILLER.test(said)) return { again: ask };
-  const fresh = fileAsk(raw);
+  const whole = clean(raw), said = whole.replace(/^(?:(?:oh|ok(?:ay)?|wait|no|actually|sorry|hm+|um+|well|alright|yeah|yes|sure|hey|so)[\s,]+)+(?=\S+\s)/i, "").replace(/^(?:(?:can|could) you )?(?:please )?(?:make|do|write) (?:it|one|them|that) (?:about|on)\s+/i, ""), t = askOnly(said), ask = w.ask.open ? "What should I make, and what about?" : whatFor(w.ask).replace(/^Sure\. /, "");
+  if (DROP.test(whole)) return { drop: true };
+  if (HOLD.test(whole)) return { again: `Take your time. ${ask}` };
+  if (FILLER.test(whole)) return { again: ask };
+  const fresh = fileAsk(said);
+  if (!fresh && NO_TOPIC.test(said) && said.split(/\s+/).length < 14) return { again: IDEAS };
   if (fresh?.from && t.match(MAKE_IT)) return { ask: { ...fresh, from: false, bare: true } }; // ("make it a paper instead": still no topic)
   if (fresh && !fresh.bare) return { ask: { ...fresh, google: fresh.google || w.ask.google, as: fresh.as || w.ask.as, open: false } };
   // "i want it made inside the chat": that is where it is made anyway
@@ -184,6 +212,9 @@ export function answerTo(w: Wait, raw: string, now = Date.now()): { ask: FileAsk
   if (named && !named.bare && !named.open && w.ask.open) return { ask: { ...named, text: said, google: named.google || w.ask.google } };
   // "why rome fell" and "is social media bad for teens" are topics; "how do i study better?" is a question of its own
   if (OWN_QUESTION.test(said) && !isTopic(said, raw.trim().endsWith("?"))) return null;
+  if (ABOUT_ME.test(said) && !/\b(?:about|on|topic)\b/i.test(said)) return null;
+  if (/^(?:make|give me|create|i need|i want|do|quiz)\b/i.test(said) && STUDY.test(said)) return null;
+  if (/^(?:fix|edit|proof ?read|revise|check|grade|rewrite|shorten)\b/i.test(said)) return null;
   if (ORDER.test(said) || /^[\d\s+*/().=^x-]+$/i.test(said)) return null;
   if (said.length < 2) return null;
   return { ask: { ...w.ask, text: `${w.ask.text.replace(/[\s?.!]+$/, "")}: ${said}`, bare: false, open: false, google: w.ask.google || GOOGLE.test(said), as: w.ask.as || asOf(said) } };
@@ -191,49 +222,80 @@ export function answerTo(w: Wait, raw: string, now = Date.now()): { ask: FileAsk
 
 // ---------- changing what is there ----------
 /** What a paper, slides or a sheet is made of. */
-const PARTS = "(?:paper|essay|article|report|document|doc|letter|cover letter|resume|intro(?:duction)?|conclusion|thesis(?: statement)?|headings?|subheadings?|sections?|paragraphs?|sentences?|body|sources?|citations?|works cited|references|bibliography|slides?|deck|presentation|slide ?show|notes on (?:it|slide)|colou?rs?|theme|background|table|chart|graph|bullets?|bullet points?|columns?|rows?|cells?|totals?|spread ?sheet|budget|poster|flyer|tone|format(?:ting)?|font|spacing|margins?|grammar|spelling|punctuation|wording|quotes?|examples?|details?|evidence|statistics|transitions?|words?|pages?|text|title page|code|script|comments|speaker notes)";
+const PARTS = "(?:paper|essay|article|report|document|doc|letter|cover letter|resume|intro(?:duction)?|conclusion|thesis(?: statement)?|headings?|subheadings?|sections?|paragraphs?|sentences?|body|sources?|citations?|works cited|references|bibliography|slides?|deck|presentation|slide ?show|notes on (?:it|slide)|colou?rs?|theme|background|table|chart|graph|bullets?|bullet points?|columns?|rows?|cells?|totals?|spread ?sheet|budget|poster|flyer|tone|format(?:ting)?|font|spacing|margins?|grammar|spelling|punctuation|wording|quotes?|examples?|details?|evidence|statistics|transitions?|words?|pages?|text|title page|code|script|comments|speaker notes|pictures?|images?|photos?|hook|abstract|typos?|mistakes?|errors?)";
 /** Only when it is what the verb is about: "change the title", "change my name". */
-const NEAR = "(?:title|name|professor|date|first|second|third|fourth|fifth|last|middle|end|ending|beginning|start|whole thing|everything|part|line|one)";
+const NEAR = "(?:title|name|professor|date|first|second|third|fourth|fifth|last|middle|end|ending|beginning|start|whole thing|everything|parts?|points?|lines?|one)";
 /** Other parts of the app, and of a student's day. "Rename this chat" is not about the paper in it. */
-const NOT_IT = "(?:chats?|tabs?|windows?|class(?:es)?|courses?|schedule|exams?|quiz(?:zes)?|tests?|rooms?|settings?|app|volume|voice|music|song|timer|screen|homework|flash ?cards?|expressions?|equations?|fractions?|integrals?|polynomials?|inequalit(?:y|ies)|problems?|password|account|friends?|files?|folder|project|mode|event|meeting|task|deadline|grade)";
-const EDIT = "(?:make|turn|set|keep|add|include|insert|put|change|fix|edit|proof ?read|revise|improve|polish|correct|rewrite|reword|rephrase|redo|shorten|cut|trim|expand|lengthen|extend|format|reformat|tighten|clean up|simplify|strengthen|remove|delete|drop|take out|take off|get rid of|replace|swap|move|rename|update|merge|split|combine|sort|reorder|humanize|paraphrase|translate|bold|cite|double.?space|use|switch|give|develop|finish|continue|fill in)";
-const AFTER = new RegExp(`^${LEAD}${EDIT}(?: (?:in|out|up|back))?\\s+(.*)$`, "i");
+const NOT_IT = "(?:chats?|tabs?|windows?|class(?:es)?|courses?|schedule|exams?|quiz(?:zes)?|tests?|rooms?|settings?|app|volume|voice|music|song|timer|screen|homework|flash ?cards?|expressions?|equations?|fractions?|integrals?|polynomials?|inequalit(?:y|ies)|problems?|password|account|friends?|files?|folder|project|mode|event|meeting|task|deadline|grade|web ?sites?|numbers|questions?|metaphor|irony)";
+const EDIT = "(?:make|turn|set|keep|add|include|insert|put|change|fix|edit|proof ?read|revise|improve|polish|correct|rewrite|reword|rephrase|redo|shorten|cut|trim|expand|lengthen|extend|format|reformat|tighten|clean up|simplify|strengthen|remove|delete|drop|take out|take off|get rid of|replace|swap|move|rename|update|merge|split|combine|sort|reorder|humanize|paraphrase|translate|bold|cite|double.?space|use|switch|give|develop|finish|continue|fill in|tailor|customize|adapt)";
+const AFTER = new RegExp(`^${LEAD}${EDIT}(?: (?:in|out|up|back|on))?\\s+(.*)$`, "i");
 const DETS = "(?:(?:me|a|an|the|my|our|this|that|these|those|its|his|her|each|every|all|of|some|more|another|one more|one|two|three|four|five|few|couple|any|new|\\d+(?:st|nd|rd|th)?)\\s+)*";
 const JUST = /^(?:(?:a (?:little|bit)|much|way|even|make|now|and|but|can you|please)\s+)*(?:shorter|longer|simpler|more (?:formal|casual|detail(?:ed|s)?|sources|professional|persuasive|examples|colou?rful|slides|pages|serious|fun)|less (?:formal|wordy|text|words)|fewer (?:words|slides|bullets)|too (?:long|short|formal|wordy|casual|much text)|in (?:mla|apa|chicago)(?: format| style)?|darker|brighter)\b/i;
-const ASK_IT = /^(?:how (?:many (?:words?|pages?|slides?|paragraphs?|sources?|citations?)|long) (?:is|are|does|do|did) (?:it|this|that|(?:my|the) (?:paper|essay|article|report|doc(?:ument)?|intro|conclusion|slides?|deck|presentation|speech|letter|resume))\b(?! (?:to|until|before))|(?:is|does|do|are|did) (?:it|this|my|the)\b.{0,60}\b(?:good|strong|clear|enough|long|short|too|okay|ok|right|correct|make sense|flow|mla|apa|chicago|double.?spaced|formal|cited|persuasive|convincing|answer the prompt|work)\b|what(?:'s| is) (?:the|my) (?:thesis|word count|page count|total|average|main (?:point|argument)|weakest|strongest))/i;
-/** Does this line change (or ask about) the document, the slides or the sheet that is in the chat? */
-export function changesIt(raw: string): boolean {
-  const t = clean(raw);
+const ASK_IT = /^(?:how (?:many (?:words?|pages?|slides?|paragraphs?|sources?|citations?)|long) (?:is|are|does|do|did) (?:it|this|that|(?:my|the) (?:paper|essay|article|report|doc(?:ument)?|intro|conclusion|slides?|deck|presentation|speech|letter|resume))\b(?! (?:to|until|before|supposed))|(?:is|does|do|are|did) (?:it|this|my|the)\b(?!.*\banswers?\b(?! the prompt)).{0,60}\b(?:good|strong|clear|enough|long|short|too|okay|ok|right|correct|make sense|flow|mla|apa|chicago|double.?spaced|formal|cited|persuasive|convincing|answer the prompt|work)\b|what(?:'s| is) (?:the|my) (?:thesis|word count|page count|total|average|main (?:point|argument)|weakest|strongest)(?! of (?!it\b|this\b|my\b|the (?:paper|essay|slides|sheet|column))))/i;
+/** What is there to change: which kind, its title, and whether it is what was just talked about. */
+export type There = { app: string; title?: string; near?: boolean };
+const HERE: There = { app: "", near: true };
+/** "its too long", "the intro is weak", "slide 3 has a typo" */
+const WRONG = new RegExp(`^(?:(?:it'?s|it is|this is|that'?s|they'?re|it (?:sounds|looks|reads|feels|needs|has)|(?:the|my|slide|paragraph) (?:[\\w]+ ){0,3}?(?:is|are|has|have|sounds?|looks?|needs?|reads?))\\s+)(?:(?:way|a (?:bit|little)|still|kinda|kind of|really|just|very|so|too|a|an|some|more)\\s+)*(?:too (?:long|short|formal|wordy|casual|simple|complicated|plain|dark|bright|vague|repetitive|much text)|long|short|formal|wordy|weak|boring|confusing|repetitive|vague|choppy|awkward|robotic|ai|plain|ugly|typos?|mistakes?|errors?|wrong (?:colou?r|title|name|date)|missing|off topic|detail|examples?|sources?|color|work)\\b`, "i");
+/** "write a new intro", "write a better conclusion for this" */
+const NEW_PART = new RegExp(`^${LEAD}(?:write|give|make|create|do)(?: me| it)? (?:a|an|another) (?:(?:new|better|stronger|shorter|longer|different|good|real|catchier|catchy) )*(?:intro(?:duction)?|conclusion|hook|title|abstract|thesis(?: statement)?|ending|opening|closing)\\b(?! (?:for|to|about|on) (?:a|an|my|the) (?!paper|essay|report|slides|presentation|article|letter)\\w)`, "i");
+/** Does this line change the document, the slides or the sheet that is in the chat? A line that only says "it" counts when that is
+ *  what was just talked about. */
+export function changesIt(raw: string, there: There = HERE): boolean {
+  const near = there.near !== false, t = clean(raw).replace(/^(?:(?:no|wait|actually|ok(?:ay)?|hmm+|and|but|also|now)[\s,]+)+(?=(?:make|change|add|use|put|remove|take|give|write|i want|can you|it|the)\b)/i, "");
   if (!t || t.length > 3000 || NOT.test(t) && !/^don'?t (?:use|say|mention|include|make it)\b/i.test(t)) return false;
   if (/\b(?:e-?mail|calendar|reminders?|chrome|d2l|flash ?cards?|quiz me|on my (?:screen|board)|study room|to (?:my )?notes|library)\b/i.test(t)) return false;
-  if (JUST.test(t) || /^don'?t (?:use|say|mention|include|make it)\b/i.test(t) || new RegExp(`^${LEAD}(?:put|get) (?:it|this|that|them) (?:in|into) (?:mla|apa|chicago)|^${LEAD}(?:sort|reorder|undo|double.?space)\\b`, "i").test(t)) return true;
+  if (JUST.test(t) || WRONG.test(t) || /^don'?t (?:use|say|mention|include|make it)\b/i.test(t) || new RegExp(`^${LEAD}(?:put|get) (?:it|this|that|them) (?:in|into) (?:mla|apa|chicago)`, "i").test(t)) return near;
+  if (new RegExp(`^${LEAD}(?:sort|reorder) (?:it |them )?(?:by|from|a to z|alphabetically)\\b|^${LEAD}double.?space\\b`, "i").test(t)) return near;
+  if (NEW_PART.test(t)) return near;
   const f = fileAsk(raw);
   if (f && (f.from || !f.bare)) return false; // (another thing, or this one turned into something else)
-  return editing(t);
+  return editing(t, there);
 }
 /** An edit verb, and right after it something a document has, or "it". */
-function editing(t: string): boolean {
+function editing(t: string, there: There = HERE): boolean {
+  const near = there.near !== false;
   // a sentence or a problem they pasted to have fixed is that, not the paper
   if (/https?:\/\/|\bwww\./i.test(t) || /\b(?:this|these|the following|following) (?:\w+ ){0,2}(?:sentences?|paragraphs?|text|email|message|code|expression|equation|problem)s?\s*:/i.test(t)) return false;
+  if (/^(?:\S+ ){0,3}?(?:this|these|that|my \w+)\s*:\s*\S/i.test(t) && !/^\S+ (?:the|my) (?:title|name)/i.test(t)) return false; // ("translate this: ...")
+  if (/\d\s*[a-z]?\s*[+*/^=]\s*[\d(a-z]|\b\d+(?:[\s,]+(?:and )?\d+){2,}\b/i.test(t) || /\b(?:question|problem|exercise|number|#)\s*\d/i.test(t)) return false; // (math, and homework by number)
+  if (/\bturn (?:(?:it|this|that|these|them|(?:my|the) (?:\w+ ){0,2}\w+) )?in\b(?! ?to\b)/i.test(t) || /^sort of\b/i.test(t)) return false;
+  if (/^(?:\S+ ){0,3}?(?:move|set|push|schedule)\b.*\b(?:(?:to|for|on) (?:next )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|week)|(?:at|for|to) \d{1,2}(?::\d\d)? ?(?:am|pm))\b/i.test(t)) return false;
+  if (/^give (?!it\b|the\b|each\b|every\b|slides?\b|my (?!paper a grade|essay a grade)|them\b)/i.test(t.replace(new RegExp(`^${LEAD}`, "i"), ""))) return false;
+  const into = t.match(/^(?:\S+ ){0,3}?(?:add|put|insert|include)\b.+\b(?:to|in|into|on) (?:my|the|this) (resume|paper|essay|report|slides|slide ?show|presentation|deck|spread ?sheet|budget|letter|intro|conclusion)\b/i);
+  if (into) return fits(into[1], there);
   const rest = t.match(AFTER)?.[1];
-  if (/^(?:proof ?read|shorten|humanize|paraphrase|double.?space|polish|translate (?:in)?to \w+)[\s.!]*$/i.test(t.replace(new RegExp(`^${LEAD}`, "i"), ""))) return true;
+  if (/^(?:proof ?read|shorten|humanize|paraphrase|double.?space|polish|translate (?:in)?to \w+)[\s.!]*$/i.test(t.replace(new RegExp(`^${LEAD}`, "i"), ""))) return near;
   if (!rest || /^give me\b/i.test(t.replace(new RegExp(`^${LEAD}`, "i"), ""))) return false;
   if (/^(?:it|that|this|them|the \w+) (?:on|off|up|down)[\s.!]*$/i.test(rest) || /^(?:add|put|give)\b.*\b(?:to|in|on|into) (?:my|the) (?:calendar|notes|to.?do|list|planner|google doc)\b/i.test(t)) return false;
   if (/\b(?:delete|remove|drop)\s+(?:it|this|that|them|(?:this|that|the|my) (?:paper|essay|document|doc|report|file|presentation|deck|slide ?show|spread ?sheet))[\s.!]*$/i.test(t)) return false; // (throwing it away is never guessed)
   const obj = rest.match(new RegExp(`^${DETS}(?:(?!(?:in|on|to|for|with|of|from|about|as|so|and|into|by|like)\\b)[\\w'&/-]+\\s+){0,3}?(${PARTS}|${NOT_IT})\\b`, "i"))?.[1];
-  if (obj) return new RegExp(`^${PARTS}$`, "i").test(obj);
+  if (obj) return new RegExp(`^${PARTS}$`, "i").test(obj) && fits(obj, there) && (near || /\b(?:paper|essay|article|report|document|slides?|deck|presentation|spread ?sheet|budget|intro\w*|conclusion|thesis|paragraph|resume|letter)s?\b/i.test(t));
+  if (!near) return false;
+  if (/^(?:the |my )?[\w' ]{2,40} (?:to|with|by|as) \S/i.test(rest) && /^(?:\S+ ){0,3}?(?:change|replace|swap|rename|set)\b/i.test(t) && !/\b(?:my mind|the subject|clothes)\b/i.test(rest)) return true; // ("change rent to 900")
   return new RegExp(`^${DETS}${NEAR}\\b`, "i").test(rest) || /^(?:it|this|that|these|those|them)\b/i.test(rest) || (/^(?:sure|every|all)\b/i.test(rest) && new RegExp(`\\b${PARTS}\\b`, "i").test(rest));
 }
+/** "Update my resume" is not about the slides that happen to be here. */
+function fits(noun: string, there: There): boolean {
+  if (!there.app) return true;
+  const n = noun.toLowerCase(), resume = /^resume:/i.test(there.title ?? ""), code = there.app === "doc" && /\.\w{1,5}$/.test(there.title ?? "");
+  if (/^resume/.test(n)) return resume;
+  if (/^(?:code|script)$/.test(n)) return code || (n === "script" && there.app === "doc");
+  if (/slide|deck|presentation|speaker notes/.test(n)) return there.app === "slides";
+  if (/spread|budget|cells?|totals?|rows?|columns?/.test(n)) return there.app === "sheet" || (/rows?|columns?/.test(n) && there.app !== "slides") || there.app === "slides" && /rows?|columns?/.test(n);
+  if (/^(?:paper|essay|article|cover letter|letter)$/.test(n)) return there.app === "doc" && !code;
+  return true;
+}
 /** A question about it ("how many words is it?", "is my thesis strong?"). */
-export const asksIt = (raw: string): boolean => { const t = clean(raw); return t.length < 200 && ASK_IT.test(t) && !/\b(?:due|grade|exam|class|weather|time|homework|answer to)\b/i.test(t); };
-export const undoesIt = (raw: string): boolean => /^(?:(?:please|can you|no|wait|actually|nah)[\s,]+)*(?:undo(?: (?:it|that|this|the (?:last )?changes?|the last one|what you (?:just )?(?:did|changed)))?|(?:put|change|bring|turn) (?:it|that|them) back(?: (?:how|the way|to how) it was)?|go back to (?:the (?:last|old|first) (?:one|version)|how it was)|revert(?: (?:it|that))?)[\s.!]*$/i.test(clean(raw));
+export const asksIt = (raw: string): boolean => { const t = clean(raw); return t.length < 200 && ASK_IT.test(t) && !/\b(?:due|grade|exam|class|weather|time|homework|answer to|supposed to|should it be)\b/i.test(t); };
+export const undoesIt = (raw: string): boolean => /^(?:(?:please|can you|no|wait|actually|nah|ok(?:ay)?)[\s,]+)*(?:undo(?: (?:it|that|this|(?:the|that|your|my) (?:last )?(?:changes?|edits?|one)|the last one|what you (?:just )?(?:did|changed)))?|(?:put|change|bring|turn) (?:it|that|them) back(?: (?:how|the way|to how) it was)?|go back to (?:the (?:last|old|first) (?:one|version)|how it was)|revert(?: (?:it|that|the (?:last )?changes?))?)(?:[\s,]+(?:please|pls|milo|thanks))*[\s.!]*$/i.test(clean(raw));
 /** "Make another one about dogs": the same kind of thing again. The new topic, or null. */
 export const anotherOne = (raw: string): string | null => clean(raw).match(new RegExp(`^${LEAD}(?:make|write|do|create|give|i want|i need)(?: me)? (?:(?:another|a second|a new|a different) (?:one|version)|one more)\\b(?! \\w+ (?:slide|paragraph|page|section|row|column|source))\\s*(.{3,})$`, "i"))?.[1] ?? null;
 /** In a chat with files in it, does this line go to the one who makes and changes things, and not to the one who reads the files? */
-export function forMaker(raw: string, c: { id: string; filesAt?: number; messages: { at: number; made?: { app: string } }[] } | undefined, busy: boolean): boolean {
+export function forMaker(raw: string, c: { id: string; filesAt?: number; messages: { at: number; made?: { app: string; title?: string } }[] } | undefined, busy: boolean): boolean {
   if (fileAsk(raw) || changesFile(raw)) return true;
   if (!c) return false;
-  if (busy && DROP.test(clean(raw))) return true;
+  if (busy && stopsIt(raw)) return true;
   try {
     const w = JSON.parse(localStorage.getItem("milo.fileAsked") || "null") as { chat?: string; at?: number } | null;
     if (w?.chat === c.id && Date.now() - Number(w.at) < WAIT_MS) return true; // (his question is open: this is the answer)
@@ -241,7 +303,7 @@ export function forMaker(raw: string, c: { id: string; filesAt?: number; message
     /* no question */
   }
   const made = c.messages.filter((m) => m.made && ["doc", "slides", "sheet"].includes(m.made.app)).at(-1);
-  return !!made && made.at > (c.filesAt ?? 0) && (undoesIt(raw) || changesIt(raw) || asksIt(raw) || !!anotherOne(raw));
+  return !!made && made.at > (c.filesAt ?? 0) && (undoesIt(raw) || changesIt(raw, { app: made.made!.app, title: made.made!.title }) || asksIt(raw) || !!anotherOne(raw));
 }
 /** With files in the chat: do they want one changed, and not just asked about? */
 export function changesFile(raw: string): boolean {
@@ -249,6 +311,7 @@ export function changesFile(raw: string): boolean {
   if (!t || t.length > 3000 || HOW.test(t) || NOT.test(t)) return false;
   if (/^(?:(?:please|can you|could you|will you|would you|help me|i (?:want|need) you to|go ahead and)[\s,]+)*(?:check|review|grade|critique|read|look at|summari[sz]e|explain|cite)\b/i.test(t) && !/\b(?:and|then) (?:fix|correct|edit|rewrite|change|improve)\b/i.test(t)) return false;
   if (/^(?:\S+ ){0,3}?turn (?:it|this|that|these|them) in\b(?!to)/i.test(t) || STUDY.test(t) || fileAsk(raw)) return false;
+  if (NEW_PART.test(t) || /^(?:(?:please|can you|could you|help me|i (?:want|need) you to)\s+)*make (?:some |a few |the |any )?(?:edits?|changes?|corrections?|improvements?)\b/i.test(t)) return true;
   if (/^(?:(?:please|can you|could you|help me)\s+)*(?:write|give|use|start)\b/i.test(t)) return false;
   if (JUST.test(t)) return true;
   const and = t.match(/\b(?:and|then) (?=(?:fix|correct|edit|rewrite|change|improve)\b)/i), does = and && /^(?:\S+ ){0,3}?(?:check|review|read|look|go)\b/i.test(t) ? t.slice(and.index! + and[0].length) : t;

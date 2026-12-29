@@ -26,6 +26,7 @@ export type DocLine = {
   color?: string;
   breakBefore?: boolean;
   keep?: boolean; // never the last thing on a page
+  spans?: number[][];
   rows?: string[][];
   chart?: Chart;
   src?: string;
@@ -81,7 +82,7 @@ export function sheetOf(d: Doc): Sheet {
         return;
       case "table":
         if (b.text) put(b.text, { ...o, bold: !paper, after: 3, keep: true, lead: paper ? 2 : 1.15 });
-        return void L.push({ k: "table", runs: [], size: paper ? 11 : 10, lead: 1.1, after: 10, rows: b.rows, block: i, path: `blocks.${i}.rows` });
+        return void L.push({ k: "table", runs: [], size: paper ? 11 : 10, lead: 1.1, after: 10, rows: b.rows, ...(b.spans ? { spans: b.spans } : {}), block: i, path: `blocks.${i}.rows` });
       case "chart":
       case "pic":
         L.push({ k: b.t, runs: [], size, lead: 1, before: 4, after: b.text ? 3 : 10, align: "center", block: i, keep: !!b.text, ...(b.chart ? { chart: b.chart } : {}), ...(b.src ? { src: b.src } : {}) });
@@ -107,7 +108,7 @@ export function sheetOf(d: Doc): Sheet {
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const css = (o: Record<string, string | number | undefined>) => Object.entries(o).flatMap(([k, v]) => (v === undefined || v === "" ? [] : [`${k}:${v}`])).join(";");
 const FONT: Record<string, string> = { "Times New Roman": "'Times New Roman',Times,'Liberation Serif',serif", Arial: "Arial,Helvetica,'Liberation Sans',sans-serif", Georgia: "Georgia,Gelasio,'Times New Roman',serif", "Trebuchet MS": "'Trebuchet MS',Arial,sans-serif" };
-export const runsHtml = (l: Run[]) => l.map((r) => { let t = esc(r.text).replace(/\n/g, "<br>"); if (r.spot) t = `<mark class="mk-spot">${t}</mark>`; if (r.i) t = `<i>${t}</i>`; if (r.b) t = `<b>${t}</b>`; return t; }).join("");
+export const runsHtml = (l: Run[]) => l.map((r) => { let t = esc(r.text).replace(/\n/g, "<br data-k>"); if (r.spot) t = `<mark class="mk-spot">${t}</mark>`; if (r.i) t = `<i>${t}</i>`; if (r.b) t = `<b>${t}</b>`; return t; }).join("");
 const SAFE_PIC = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 /** What a spot is called, for someone who can't see the page. */
 const NAMES: Record<string, string> = { title: "title", by: "name line", head: "name line", text: "text", right: "dates", sub: "line under it", number: "number", take: "main point", points: "point" };
@@ -139,7 +140,7 @@ export function docHtml(d: Doc, o: { edit?: boolean; /** show what changed since
     const st = { "font-size": `${l.size}pt`, "line-height": l.lead === 2 ? 2.3 : l.lead * 1.15, "margin-top": l.before ? `${l.before}pt` : undefined, "margin-bottom": l.after ? `${l.after}pt` : undefined, "text-align": l.align, "font-weight": l.bold ? 700 : undefined, "font-style": l.italic ? "italic" : undefined, "text-indent": l.first ? `${l.first}in` : l.hang ? `-${l.hang}in` : undefined, "padding-left": l.left ? `${l.left}in` : undefined, color: l.color ? `#${l.color}` : undefined, "border-bottom": l.under ? "0.75pt solid #222" : undefined };
     const cls = `class="mk-l${l.breakBefore ? " mk-break" : ""}${l.keep ? " mk-keep" : ""}"`;
     if (l.k === "rule") return `<hr class="mk-rule${l.breakBefore ? " mk-break" : ""}">`;
-    if (l.k === "table") return `<table class="mk-table" style="${css({ "font-size": `${l.size}pt`, "margin-bottom": `${l.after}pt` })}">${(l.rows ?? []).map((r, i) => `<tr>${r.map((c, j) => `<${i ? "td" : "th"}${own(`${l.path}.${i}.${j}`)}>${old?.[l.block]?.rows && old[l.block]!.rows!.length === l.rows!.length && old[l.block]!.rows![i][j] !== undefined && old[l.block]!.rows![i][j] !== c ? mark(bare(old[l.block]!.rows![i][j]), bare(c)) : runsHtml(runs(c))}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</table>`;
+    if (l.k === "table") return `<table class="mk-table" style="${css({ "font-size": `${l.size}pt`, "margin-bottom": `${l.after}pt` })}">${(l.rows ?? []).map((r, i) => `<tr>${r.map((c, j) => l.spans && !(l.spans[i]?.[j] ?? 0) ? (j < (l.spans[i]?.length ?? 0) ? "<td></td>" : "") : `<${i ? "td" : "th"}${(l.spans?.[i][j] ?? 1) > 1 ? ` colspan="${l.spans![i][j]}"` : ""}${own(`${l.path}.${i}.${j}`)}>${old?.[l.block]?.rows && old[l.block]!.rows!.length === l.rows!.length && old[l.block]!.rows![i][j] !== undefined && old[l.block]!.rows![i][j] !== c ? mark(bare(old[l.block]!.rows![i][j]), bare(c)) : runsHtml(runs(c))}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</table>`;
     if (l.k === "chart" && l.chart) return `<div ${cls} style="${css({ "margin-top": "4pt", "margin-bottom": `${l.after}pt`, "text-align": "center" })}">${chartSvg(l.chart, { w: 6, h: 3.3, size: 10 })}</div>`;
     if (l.k === "pic") return `<div ${cls} style="${css({ "margin-bottom": `${l.after}pt`, "text-align": "center" })}">${SAFE_PIC.test(l.src ?? "") ? `<img class="mk-pic" alt="" src="${l.src}">` : ""}</div>`;
     if (l.k === "code") return `<pre class="mk-code${l.breakBefore ? " mk-break" : ""}"${own(l.path)} style="font-size:${l.size}pt">${esc(l.runs[0].text)}</pre>`;

@@ -15,7 +15,7 @@ import { allNotes } from "./kitipc";
 import { listItems, type LibItem } from "./library";
 import { sizeOf } from "./deckLayout";
 import { pptxFile } from "./pptxFile";
-import { readGrid } from "./sheetMath";
+import { readGrid, shown } from "./sheetMath";
 import { csvFile, xlsxFile } from "./xlsxFile";
 
 export type As = "docx" | "pdf" | "pptx" | "xlsx" | "csv" | "png" | "code" | "txt";
@@ -119,7 +119,7 @@ export async function build(t: Thing, as: As, png?: Buffer | null): Promise<{ bu
     if (!g) return { why: "I couldn't open that table." };
     if (as === "csv") return { buf: csvFile(g), name: fileName(title, "csv") };
     if (as !== "pdf" && as !== "docx") return { buf: await xlsxFile(title, g), name: fileName(title, "xlsx") };
-    const d = readDoc({ kind: "table", look: "plain", title, head: [], blocks: [{ t: "table", text: "", rows: [g.columns, ...g.rows.map((r) => r.map(String))] }] });
+    const d = readDoc({ kind: "table", look: "plain", title, head: [], blocks: [{ t: "table", text: "", rows: [g.columns, ...g.rows.map((r, i) => r.map((v, j) => shown(v, g.cf?.[`${i},${j}`] ?? g.fmt?.[j])))] }] });
     return d ? { buf: as === "pdf" ? await docPdf(d) : await docxFile(d), name: fileName(title, as) } : { why: "I couldn't open that table." };
   }
   const d = asDoc(t);

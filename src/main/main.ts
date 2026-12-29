@@ -3535,6 +3535,14 @@ registerFriends(
     classes: () => loadClasses().classes.map((c) => ({ id: c.id, name: c.name })),
     name: () => String(getProfile().name ?? "").trim().split(/\s+/)[0] ?? "",
     self: () => { const p = getProfile(); return { name: String(p.name ?? "").trim(), school: String(p.school ?? "").trim(), facts: (["name", "school", "major", "minor", "year", "email", "school_email", "phone"] as const).flatMap((k) => (p[k] ? [`${k.replace("_", " ")}: ${p[k]}`] : [])).join("\n") }; },
+    held: (act, ...about) => {
+      try {
+        const rules = loadRules(), r = Object.keys(rules).length ? ruleFor(rules, ...about) : null;
+        return !r || ruleAllows(r.level, act) ? "" : holdBackLine(r, act);
+      } catch {
+        return COULDNT.rules; // (rules that can't be read hold back, they never wave it through)
+      }
+    },
     step: (what, text, done) => toHome("milo:paper-progress", done ? { stage: "done", text: "Done", quiet: true } : { stage: "writing", text, what }),
     addToClass: async (id, name, buf) => {
       if (!loadClasses().classes.some((c) => c.id === id)) return { ok: false, why: "Pick one of your classes first." };

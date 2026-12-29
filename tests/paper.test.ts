@@ -70,5 +70,11 @@ describe("Works Cited", () => {
     expect(by("Smith, John; Lee, Ann")("MLA")).toMatch(/^Smith, John, and Ann Lee\. "/); expect(by("Smith, John; Lee, Ann")("APA")).toMatch(/^Smith, J\., & Lee, A\. \(/);
     expect(by("Smith, John; Lee, Ann; Poe, Al")("MLA")).toMatch(/^Smith, John, et al\. "/); expect(by("Smith, John; Lee, Ann; Poe, Al")("Chicago")).toMatch(/^Smith, John, Ann Lee, and Al Poe\. 2024\. "Sleep and Health\." CDC\. May 15, 2024\./);
   });
+  it("offices, name particles, dates of every kind, and The", () => {
+    const e = (o: object, st: "MLA" | "APA" = "APA") => citeEntry({ ...s, ...o }, st, acc);
+    expect(e({ author: "University of California, Berkeley" })).toMatch(/^University of California, Berkeley\. \(/); expect(e({ author: "van Gogh, Vincent; de la Cruz, Ana" })).toMatch(/^van Gogh, V\., & de la Cruz, A\. \(/);
+    expect(e({ date: "2019-2020" })).toContain("(2019)"); expect(e({ date: "May 14, 2023" })).toContain("(2023, May 14)"); expect(e({ date: "14 June 2023" }, "MLA")).toContain("14 June 2023"); expect(e({ date: "Sept. 2021" })).toContain("(2021, September)");
+    expect(citeList([{ title: "The Apple", url: "https://a.org" }, { title: "Bee", url: "https://b.org" }], "MLA", acc)[0]).toContain("The Apple");
+  });
   it("sorted, no duplicates", () => expect(citeList([s, { title: "Alpha", url: "https://a.org" }, s], "MLA", acc).map((x) => x.slice(0, 7))).toEqual(['"Alpha.', "Centers"]));
 });

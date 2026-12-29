@@ -18,7 +18,7 @@ export function sheetXml(g: Grid): string {
   const fmt = (j: number): Fmt => g.fmt?.[j] ?? "text";
   // a last row of sums is the total
   const total = g.rows.length > 1 && /^(?:grand |sub)?totals?\b|^sum\b|^average\b|^balance\b/i.test(String(g.rows.at(-1)![0] ?? "")) ? g.rows.length - 1 : -1;
-  const rows = g.rows.map((r, i) => `<row r="${i + 2}">${g.columns.map((_, j) => cell(i + 2, j, r[j] ?? "", fmt(j), g.f?.[`${i},${j}`], i === total)).join("")}</row>`);
+  const rows = g.rows.map((r, i) => `<row r="${i + 2}">${g.columns.map((_, j) => cell(i + 2, j, r[j] ?? "", g.cf?.[`${i},${j}`] ?? fmt(j), g.f?.[`${i},${j}`], i === total)).join("")}</row>`);
   const wide = g.columns.map((c, j) => Math.min(48, Math.max(9, c.length + 3, ...g.rows.slice(0, 300).map((r) => shown(r[j], fmt(j)).length + 2))));
   const last = `${colName(g.columns.length - 1)}${g.rows.length + 1}`;
   return `${HEAD}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/><cols>${wide.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData><row r="1">${g.columns.map((c, j) => `<c r="${colName(j)}1" s="1" t="inlineStr"><is><t xml:space="preserve">${x(c)}</t></is></c>`).join("")}</row>${rows.join("")}</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;

@@ -21,6 +21,10 @@ export type Block = {
   src?: string;
   /** which paragraph of the student's own Word file this is (docxPatch.ts puts the words back there) */
   at?: number;
+  /** own file: the second half of the paragraph before it, which they cut in two with Enter */
+  cont?: true;
+  /** own file, a table with merged cells: how many columns each real cell takes, 0 for one that is hidden under the one above */
+  spans?: number[][];
 };
 export type Doc = {
   kind: string;
@@ -131,7 +135,8 @@ export function readBlock(v: unknown, pics: Record<string, string> = {}): Block 
   if (t === "table") {
     // (a table of the student's own file is kept to the letter: what is compared with the file later has to be the file's)
     const rows = "at" in at ? (arr(b.rows).every((r) => Array.isArray(r) && r.every((c) => typeof c === "string")) && arr(b.rows).length ? (b.rows as string[][]) : undefined) : readRows(b.rows);
-    return rows ? { t, text: line(b.text), rows, ...at } : null;
+    const spans = "at" in at && rows && arr(b.spans).length === rows.length && arr(b.spans).every((r) => Array.isArray(r) && r.every((n) => Number.isInteger(n) && n >= 0 && n < 64)) ? { spans: b.spans as number[][] } : {};
+    return rows ? { t, text: line(b.text), rows, ...at, ...spans } : null;
   }
   if (t === "chart") {
     const chart = readChart(b.chart);
@@ -142,6 +147,7 @@ export function readBlock(v: unknown, pics: Record<string, string> = {}): Block 
     return src ? { t, text: line(b.text), src } : null;
   }
   if ("at" in at) { const own = str(b.text, 2_000_000).trim(); return own ? { t, text: own, ...at } : null; }
+  if (b.cont === true) { const own = str(b.text, 2_000_000).trim(); return own ? { t, text: own, cont: true } : null; }
   const text = str(b.text, 12_000).replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
   if (!text) return null;
   if (t === "entry") return { t, text, ...(line(b.right, 80) ? { right: line(b.right, 80) } : {}), ...(line(b.sub) ? { sub: line(b.sub) } : {}) };
@@ -322,7 +328,9 @@ export function changeDoc(d: Doc, ops: DocOp[], pics: Record<string, string> = {
     if (o.op === "set") {
       const i = at(n), was = l[i]?.b;
       if (!was) continue;
-      const b = o.block ? readBlock(o.block, pics) : readBlock({ ...was, text: o.text }, pics);
+      // (a table of their own file keeps its size and its blank rows: only what he changed is different)
+      const said = obj(o.block), rows = arr(said.rows).map((r) => arr(r).map((c) => String(c ?? ""))), wide = Math.max(0, ...rows.map((r) => r.length));
+      const b = o.block && was.at !== undefined && said.t === was.t ? readBlock(was.t === "table" ? { ...was, rows: rows.map((r) => [...r, ...Array<string>(wide - r.length).fill("")]), ...(rows.length === was.rows?.length && wide === was.rows[0].length ? {} : { spans: undefined }) } : { ...said, at: was.at }) : o.block ? readBlock(o.block, pics) : readBlock({ ...was, text: o.text }, pics);
       if (b) l[i] = { n, b: was.at !== undefined && b.t === was.t ? { ...b, at: was.at } : omitAt(b) };
     } else if (o.op === "remove") {
       const to = Math.max(n, num(o.to) || n);
@@ -430,22 +438,28 @@ export function typeOver<T extends Doc | Deck>(d: T, path: string, text: string)
   }
   const k = keys.at(-1)!;
   if (typeof at[k] !== "string" && !(k === "notes" && keys[0] === "slides")) return null;
-  const said = str(text, "blocks" in d && d.look === "own" ? 2_000_000 : 12_000).replace(/\u00a0/g, " ").trim();
+  // (the browser types hard spaces of its own; the ones that were there stay)
+  let said = str(text, "blocks" in d && d.look === "own" ? 2_000_000 : 12_000).replace(/\u00a0/g, " ").trim();
+  for (const m of String(at[k] ?? "").matchAll(/(\S+)\u00a0(?=(\S+))/g)) said = said.replace(`${m[1]} ${m[2]}`, `${m[1]}\u00a0${m[2]}`);
+  if (at.t === "code") said = said.replace(/\u2029/g, "\n");
+  else if (!/^blocks\.\d+\.text$/.test(path)) said = said.replace(/\s*\u2029\s*/g, " ").trim();
   if ((at[k] ?? "") === said) return null;
   at[k] = said;
   next.hand = true;
   return next as T;
 }
 /** After typing: Enter in a paragraph made two of them, an emptied one is gone. A slide never goes because its title was emptied. */
-export function settle<T extends Doc | Deck>(d: T, typed: ReadonlySet<number> = new Set()): T {
+export function settle<T extends Doc | Deck>(d: T): T {
   if (!("blocks" in d)) {
     const slides = d.slides.map((s) => (readSlide(s) ? s : { ...s, kind: "section" as const, title: "Untitled slide" }));
     return (readDeck({ ...d, slides }) as T | null) ?? d;
   }
-  const blocks = d.blocks.flatMap((b, n): Block[] => {
-    if (!["p", "li", "num", "quote"].includes(b.t) || !b.text.includes("\n") || !typed.has(n)) return [b];
-    const { at: _at, ...rest } = b;
-    return b.text.split(/\n+/).map((x) => x.trim()).filter(Boolean).map((text, i) => (i ? { ...rest, text } : { ...b, text }));
+  // (an Enter they pressed, not a line break that was in it: marksOf in Paper.tsx tells them apart)
+  const blocks = d.blocks.flatMap((b): Block[] => {
+    if (!b.text.includes("\u2029")) return [b];
+    const { at, ...rest } = b, l = b.text.split("\u2029").map((x) => x.trim()).filter(Boolean);
+    if (!["p", "li", "num", "quote", "center", "right"].includes(b.t)) return [{ ...b, text: l.join(" ") }];
+    return l.map((text, i) => (i ? { ...rest, text, ...(at !== undefined || b.cont ? { cont: true as const } : {}) } : { ...b, text }));
   });
   return (readDoc({ ...d, blocks: blocks.some((b) => b.text || b.rows || b.src || b.chart) ? blocks : [{ t: "p", text: "[YOUR WORDS]" }] }) as T | null) ?? d;
 }

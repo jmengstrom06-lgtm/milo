@@ -7,9 +7,9 @@ import { chartSvg, docHtml, docPage, sheetOf, slideHtml, spotName } from "../src
 import { docxBlocks, hunks, patchDocx, patchPara, paraText } from "../src/main/docxPatch";
 import { docxFile } from "../src/main/docxFile";
 import { pptxFile } from "../src/main/pptxFile";
-import { calc, formulaOk, loops, numberIn, readGrid, shown } from "../src/main/sheetMath";
+import { calc, formulaOk, loops, numberIn, readGrid, shiftRows, shown } from "../src/main/sheetMath";
 import { csvFile, sheetName, xlsxFile } from "../src/main/xlsxFile";
-import { fileMeant, notesFor } from "../src/main/maker";
+import { fileMeant, notesFor, untouched } from "../src/main/maker";
 import { docxText } from "../src/main/syllabus";
 import { pptxText } from "../src/main/officeText";
 
@@ -49,8 +49,8 @@ describe("changing", () => {
   it("typed over by hand: a word, two paragraphs, none, and never anything but words", () => {
     expect(typeOver(paper, "blocks.2.text", "Mine.")!.blocks[2].text).toBe("Mine.");
     // nothing moves while they type; stepping out makes two of one, and none of an empty one
-    const two = typeOver(paper, "blocks.2.text", "a\nb")!, none = typeOver(paper, "blocks.1.text", "")!;
-    expect(two.blocks).toHaveLength(3); expect(settle(two, new Set([2])).blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Part", "a", "b"]);
+    const two = typeOver(paper, "blocks.2.text", "a\u2029b")!, none = typeOver(paper, "blocks.1.text", "")!;
+    expect(two.blocks).toHaveLength(3); expect(settle(two).blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Part", "a", "b"]);
     expect(none.blocks).toHaveLength(3); expect(settle(typeOver(none, "blocks.2.text", "Right one.")!).blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Right one."]);
     expect(settle(typeOver(paper, "head.0", "")!).head).toEqual(paper.head.slice(1));
     for (const p of ["__proto__.x", "was.title", "blocks.0.at", "blocks.9.text", "look", "blocks.constructor.name"]) expect(typeOver(paper, p, "x"), p).toBeNull();
@@ -141,9 +141,23 @@ describe("the files", () => {
   });
 });
 describe("the sums, as Excel does them", () => {
-  it.each(["SUM(B2:B6", ")", "====", "5 5", "IF(B2)", "A0+1", "", "FOO(1)", "B2+", "HYPERLINK(1)", "ROUND(1,2,3)"])("not a formula: %s", (f) => expect(formulaOk(f)).toBe(false));
+  it.each(["SUM(B2:B6", ")", "====", "5 5", "IF(B2)", "A0+1", "", "FOO(1)", "B2+", "HYPERLINK(1)", "ROUND(1,2,3)", "ROUND(1)"])("not a formula: %s", (f) => expect(formulaOk(f)).toBe(false));
   it.each(["SUM(B2:B6)", "1/0", "IF(B2>1,\"a\",\"b\")", "ROUND(AVERAGE(B2:B3),1)", "-B2^2", "$B$2*10%", "SQRT(B2)"])("a formula: %s", (f) => expect(formulaOk(f)).toBe(true));
-  it("a number written as words counts, and stays money", () => { const g = readGrid({ columns: ["a", "b"], rows: [["x", "$1,200"], ["y", "300"], ["Total", "=SUM(B2:B3)"]] })!; expect(g.rows.map((r) => r[1])).toEqual([1200, 300, 1500]); expect(g.fmt![1]).toBe("money"); });
+  it("a number written as words counts, and stays money where it was", () => { const g = readGrid({ columns: ["a", "b"], rows: [["x", "$1,200"], ["y", "300"], ["Total", "=SUM(B2:B3)"]] })!; expect(g.rows.map((r) => r[1])).toEqual([1200, 300, 1500]); expect(g.cf).toEqual({ "0,1": "money" }); expect(readGrid({ columns: ["a", "b"], rows: [["x", "$1,200"], ["y", "$300"], ["Total", "=SUM(B2:B3)"]] })!.fmt![1]).toBe("money"); });
+  it("as Excel: the side of an IF not taken, words in a sum, a blank is 0, ROUND with one", () => {
+    const v = (f: string, r: unknown[]) => readGrid({ columns: ["a", "b", "c", "d"], rows: [r, ["", "", "", f]] })!.rows[1][3];
+    expect(v("=IF(B2=0,0,C2/B2)", ["x", 0, 5, ""])).toBe(0); expect(v("=SUM(B2,C2)", ["x", 4, "n/a", ""])).toBe(4); expect(v("=IF(B2>=0,1,2)", ["x", "", 5, ""])).toBe(1); expect(v("=IF(B2=0,1,2)", ["x", "", 5, ""])).toBe(1);
+    expect(v("=ROUND(B2/3)", ["x", 10, 5, ""])).toBe(3); expect(readGrid({ columns: ["a"], rows: [["=ROUND(SUM(A3,1))"], [2]] })!.f!["0,0"]).toBe("ROUND(SUM(A3,1),0)"); expect(v("=IF(B2>99,5)", ["x", 1, 5, ""])).toBe("FALSE");
+  });
+  it("one 8% among plain numbers is only itself", async () => {
+    const g = readGrid({ columns: ["a", "b"], rows: [["Price", 100], ["Tax rate", "8%"], ["Tax", "=B2*B3"]] })!;
+    expect(g.rows.map((r) => r[1])).toEqual([100, 0.08, 8]); expect(g.fmt![1]).toBe("text"); expect(g.cf).toEqual({ "1,1": "percent" }); expect(readGrid(g)!.cf).toEqual(g.cf);
+    expect(await xml(await xlsxFile("t", g), "xl/worksheets/sheet1.xml")).toMatch(/<c r="B3" s="4"><v>0.08/);
+  });
+  it("a row put in or taken out moves the formulas", () => {
+    expect(shiftRows({ "3,1": "SUM(B2:B4)", "3,2": "B4/$B$5" }, 1, 1)).toEqual({ "4,1": "SUM(B2:B5)", "4,2": "B5/$B$6" });
+    expect(shiftRows({ "3,1": "SUM(B2:B4)", "3,2": "B4*2", "0,2": "B3" }, 1, -1)).toEqual({ "2,1": "SUM(B2:B3)", "2,2": "B3*2" });
+  });
   it("a formula that counts itself is caught", () => { const g = readGrid({ columns: ["a", "b"], rows: [[1, "=B3"], [2, "=B2"], [3, "=A2"]] })!; expect(loops(g, 0, 1)).toBe(true); expect(loops(g, 2, 1)).toBe(false); });
 });
 describe("the sums", () => {
@@ -154,6 +168,7 @@ describe("the sums", () => {
   it("money and percents are read and shown", () => { expect(numberIn("$1,240.50")).toBe(1240.5); expect(numberIn("85%")).toBe(0.85); expect(numberIn("a1")).toBeNull(); expect(shown(1240.5, "money")).toBe("$1,240.50"); expect(shown(-3, "money")).toBe("-$3"); expect(shown(0.875, "percent")).toBe("87.5%"); });
 });
 describe("their own Word file", () => {
+  const well = (x: string) => { const st: string[] = []; for (const m of x.matchAll(/<(\/?)([\w:]+)(?:"[^"]*"|[^>"])*?(\/?)>/g)) { if (m[3] || m[0][1] === "?") continue; if (m[1]) { if (st.pop() !== m[2]) return false; } else st.push(m[2]); } return !st.length; };
   const P = (runsXml: string, ppr = "") => `<w:p w:rsidR="1">${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}${runsXml}</w:p>`, R = (t: string, f = "") => `<w:r>${f ? `<w:rPr>${f}</w:rPr>` : ""}<w:t xml:space="preserve">${t}</w:t></w:r>`;
   const file = async (body: string) => { const z = new JSZip(); z.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>${body}<w:sectPr><w:pgSz w:w="1"/></w:sectPr></w:body></w:document>`); z.file("word/media/pic.png", "PIC"); return z.generateAsync({ type: "nodebuffer" }); };
   const italic = P(R("The game ") + R("Portal", "<w:i/>") + R(" is realy good.") + '<w:r><w:footnoteReference w:id="2"/></w:r>', '<w:spacing w:line="480"/>');
@@ -182,6 +197,7 @@ describe("their own Word file", () => {
   it("something that isn't a Word file is no Word file", () => { expect(docxBlocks(Buffer.from("PK nope"))).toBeNull(); });
 });
 describe("their own Word file", () => {
+  const well = (x: string) => { const st: string[] = []; for (const m of x.matchAll(/<(\/?)([\w:]+)(?:"[^"]*"|[^>"])*?(\/?)>/g)) { if (m[3] || m[0][1] === "?") continue; if (m[1]) { if (st.pop() !== m[2]) return false; } else st.push(m[2]); } return !st.length; };
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const file = async (body: string) => { const z = new JSZip(); z.file("word/document.xml", `<?xml version="1.0"?><w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>`); return z.generateAsync({ type: "nodebuffer" }); };
   const p = (t: string, ppr = "") => `<w:p>${ppr}<w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`;
@@ -204,6 +220,41 @@ describe("their own Word file", () => {
     const out = await xml(await patchDocx(buf, changeDoc(d, [{ op: "remove", n: 2, to: 3 }])!.blocks) as Buffer, "word/document.xml");
     expect(out).toContain('w:num="2"'); expect(out).toContain('"begin"'); expect(out).not.toMatch(/Two|Three/); expect(out).toContain("Four");
   });
+  it("Enter in the middle: each half keeps its bold, its link and its footnote", async () => {
+    const buf = await file(`<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t xml:space="preserve">One </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>bold one.</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t xml:space="preserve"> Two </w:t></w:r><w:hyperlink w:anchor="x"><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>link here</w:t></w:r></w:hyperlink><w:r><w:t>.</w:t></w:r></w:p>`), d = await own(buf);
+    const cut = settle(typeOver(d, "blocks.0.text", "One bold one.\u2029Two link here.")!), out = await xml(await patchDocx(buf, cut.blocks) as Buffer, "word/document.xml"), ps = out.match(/<w:p[ >][\s\S]*?<\/w:p>/g)!;
+    expect(ps.map(paraText)).toEqual(["One bold one.", "Two link here."]);
+    expect(ps[0]).toMatch(/<w:b\/>[\s\S]*footnoteReference/); expect(ps[1]).toMatch(/<w:jc w:val="both"\/>[\s\S]*<w:hyperlink[\s\S]*link here[\s\S]*<\/w:hyperlink>/); expect(well(out)).toBe(true);
+    const in2 = settle(typeOver(d, "blocks.0.text", "One bold one. Two link\u2029here.")!), out2 = await xml(await patchDocx(buf, in2.blocks) as Buffer, "word/document.xml");
+    expect(out2.match(/<w:p[ >][\s\S]*?<\/w:p>/g)!.map(paraText)).toEqual(["One bold one. Two link", "here."]); expect(well(out2)).toBe(true);
+  });
+  it("a line break that was there is no new paragraph", async () => {
+    const d = await own(await file(`<w:p><w:r><w:t>Jane</w:t><w:br/><w:t>English</w:t></w:r></w:p>`));
+    expect(settle(typeOver(d, "blocks.0.text", "Jane D\nEnglish")!).blocks).toHaveLength(1);
+  });
+  it("a table: another cell, a row more, a column more, and it is still theirs", async () => {
+    const long = "y".repeat(999), row = (...c: string[]) => `<w:tr><w:trPr><w:trHeight w:val="300"/></w:trPr>${c.map((x) => `<w:tc><w:tcPr><w:shd w:fill="EEE"/></w:tcPr>${x.split("|").map((q) => p(q)).join("")}</w:tc>`).join("")}</w:tr>`;
+    const buf = await file(`<w:tbl><w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr><w:tblGrid><w:gridCol w:w="100"/><w:gridCol w:w="100"/></w:tblGrid>${row("Item", "Cost")}${row("", "")}${row("Rent", long)}${row("a|b", "7")}</w:tbl>`), d = await own(buf), rows = d.blocks[0].rows!;
+    const go = async (r: unknown[][]) => xml(await patchDocx(buf, changeDoc(d, [{ op: "set", n: 1, block: { t: "table", text: "", rows: r } }])!.blocks) as Buffer, "word/document.xml");
+    const one = await go(rows.map((r, i) => (i === 3 ? [r[0], "8"] : r)));
+    expect(one).toContain(long); expect(one.match(/<w:tr>/g)).toHaveLength(4); expect(one).toContain('xml:space="preserve">a</w:t>'); expect(one).toContain('xml:space="preserve">b</w:t>'); expect(one).toContain("Mine");
+    const more = await go([...rows, ["Gas", "9"]]);
+    expect(more.match(/<w:trHeight/g)).toHaveLength(5); expect(more).toContain("Gas"); expect(more).toContain(long); expect(well(more)).toBe(true);
+    const wide = await go(rows.map((r, i) => [...r, i ? "" : "Note"]));
+    expect(wide).toContain("Note"); expect(wide).toContain("Mine"); expect(wide.match(/<w:gridCol /g)).toHaveLength(3); expect(wide.match(/w:fill="EEE"/g)).toHaveLength(12); expect(well(wide)).toBe(true);
+  });
+  it("merged cells: only what is really there can be typed in", async () => {
+    const buf = await file(`<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>${p("Wide")}</w:tc></w:tr><w:tr>${cell("a")}${cell("b")}</w:tr></w:tbl>`), d = await own(buf), h = docHtml(d, { edit: true });
+    expect(d.blocks[0].spans).toEqual([[2], [1, 1]]); expect(h).toContain('colspan="2"'); expect(h).not.toContain('data-p="blocks.0.rows.0.1"'); expect(h).toContain('data-p="blocks.0.rows.1.1"');
+  });
+  it("moving the end of a section leaves the section where it was", async () => {
+    const buf = await file(`${p("A")}${p("B")}${p("C", "<w:pPr><w:sectPr><w:cols w:num=\"2\"/></w:sectPr></w:pPr>")}${p("D")}`), d = await own(buf), out = await xml(await patchDocx(buf, changeDoc(d, [{ op: "move", n: 3, after: 0 }])!.blocks) as Buffer, "word/document.xml");
+    expect(out.match(/w:num="2"/g)).toHaveLength(1); expect(out.indexOf('w:num="2"')).toBeGreaterThan(out.indexOf(">B<")); expect(out.indexOf('w:num="2"')).toBeLessThan(out.indexOf(">D<")); expect(out.indexOf(">C<")).toBeLessThan(out.indexOf(">A<"));
+  });
+  it("words after a link are not part of it, and a star is a star", async () => {
+    const buf = await file(`<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:hyperlink w:anchor="x"><w:r><w:t>here</w:t></w:r></w:hyperlink></w:p>${p("a *this* b")}`), d = await own(buf), two = typeOver(typeOver(d, "blocks.0.text", "See here now")!, "blocks.1.text", "a *this* c")!, out = await xml(await patchDocx(buf, two.blocks) as Buffer, "word/document.xml");
+    expect(out).toMatch(/<\/w:hyperlink><w:r><w:t xml:space="preserve"> now/); expect(out).toContain("*this*"); expect(well(out)).toBe(true);
+  });
   it("a chart or a picture can't be put in it", async () => { const d = await own(await file(p("One"))); expect(changeDoc(d, [{ op: "add", after: 1, blocks: [{ t: "chart", text: "c", chart: { type: "bar", labels: ["a", "b"], series: [{ name: "n", values: [1, 2] }] } }] }])).toBeNull(); });
 });
 describe("which one they mean", () => {
@@ -223,4 +274,7 @@ describe("which one they mean", () => {
     for (const [t, c] of [["make slides from my notes", ""], ["make slides from my chemistry notes", ""]]) expect(notesFor(t, c, l, ["Chemistry 101"], now), t).toHaveProperty("ask");
     expect(notesFor("my notes", "", [], [], now)).toHaveProperty("ask");
   });
+});
+describe("his change, when they typed meanwhile", () => {
+  it("goes on top when what it touches was left alone", () => { expect(untouched(["a", "b"], ["a", "c"], [{ n: 1 }])).toBe(true); expect(untouched(["a", "b"], ["a", "c"], [{ n: 1, to: 2 }])).toBe(false); expect(untouched(["a"], ["a", "b"], [])).toBe(false); });
 });

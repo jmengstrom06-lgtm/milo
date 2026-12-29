@@ -354,17 +354,19 @@ export default function HomeApp() {
           setMadeN((n) => n + 1);
         } else if (e.kind === "making") {
           const run = Number((e.payload as { run?: number } | null)?.run) || 0;
-          if (run >= 1e6) filesOn.current.add(run);
+          if (run >= 1e6) (filesOn.current.add(run), runChat.current.set(run, (e.payload as { chat?: string | null }).chat || (document.hasFocus() ? chatIdRef.current : null))); // (asked out loud: the chat its line went in)
           if (run) makingIn.current.set(run, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
         } else if (e.kind === "files_stop") {
           filesOn.current.clear();
+          finishSteps("Stopped");
         } else if (e.kind === "file_say") {
           // about a file: into the chat it was asked in, however long it took and wherever they are now
-          const p = e.payload as { text?: string; chat?: string | null; run?: number; how?: string; more?: boolean; made?: unknown } | null, made = readMade(p?.made), into = p?.chat || null;
+          const p = e.payload as { text?: string; chat?: string | null; run?: number; how?: string; more?: boolean; made?: unknown } | null, made = readMade(p?.made), into = p?.chat || (p?.run ? runChat.current.get(p.run) : chatIdRef.current) || null;
           if (p?.run) filesOn.current.delete(p.run);
           if (p?.how && !p.more) finishSteps(p.how, into);
           else if (!p?.run) setSteps((s) => s.filter((x) => !x.wait));
-          if (p?.text) appendToChat({ role: "milo", text: String(p.text), at: Date.now(), ...(made ? { made } : {}) }, into);
+          if (!into && made) (setChatId(null), (chatIdRef.current = null)); // (no chat asked for it: one of its own, never the end of another)
+          if (p?.text && (into || made)) appendToChat({ role: "milo", text: String(p.text), at: Date.now(), ...(made ? { made } : {}) }, into);
           if (made) setMadeN((n) => n + 1);
           if (made && !into && document.hasFocus() && onView.current !== "friends") setView("chat"); // (asked out loud, with no chat open: a new one holds it)
           if (p?.text) setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: String(p.text) }]);
@@ -478,6 +480,7 @@ export default function HomeApp() {
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
   const askedAt = useRef(0);
   const makingIn = useRef(new Map<number, string | null>()), madeFor = useRef<string | null | undefined>(undefined), showMade = useRef(false); // the chat each thing he is making was asked in
+  const runChat = useRef(new Map<number, string | null>());
   const filesOn = useRef(new Set<number>()); // the files he is making right now
   const busyNow = useRef(false); // he is at work on something: it can take a while
   /** Typed or clicked in this chat, now. If nothing at all comes back, they are told, instead of looking at their own words. */

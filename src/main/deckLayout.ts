@@ -251,6 +251,7 @@ function lay(d: Deck, index: number): Laid {
     const say = [...(s.sub ? [P(s.sub, { path: `${at}.sub` })] : []), ...items.map((x, i) => P(x.text, { path: `${at}.items.${i}.text`, color: t.soft, size: 0.8 }))];
     if (say.length) shapes.push(text(say, { x: area.x + 6.1, y: area.y + 0.1, w: area.w - 6.1, h: area.h - 0.4 }, { max: 30, min: 13, color: t.ink, valign: "middle" }));
   } else if (s.kind === "quote") {
+    if (items.length > (s.sub ? 0 : 1)) lost = true;
     shapes.push({ k: "rect", ...area, fill: t.panel, round: 0.12 });
     shapes.push(text([P(s.sub ?? items[0]?.text ?? "", { path: s.sub ? `${at}.sub` : `${at}.items.0.text` })], { x: area.x + 0.8, y: area.y + 0.5, w: area.w - 1.6, h: area.h - 1.7 }, { max: 32, min: 16, color: t.ink, font: t.head, valign: "middle" }));
     if (s.by) shapes.push(text([P(s.by, { path: `${at}.by` })], { x: area.x + 0.8, y: area.y + area.h - 1.05, w: area.w - 1.6, h: 0.6 }, { max: 18, min: 12, color: t.accent, bold: true, valign: "middle" }));

@@ -68,7 +68,7 @@ function persist() {
 }
 
 /** Add a new item, or update it if `id` is given and exists. */
-export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown }): LibItem | null {
+export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown; /** when what they changed was last saved: an older page never writes over a newer thing */ base?: number }): LibItem | null {
   if (!APPS.includes(input.app)) return null;
   let size = JSON.stringify(input.data ?? null).length;
   const most = input.app === "doc" || input.app === "slides" ? MAX_BYTES_DOC : MAX_BYTES;
@@ -87,6 +87,7 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown 
   const i = input.id ? items.findIndex((x) => x.id === input.id) : -1;
   if (i >= 0) {
     const cur = items[i];
+    if (typeof input.base === "number" && cur.updated > input.base) return null; // (it was changed since they opened it: the page looks again first)
     items[i] = {
       ...cur,
       title: String(input.title ?? cur.title).slice(0, 160),
@@ -99,7 +100,7 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown 
   }
   // A study set is only saved again to keep the student's place in it. Deleted meanwhile (here or on another Mac):
   // it stays deleted, it doesn't come back as a new, unfiled copy.
-  if (input.id && input.app === "study") return null;
+  if (input.id && ["study", "doc", "slides", "sheet"].includes(input.app)) return null;
   const item: LibItem = {
     id: `${input.app[0]}${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     classId: input.classId ?? null,
