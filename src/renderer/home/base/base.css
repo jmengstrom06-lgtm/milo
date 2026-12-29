@@ -574,8 +574,8 @@
 /* half a screen, and smaller */
 .bx-shade { display: none; }
 @media (max-width: 860px) {
-  .bx-side { position: absolute; inset: 0 auto 0 0; transform: translateX(-100%); background: #0d0a14; }
-  .bx-side.open { transform: none; box-shadow: 0 0 80px #000; }
+  .bx-side { position: absolute; inset: 0 auto 0 0; transform: translateX(-100%); visibility: hidden; background: #0d0a14; }
+  .bx-side.open { transform: none; visibility: visible; box-shadow: 0 0 80px #000; }
   .bx-side.open ~ .bx-shade { display: block; position: absolute; inset: 0; z-index: 5; background: rgba(5, 3, 9, 0.55); }
   .hb--base .bx-menu { display: inline-flex; margin-left: 64px; } /* clear of the Mac's window buttons */
   .hb--base .bx-tools button { font-size: 16px; padding: 0 11px; }

@@ -21,6 +21,8 @@ export const names = (label: string, q: string) => {
 };
 export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass, onTool, onAsk, onChatFile, onClose }: { M: Window["milo"]; shelf: Shelf; /** the pages */ spots: Spot[]; /** what he can start right away */ acts: Spot[]; classes: { id: string; name: string; hint: string }[]; onRow: (r: Row) => void; onClass: (id: string) => void; onTool: (t: Tool) => void; onAsk: (t: string) => void; /** the chat that uses this file */ onChatFile: (id: string) => void; onClose: () => void }) {
   const [q, setQ] = useState(""), [at, setAt] = useState(0), [tab, setTab] = useState(""), [files, setFiles] = useState<{ q: string; l: FileHit[] }>({ q: "", l: [] });
+  const [from] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => void window.setTimeout(() => { if (document.activeElement === document.body && from?.isConnected) from.focus(); }, 0), [from]); // (closed with nothing picked: back to where they were)
   const list = useRef<HTMLDivElement>(null), typed = q.trim();
   const nameOf = (id: string | null) => classes.find((c) => c.id === id)?.name ?? "";
   const rows = useMemo(() => rowsOf(shelf), [shelf]);

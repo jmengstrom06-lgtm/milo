@@ -38,11 +38,12 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
   const [busy, setBusy] = useState(false);
   const tell = useRef(onKnock);
   tell.current = onKnock;
+  const unreached = useRef(""); // what was said when the list couldn't be read: gone once it can
   const list = useCallback(async (asked = false) => {
     void M.friends<{ screens: Screen[] }>({ do: "screens" }).then((x) => x.ok && setScreens(x.screens), () => {});
     const r = await M.friends<{ rooms: RoomRow[]; practice: boolean }>({ do: "list", asked }).catch(() => null);
-    if (r?.ok) (setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
-    else (setRooms((x) => (r?.code === "off" ? [] : x ?? [])), r?.code === "off" && setPractice(false), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
+    if (r?.ok) (setNote((n) => (n === unreached.current ? "" : n)), setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
+    else (setRooms((x) => (r?.code === "off" ? [] : x ?? [])), r?.code === "off" && setPractice(false), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote((unreached.current = r?.text ?? "I can't reach your rooms. Try again.")));
   }, [M]);
   const came = useRef(true);
   useEffect(() => {
