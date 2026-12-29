@@ -3,7 +3,7 @@
 // - Not signed in but a local ANTHROPIC_API_KEY exists (development): calls Anthropic directly.
 // Also turns on prompt caching and picks the right model tier.
 
-import { backend } from "./account";
+import { backend, noPassText, OFFLINE } from "./account";
 import { log as bb } from "./blackbox";
 import { guard, record } from "./usage";
 
@@ -121,7 +121,41 @@ export function safeToolChoice(body: Body): Body {
   return { ...body, system, tool_choice: { type: "auto" } };
 }
 
+/** Its message is a line for the student. */
 export class NoBrainError extends Error {}
+
+// ---- no call waits for good ----
+// An answer that comes whole gets time by how long it may be (big jobs keep up to 10 minutes). One that streams may take
+// as long as it likes, as long as something keeps coming: the service sends a sign of life every few seconds.
+export const TOO_SLOW = "That took too long. Try again.";
+export const FIRST_WORD_MS = 120_000;
+export const SILENCE_MS = 60_000;
+/** How long a whole answer may take. (pure) */
+export function answerMs(body: Body): number {
+  const tools = Array.isArray(body.tools) ? (body.tools as { type?: unknown }[]) : [];
+  const searches = tools.some((t) => /^web_(?:search|fetch)/.test(String(t?.type ?? "")));
+  return Math.min(600_000, 90_000 + (Number(body.max_tokens) || 1000) * 40 + (searches ? 180_000 : 0));
+}
+/** The same stream, ended with TOO_SLOW when nothing comes for `ms`. */
+function kept(body: ReadableStream<Uint8Array>, stop: AbortController, ms: number): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      try {
+        const next = await Promise.race([reader.read(), new Promise<never>((_, no) => (t = setTimeout(() => no(new NoBrainError(TOO_SLOW)), ms)))]);
+        if (next.done) c.close();
+        else c.enqueue(next.value);
+      } catch (e) {
+        if (e instanceof NoBrainError) (bb("gateway", "silent_stream", { ms }), stop.abort(e));
+        c.error(e);
+      } finally {
+        clearTimeout(t);
+      }
+    },
+    cancel: (why) => reader.cancel(why),
+  });
+}
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
@@ -137,7 +171,17 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     full = paced({ ...asked, model: g.model });
     payload = JSON.stringify(full);
   }
-  const res = await send(payload, signal);
+  const stop = new AbortController();
+  const limit = setTimeout(() => stop.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
+  limit.unref?.();
+  let res: Response;
+  try {
+    res = await send(payload, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+  } catch (e) {
+    clearTimeout(limit);
+    throw e;
+  }
+  if (full.stream) clearTimeout(limit); // (a whole answer is still being read: its clock runs on until it is there)
   // Meter what it cost. Non-streaming answers carry their token counts; a stream carries them in its
   // message_start / message_delta events, read from a copy of the stream so the caller's reading is untouched.
   if (res.ok && !full.stream)
@@ -145,9 +189,10 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
       .clone()
       .json()
       .then((d: { usage?: Record<string, number> }) => record(String(full.model), d?.usage, hasImage))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => clearTimeout(limit));
   if (res.ok && full.stream && res.body) {
-    const [mine, theirs] = res.body.tee();
+    const [mine, theirs] = kept(res.body, stop, SILENCE_MS).tee();
     void streamUsage(mine).then((u) => u && record(u.model || String(full.model), u.usage, hasImage, true));
     return new Response(theirs, { status: res.status, statusText: res.statusText, headers: res.headers });
   }
@@ -195,8 +240,12 @@ export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ m
 }
 
 async function send(payload: string, signal?: AbortSignal): Promise<Response> {
+  let trouble = "";
   const viaBackend = await backend("claude", { body: payload, signal }).catch((e) => {
     bb("gateway", "backend_network_error", { error: (e as Error).message });
+    // stopped, out of time, or no connection: never "sign in" to someone who is
+    const by = signal?.aborted ? (signal.reason as Error) : (e as Error);
+    trouble = by instanceof NoBrainError ? by.message : by?.name === "TimeoutError" ? TOO_SLOW : signal?.aborted ? "Stopped." : OFFLINE;
     return null;
   });
   if (viaBackend) {
@@ -204,7 +253,7 @@ async function send(payload: string, signal?: AbortSignal): Promise<Response> {
     if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
   const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) throw new NoBrainError("Sign in to Milo to wake up my brain.");
+  if (!key || signal?.aborted) throw new NoBrainError(trouble || noPassText());
   return fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     signal,

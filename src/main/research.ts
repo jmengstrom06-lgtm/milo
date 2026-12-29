@@ -1,4 +1,4 @@
-import { anthropic, limitText, models } from "./gateway";
+import { anthropic, NoBrainError, limitText, models } from "./gateway";
 // Milo's research: Claude with the built-in web search tool, streamed so the panel can show
 // each search, each source, and the answer as it's written.
 
@@ -47,7 +47,7 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
     signal
   ).catch((e) => e as Error);
 
-  if (res instanceof Error) return emit({ type: "error", text: `I couldn't reach the internet: ${res.message}` });
+  if (res instanceof Error) return emit({ type: "error", text: res instanceof NoBrainError ? res.message : `I couldn't reach the internet: ${res.message}` });
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => "");
     // Web search not turned on for this account: answer from memory instead.

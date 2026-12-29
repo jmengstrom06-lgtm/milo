@@ -1,4 +1,4 @@
-import { anthropic, limitText } from "./gateway";
+import { anthropic, NoBrainError, limitText } from "./gateway";
 // Build-a-Tool: Claude writes a small, complete web app (one HTML file), streamed so the panel can
 // show the code being written live, then runs it in a sandbox.
 
@@ -37,7 +37,7 @@ export async function buildTool(request: string, emit: (e: BuildEvent) => void, 
     },
     signal
   ).catch((e) => e as Error);
-  if (res instanceof Error) return emit({ type: "error", text: `I couldn't reach my brain: ${res.message}` });
+  if (res instanceof Error) return emit({ type: "error", text: res instanceof NoBrainError ? res.message : `I couldn't reach my brain: ${res.message}` });
   if (!res.ok || !res.body) return emit({ type: "error", text: (await limitText(res)) ?? `Building hit an error (${res.status}).` });
 
   let html = "";
