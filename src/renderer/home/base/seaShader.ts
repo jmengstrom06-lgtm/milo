@@ -11,11 +11,11 @@ vec3 star(vec2 p,float S,float thr,float k,float amp){vec2 g=floor(p/S),f=p-g*S;
  float b=rnd(g*1.7+S*2.),m=rnd(g+S*3.1),q=pow((a-thr)/(1.-thr),k);vec2 e=f-S*(.16+.68*vec2(b,m));float d2=dot(e,e),r=.42+.34*q;
  float l=exp(-d2/(r*r))*(.10+2.6*q)+q*q*.10*exp(-d2/9.);l*=1.+.38*sin(uT*(.5+1.7*b)+m*40.)*smoothstep(.05,.4,q);
  return amp*l*(m<.62?vec3(.92,.88,1.):m<.86?vec3(.74,.72,1.05):vec3(1.02,.9,.92));}
-vec3 sky(vec2 p,float yl){if(uS<=0.)return vec3(0.);float W=uR.x/uD,fade=pow(clamp((yl-p.y)/max(yl*.44,1.),0.,1.),.8);
- vec2 hz=vec2(p.x/W,p.y/max(yl*1.06,W*.34));float h=texture(Z,hz).r;h*=h;
- vec3 s=star(p,7.,.86-.50*h,2.6,.30*(.35+1.9*h))*uS+star(p+71.,19.,.74,4.,.52)*uS+star(p+33.,67.,.46,3.4,1.05);
+vec3 sky(vec2 p,float yl){if(uS<=0.)return vec3(0.);float W=uR.x/uD,fade=pow(clamp((yl-p.y)/max(yl*.44,1.),0.,1.),.8);if(fade<=0.)return vec3(0.);
+ vec2 hz=vec2(p.x/W,p.y/max(yl*1.06,W*.34));float h=textureLod(Z,hz,0.).r;h*=h;
+ vec3 s=(uS>.3?star(p,7.,.86-.50*h,2.6,.30*(.35+1.9*h))*uS:vec3(0.))+star(p+71.,19.,.74,4.,.52)*uS+star(p+33.,67.,.46,3.4,1.05);
  s+=h*vec3(.026,.017,.058);
- if(uK.x>0.){vec2 q=(p-uN.xy)/uN.zw+.5;if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.){vec3 n=pow(texture(N,vec2((q.x+uK.y)*.5,q.y)).rgb,vec3(2.2));s=s*(1.-.55*uK.x*clamp(n.b*3.,0.,1.))+n*uK.x*1.05;}}
+ if(uK.x>0.){vec2 q=(p-uN.xy)/uN.zw+.5;if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.){vec3 n=pow(textureLod(N,vec2((q.x+uK.y)*.5,q.y),0.).rgb,vec3(2.2));s=s*(1.-.55*uK.x*clamp(n.b*3.,0.,1.))+n*uK.x*1.05;}}
  vec2 z=vec2((p.x-W*.5)/250.,(p.y-yl*.44)/92.);z*=z;s*=1.-.66*(1.-uDim)*exp(-(z.x*z.x+z.y*z.y));
  return s*fade*uS;}
 void main(){vec2 p=vec2(gl_FragCoord.x,uR.y-gl_FragCoord.y)/uD;float dx=p.x-uX,ax=abs(dx),yl=line(p.x),dy=p.y-yl,ay=abs(dy);

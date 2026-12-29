@@ -1,7 +1,7 @@
 // The new look (Dec 28 2026): the line of the week, the day groups of a list, the words Search finds, and the study room words.
 import { describe, expect, it } from "vitest";
 import { around, findFiles } from "../src/main/fileFind";
-import { resolveGo } from "../src/renderer/aevosGo";
+import { aevosLocal, resolveGo } from "../src/renderer/aevosGo";
 import { shortDue } from "../src/renderer/home/base/ClassTop";
 import { TOOLS, TOOL_COUNT } from "../src/renderer/home/base/data";
 import { names } from "../src/renderer/home/base/Finder";
@@ -43,6 +43,7 @@ describe("search inside things", () => {
   it("shows the words around the first place it is", () => {
     expect(around("Police use discretion when they decide whether to stop someone.", "discretion")).toEqual({ before: "Police use ", hit: "discretion", after: " when they decide whether to stop someone." });
     expect(around(`${"word ".repeat(30)}limits on discretion here`, "discretion")!.before).toMatch(/^…/);
+    expect(around("Police start the art class", "art")).toMatchObject({ before: "Police start the ", hit: "art" });
     expect(around("indiscretion", "discretion")).toBeNull(); // (the start of a word)
     expect(around("a cell", "cell wall")).toBeNull();
     expect(around("a cell", "")).toBeNull();
@@ -63,4 +64,8 @@ it("counts every tool", () => expect(TOOL_COUNT).toBe(Object.values(TOOLS).flat(
 it("a study room is where a screen was, in what he says and what he understands", () => {
   expect(resolveGo({ place: "friends" }, { classes: [], chats: [] })).toMatchObject({ ok: true, say: "Here are your study rooms." });
   for (const t of ["put it in my study room", "put that in a study room", "put it on my board", "put it on my screen"]) expect(takeLanding(t), t).toMatchObject({ to: "screen" });
+  // a room on campus is not the board
+  for (const t of ["write an email to Sam to meet me in the study room", "create a calendar event to meet Sam in a study room", "make a sign for no talking in the study room", "add it to my calendar for the study room", "send it to Sam in the study room"]) expect(takeLanding(t), t).toMatchObject({ text: t, to: "" });
+  for (const t of ["i need to go to a study room", "let's go to a study room", "i need to go to the study room"]) expect(aevosLocal(t, []), t).toBeNull();
+  expect(aevosLocal("open a new room for stats", [{ id: "s", name: "Stats" }])).toBeTruthy();
 });

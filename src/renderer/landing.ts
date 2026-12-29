@@ -33,9 +33,9 @@ const SAVE_CLASS = new RegExp(`${LINK}(?:save|file|keep|store)\\s+${IT}\\s+(?:in
 const SAVE_BARE = new RegExp(`${LINK}save\\s+${IT}(?: for (?:me|later))?$`, "i");
 const CHAT = new RegExp(`${LINK}(?:paste|put|show|write|drop|post|send|give|leave)\\s+(?:me\\s+)?${IT}\\s+(?:(?:right|back|here)\\s+)*(?:in|into|to|inside)\\s+(?:(?:the|this|our|my)\\s+)?chat(?: box| window| here)?$`, "i");
 const CHAT_TAIL = /\s+(?:right )?(?:here )?(?:in|into|inside) (?:the|this|our|my) chat$/i;
-const SCREEN = new RegExp(`${LINK}(?:put|show|drop|draw|place|pin|stick|throw|move|send|add|bring)\\s+${IT}\\s+(?:up\\s+)?(?:(?:on|onto|to|up on)\\s+(?:(?:my|the|our|this)\\s+)?(?:(?:own|open|private|class|study)\\s+)*(?:screen|board|white ?board)|(?:in|into|on|to)\\s+(?:(?:my|the|our|this|a)\\s+)?(?:[\\w&]+\\s+){0,4}?study room)$`, "i");
+const SCREEN = new RegExp(`${LINK}(?:put|show|drop|draw|place|pin|stick|throw|move|send|add|bring)\\s+${IT}\\s+(?:up\\s+)?(?:(?:on|onto|to|up on)\\s+(?:(?:my|the|our|this)\\s+)?(?:(?:own|open|private|class|study)\\s+)*(?:screen|board|white ?board)|(?:in|into|on|to)\\s+(?:my|the|our|a)\\s+study room)$`, "i");
 /** "... on my screen", with no "put it": only at the end of an ask to make something. */
-const SCREEN_TAIL = /\s+(?:up )?(?:on|onto) (?:my|the|our) (?:(?:own|open|private|class|study) )*(?:screen|board|white ?board)$|\s+(?:in|into|on) (?:my|the|our|a) study room$/i;
+const SCREEN_TAIL = /\s+(?:up )?(?:on|onto) (?:my|the|our) (?:(?:own|open|private|class|study) )*(?:screen|board|white ?board)$|(?<!\b(?:e-?mail|text|message|event|calendar|reminder|invite|meet|meeting|sign)\b.*)\s+(?:in|into|on) (?:my|our) study room$/i;
 const FROM_SCREEN = /\b(?:what(?:'s| is|ever is)|from|about|based on|everything|this|that|see|look at|read)\b[^,;.]*$/i;
 const OTHER_NOTES = /\b(?:apple|google|sticky|bear|notion|one ?note|evernote|desktop|downloads?|documents|photos|one ?drive|dropbox|i ?cloud|drive|usb)\b/i;
 

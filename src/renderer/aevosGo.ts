@@ -105,7 +105,7 @@ function step(raw: string, classes: GoClass[], names: Map<string, string>, o: { 
   if (!verb && o.first && !HOME.test(x) && !/^(?:a )?new chat\b/.test(x)) return null; // ("criminal justice" alone is a word, not a request)
   if (!OPENS_ONLY.test(verb)) {
     if (HOME.test(x)) return feet ? null : { place: "home" };
-    for (const [re, place] of PAGES) if (re.test(x)) return feet && place === "library" ? null : { place };
+    for (const [re, place] of PAGES) if (re.test(x)) return feet && (place === "library" || place === "friends") ? null : { place };
     if ((o.inHome || inAevos) && /^(?:the |my )?settings$/.test(x)) return { place: "settings" };
     if ((o.inHome || inAevos) && /^(?:the |my |your )?tools$/.test(x)) return { place: "tools" };
   }
@@ -118,6 +118,7 @@ function step(raw: string, classes: GoClass[], names: Map<string, string>, o: { 
   };
   const what = (s: string): AevosGo | null =>
     NEW_CHAT.test(s) ? { place: "new_chat" } : LAST_CHAT.test(s) ? { place: "chat", chat: "last" } : SCREEN.test(s) && (/\b(?:own|open|white ?board|solo|private|blank|new|study)\b/.test(s) || new RegExp(ALONE).test(s)) ? { place: "screen" } : new RegExp(`^${ALONE}(?: (?:open )?screen)?$`).test(s) ? { place: "screen" } : null;
+  if (feet && /\broom$/.test(x)) return null; // (a room on campus)
   const only = what(x);
   if (only) return only.place === "new_chat" && !verb && !/new/.test(x) ? null : only;
   if (/^(?:the chat|(?:a )?new one)$/.test(x) && !o.first) return { place: "new_chat" };

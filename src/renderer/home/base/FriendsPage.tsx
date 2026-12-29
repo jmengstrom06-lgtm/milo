@@ -6,6 +6,7 @@ import type { RoomRow } from "../../../main/friends";
 import type { Shape } from "../../../main/roomBoard";
 import type { PastChat } from "./chats";
 import { newId } from "./boardSync";
+import { roomName } from "./madeList";
 import MiniBoard from "./MiniBoard";
 import { day, Tile } from "./Shelf";
 import { forget, type Job, type JobDone, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
@@ -41,7 +42,7 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
     void M.friends<{ screens: Screen[] }>({ do: "screens" }).then((x) => x.ok && setScreens(x.screens), () => {});
     const r = await M.friends<{ rooms: RoomRow[]; practice: boolean }>({ do: "list", asked }).catch(() => null);
     if (r?.ok) (setRooms(r.rooms), tell.current(r.rooms.some((x) => !!x.knock)), setPractice(r.practice), setOff(false));
-    else (setRooms((x) => x ?? []), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
+    else (setRooms((x) => (r?.code === "off" ? [] : x ?? [])), r?.code === "off" && setPractice(false), setOff(r?.code === "off"), r?.code !== "off" && r?.code !== "signed_out" && setNote(r?.text ?? "I can't reach your rooms. Try again."));
   }, [M]);
   const came = useRef(true);
   useEffect(() => {
@@ -114,8 +115,8 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
   };
   const look = () => run<{ className: string; topic: string; friend: string }>({ do: "preview", code }).then((r) => r && (setSeen({ className: r.className, topic: r.topic, friend: r.friend }), setMode("code")));
   const all = [
-    ...screens.map((x) => ({ id: x.id, own: true, title: x.topic || `${x.className} room`, who: "Solo", className: x.className, at: Date.parse(x.at) || 0, hot: false })),
-    ...(rooms ?? []).map((r) => ({ id: r.id, own: false, title: r.topic || `${r.className} room`, who: r.knock ? `${r.knock} wants to come in` : r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Nobody has joined yet", className: r.className, at: Date.parse(r.at) || 0, hot: !!r.knock })),
+    ...screens.map((x) => ({ id: x.id, own: true, title: x.topic || roomName(x.className), who: "Solo", className: x.className === "My screen" ? "" : x.className, at: Date.parse(x.at) || 0, hot: false })),
+    ...(rooms ?? []).map((r) => ({ id: r.id, own: false, title: r.topic || roomName(r.className), who: r.knock ? `${r.knock} wants to come in` : r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Nobody has joined yet", className: r.className, at: Date.parse(r.at) || 0, hot: !!r.knock })),
   ].sort((a, b) => Number(b.hot) - Number(a.hot) || b.at - a.at);
   return (
     <div className="bx-page bf">

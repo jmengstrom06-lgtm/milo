@@ -15,7 +15,7 @@ export function around(text: string, q: string, before = 34, after = 90): { befo
   };
   const all = words.map((w) => ({ w, i: at(w) }));
   if (!all.length || all.some((x) => x.i < 0)) return null;
-  const whole = low.indexOf(words.join(" ")), first = whole >= 0 ? { w: words.join(" "), i: whole } : all.sort((a, b) => a.i - b.i)[0];
+  const whole = at(words.join(" ")), first = whole >= 0 ? { w: words.join(" "), i: whole } : all.sort((a, b) => a.i - b.i)[0];
   const from = Math.max(0, first.i - before), start = from ? flat.indexOf(" ", from) + 1 || from : 0, cut = Math.min(start, first.i), end = first.i + first.w.length;
   return { before: `${cut ? "…" : ""}${flat.slice(cut, first.i)}`, hit: flat.slice(first.i, end), after: flat.slice(end, end + after) + (flat.length > end + after ? "…" : "") };
 }

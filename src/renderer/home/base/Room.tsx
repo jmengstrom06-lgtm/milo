@@ -1029,7 +1029,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       <header className="br-top">
         <button className="br-back" aria-label="Back" title="Back" onClick={onList}><Icon k="back" size={18} /></button>
         <ToolBar pick={pick} setPick={setPick} onUse={use} onUndo={sync.undo} onRedo={sync.redo} canUndo={sync.canUndo} canRedo={sync.canRedo} off={off} alone={alone} />
-        <h1 className="br-name">{r.className}{r.topic && <small>{r.topic}</small>}</h1>
+        <h1 className="br-name">{r.className === "My screen" ? "My room" : r.className}{r.topic && <small>{r.topic}</small>}</h1>
         <div className="br-right">
           {timer &&
             (() => {

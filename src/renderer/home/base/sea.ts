@@ -157,7 +157,7 @@ export function createSea(canvas: HTMLCanvasElement): Sea | null {
       if (!shown && f.nebula !== null) which = f.nebula;
       const wide = Math.max(300, Math.min(720, W * 0.43, f.horizon * 1.6));
       gl.uniform4f(u("uN"), which ? Math.max(wide * (W < 1000 ? 0.24 : 0.4), W * (W < 1000 ? 0.13 : 0.18)) : Math.min(W - wide * 0.4, W * 0.815), f.horizon * (which ? 0.46 : 0.37), wide, wide * 0.72);
-      gl.uniform2f(u("uK"), shown, which);
+      gl.uniform2f(u("uK"), shown * Math.max(0.4, Math.min(1, (W - 420) / 480)), which); // (dimmer in a narrow window, where it is behind the words)
       const set: [string, number][] = [["uS", f.sky], ["uD", canvas.width / W], ["uT", f.t], ["uH", f.horizon], ["uX", f.x], ["uG", f.glow], ["uDim", f.dim], ["uV", f.ripple], ["uMix", cur ? mix : 1 - mix]];
       for (const [k, v] of set) gl.uniform1f(u(k), v);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

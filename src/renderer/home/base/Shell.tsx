@@ -372,7 +372,7 @@ export function AskBox(p: {
   doc: (() => void) | null;
   /** how far along he is, 0 to 1, or null when nobody can say; and where to watch him */
   done: number | null;
-  onWatch: () => void;
+  onWatch: (() => void) | null;
   /** the tools, in the box itself: in a class and in a chat. On Home they are the words under it */
   tools: { onUse: (t: Tool) => void; onAll: () => void; onLight: (g: ToolGroup | null) => void } | null;
 }) {
@@ -508,7 +508,7 @@ export function AskBox(p: {
           {!p.out && (
             <>
               <span className="bx-cut" aria-hidden="true" />
-              <button className="bx-withmilo" onClick={p.onVoice} title="Talk with Milo out loud">
+              <button className="bx-withmilo" aria-label="Talk to Milo" onClick={p.onVoice} title="Talk with Milo out loud">
                 <Icon k="voice" size={20} /> <span>Talk to Milo</span>
               </button>
             </>
@@ -516,7 +516,7 @@ export function AskBox(p: {
           {can ? (
             <Deploy mood="type" done={null} label="Deploy: send this to Milo" title="Send this to Milo" onClick={() => p.onSend(p.draft)} disabled={p.files.reading > 0} />
           ) : p.out ? (
-            <Deploy mood="work" done={p.done} label="Working. Watch him" title="Watch him work" onClick={p.onWatch} />
+            <Deploy mood="work" done={p.done} label={p.onWatch ? "Working. Watch him" : "Working"} title={p.onWatch ? "Watch him work" : "He's working on your screen"} onClick={() => p.onWatch?.()} disabled={!p.onWatch} />
           ) : (
             <Deploy mood="rest" done={null} label="Deploy" title="Send Milo to do something" onClick={() => p.setDeploy(true)} />
           )}
@@ -538,7 +538,7 @@ function ToolsDrop({ onUse, onAll, onLight }: { onUse: (t: Tool) => void; onAll:
   }, [open, at]);
   return (
     <div className="bp bt-in" ref={box}>
-      <button className="bx-withmilo bt-open" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="bx-withmilo bt-open" aria-label="Tools" title="Tools" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon k="tools" size={19} /> <span>Tools</span> <Icon k="down" size={15} w={2} />
       </button>
       {open && (

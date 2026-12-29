@@ -624,6 +624,7 @@ export default function HomeApp() {
     }, 80);
   };
   const goTo = (to: AevosTo) => {
+    setLibClass(null);
     const at = to.classId ?? (view === "class" ? classId : null); // ("start a new chat" on a class page: in that class)
     if (to.classId && !classes.some((c) => c.id === to.classId)) void M.kit.classes().then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []));
     window.clearInterval(focusing.current); // (somewhere without a box: nothing is put anywhere)
@@ -1116,6 +1117,7 @@ export default function HomeApp() {
       } catch {
         /* it just shows once more */
       }
+      setLibClass(null);
       setOpened({ kind: "homework", id: w.id });
       setView("library");
     };
@@ -1127,6 +1129,7 @@ export default function HomeApp() {
       if (x.kind === "paper") return M.openUrl(x.link!);
       setOpened({ kind: x.kind === "homework" || x.kind === "note" ? x.kind : "item", id: x.id });
       setOpenedFrom(from);
+      if (view !== "library") setLibClass(null);
       setView("library");
     };
     const hello = greeting.replace(/\.$/, "");
@@ -1181,7 +1184,7 @@ export default function HomeApp() {
         }}
         doc={paper?.url ? () => M.openUrl(paper.url!) : null}
         done={progress || null}
-        onWatch={() => (place === "chat" ? endRef.current?.scrollIntoView({ block: "end" }) : go("chat"))}
+        onWatch={place === "chat" ? () => endRef.current?.scrollIntoView({ block: "end" }) : chat?.messages.length || steps.length ? () => go("chat") : paper?.url ? () => M.openUrl(paper.url!) : null}
         tools={place === "home" ? null : { onUse: use, onLight: setLitTool, onAll: () => allTools(null) }}
       />
     );
@@ -1252,7 +1255,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={dueErr ? sub : ""} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, { view: place === "class" ? "class" : "chat", name: k.name })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={dueErr ? sub : ""} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
@@ -1304,6 +1307,7 @@ export default function HomeApp() {
                 {place === "friends" && <FriendsPage slot={topSlot} M={M} classes={classes} name={name} job={screenJob} onJob={jobDone} onHere={onHere} open={openScreen} onOpened={() => setOpenScreen(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
                 {place === "library" && (
                   <LibraryPage
+                    key={libClass ?? "all"}
                     M={M}
                     shelf={shelf}
                     opened={opened}

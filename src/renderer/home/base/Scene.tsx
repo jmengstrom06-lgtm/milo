@@ -79,6 +79,17 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
       fig?.resize(FW, FH, Math.min(2, window.devicePixelRatio || 1));
     };
     size();
+    // the graphics card was reset (a Mac that switches cards): the sky is made again when it is back
+    const canvas = seaRef.current!;
+    const lost = (e: Event) => e.preventDefault();
+    const back = () => {
+      sea.current = createSea(canvas);
+      size();
+      sea.current?.words(s.current.words);
+      sea.current?.light(s.current.lit);
+    };
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", back);
     const ro = new ResizeObserver(size);
     ro.observe(el);
     void document.fonts.load('500 18px "Instrument Sans"').finally(() => sea.current?.words(s.current.words));
@@ -129,7 +140,7 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
       const near = now - mouse.at < 5000;
       const busy = !!leap || walking || Math.abs(line - to.y) > 0.5 || sea.current?.busy() || now - settled < 1200 || near;
       // calm: about 30 a second; behind another window: 12
-      const gap = !document.hasFocus() ? 80 : !busy && isCalm(p.moment) ? 32 : busy ? 0 : 24;
+      const gap = still.matches && !busy ? 250 : !document.hasFocus() ? 80 : !busy && isCalm(p.moment) ? 32 : busy ? 0 : 24;
       if (now - last < gap) return;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
@@ -183,6 +194,8 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", back);
       window.removeEventListener("pointermove", onMove);
       hop.current = null;
       sea.current?.dispose();

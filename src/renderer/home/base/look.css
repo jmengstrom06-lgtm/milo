@@ -37,10 +37,10 @@
 
 /* buttons */
 .hb--base .bx-go, .hb--base .hb-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 17px; border-radius: 5px; background: linear-gradient(#8d62f5, #5a2bcb); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 0 1px #3c1a96, 0 6px 16px rgba(90, 43, 203, 0.35); color: #fff; font-weight: 600; white-space: nowrap; }
-.hb--base .bx-go:hover:not(:disabled), .hb--base .hb-primary:hover:not(:disabled) { background: linear-gradient(#a27dff, #6a38de); }
+.hb--base .bx-go:hover:not(:disabled), .hb--base .hb-primary:hover:not(:disabled) { background: linear-gradient(#8f66f2, #6533d8); }
 .hb--base .bx-go:active, .hb--base .hb-primary:active, .bd:active { transform: translateY(1px); }
 .hb--base .bx-go:disabled { background: #1b1530; box-shadow: inset 0 0 0 1px #2e2544; color: var(--muted); }
-.hb--base .bx-go.stop { background: linear-gradient(#f0666a, #c23338); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 0 1px #7c1d22; }
+.hb--base .bx-go.stop { background: linear-gradient(#d2454a, #ab262b); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 0 1px #7c1d22; }
 .hb--base .hb-sm { min-height: 36px; padding: 0 13px; }
 .hb--base .bx-quiet, .hb--base .hb-ghost, .bp-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 6px; background: #120e1d; box-shadow: 0 0 0 1px var(--rim), var(--edge); color: #f0ebf8; font-weight: 500; white-space: nowrap; }
 .hb--base .bx-quiet:hover:not(:disabled), .hb--base .hb-ghost:hover, .hb--base .bp-b:hover { background: #1b1530; }
@@ -351,3 +351,22 @@
 .hb--base { --ok: #cdb6ff; }
 .hb--base :is(.hb-exam, .hb-steps, .hb-watchlog, .hb-box, .hb-state, .hb-room, .hb-outfit, .hb-undobox, .hb-approve, .hb-approve-what, .hb-approve-note, .hb-clear, .hb-pause, .hb-wkblock, .hb-share, .hb-share-card, .hb-big) { border-radius: 7px; }
 .hb--base :is(.hb-chip, .hb-pill, .hb-rulebadge) { border-radius: 4px; }
+
+.hb--base .bx-ic.bx-send { color: #17121f; }
+.hb--base .bx-ic.bx-send:hover { background: #fff; }
+.hb--base .bd[data-mood="work"]:disabled { opacity: 1; cursor: default; }
+.bx-page.bx-voice { max-width: 960px; }
+.hb--base .bx-menu { flex: none; }
+.hb--base :is(.bc-line, .bt-all2 button, .bx-top h1 button, .bq-row):focus-visible { outline-offset: -2px; }
+.bc-fix { display: flex; align-items: center; gap: 12px; padding: 4px 18px 8px; }
+.bc-fix p { flex: 1; margin: 0; font-size: 14px; color: #c5bbd6; }
+.hb--base .bx-nextdue button { grid-template-columns: minmax(0, 1fr); }
+.bx-nextdue span { min-width: 0; }
+@media (min-width: 861px) and (max-width: 1250px) { .bc-all .bp-w { position: fixed; right: 24px; top: 76px; } }
+@media (max-width: 640px) {
+  .bx-nextdue { grid-template-columns: 1fr; gap: 6px; }
+  .hb--base .bx-nextdue button { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 12px; }
+  .bx-nextdue small { display: none; }
+  .bx-nextdue span { gap: 14px; margin: 0; }
+}
+@media (max-width: 560px) { .hb--base .bc-due > .bp-b { max-width: 130px; } .hb--base .bc-all > .bp-b { padding: 0 9px; } }

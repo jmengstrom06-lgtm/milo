@@ -48,7 +48,7 @@ export default function ShelfList({ rows, nameOf, onOpen, first = 12, hits, empt
           </Fragment>
         );
       })}
-      {list.length > first && (more ?? <button className="bx-more" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${list.length}`}</button>)}
+      {list.length > first && ((!at && more) || <button className="bx-more" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${list.length}`}</button>)}
       {!rows.length && <p className="bs-none">{empty}</p>}
     </section>
   );

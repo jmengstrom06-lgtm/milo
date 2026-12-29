@@ -25,6 +25,8 @@ type Act = { id: string; at: number; kind: string; title: string; detail?: strin
 type ScreenRow = { id: string; className: string; topic: string; at: string; friend?: string };
 export type Shelf = { chats: PastChat[]; work: WorkItem[]; notes: Note[]; items: LibItem[]; screens: ScreenRow[]; acts: Act[]; classes: Cls[] };
 
+/** A room with no topic goes by its class. One made for no class was called "My screen", and still is on the disk. */
+export const roomName = (className: string) => (className === "My screen" ? "My room" : `${className} room`);
 const low = (s: string) => s.trim().toLowerCase();
 /** The class a name belongs to. "Stats 101" is Stats, "Stats 2" is another class. */
 export function classNamed(course: string, classes: Cls[]): string | null {
@@ -60,7 +62,7 @@ export function rowsOf(s: Shelf): Row[] {
     const kind: Kind = i.app === "study" ? "cards" : i.app === "sketch" ? "picture" : "table";
     out.push({ key: `item ${i.id}`, kind, id: i.id, title: i.title.replace(/^Lesson: /, ""), what: whatOf(i.app, i.data), classId: i.classId, at: i.updated, words: textOf(i.app, i.data) });
   }
-  for (const x of s.screens) out.push({ key: `screen ${x.id}`, kind: "screen", id: x.id, title: x.topic || `${x.className} room`, what: x.friend ? `Study room with ${x.friend}` : "Study room", classId: classNamed(x.className, s.classes), at: Date.parse(x.at) || 0, words: `${x.className} screen`, ...(x.friend ? { friend: x.friend } : {}) });
+  for (const x of s.screens) out.push({ key: `screen ${x.id}`, kind: "screen", id: x.id, title: x.topic || roomName(x.className), what: x.friend ? `Study room with ${x.friend}` : "Study room", classId: classNamed(x.className, s.classes), at: Date.parse(x.at) || 0, words: `${x.className} screen`, ...(x.friend ? { friend: x.friend } : {}) });
   const seen = new Set(s.notes.flatMap((x) => (x.doc ? [x.doc] : []))); // (a study guide's Doc is that note)
   for (const a of s.acts) {
     const name = a.kind === "doc" && !a.undone && a.link && /^https:\/\/docs\.google\.com\//.test(a.link) ? a.title.match(DOC)?.[1] : null;

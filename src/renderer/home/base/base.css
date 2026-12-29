@@ -36,8 +36,6 @@
 .hb--base .bx-rename { width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 5px; background: #0f0c17; box-shadow: inset 0 0 0 1px #8f6bff; color: var(--text); font: inherit; font-size: 14.5px; }
 .hb--base .bx-more { min-height: 30px; padding: 0 10px; font-size: 13.5px; color: var(--muted); }
 .hb--base .bx-more:hover { color: #fff; }
-.hb--base .bx-list .bx-more { display: block; }
-.bx-list mark { background: #4a3a8a; color: #fff; border-radius: 3px; }
 .bx-speak { display: flex; align-items: center; gap: 12px; min-height: 42px; }
 .bx-speak span { font-size: 14.5px; color: var(--text2); font-variant-numeric: tabular-nums; }
 .bx-wave { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 3px; overflow: hidden; }
@@ -135,7 +133,6 @@
 .hb--base .hb-page .bx-tools button:first-child { padding-left: 0; }
 .hb--base .hb-page .bx-room { max-width: none; margin: 10px 0 26px; }
 .hb--base .bx-class .hb-grid2 { margin-bottom: 20px; }
-.hb--base .bx-class .bx-due { margin-bottom: 18px; }
 @media (max-width: 720px) { .bx-room { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hb--base .bx-room button { min-height: 58px; padding: 9px 12px; } }
 @media (max-height: 620px) { .bx-room small { display: none; } .hb--base .bx-room button { min-height: 44px; } }
 
@@ -156,13 +153,6 @@
 .hb--base .bx-cols button:hover { color: #fff; }
 .bx-cols small { display: block; font-size: 14px; color: var(--muted); }
 .bx-none { grid-column: 1 / -1; text-align: center; color: var(--text2); }
-.bx-list { margin-top: 30px; }
-.bx-list h2 { margin: 0 0 4px; font-size: 18px; font-weight: 550; letter-spacing: -0.02em; }
-.hb--base .bx-list button { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) auto; gap: 18px; align-items: baseline; width: 100%; padding: 13px 0; border-top: 1px solid var(--line); text-align: left; color: var(--text2); }
-.hb--base .bx-list button:hover, .hb--base .bx-list button:hover b { color: #fff; }
-.bx-list b { font-weight: 500; font-size: 16px; color: var(--text); }
-.bx-list b, .bx-list span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bx-list em { font-style: normal; font-size: 14px; color: var(--muted); }
 .hb--base .bx-back { margin-bottom: 14px; }
 
 /* a homework, taken apart */
@@ -249,10 +239,6 @@
 @media (max-width: 720px) { .bx-pair { grid-template-columns: 1fr; } }
 
 /* what Milo knows, on a class page */
-.hb--base .bx-knows { margin-bottom: 20px; }
-.bx-knows p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
-.bx-knows p b { flex: 0 0 76px; font-size: 14px; font-weight: 500; color: var(--muted); }
-.bx-knows p span { flex: 1; color: var(--text2); }
 
 /* the pages Home base already had, in the new look */
 .hb--base .hb-primary, .hb--base .hb-ghost { border-radius: 6px; padding: 0 16px; }
@@ -287,12 +273,9 @@
 .bx-steps [data-answer] { padding: 12px 16px; border-radius: 7px; background: #2b2050; }
 .bx-steps [data-answer] h2 { color: #dccfff; }
 .bx-tiles[hidden] { display: none; }
-.bx-classwork { margin-bottom: 18px; }
 
 /* friends: a room for two */
-.hb--base .bx-withfriend { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; width: 100%; min-height: 56px; margin: 6px 0 16px; padding: 14px 20px; border-radius: 8px; background: #1d1729; box-shadow: 0 0 0 1px var(--line2); text-align: left; color: var(--text); }
-.hb--base .bx-withfriend:hover { background: #2b2050; }
-.bx-withfriend small, .bx-lineof small, .bx-both small, .bx-flip small { font-size: 14px; color: var(--muted); }
+.bx-lineof small, .bx-both small, .bx-flip small { font-size: 14px; color: var(--muted); }
 .bx-friends .bx-work { margin-top: 20px; }
 .bx-pretend { max-width: 1040px; margin: 14px auto 0; padding: 9px 14px; border-radius: 6px; background: #2b2050; color: #e4d9ff; font-size: 14.5px; }
 .hb--base[data-room] .bx-pretend { max-width: none; margin: 0 28px 10px; }
@@ -579,8 +562,6 @@
 .bx-learned p { margin: 0 0 6px; }
 .hb--base .bx-learned .bx-had { margin-left: 10px; }
 .hb--base .bx-learned select { display: block; width: 100%; min-height: 40px; margin-top: 6px; padding: 0 10px; border: 0; border-radius: 5px; background: #0f0c17; color: var(--text); font: inherit; }
-.bx-screens .bx-ways { margin-bottom: 8px; }
-.hb--base .bx-screens .bx-ways > button { display: block; }
 .bx-rich code { padding: 1px 6px; border-radius: 4px; background: #0f0c17; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.92em; }
 .bx-rich pre { margin: 0 0 12px; padding: 12px 14px; border-radius: 6px; background: #0f0c17; overflow-x: auto; }
 .bx-rich pre code { padding: 0; background: none; white-space: pre; }
@@ -599,11 +580,8 @@
   .hb--base .bx-menu { display: inline-flex; margin-left: 64px; } /* clear of the Mac's window buttons */
   .hb--base .bx-tools button { font-size: 16px; padding: 0 11px; }
   .bx-pick { grid-template-columns: 1fr; gap: 0; }
-  .hb--base .bx-list button { grid-template-columns: minmax(0, 1fr) auto; }
-  .bx-list span { grid-column: 1 / -1; order: 3; }
   .bx-page { padding: 14px 20px 100px; }
 }
-@media (max-width: 620px) { .bx-bar form { flex-wrap: wrap; } .hb--base .bx-bar textarea { flex: 1 1 60%; order: -1; } }
 @media (prefers-reduced-motion: reduce) { .hb--base *, .hb--base *::before { animation: none !important; transition: none !important; } }
 
 /* the five words, wherever the message box is */

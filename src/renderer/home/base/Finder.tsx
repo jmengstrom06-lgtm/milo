@@ -42,7 +42,7 @@ export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass,
     const pages = spots.filter((s) => names(`${s.label} ${s.also ?? ""}`, typed)).map((s) => go(s, "Pages"));
     const cls = classes.filter((c) => names(c.name, typed)).map((c): Hit => ({ key: `class ${c.id}`, tab: "Classes", icon: "study", title: c.name, under: "Class", end: c.hint, go: () => onClass(c.id) }));
     const things = findRows(rows, typed, new Set(chats.keys()), nameOf).map((r) => rowHit(r, r.kind === "chat" ? chats.get(r.id) : around(r.words, typed) ?? undefined));
-    const inFiles = files.l.map((f): Hit => ({ key: `file ${f.key}`, tab: "Files", icon: "file", title: f.title, under: f.hit ? <>{f.where && `${f.where}: `}{lit(f)}</> : "File", end: nameOf(f.classId), go: () => (f.chatFile ? onChatFile(f.chatFile) : f.url ? M.openUrl(f.url) : onAsk(`What does ${f.title} say about ${typed}?${f.classId ? ` (for ${nameOf(f.classId)})` : ""}`)) }));
+    const inFiles = (files.q === typed ? files.l : []).map((f): Hit => ({ key: `file ${f.key}`, tab: "Files", icon: "file", title: f.title, under: f.hit ? <>{f.where && `${f.where}: `}{lit(f)}</> : "File", end: nameOf(f.classId), go: () => (f.chatFile ? onChatFile(f.chatFile) : f.url ? M.openUrl(f.url) : onAsk(`What does ${f.title} say about ${typed}?${f.classId ? ` (for ${nameOf(f.classId)})` : ""}`)) }));
     const tools = [...acts.filter((s) => names(s.label, typed)).map((s) => go(s, "Tools")), ...findTools(typed).flatMap(([g, l]: [ToolGroup, Tool[]]) => l.filter((t) => names(`${t.name} ${t.what}`, typed)).map((t): Hit => ({ key: `tool ${t.name}`, tab: "Tools", icon: "tools", title: t.name, under: t.what, end: g, go: () => onTool(t) })))];
     // what has the words in its own name first, and that name alone before a longer one
     const near = (h: Hit) => (h.title.toLowerCase() === typed.toLowerCase() ? 0 : names(h.title, typed) ? 1 : 2);
@@ -59,7 +59,7 @@ export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass,
   const run = (go: () => void) => (onClose(), go());
   const ask = () => typed && run(() => onAsk(typed));
   const row = (h: Hit, i: number) => (
-    <button key={h.key} className="bq-row" data-on={i === sel ? "" : undefined} onMouseMove={() => setAt(i)} onClick={() => run(h.go)}>
+    <button key={h.key} id={`bq-${i}`} role="option" aria-selected={i === sel} className="bq-row" data-on={i === sel ? "" : undefined} onMouseMove={() => setAt(i)} onClick={() => run(h.go)}>
       <Tile k={h.icon} />
       <b>{h.title}<small>{h.under}</small></b>
       <em>{h.end}</em>
@@ -67,12 +67,20 @@ export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass,
   );
   return (
     <div className="hb-scrim bq-scrim" onMouseDown={onClose}>
-      <div className="bq" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="bq" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
+        if (e.key !== "Tab") return;
+        const l = [...e.currentTarget.querySelectorAll<HTMLElement>("input, button")], i = l.indexOf(document.activeElement as HTMLElement), to = i + (e.shiftKey ? -1 : 1);
+        if (to < 0 || to >= l.length) (e.preventDefault(), l[(to + l.length) % l.length]?.focus()); // (it stays in this window)
+      }}>
         <div className="bq-in">
           <Icon k="find" size={21} />
           <label htmlFor="bq-q" className="hb-sr">Search, or tell Milo what to do</label>
           <input
             id="bq-q"
+            role="combobox"
+            aria-expanded
+            aria-controls="bq-l"
+            aria-activedescendant={sel >= 0 ? `bq-${sel}` : undefined}
             autoFocus
             autoComplete="off"
             spellCheck={false}
@@ -94,7 +102,7 @@ export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass,
             {tabs.map((t) => <button key={t} aria-pressed={on === t} onClick={() => (setTab(t), setAt(0))}>{t}<i>{found.filter((h) => h.tab === t).length}</i></button>)}
           </div>
         )}
-        <div className="bq-list" ref={list}>
+        <div className="bq-list" id="bq-l" role="listbox" aria-label="Results" ref={list}>
           {!typed && shown.length > 0 && <h3>Pick up where you left off</h3>}
           {typed && shown.length > 0 && !on && <h3>Best match</h3>}
           {shown.map((h, i) => (
@@ -112,7 +120,7 @@ export default function Finder({ M, shelf, spots, acts, classes, onRow, onClass,
           {typed && (
             <>
               <h3>{shown.length ? "Not what you need?" : "Nothing has those words in it"}</h3>
-              <button className="bq-row" data-on={sel === shown.length ? "" : undefined} onMouseMove={() => setAt(shown.length)} onClick={ask}>
+              <button id={`bq-${shown.length}`} role="option" aria-selected={sel === shown.length} className="bq-row" data-on={sel === shown.length ? "" : undefined} onMouseMove={() => setAt(shown.length)} onClick={ask}>
                 <span className="bq-milo" aria-hidden="true"><i /><i /></span>
                 <b>Ask Milo about “{typed}”<small>Or tell him to do it</small></b>
                 <em>⌘↵</em>

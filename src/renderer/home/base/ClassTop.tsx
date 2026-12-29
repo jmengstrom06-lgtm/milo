@@ -1,6 +1,6 @@
 // The top line of a class and of its chats (Dec 28 2026): its name, code and grade, everything made in it, and what is due. The
 // two lists drop from their buttons, so the page under them is only Milo and the message box.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ClassMemory } from "../../../main/classMemory";
 import type { ExamMap } from "../../../main/examMap";
 import { onlyTeach } from "./data";
@@ -57,12 +57,13 @@ type Props = {
 export default function ClassTop(p: Props) {
   const { M, cls, now, checking, trouble } = p;
   const [about, setAbout] = useState<ClassMemory | null>(null), [map, setMap] = useState<ExamMap | null>(null);
+  const again = useRef<() => void>(() => {});
   useEffect(() => {
     let over = false;
-    const look = () => {
+    const look = (again.current = () => {
       void M.classAbout(cls.id).then((a) => !over && setAbout(a), () => {});
       void M.kit.studyMap(cls.id).then((r) => !over && setMap(r?.ok ? r.map : null), () => {});
-    };
+    });
     look();
     window.addEventListener("focus", look); // back from studying: read again
     return () => ((over = true), window.removeEventListener("focus", look));
@@ -74,11 +75,11 @@ export default function ClassTop(p: Props) {
       {p.code && <span className="bc-code">{p.code}</span>}
       {p.grade != null && <strong className="bc-grade" title="Your grade right now">{p.grade.toFixed(1)}%</strong>}
       <span className="bx-flex" />
-      <Drop className="bc-all" label="In this class" button={<><Icon k="box" size={17} /><span>In this class</span><i>{p.rows.length}</i><Icon k="down" size={15} w={2} /></>}>
+      <Drop className="bc-all" label="In this class" name={`In this class, ${p.rows.length} things`} button={<><Icon k="box" size={17} /><span>In this class</span><i>{p.rows.length}</i><Icon k="down" size={15} w={2} /></>}>
         {(close) => <InClass {...p} close={close} />}
       </Drop>
       <Drop className="bc-due" label="What's due" button={<>{top ? <><b>{top.title}</b><span>{shortDue(top.due_iso, now, top.due)}</span></> : <span className="bc-state">{trouble ? "Can't see due dates" : checking > 0 ? "Checking what's due" : "Nothing due right now"}</span>}<Icon k="down" size={15} w={2} /></>}>
-        {(close) => <DueIn {...p} list={list} about={about} map={map} close={close} />}
+        {(close) => <DueIn {...p} list={list} about={about} map={map} onOpen={again.current} close={close} />}
       </Drop>
     </>
   );
@@ -96,7 +97,7 @@ function InClass({ rows, chatHits, onRow, onAll, onScreen, close }: Props & { cl
         <label htmlFor="bc-q" className="hb-sr">Search this class</label>
         <input id="bc-q" type="search" autoFocus value={q} placeholder="Search this class" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && q.trim() && found[0] && (close(), onRow(found[0]))} />
       </div>
-      <ShelfList key={q ? "found" : "all"} rows={found} first={6} onOpen={(r) => (close(), onRow(r))} more={<></>} empty={q ? `Nothing with “${q.trim()}” in it.` : "Everything you and Milo make for this class shows up here: chats, notes, cards, homework, pictures and study rooms."} />
+      <ShelfList key={q ? "found" : "all"} rows={found} first={6} onOpen={(r) => (close(), onRow(r))} more={q.trim() ? undefined : <></>} empty={q ? `Nothing with “${q.trim()}” in it.` : "Everything you and Milo make for this class shows up here: chats, notes, cards, homework, pictures and study rooms."} />
       <footer>
         {rows.length > 0 && <button onClick={() => (close(), onAll())}>See all {rows.length} in Library</button>}
         <span className="bx-flex" />
@@ -106,8 +107,9 @@ function InClass({ rows, chatHits, onRow, onAll, onScreen, close }: Props & { cl
   );
 }
 
-function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onReady, onAsk, about, map, close }: Props & { list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
+function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onReady, onAsk, about, map, onOpen, close }: Props & { onOpen: () => void; list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
   const [pick, setPick] = useState<Due | null>(null), [part, setPart] = useState<"" | "test" | "know" | "rules">("");
+  useEffect(() => onOpen(), [onOpen]); // (a quiz in the chat may have changed it)
   const top = list[0], rest = list.slice(1);
   const weak = about?.weak ?? [], strong = about?.strong ?? [], topics = map?.topics ?? [], exam = map?.exam?.name ?? (top && onlyTeach(top) ? top.title : "");
   const shaky = (name: string) => weak.some((w) => w.toLowerCase() === name.toLowerCase());
@@ -123,7 +125,7 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onRea
           <div>
             <small>{Date.parse(top.due_iso ?? "") < now ? "Still open" : "Next"}</small>
             <h2>{top.title}</h2>
-            <p>{whenDue(top.due_iso, now, top.due)}.{onlyTeach(top) ? " You take it yourself." : ""}{trouble ? " This may be out of date." : ""}</p>
+            <p>{whenDue(top.due_iso, now, top.due)}.{onlyTeach(top) ? " You take it yourself." : ""}</p>
           </div>
           <button className="bx-go" aria-expanded={onlyTeach(top) ? undefined : pick === top} onClick={() => start(top)}>{onlyTeach(top) ? "Get ready" : "Start"}</button>
         </div>
@@ -137,6 +139,7 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onRea
         </div>
       )}
       {pick && pick === top && choice(top, close)}
+      {top && trouble && <div className="bc-fix"><p>{trouble}</p>{fix && <button className="bx-quiet" onClick={() => (close(), fix.go())}>{fix.label}</button>}</div>}
       {rest.map((d, i) => (
         <div key={`${d.title} ${i}`}>
           <button className="bc-line" aria-expanded={onlyTeach(d) ? undefined : pick === d} onClick={() => start(d)}><b>{d.title}</b><span>{shortDue(d.due_iso, now, d.due)}</span></button>

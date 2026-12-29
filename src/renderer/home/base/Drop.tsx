@@ -20,11 +20,11 @@ export function useDrop() {
   }, [open]);
   return { open, setOpen, box };
 }
-export default function Drop({ className, label, button, children }: { className: string; /** the window's name */ label: string; button: ReactNode; children: (close: () => void) => ReactNode }) {
+export default function Drop({ className, label, name, button, children }: { className: string; /** the button's name, where its words can be hidden */ name?: string; /** the window's name */ label: string; button: ReactNode; children: (close: () => void) => ReactNode }) {
   const { open, setOpen, box } = useDrop();
   return (
     <div className={`bp ${className}`} ref={box}>
-      <button className="bp-b" aria-expanded={open} onClick={() => setOpen(!open)}>{button}</button>
+      <button className="bp-b" aria-label={name} aria-expanded={open} onClick={() => setOpen(!open)}>{button}</button>
       {open && <section className="bp-w" aria-label={label}>{children(() => setOpen(false))}</section>}
     </div>
   );
