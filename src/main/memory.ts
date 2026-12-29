@@ -4,7 +4,7 @@
 
 import { app } from "electron";
 import path from "node:path";
-import { mine, rest, userId } from "./account";
+import { mine, ownerId, rest, userId } from "./account";
 import { log as bb } from "./blackbox";
 import type { ChatMessage } from "./brain";
 import { readSafe, writeSafe } from "./safeFile";
@@ -74,21 +74,26 @@ export async function forget(fact: string) {
 export async function forgetAll() {
   facts = [];
   saveLocal();
-  const uid = userId();
-  if (!uid) return;
-  owe(uid); // (written down first: offline, or closed in the middle, it is finished at the next sync)
+  // (written down first: offline, or closed in the middle, it is finished at the next sync. The owner's too: signed out, a
+  // guest account stands in for them, and what they forgot must not come back when they sign in again)
+  const who = [userId(), ownerId()].filter((x): x is string => !!x);
+  if (!who.length) return;
+  saveOwed([...new Set([...owed(), ...who])]);
   await finishForgetting();
 }
 
 // ---- a "forget everything" the account hasn't heard yet ----
 const owedFile = () => path.join(app.getPath("userData"), "memories-forget.json");
-function owed(): string[] {
-  return (readSafe<unknown[]>(owedFile(), Array.isArray) ?? []).filter((x): x is string => typeof x === "string");
-}
+let owing: string[] | null = null; // (kept here too: a full disk doesn't stop the account from being told now)
+const owed = (): string[] => (owing ??= (readSafe<unknown[]>(owedFile, Array.isArray) ?? []).filter((x): x is string => typeof x === "string"));
 function saveOwed(l: string[]) {
-  writeSafe(owedFile(), JSON.stringify(l));
+  owing = l;
+  try {
+    writeSafe(owedFile(), JSON.stringify(l));
+  } catch (e) {
+    bb("memory", "owed_not_saved", { error: (e as Error).message });
+  }
 }
-const owe = (uid: string) => saveOwed([...new Set([...owed(), uid])]);
 /** True when nothing is left to forget for who is signed in. What was learned since then is put back on the account. */
 async function finishForgetting(): Promise<boolean> {
   const uid = userId();

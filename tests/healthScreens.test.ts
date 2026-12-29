@@ -213,7 +213,7 @@ describe("M12: forget everything", () => {
     rest.mockReset();
     vi.resetModules();
     vi.doMock("electron", () => ({ app: { getPath: () => dir } }));
-    vi.doMock("../src/main/account", () => ({ userId: () => "u1", mine: () => true, rest }));
+    vi.doMock("../src/main/account", () => ({ userId: () => "u1", ownerId: () => null, mine: () => true, rest }));
     vi.doMock("../src/main/blackbox", () => ({ log: () => {} }));
     return () => rmSync(dir, { recursive: true, force: true });
   });

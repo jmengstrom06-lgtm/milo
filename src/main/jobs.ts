@@ -227,6 +227,16 @@ async function finalCheck(goal: string, steps: JobStep[], v: Look) {
 
 // ---------- running a job ----------
 let running: string | null = null;
+/** Jobs whose plan is on its way, and those that were stopped meanwhile: the one stop flag is for whatever runs now, and a new
+ *  job clears it. What was stopped before that stays stopped. */
+const planning = new Set<string>(), halted = new Set<string>();
+const stopped = (j: Job, deps: JobDeps) => deps.aborted() || halted.has(j.id);
+/** Before a job starts: a stop left over from before doesn't count for it, and still counts for the one it was meant for. */
+async function clearStop(deps: JobDeps): Promise<void> {
+  if (deps.aborted()) for (const id of planning) halted.add(id);
+  for (let i = 0; running && deps.aborted() && i < 200; i++) await new Promise((r) => setTimeout(r, 100)); // (the one that was stopped is ending)
+  if (!running) deps.resetAbort();
+}
 export const jobRunning = () => running;
 
 /** Steps that can't be undone: the job always waits for a yes before these. */
@@ -258,7 +268,7 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     save(j, deps);
     return j;
   }
-  if (!running) deps.resetAbort(); // (a stop left over from before. Not after the plan: a stop pressed while he plans counts)
+  await clearStop(deps); // (not after the plan: a stop pressed while he plans counts)
   save(j, deps);
   bb("job", "start", { goal: j.goal.slice(0, 200), approved: j.approved });
   startMeter(j.id);
@@ -266,8 +276,10 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
 }
 /** The plan, then the work. Stopped while he plans: nothing is done, and "keep going" starts from here. */
 async function planJob(j: Job, deps: JobDeps): Promise<Job> {
-  const p = await plan(j.goal, []);
-  if (deps.aborted()) {
+  planning.add(j.id);
+  const p = await plan(j.goal, []).finally(() => planning.delete(j.id));
+  if (stopped(j, deps)) {
+    halted.delete(j.id);
     j.steps = p.ok ? p.steps : [];
     j.status = "stopped";
     save(j, deps);
@@ -291,7 +303,7 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
   if (!j) return null;
   if (opts.approve) j.approved = true;
   j.question = undefined;
-  if (!running) deps.resetAbort();
+  await clearStop(deps);
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   if (!j.steps.length) {
     j.status = "planning"; // (stopped before there was a plan)

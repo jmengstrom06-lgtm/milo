@@ -144,6 +144,22 @@ describe("6: stop while he plans a job", () => {
     expect((await resumeJob(r.id, j.deps))?.status).toBe("done");
     expect(j.did).toEqual(["Open the club page"]);
   });
+  it("stop, then another job before the first plan is back: the stopped one stays stopped, the new one is done", async () => {
+    const did: string[] = [];
+    let flag = false, first = (_: unknown) => {}, n = 0;
+    const deps: JobDeps = { doTask: async (t) => (did.push(t.split("\n")[0]), { ok: true, status: "done", text: "Did it." }), look: async () => ({ pageText: "Hello club", url: "u" }), emit: () => {}, aborted: () => flag, resetAbort: () => void (flag = false) };
+    const slow = new Promise((ok) => (first = ok)), named = (d: string) => ({ ok: true, data: { steps: [{ ...plan.data.steps[0], do: d }] } });
+    h.tools = { job_plan: () => (n++ ? named("Second") : slow.then(() => named("First"))), goal_check: () => goal };
+    const one = startJob("open the club page", deps);
+    await new Promise((r) => setTimeout(r, 5));
+    flag = true; // Stop
+    const two = startJob("open the art page", deps);
+    await new Promise((r) => setTimeout(r, 5));
+    first(0);
+    expect([(await one).status, (await two).status, did]).toEqual(["stopped", "done", ["Second"]]);
+    expect((await resumeJob((await one).id, deps))?.status).toBe("done"); // ("keep going" still can)
+    expect(did).toEqual(["Second", "First"]);
+  });
   it("3: a job never takes a test, asked for or walked into", async () => {
     const j = job();
     h.tools = { job_plan: () => plan, goal_check: () => goal };

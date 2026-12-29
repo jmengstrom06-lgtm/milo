@@ -6,7 +6,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
-import { isSomeoneElse, ownedBy, settleOwner, takeOver, type Who } from "./owner";
+import { isSomeoneElse, ownedBy, ownerIn, settleOwner, takeOver, type Who } from "./owner";
 import { readSafe, writeSafe } from "./safeFile";
 import { resolveSupabaseTarget } from "./supabaseTarget";
 
@@ -60,6 +60,8 @@ export function settleAccount(): void {
 }
 /** Are the things on this Mac this account's? Only then do they go to it. */
 export const mine = () => (load(), !leaving) && (!OWNED || ownedBy(dir(), session?.user_id ?? null));
+/** The student whose things these are, also while they are signed out (or a guest account stands in for them). */
+export const ownerId = (): string | null => (OWNED ? ownerIn(dir())?.id ?? null : null);
 let onSwitch: () => void = () => {};
 /** Someone else signed in: Milo has to start again, with their own things. */
 export const onOtherStudent = (fn: () => void) => void (onSwitch = fn);
