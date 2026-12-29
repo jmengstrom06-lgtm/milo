@@ -13,7 +13,7 @@ export default function SketchView({ sketch, onAsk }: { sketch: Sketch; onAsk: (
   useEffect(() => {
     setImg(null);
     setImgState("none");
-    if (sketch.graph || !sketch.image_prompt) return;
+    if (sketch.graph || sketch.img || !sketch.image_prompt) return;
     let alive = true;
     window.milo.kit.hasImages().then((has) => {
       if (!has || !alive) return; // no image service: Milo's own drawing is shown instead
@@ -35,8 +35,8 @@ export default function SketchView({ sketch, onAsk }: { sketch: Sketch; onAsk: (
         <div className="sk-graph">
           <Graph spec={sketch.graph} interactive />
         </div>
-      ) : img ? (
-        <img className="sk-img" src={img} alt={sketch.title} />
+      ) : sketch.img || img ? (
+        <img className="sk-img" src={sketch.img || img!} alt={sketch.title} />
       ) : imgState === "loading" ? (
         <div className="sk-painting">
           <KitLoading text="Painting it" />

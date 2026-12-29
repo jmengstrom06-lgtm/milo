@@ -25,6 +25,7 @@ if (location.hash === "#home") {
     import("@fontsource/plus-jakarta-sans/700.css"),
     import("@fontsource/plus-jakarta-sans/800.css"),
     import("./home/home.css"),
+    import("./kit/draw.css"),
   ]).then(([m]) =>
     root.render(
       <React.StrictMode>
@@ -35,6 +36,7 @@ if (location.hash === "#home") {
 } else {
   void Promise.all([
     import("./App"),
+    import("./kit/draw.css"),
     import("@fontsource/caveat/500.css"),
     import("@fontsource/caveat/700.css"),
     import("@fontsource/plus-jakarta-sans/500.css"),

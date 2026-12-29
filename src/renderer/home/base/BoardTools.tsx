@@ -62,10 +62,12 @@ const ALL: { group: string; items: Item[] }[] = [
   ] },
 ];
 
+/** The six a student reaches for, first. Everything else is under More, or a word away in the search. */
+export const FIRST: { alone: Use[]; two: Use[] } = { alone: ["show", "look", "quiz", "cards", "picture", "library"], two: ["duet", "look", "quiz", "teach", "picture", "library"] };
 const ALONE: Record<string, string> = { "Study together": "Study", "The room": "This screen" };
 export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo, off, alone }: { alone: boolean; pick: Picked; setPick: (p: Picked) => void; onUse: (u: Use) => void; onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean; /** what can't be used right now, and why */ off: (u: Use) => string }) {
   const [open, setOpen] = useState<"" | "draw" | "shape" | "all">("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(""), [more, setMore] = useState(false);
   const [last, setLast] = useState<{ draw: ToolKind; shape: ToolKind }>({ draw: "pen", shape: "rect" });
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -98,6 +100,11 @@ export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo
   const drawing = DRAWS.some(([k]) => k === pick.kind), shaping = SHAPES.some(([k]) => k === pick.kind);
   const found = ALL.map((g) => ({ ...g, items: g.items.filter((i) => (!alone || !i.two) && has(`${g.group} ${i.name} ${i.what} ${i.alone?.join(" ") ?? ""}`, q)) })).filter((g) => g.items.length);
   const use = (u: Use) => (setOpen(""), setQ(""), onUse(u));
+  const items = ALL.flatMap((g) => g.items), short = !q.trim() && !more;
+  const tool = (i: Item) => {
+    const no = off(i.use);
+    return <button key={i.name} disabled={!!no} onClick={() => use(i.use)}><b>{(alone && i.alone?.[0]) || i.name}</b>{(no || i.what) && <small>{no || (alone && i.alone?.[1]) || i.what}</small>}</button>;
+  };
   return (
     <div className="bt" ref={el} role="toolbar" aria-label="Tools">
       <div className="bt-row">
@@ -115,7 +122,7 @@ export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo
         <button aria-label="Undo" title="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}><Glyph k="undo" size={18} /></button>
         <button aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}><Glyph k="redo" size={18} /></button>
         <span className="bt-gap" />
-        <button className="bt-all" aria-expanded={open === "all"} onClick={() => (setQ(""), setOpen(open === "all" ? "" : "all"))}><Icon k="plus" size={17} /> Tools</button>
+        <button className="bt-all" aria-expanded={open === "all"} onClick={() => (setQ(""), setMore(false), setOpen(open === "all" ? "" : "all"))}><Icon k="plus" size={17} /> Tools</button>
       </div>
       {open === "draw" && (
         <div className="bt-pop bt-small">
@@ -130,19 +137,23 @@ export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo
         </div>
       )}
       {open === "all" && (
-        <div className="bt-pop bt-big">
+        <div className="bt-pop bt-big" data-short={short ? "" : undefined}>
           <label htmlFor="bt-q" className="hb-sr">Find a tool</label>
           <input id="bt-q" autoFocus value={q} placeholder="What do you want to do?" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && q.trim() && found[0] && !off(found[0].items[0].use) && use(found[0].items[0].use)} />
           <div>
-            {found.map((g) => (
-              <section key={g.group}>
-                <h3>{(alone && ALONE[g.group]) || g.group}</h3>
-                {g.items.map((i) => {
-                  const no = off(i.use);
-                  return <button key={i.name} disabled={!!no} onClick={() => use(i.use)}><b>{(alone && i.alone?.[0]) || i.name}</b>{(no || i.what) && <small>{no || (alone && i.alone?.[1]) || i.what}</small>}</button>;
-                })}
+            {short ? (
+              <section>
+                {(alone ? FIRST.alone : FIRST.two).map((u) => tool(items.find((i) => i.use === u)!))}
+                <button className="bt-more" onClick={() => setMore(true)}><b>More</b><small>Two Milos, a problem to try, timelines, a timer, save a copy</small></button>
               </section>
-            ))}
+            ) : (
+              found.map((g) => (
+                <section key={g.group}>
+                  <h3>{(alone && ALONE[g.group]) || g.group}</h3>
+                  {g.items.map(tool)}
+                </section>
+              ))
+            )}
             {!found.length && <p>No tool by that name. Just ask Milo for it below.</p>}
           </div>
         </div>

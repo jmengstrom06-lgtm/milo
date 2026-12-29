@@ -1565,30 +1565,6 @@ body,
 .sd-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---- Graphs ---- */
-.graph { width: 100%; height: auto; display: block; }
-.graph text { fill: rgba(255,255,255,0.55); font: 11px -apple-system, "Inter", sans-serif; }
-.gr-grid { stroke: rgba(255,255,255,0.06); }
-.gr-axis { stroke: rgba(255,255,255,0.3); }
-.gr-zero { stroke: rgba(255,255,255,0.22); stroke-dasharray: 3 4; }
-.gr-label { fill: rgba(255,255,255,0.7) !important; font-weight: 500 !important; }
-.gr-line { fill: none; stroke: #a78bfa; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(167,139,250,0.45)); }
-.graph--draw .gr-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: grDraw 1.1s cubic-bezier(.4,.1,.2,1) forwards; }
-@keyframes grDraw { to { stroke-dashoffset: 0; } }
-.gr-shade { fill: rgba(56,189,248,0.28); stroke: none; opacity: 0; animation: grFade .6s ease .9s forwards; }
-@keyframes grFade { to { opacity: 1; } }
-.gr-marker line { stroke: #38bdf8; stroke-width: 1.5; opacity: 0; animation: grFade .4s ease 1s forwards; }
-.gr-marker text { fill: #7dd3fc !important; font-weight: 700 !important; opacity: 0; animation: grFade .4s ease 1.1s forwards; }
-.gr-dash { stroke: rgba(255,255,255,0.35); stroke-dasharray: 4 4; }
-.gr-area { fill: #67e8f9 !important; font-size: 13px !important; font-weight: 700 !important; opacity: 0; animation: grFade .5s ease 1.2s forwards; }
-.gr-legend { font-weight: 600 !important; }
-.gr-point circle { fill: #f472b6; }
-.gr-point text { fill: #f9a8d4 !important; font-weight: 600 !important; }
-.gr-dot { fill: #a78bfa; }
-.gr-pop { opacity: 0; animation: grPop .3s ease forwards; }
-@keyframes grPop { from { opacity: 0; transform-box: fill-box; transform-origin: center; transform: scale(0); } to { opacity: 1; transform: scale(1); } }
-.gr-bar rect, rect.gr-bar { fill: #8b5cf6; transform-box: fill-box; transform-origin: bottom; animation: grGrow .55s cubic-bezier(.2,.9,.25,1) both; }
-.gr-bar text { fill: rgba(255,255,255,0.75) !important; font-weight: 600 !important; }
-@keyframes grGrow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 
 /* ---- Sketch ---- */
 .sk { display: flex; flex-direction: column; gap: 12px; }
@@ -1676,15 +1652,6 @@ body,
 @keyframes ringIn { from { opacity: 0; transform: translate(-50%, -50%) scale(.4); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
 
 /* drawings + sliders */
-.drawing { width: 100%; }
-.drawing__svg { width: 100%; height: auto; display: block; }
-.graph-wrap { display: flex; flex-direction: column; gap: 8px; }
-.gr-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 16px; padding: 4px 8px 6px; }
-.gr-slider { display: grid; grid-template-columns: 70px 1fr 56px; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,0.7); }
-.gr-slider__name { font-weight: 600; color: #c4b5fd; }
-.gr-slider__val { text-align: right; font-variant-numeric: tabular-nums; color: #67e8f9; font-weight: 600; }
-.gr-slider input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.15); outline: none; }
-.gr-slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 99px; background: linear-gradient(135deg, #a78bfa, #38bdf8); box-shadow: 0 0 0 4px rgba(124,77,255,0.25); cursor: grab; }
 
 /* study upgrades */
 .kit-btn--on { border-color: rgba(167,139,250,0.7); background: rgba(124,77,255,0.18); }
@@ -1733,22 +1700,6 @@ body,
 .pl-day--past { opacity: .55; }
 
 /* ---- charts: histogram stats, box plots, pie ---- */
-.gr-count { fill: rgba(255,255,255,0.6) !important; font-size: 11px !important; font-weight: 600 !important; opacity: 0; animation: grFade .4s ease .5s forwards; }
-.gr-mean { stroke: #fbbf24; stroke-width: 2; opacity: 0; animation: grFade .4s ease .7s forwards; }
-.gr-median { stroke: #34d399; stroke-width: 2; stroke-dasharray: 5 4; opacity: 0; animation: grFade .4s ease .8s forwards; }
-.gr-key { font-size: 12px !important; font-weight: 600 !important; opacity: 0; animation: grFade .4s ease .9s forwards; }
-.gr-key-mean { fill: #fbbf24; }
-.gr-key-median { fill: #34d399; }
-.gr-box { opacity: 0; animation: grFade .5s ease forwards; }
-.gr-box line { stroke: #c4b5fd; stroke-width: 2; }
-.gr-box rect { fill: rgba(139,92,246,0.35); stroke: #a78bfa; stroke-width: 2; }
-.gr-box line.gr-box-med { stroke: #fbbf24; stroke-width: 3; }
-.gr-outlier { fill: #f472b6; stroke: #fff; stroke-width: 1; }
-.gr-box-labels text { fill: rgba(255,255,255,0.75); font-size: 12px; font-weight: 600; }
-.gr-slice { opacity: 0; animation: grFade .45s ease forwards; }
-.gr-slice path { stroke: #17131f; stroke-width: 2; }
-.gr-slice-pct { fill: #17131f !important; font-size: 13px !important; font-weight: 800 !important; }
-.gr-pie-key text { fill: rgba(255,255,255,0.8); font-size: 12px; font-weight: 600; }
 
 /* ---- Sheet charts ---- */
 .sh-chart { margin-top: 10px; padding: 10px 10px 4px; border-radius: 14px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); animation: grFade .35s ease both; }

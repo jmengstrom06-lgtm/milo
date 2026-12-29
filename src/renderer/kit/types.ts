@@ -42,7 +42,7 @@ export type StudySet = {
 /** The page behind a receipt. */
 export type StudyPage = { ok: true; title: string; label: string; text: string; url: string };
 export type StudyMode = "worked" | "practice" | "cards" | "test" | "learn";
-export type Sketch = { title: string; say: string; graph: GraphSpec | null; svg?: string | null; image_prompt: string | null };
+export type Sketch = { title: string; say: string; graph: GraphSpec | null; svg?: string | null; image_prompt: string | null; /** a picture kept as it is: what was on a screen */ img?: string | null };
 export type Table = { title: string; columns: string[]; rows: (string | number)[][]; say: string; chart?: ChartPick | null };
 export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number; doc?: string; kind?: "guide" };
 export type NoteDraft = { title: string; course: string; body: string; say: string };

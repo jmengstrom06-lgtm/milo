@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import Drawing from "./Drawing";
 import Graph from "./Graph";
 import { KitIcon } from "./icons";
+import { noteWords } from "../home/base/madeList";
 import { resolveClass } from "../../main/classResolve";
 import { lessonIn } from "../../main/lessonPlace";
 import type { ClassStore, GraphSpec, Klass, KitApp, LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "./types";
@@ -112,6 +113,7 @@ export function Thumb({ item }: { item: LibItem }) {
   if (item.app === "sketch") {
     const s = item.data as Sketch;
     if (s?.graph) return <div className="lib-thumb lib-thumb--graph"><Graph spec={s.graph as GraphSpec} animate={false} /></div>;
+    if (s?.img) return <div className="lib-thumb lib-thumb--draw"><img src={s.img} alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} /></div>;
     if (s?.svg) return <div className="lib-thumb lib-thumb--draw"><Drawing svg={s.svg} /></div>;
   }
   if (item.app === "sheet") {
@@ -255,7 +257,7 @@ export default function Library({
                 {r.kind === "item" ? (
                   <Thumb item={r.item} />
                 ) : (
-                  <div className="lib-thumb lib-thumb--note">{r.note.body.replace(/[#*$]/g, "").slice(0, 160)}</div>
+                  <div className="lib-thumb lib-thumb--note">{noteWords(r.note.body).replace(/[#*$]/g, "").slice(0, 160)}</div>
                 )}
                 <div className="lib-card__meta">
                   <span className="lib-card__app">

@@ -1,5 +1,6 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
-export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number };
+import type { Made } from "./madeList";
+export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number; /** something he made with it, shown under it */ made?: Made };
 export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true; /** files from the Mac this chat uses (kept in main: chatFiles.ts) */ files?: { id: string; title: string }[] };
 type Cls = { id: string; name: string };
 const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
@@ -41,3 +42,14 @@ export function findChats(chats: PastChat[], q: string, nameOf: (id: string | nu
 }
 /** Does this title or text have every word they typed? (the rest of the Library) */
 export const has = (text: string, q: string) => plain(q).trim().split(" ").every((w) => !w || plain(text).includes(` ${w}`));
+/** What they typed, without the class the box on a class page adds for him. (pure) */
+export const ownWords = (text: string, classes: { name: string }[]): string => {
+  const c = classes.find((k) => text.endsWith(` (for ${k.name})`));
+  return c ? text.slice(0, -(c.name.length + 7)) : text;
+};
+/** His whole answer to the last thing they asked, in place of the first lines of it that were shown while he wrote. (pure) */
+export function whole(l: ChatMsg[], text: string, at: number): ChatMsg[] {
+  const from = l.map((m) => m.role).lastIndexOf("user") + 1;
+  if (!from) return l;
+  return [...l.filter((m, i) => i < from || m.role !== "milo" || !!m.made || !text.includes(m.text.trim())), { role: "milo", text, at }];
+}

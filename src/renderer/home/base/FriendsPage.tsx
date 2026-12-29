@@ -5,19 +5,19 @@ import type { RoomRow } from "../../../main/friends";
 import type { Shape } from "../../../main/roomBoard";
 import type { PastChat } from "./chats";
 import { newId } from "./boardSync";
-import { forget, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
+import { forget, type Job, type JobDone, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
 export { left, projectText } from "./Room";
 
 type Milo = Window["milo"];
 const when = (at: string) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 export type Screen = { id: string; className: string; topic: string; at: string; things: number };
-export default function FriendsPage({ M, classes, name, start, onStarted, paused, onKnock, wide, chats, onRecording, open, onOpened }: { /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string; own?: boolean } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; /** the class "Study with a friend" was pressed in */ start: string | null; onStarted: () => void; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
+export default function FriendsPage({ M, classes, name, paused, onKnock, wide, chats, onRecording, open, onOpened, job, onJob, onHere }: { /** what the screen that opens is told to do */ job: Job | null; onJob: (d: JobDone) => void; onHere: (r: { id: string; className: string; own: boolean } | null) => void; /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string; own?: boolean } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
   const [rooms, setRooms] = useState<RoomRow[] | null>(null);
   const [off, setOff] = useState(false);
   const [practice, setPractice] = useState(false);
   const [at, setAt] = useState<string | null>(null);
-  const [mode, setMode] = useState<"" | "start" | "code" | "alone">(start ? "start" : "");
-  const [cls, setCls] = useState(start ?? "");
+  const [mode, setMode] = useState<"" | "start" | "code" | "alone">("");
+  const [cls, setCls] = useState("");
   const [topic, setTopic] = useState("");
   const [who, setWho] = useState(name === "You" ? "" : name);
   const [code, setCode] = useState("");
@@ -28,11 +28,6 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   const [mine, setMine] = useState(false); // the one that is open is my own
   const enter = (id: string | null, then?: "invite" | "own") => (setMine(then === "own"), setFirst(then === "invite" ? then : undefined), setAt(id));
   const [busy, setBusy] = useState(false);
-  const began = useRef(onStarted);
-  began.current = onStarted;
-  useEffect(() => {
-    if (start) (setAt(null), setMode("start"), setCls(start), began.current());
-  }, [start]);
   const tell = useRef(onKnock);
   tell.current = onKnock;
   const list = useCallback(async (asked = false) => {
@@ -61,7 +56,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   /** From my own screen to one with a friend: a new room, with what I chose to bring. "" when it worked. */
   const bringFriend = async (r: { className: string; topic: string; myName: string }, shapes: Shape[]): Promise<string> => {
     const x = await M.friends<{ id: string }>({ do: "create", className: r.className, topic: r.topic, name: who.trim() || r.myName }).catch(() => null);
-    if (!x?.ok) return x?.code === "off" ? "Friends isn't switched on yet. To try it with a pretend friend, go back and press Try it with Sam first." : x?.text ?? "That didn't work. Try again.";
+    if (!x?.ok) return x?.code === "off" ? "Studying with a friend isn't switched on yet. To try it with a pretend friend, go back and press Try it with Sam first." : x?.text ?? "That didn't work. Try again.";
     let batch: { id: string; data: Shape }[] = [], size = 0, lost = 0;
     const go = async () => {
       if (batch.length && !(await M.friends({ do: "board", room: x.id, since: 1e15, shapes: batch }).catch(() => null))?.ok) lost += batch.length;
@@ -84,7 +79,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
       <>
         {practice && !own && <p className="bx-pretend">Practice: Sam is pretend. Nothing here leaves this Mac except what Milo is asked.</p>}
         <RoomGuard key={at} alone={own} onList={() => setAt(null)} onLeave={() => void M.friends({ do: "leave", room: at }).then((x) => (x.ok ? forget(at) : setNote(x.text), setAt(null)), () => setAt(null))}>
-        <Room classes={classes} start={first} onBring={bringFriend} chats={chats} onRecording={onRecording} M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
+        <Room job={own ? job : null} onJob={onJob} onHere={onHere} classes={classes} start={first} onBring={bringFriend} chats={chats} onRecording={onRecording} M={M} id={at} paused={paused} onKnock={(on) => tell.current(on)} onList={() => (setNote(""), setAt(null))} onGone={(why) => (forget(at), setNote(why), setAt(null))} />
         </RoomGuard>
       </>
     );
@@ -96,7 +91,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
     if (!r?.ok) setNote(r?.text ?? "That didn't work. Try again.");
     return r?.ok ? r : null;
   };
-  const pretend = (on: boolean) => void run({ do: "practice", on }).then(() => list());
+  const pretend = (on: boolean) => void run({ do: "practice", on }).then((r) => (list(), r && on && setMode("start"))); // (Sam is there: straight on to the room)
   const nameBox = (
     <>
       <label htmlFor="bx-who">Your name, as your friend will see it</label>
@@ -105,7 +100,7 @@ export default function FriendsPage({ M, classes, name, start, onStarted, paused
   );
   return (
     <div className="bx-page bx-friends">
-      <h1>Open screens</h1>
+      <h1>Screens</h1>
       <p className="bx-sub">One big screen to draw, write and drop files on, with Milo on it. Use it alone, or with a friend.</p>
       {mode === "" && (
         <div className="bx-ways">

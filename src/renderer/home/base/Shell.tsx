@@ -4,10 +4,11 @@ import MathText from "../../MathText";
 import { pasted } from "./files";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
-import type { LibItem, Note } from "../../kit/types";
-import Rich, { isRich } from "./Rich";
+import { Body, noteWords, Ways, type Way } from "./Made";
+import { classNamed, findRows, rowsOf, textOf, whatOf, type Made, type Row, type Shelf } from "./madeList";
+import ShelfList from "./Shelf";
 import { Speaking, useDictation, joined } from "./Dictate";
-import { classOfChat, findChats, has, newest, type PastChat } from "./chats";
+import { classOfChat, findChats, newest, type PastChat } from "./chats";
 import { type Attached, type ChatFile, Tags } from "./Attach";
 import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
 
@@ -34,6 +35,12 @@ const P: Record<string, ReactNode> = {
   file: <path d="M19 11.500l-7.300 7.300a4.600 4.600 0 0 1-6.500-6.500l8-8a3.100 3.100 0 0 1 4.400 4.400l-8 8a1.500 1.500 0 0 1-2.200-2.200l7.300-7.300" />,
   dots: (<><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></>),
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
+  talk: <path d="M4.500 6h15v10H10l-4.500 3.500V16h-1z" />,
+  page: <path d="M7 4h7l4 4v12H7zM14 4v4h4M10 12h5M10 15.500h5" />,
+  cards: <path d="M4.500 8h11v11h-11zM8 8V5h11v11h-3.500" />,
+  done: (<><rect x="5" y="4.500" width="14" height="15" rx="2" /><path d="M9 12l2.200 2.200L15.500 10" /></>),
+  image: (<><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M4 16l4.500-4.500 4 4 2.500-2.500 5 4.500" /></>),
+  grid: <path d="M4.500 5.500h15v13h-15zM4.500 10h15M10 5.500v13" />,
   duo: (<><circle cx="8.500" cy="9" r="3" /><circle cx="16.500" cy="10" r="2.400" /><path d="M3.500 19c.5-3.500 2.300-5 5-5s4.500 1.500 5 5M15.500 14.600c2.700-.4 4.500 1 5 4.400" /></>),
 };
 export const Icon = ({ k, size = 18 }: { k: keyof typeof P; size?: number }) => (
@@ -164,9 +171,8 @@ export function Side(p: {
         {row("find", "Search", false, p.onFind, <kbd>⌘K</kbd>)}
         {row("home", "Home", p.place === "home" || p.place === "tools", () => p.onGo("home"))}
         {row("week", "My week", p.place === "today", () => p.onGo("today"), p.dueCount ? <i>{p.dueCount} due</i> : null)}
-        {row("duo", "Friends", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
-        {row("lib", "Library", p.place === "library", () => p.onGo("library"))}
-        {row("did", "What Milo did", p.place === "did", () => p.onGo("did"))}
+        {row("screen", "Screens", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
+        {row("lib", "Library", p.place === "library" || p.place === "did", () => p.onGo("library"))}
       </nav>
       <h2>Classes</h2>
       <nav aria-label="Classes">
@@ -246,8 +252,38 @@ export function Greeting({ line, onMilo }: { line: HomeLine; onMilo: () => void 
   );
 }
 
-/** The five rooms. A click opens the room's best tools right here; nothing else on the page moves away. */
-export function Rooms({ open, onOpen, onUse, onAll, onLight }: { open: ToolGroup | null; onOpen: (g: ToolGroup | null) => void; onUse: (t: Tool) => void; onAll: (g: ToolGroup | null) => void; onLight: (g: ToolGroup | null) => void }) {
+/** The next three things due, in every class, each one press from starting. Students work by what is due next, not class by class. */
+export function NextDue({ items, onStart }: { items: (Item & { when: string })[]; onStart: (i: Item) => void }) {
+  if (!items.length) return null;
+  return (
+    <div className="bx-nextdue" role="group" aria-label="Next due">
+      {items.map((i) => (
+        <button key={`${i.course}|${i.title}`} onClick={() => onStart(i)}>
+          <b>{i.title}</b>
+          <small>{i.course}</small>
+          <span><i>{i.when}</i><em>{onlyTeach(i) ? "Get ready" : "Start"}</em></span>
+        </button>
+      ))}
+    </div>
+  );
+}
+/** Which class a tool is for. */
+export function ForClass({ classes, at, onPick }: { classes: Cls[]; at: string | null; onPick: (name: string | null) => void }) {
+  if (!classes.length) return null;
+  return (
+    <label className="bx-for">
+      For
+      <select value={at ?? ""} onChange={(e) => onPick(e.target.value || null)}>
+        <option value="">any class</option>
+        {classes.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+/** The five rooms, right under the message box wherever it is. A click opens the room's best tools as cards and the rest on one
+ *  line; nothing else on the page moves away. */
+export function Rooms({ open, onOpen, onUse, onAll, onLight, pick }: { open: ToolGroup | null; onOpen: (g: ToolGroup | null) => void; onUse: (t: Tool) => void; onAll: (g: ToolGroup | null) => void; onLight: (g: ToolGroup | null) => void; /** which class it is for, where that isn't known */ pick?: ReactNode }) {
   const close = useRef(onOpen);
   close.current = onOpen;
   useEffect(() => {
@@ -269,13 +305,22 @@ export function Rooms({ open, onOpen, onUse, onAll, onLight }: { open: ToolGroup
         </button>
       </div>
       {open && (
-        <div className="bx-room" id="bx-room" role="group" aria-label={open} key={open}>
-          {TOOLS[open].slice(0, IN_ROOM).map((t, i) => (
-            <button key={t.name} className={i ? "" : "main"} onClick={() => onUse(t)}>
-              <b>{t.name}</b>
-              <small>{t.what}</small>
-            </button>
-          ))}
+        <div id="bx-room" role="group" aria-label={open} key={open}>
+          <div className="bx-room">
+            {TOOLS[open].slice(0, IN_ROOM).map((t, i) => (
+              <button key={t.name} className={i ? "" : "main"} onClick={() => onUse(t)}>
+                <b>{t.name}</b>
+                <small>{t.what}</small>
+              </button>
+            ))}
+          </div>
+          {(pick || TOOLS[open].length > IN_ROOM) && (
+            <div className="bx-rest">
+              {pick}
+              <span className="bx-flex" />
+              {TOOLS[open].slice(IN_ROOM).map((t) => <button key={t.name} title={t.what} onClick={() => onUse(t)}>{t.name}</button>)}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -464,7 +509,7 @@ export function AskBox(p: {
 }
 
 // ---------- all tools ----------
-export function ToolsPage({ first, onUse, onLight, onBack }: { first: ToolGroup | null; onUse: (t: Tool) => void; onLight: (g: ToolGroup | null) => void; onBack: () => void }) {
+export function ToolsPage({ first, onUse, onLight, onBack, pick }: { pick?: ReactNode; first: ToolGroup | null; onUse: (t: Tool) => void; onLight: (g: ToolGroup | null) => void; onBack: () => void }) {
   const [q, setQ] = useState("");
   const found = useMemo(() => {
     const l = findTools(q);
@@ -476,6 +521,7 @@ export function ToolsPage({ first, onUse, onLight, onBack }: { first: ToolGroup 
         Find a tool
       </label>
       <input id="bx-find" autoFocus value={q} placeholder="What do you need?" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? onBack() : e.key === "Enter" && found[0] && q ? onUse(found[0][1][0]) : undefined)} />
+      {pick && <div className="bx-pickfor">{pick}</div>}
       <div className="bx-cols" onMouseLeave={() => onLight(null)}>
         {found.map(([g, tools]) => (
           <section key={g} className={first === g && !q ? "first" : ""} onMouseEnter={() => onLight(g)}>
@@ -496,128 +542,66 @@ export function ToolsPage({ first, onUse, onLight, onBack }: { first: ToolGroup 
 
 // ---------- library ----------
 const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-export function LibraryPage({ chats, onChat, onLink, work, notes, sets, classes, openId, onOpen, onRemove, onSay }: { chats: PastChat[]; onChat: (id: string) => void; onLink: (url: string) => void; work: WorkItem[]; notes: Note[]; sets: LibItem[]; classes: Cls[]; openId: string | null; onOpen: (id: string | null) => void; onRemove: (id: string) => void; onSay: (t: string) => void }) {
-  const [copied, setCopied] = useState(false);
-  const [note, setNote] = useState<Note | null>(null);
+/** What is open in the Library. */
+export type Opened = { kind: "homework" | "note" | "item"; id: string };
+/** Everything in one list, and each thing opened the same way: itself, then what can be done with it. */
+export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onDid, onLink, waysFor, workWays }: { M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onDid: () => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
   const [q, setQ] = useState("");
-  const [every, setEvery] = useState(false);
   const top = useRef<HTMLDivElement>(null);
-  const item = work.find((w) => w.id === openId) ?? null;
+  const { classes, chats, work, notes, items } = shelf;
   const nameOf = (id: string | null, fallback = "") => classes.find((c) => c.id === id)?.name ?? fallback;
+  const rows = useMemo(() => rowsOf(shelf), [shelf]);
+  const hits = useMemo(() => new Map((q.trim() ? findChats(chats.map((c) => ({ ...c, classId: classOfChat(c, classes) })), q, (id) => nameOf(id)) : []).map((f) => [f.chat.id, f])), [q, chats, classes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    top.current?.scrollIntoView({ block: "start" }); // (newer Chromium returns a promise here: never hand it to React)
-  }, [openId, note]);
-  if (item)
+    top.current?.closest(".hb-scroll")?.scrollTo(0, 0);
+  }, [opened?.id]);
+  const w = opened?.kind === "homework" ? work.find((x) => x.id === opened.id) : undefined, note = opened?.kind === "note" ? notes.find((x) => x.id === opened.id) : undefined, item = opened?.kind === "item" ? items.find((x) => x.id === opened.id) : undefined;
+  const title = w?.title ?? note?.title ?? item?.title;
+  const gone = { label: "Delete", go: () => void (opened && window.confirm(`Delete "${title}"? This can't be undone.`) && (onRemove(opened), onBack())) };
+  const copy = (text: string): Way => ({ label: "Copy", go: () => navigator.clipboard.writeText(text).then(() => "Copied", () => "I couldn't copy it.") });
+  if (opened && title)
     return (
       <div className="bx-page" ref={top}>
-        <button className="bx-link bx-back" onClick={() => onOpen(null)}>
-          <Icon k="back" size={16} /> Library
+        <button className="bx-link bx-back" onClick={onBack}>
+          <Icon k="back" size={16} /> {from || "Library"}
         </button>
-        <WorkSheet item={item} course={nameOf(item.classId, item.course)}>
-          <button className="bx-quiet" onClick={() => void navigator.clipboard.writeText(workText(item)).then(() => (setCopied(true), window.setTimeout(() => setCopied(false), 1800)))}>
-            {copied ? "Copied" : "Copy all of it"}
-          </button>
-          <button
-            className="bx-quiet"
-            onClick={() => {
-              if (window.confirm(`Delete "${item.title}" from your library? This can't be undone.`)) onRemove(item.id), onOpen(null);
-            }}
-          >
-            Delete
-          </button>
-        </WorkSheet>
+        {w ? (
+          <WorkSheet item={w} course={nameOf(w.classId, w.course)}>
+            <Ways list={[...workWays(w), copy(workText(w)), gone]} />
+          </WorkSheet>
+        ) : (
+          <article className="bx-note">
+            <h1>{title.replace(/^Lesson: /, "")}</h1>
+            <p className="bx-sub">{[note ? note.course : nameOf(item!.classId), note ? "" : whatOf(item!.app, item!.data), day((note ?? item)!.updated)].filter(Boolean).join(", ")}</p>
+            <div className="bm-body"><Body M={M} app={note ? "note" : item!.app} data={note ?? item!.data} onLink={onLink} /></div>
+            <Ways list={[...(note?.doc ? [{ label: "Open the Google Doc", go: () => onLink(note.doc!) }] : []), ...waysFor(note ? { id: note.id, app: "note", title: note.title, classId: classNamed(note.course, classes) } : { id: item!.id, app: item!.app, title: item!.title, classId: item!.classId }), copy(note ? noteWords(note.body) : textOf(item!.app, item!.data)), gone]} />
+          </article>
+        )}
       </div>
     );
-  if (note)
-    return (
-      <div className="bx-page" ref={top}>
-        <button className="bx-link bx-back" onClick={() => setNote(null)}>
-          <Icon k="back" size={16} /> Library
-        </button>
-        <article className="bx-note">
-          <h1>{note.title}</h1>
-          <p className="bx-sub">{[note.course, day(note.updated)].filter(Boolean).join(", ")}</p>
-          {isRich(note.body) ? <Rich text={note.body} onLink={onLink} /> : <div>{note.body}</div>}
-          <button className="bx-go" onClick={() => onSay(`Quiz me on my notes: ${note.title}`)}>
-            Quiz me on this
-          </button>
-        </article>
-      </div>
-    );
-  const none = !work.length && !notes.length && !sets.length && !chats.length;
-  const find = q.trim(), at = new Map(chats.map((c) => [c.id, classOfChat(c, classes)]));
-  const found = findChats(chats.map((c) => ({ ...c, classId: at.get(c.id) ?? null })), find, (id) => nameOf(id));
-  const talks = find ? found : newest(chats).map((chat) => ({ chat, before: [...chat.messages].reverse().find((m) => m.role === "milo")?.text.replace(/[#*_\s]+/g, " ").trim().slice(0, 90) ?? "", hit: "", after: "" }));
-  if (find) {
-    work = work.filter((w) => has(`${w.title} ${nameOf(w.classId, w.course)} ${w.lines.map((l) => `${l.label} ${l.answer}`).join(" ")}`, find));
-    notes = notes.filter((n) => has(`${n.title} ${n.course} ${n.body}`, find));
-    sets = sets.filter((s) => has(`${s.title} ${nameOf(s.classId)}`, find));
-  }
-  const nothing = !!find && !talks.length && !work.length && !notes.length && !sets.length;
+  const found = findRows(rows, q, new Set(hits.keys()), (id) => nameOf(id));
   return (
     <div className="bx-page" ref={top}>
-      <h1>Library</h1>
-      <p className="bx-sub">{none ? "Homework Milo answers, lecture notes and flashcards land here by themselves." : "Your past chats, and everything Milo brought home. Homework stays on this Mac."}</p>
-      {!none && (
+      <header className="bx-libhead">
+        <h1>Library</h1>
+        <button className="bx-link" onClick={onDid}>What Milo did</button>
+      </header>
+      {rows.length > 0 && (
         <div className="bx-libfind">
           <Icon k="find" size={18} />
-          <label htmlFor="bx-libq" className="hb-sr">Search your past chats and library</label>
-          <input id="bx-libq" type="search" value={q} placeholder="Search your past chats, notes and homework" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? setQ("") : e.key === "Enter" && find && talks[0] && onChat(talks[0].chat.id))} />
+          <label htmlFor="bx-libq" className="hb-sr">Search everything</label>
+          <input id="bx-libq" type="search" value={q} placeholder="Search everything you've made, in every class" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? setQ("") : e.key === "Enter" && q.trim() && found[0] && openRow(found[0]))} />
           {q && <button className="bx-ic" aria-label="Clear" onClick={() => setQ("")}><Icon k="x" size={16} /></button>}
         </div>
       )}
-      {nothing && <p className="bx-sub" role="status">Nothing with “{find}” in it.</p>}
-      {talks.length > 0 && (
-        <section className="bx-list" aria-label="Chats">
-          <h2>Chats</h2>
-          {talks.slice(0, every || find ? 100 : 6).map(({ chat: c, before, hit, after }) => (
-            <button key={c.id} onClick={() => onChat(c.id)}>
-              <b>{c.title}</b>
-              <span>{before}<mark>{hit}</mark>{after}</span>
-              <em>{[nameOf(at.get(c.id) ?? null), day(c.at)].filter(Boolean).join(", ")}</em>
-            </button>
-          ))}
-          {!find && talks.length > 6 && <button className="bx-more" onClick={() => setEvery(!every)}>{every ? "Show less" : `Show all ${talks.length}`}</button>}
-        </section>
-      )}
-      {work.length > 0 && (
-        <section className="bx-list" aria-label="Homework">
-          <h2>Homework</h2>
-          {work.map((w) => (
-            <button key={w.id} onClick={() => onOpen(w.id)}>
-              <b>{w.title}</b>
-              <span>{workLine(w)}</span>
-              <em>{[nameOf(w.classId, w.course), day(w.updated)].filter(Boolean).join(", ")}</em>
-            </button>
-          ))}
-        </section>
-      )}
-      {notes.length > 0 && (
-        <section className="bx-list" aria-label="Notes">
-          <h2>Notes</h2>
-          {[...notes].sort((a, b) => b.updated - a.updated).slice(0, 60).map((n) => (
-            <button key={n.id} onClick={() => setNote(n)}>
-              <b>{n.title}</b>
-              <span>{n.body.replace(/[#*_\s]+/g, " ").trim().slice(0, 90)}</span>
-              <em>{[n.course, day(n.updated)].filter(Boolean).join(", ")}</em>
-            </button>
-          ))}
-        </section>
-      )}
-      {sets.length > 0 && (
-        <section className="bx-list" aria-label="Study sets">
-          <h2>Study sets</h2>
-          {sets.slice(0, 60).map((s) => (
-            <button key={s.id} onClick={() => onSay(`Quiz me on ${s.title.replace(/^Lesson: /, "")}`)}>
-              <b>{s.title}</b>
-              <span>Click to get quizzed on it</span>
-              <em>{[nameOf(s.classId), day(s.updated)].filter(Boolean).join(", ")}</em>
-            </button>
-          ))}
-        </section>
-      )}
+      <ShelfList key={q ? "found" : "all"} rows={found} nameOf={(id) => nameOf(id)} hits={hits} first={q ? 40 : 14} onOpen={openRow} empty={q ? `Nothing with “${q.trim()}” in it.` : "What you and Milo make lands here by itself: chats, homework, notes, cards, papers, pictures and screens."} />
     </div>
   );
+  function openRow(r: Row) {
+    if (r.kind === "homework" || r.kind === "note") return onOpen({ kind: r.kind, id: r.id });
+    if (r.kind === "cards" || r.kind === "picture" || r.kind === "table") return onOpen({ kind: "item", id: r.id });
+    onRow(r);
+  }
 }
 
 /** One homework, taken apart: every question on its own, the ones that need the student first in color. */

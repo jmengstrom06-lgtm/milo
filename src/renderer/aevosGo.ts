@@ -68,7 +68,7 @@ const HOME = new RegExp(`^(?:(?:the|my|your) )?${AEVOS}(?: (?:app|window|page|sc
 const IN_AEVOS = new RegExp(`\\s+(?:in|on|inside|from|of) (?:the |my |your )?${AEVOS}$`);
 const WAIT = /^(?:(?:just )?(?:wait|stay|stop|stand by|hang(?: on| out)?|hold(?: on)?|chill)(?: right)?(?: (?:there|here|for me|for me there|until i(?:'m| am) (?:ready|back|there)|till i(?:'m| am) (?:ready|back|there)|(?:for|on) me))*|be ready(?: for me)?|(?:i'?ll|i will) (?:type|take it from there|write it|do the rest|be right (?:there|back))|that'?s (?:it|all)|(?:the |my )?project|(?:the |my )?class)$/;
 const PAGES: [RegExp, AevosPlace][] = [
-  [/^(?:(?:the|my|your) )?(?:friends(?: page| tab)?|open screens?(?: page)?|study rooms?)$/, "friends"],
+  [/^(?:(?:the|my|your) )?(?:friends(?: page| tab)?|open screens?(?: page)?|(?:study )?screens(?: page| tab)?|study rooms?)$/, "friends"],
   [/^(?:(?:the|my|your) )?library(?: page| tab)?$|^(?:all )?my (?:past |old )?chats$/, "library"],
   [/^(?:the |my |your )?(?:week|weekly plan|week plan|week page)$/, "week"],
   [/^(?:the |my |your )?(?:all (?:the |my |your |of the )?tools|tools page|all tools page)$/, "tools"],
@@ -215,7 +215,7 @@ const short = (s: string, n = 44) => (s.length <= n ? s : `${s.slice(0, n).repla
 const listed = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} or ${l[l.length - 1]}`);
 const PAGE_SAYS: Partial<Record<AevosPlace, string>> = {
   home: "Aevos is open.",
-  friends: "Here are your open screens.",
+  friends: "Here are your screens.",
   library: "Here's your Library.",
   week: "Here's your week.",
   tools: "Here are all the tools.",

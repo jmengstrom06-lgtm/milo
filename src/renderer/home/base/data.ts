@@ -7,7 +7,7 @@ import type { WorkItem } from "../../../main/work";
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
 /** say = he does it right away. fill = it goes in the message box and the student finishes the sentence.
  *  inClass = the same words when the tool is opened in a class ({c} is the class). */
-export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string } | { /** opens a page of its own */ page: "voice" | "friends" });
+export type Tool = { name: string; what: string; inClass?: string; /** opens on the screen by itself: no chat is started for it */ quiet?: true } & ({ say: string } | { fill: string } | { /** opens a page of its own */ page: "voice" | "friends" } | { /** picks a file for the message box */ pick: "file" });
 
 /** Every tool here is something Milo can already do today, said in words he already understands. A tool that isn't built
  *  is not on this list (claude/aevos-tool-map-dec25.md in the project has the whole plan). The first one in each room is its
@@ -16,8 +16,8 @@ export type Tool = { name: string; what: string; inClass?: string; /** opens on 
 export const TOOLS: Record<ToolGroup, Tool[]> = {
   Solve: [
     { name: "Snap and Solve", what: "Drag a box around it", say: "Let me pick an area", quiet: true },
-    { name: "Answer this homework", what: "Every question, with the work", say: "Show me the answers to this homework" },
     { name: "Check my work", what: "Before you turn it in", say: "Check my work" },
+    { name: "Answer this homework", what: "Every question, worked", say: "Show me the answers to this homework" },
     { name: "Graph it", what: "Type an equation", fill: "Graph " },
     { name: "What's on my screen", what: "He looks and helps", say: "Look at my screen and help me with this" },
     { name: "Fill in this worksheet", what: "He types, you check", say: "Fill in this worksheet for me" },
@@ -32,30 +32,32 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
   ],
   Study: [
     { name: "Study guide", what: "From your class files", fill: "Make me a study guide for ", inClass: "Make me a study guide for {c} on " },
-    { name: "Open screen", what: "Draw, drop files, learn with Milo", page: "friends" },
     { name: "Flashcards", what: "On any topic", fill: "Make me flashcards for ", inClass: "Make me flashcards for {c} on " },
     { name: "Practice problems", what: "As many as you want", fill: "Make me five practice problems on ", inClass: "Make me five practice problems for {c} on " },
     { name: "Teach me", what: "Step by step", fill: "Teach me ", inClass: "For {c}, teach me " },
+    { name: "Summarize this page", what: "The page you have open", say: "Summarize this page" },
     { name: "Quiz me", what: "On the page you have open", say: "Quiz me on this page" },
+    { name: "My screen", what: "Draw and learn with Milo", page: "friends" },
     { name: "Listen to my lecture", what: "Notes after class", say: "Listen to my lecture" },
   ],
   Research: [
     { name: "Find sources", what: "Scholarly ones", fill: "I need 5 scholarly sources on " },
     { name: "Look it up", what: "Live, with sources", fill: "Research " },
-    { name: "Summarize this page", what: "The page you have open", say: "Summarize this page" },
+    { name: "Ask about a file", what: "PDF, Word, slides, photos", pick: "file" },
   ],
   Plan: [
     { name: "My week", what: "Around what's due", say: "What's next?" },
     { name: "What's due", what: "This week, every class", say: "What's due this week?" },
     { name: "Final exam", what: "The score you need", fill: "What do I need on the final in ", inClass: "What do I need on the final in {c} for an A?" },
     { name: "Lock in", what: "50 quiet minutes", say: "Lock in for 50 minutes" },
+    { name: "Make a small tool", what: "Like a GPA calculator", fill: "Build me a " },
   ],
 };
-/** How many open under the message box. The rest are one click away, in All tools. */
+/** How many open as cards under the message box. The rest of the room is on one line below them. */
 export const IN_ROOM = 4;
 /** What a tool does when it's clicked: words sent now, or words to finish. In a class, it already knows the class. */
 export function toolWords(t: Tool, course: string | null): { text: string; send: boolean } {
-  if ("page" in t) return { text: "", send: false };
+  if ("page" in t || "pick" in t) return { text: "", send: false };
   const plain = "say" in t ? t.say : t.fill;
   const text = course && t.inClass ? t.inClass.replace("{c}", course) : plain;
   return { text, send: !/\s$/.test(text) };

@@ -579,7 +579,7 @@ async function main() {
     await h.locator(".bx-files [data-kept]").waitFor({ timeout: 20000 });
     // then on a screen of my own
     await h.locator(".bx-side").getByText(CLASS).first().click();
-    await h.locator(".bx-screens").getByText("Just me").click();
+    await h.getByRole("button", { name: "Open my screen" }).click();
     await h.locator(".br-bar input[type=file]").waitFor({ state: "attached", timeout: 10000 });
     await h.locator(".br-bar input[type=file]").setInputFiles(file);
     await h.locator(".bf-pages img").first().waitFor({ timeout: 20000 });
@@ -590,7 +590,7 @@ async function main() {
     if (wide < 600) throw new Error(`the page came out ${wide} wide`);
     await shot("own-screen");
     await h.getByRole("button", { name: "Back", exact: true }).click();
-    await h.locator(".bx-side").getByText("Friends").click();
+    await h.locator(".bx-side").getByText("Screens").click();
     await h.locator('section[aria-label="Your screens"] button').first().click({ timeout: 8000 });
     await h.locator(".bb-img").waitFor({ timeout: 10000 });
     await h.getByRole("button", { name: "Back", exact: true }).click();
@@ -689,16 +689,65 @@ async function main() {
     return "his sentence, every page, a past chat, his own screen, one question for two classes";
   });
 
+  // 7e. Jake's other sentence (Dec 28): in a class, a screen of my own, a picture made there and saved to my notes. Then the same
+  // with no screen open: it shows in the chat and is in the notes. Then the class page has all of it, and it opens.
+  await flow("make-and-keep", 150000, async () => {
+    const o = overlay!;
+    const h = await newHome();
+    h.on("dialog", (d) => void d.accept().catch(() => {}));
+    await h.keyboard.press("Escape");
+    const tell = (t: string) => o.evaluate((x) => (window as unknown as { milo: { home: { route: (t: string) => void } } }).milo.home.route(x), t);
+    type N = { id: string; title: string; course: string; body: string };
+    const notes = () => o.evaluate(() => (window as unknown as { milo: { kit: { notes: () => Promise<N[]> } } }).milo.kit.notes());
+    const until = async (what: string, ok: () => Promise<boolean>) => {
+      for (let i = 0; i < 100; i++) {
+        if (await ok()) return;
+        await sleep(300);
+      }
+      throw new Error(`${what} never happened`);
+    };
+    const start = (await notes()).length;
+    await tell(`open just me in ${CLASS}`);
+    await h.locator(".br-bar").waitFor({ timeout: 15000 });
+    await sleep(500);
+    const windows = app!.windows().length;
+    await tell("make me an image of bar charts and save it to my notes");
+    await h.locator(".bb-rect", { hasText: "One group" }).first().waitFor({ timeout: 30000 });
+    await until("the note from the screen", async () => (await notes()).length === start + 1);
+    const a = (await notes()).find((n) => n.body.includes("(milo:"));
+    if (!a || a.course !== CLASS) throw new Error(`the screen's note is wrong: ${JSON.stringify(a ?? (await notes())[0])?.slice(0, 300)}`);
+    await shot("make-on-screen");
+    // no screen open: in the class
+    await h.getByRole("button", { name: "Back", exact: true }).click();
+    await h.locator(".bx-side").getByText(CLASS).first().click();
+    await h.locator("#bx-ask").fill("draw me a cell and save it to my notes");
+    await h.locator("#bx-ask").press("Enter");
+    await h.locator(".bm-card svg").first().waitFor({ timeout: 30000 });
+    await until("the note from the chat", async () => (await notes()).length === start + 2);
+    await shot("make-in-chat");
+    if (app!.windows().length !== windows) throw new Error("another window opened over it");
+    // all of it is on the class page, and opens there
+    await h.locator(".bx-side").getByText(CLASS).first().click();
+    const row = h.locator(".bs button", { hasText: "Smoke cell" });
+    await row.first().waitFor({ timeout: 10000 });
+    if ((await row.count()) < 2) throw new Error("the class page is missing the picture or its note");
+    await shot("class-list");
+    await row.first().click();
+    await h.locator("svg circle").first().waitFor({ timeout: 10000 });
+    await h.close();
+    return "made on my screen and in the chat, both in my notes for the class, both listed and opened there";
+  });
+
   // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
   await flow("friends-room", 150000, async () => {
     const h = await newHome();
     h.on("dialog", (d) => void d.accept().catch(() => {}));
     await h.keyboard.press("Escape");
     await h.locator(".bx-side").getByText(CLASS).first().click();
-    await h.locator(".bx-screens").getByText("With a friend").click();
+    await h.locator(".bx-side").getByText("Screens").click();
     await h.getByRole("button", { name: "Try it with Sam" }).click({ timeout: 15000 });
     await h.locator(".bx-pretend").first().waitFor({ timeout: 8000 });
-    if (!(await h.locator("#bx-cls").count())) await h.getByText("Start a room").click();
+    await h.locator("#bx-cls").fill(CLASS); // (the form opens by itself)
     if (!(await h.locator("#bx-who").inputValue())) await h.locator("#bx-who").fill("Smokey");
     await h.getByRole("button", { name: "Open the room" }).click();
     await h.locator(".br-code").waitFor({ timeout: 10000 }); // (the code is there by itself)

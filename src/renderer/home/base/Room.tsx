@@ -4,16 +4,20 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Out, RoomThing, RoomView } from "../../../main/friends";
 import { boundsOf, startShapes, type Shape } from "../../../main/roomBoard";
+import { takeLanding, type ScreenAsk } from "../../landing";
 import MathText from "../../MathText";
+import type { Sketch } from "../../kit/types";
 import Board, { type BoardHandle, type Picked } from "./Board";
-import { pictureOf } from "./boardDraw";
+import { around, pictureOf } from "./boardDraw";
 import FilePanel, { docOf } from "./FilePanel";
 import { blobOf, FILE_TYPES, pasted, readFile, type Ready } from "./files";
-import { forgetBoard, newId, useBoard } from "./boardSync";
+import { forgetBoard, newId, type Thing, useBoard } from "./boardSync";
 import { Glyph, ToolBar, type Use } from "./BoardTools";
 import { findChats, newest, has, type PastChat } from "./chats";
 import { joined, Speaking, useDictation } from "./Dictate";
 import { abouts, fitOf, fromPast, isTeach, leftOver, nudge, onStage, splitOn, talkOf, teaching, timerEnd, topicOf, twinOf, type About, type Turn } from "./roomLogic";
+import { keepAsNote, pictureFrom } from "./Made";
+import { noteParts, noteWords, textOf as wordsOf, type Made } from "./madeList";
 import { Icon } from "./Shell";
 import TwoMilos, { MiloFigure } from "./TwoMilos";
 
@@ -98,7 +102,7 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
   const time = c && left(c.until, now), shown = c && `${c.code.slice(0, 3)}-${c.code.slice(3)}`;
   return (
     <section className="bx-work bx-code" aria-label="Your code">
-      <p className="bx-sub">Send this to {friend || "your friend"}. They press Friends, then Enter a code.</p>
+      <p className="bx-sub">Send this to {friend || "your friend"}. They press Screens, then Enter a code.</p>
       {time ? (
         <>
           <strong aria-label={`Code ${c!.code.split("").join(" ")}`}>{shown}</strong>
@@ -436,10 +440,13 @@ function BringIn({ M, chats, start, them, busy, onText, onCards }: { M: Milo; ch
   );
 }
 
+/** Something this screen is told to do from outside it: by Milo ("make me an image on my screen"), or by a click ("Put on my screen"). */
+export type Job = { id: number; keep?: boolean; /** then the way to bring a friend in */ friend?: boolean } & ({ k: "ask"; how: ScreenAsk["how"]; text: string } | { k: "put"; made: Made } | { k: "words"; title: string; text: string });
+export type JobDone = { id: number; ok: boolean; say: string };
 type Panel = null | { k: "make"; kind: keyof typeof MAKE } | { k: "teach" } | { k: "bring"; from: "chats" | "library"; q: string } | { k: "topic"; how: "teach" | "duet" | "explain" } | { k: "files"; list: Ready[] } | { k: "wrap" } | { k: "invite" };
 const CARD_W: Record<string, number> = { quiz: 520, problem: 480, cards: 420, guide: 460, teach: 480 };
 
-export function Room({ M, id, paused, chats, classes, start, onBring, onGone, onList, onKnock, onRecording }: { M: Milo; id: string; classes: ClassName[]; /** the first thing to do in here */ start?: "invite"; /** alone, and now a friend comes in: a room of the two of us, with these on its screen */ onBring: (r: RoomView, shapes: Shape[]) => Promise<string>; paused: boolean; /** my past chats, on this Mac: only what I pick goes in */ chats: PastChat[]; /** someone is at the door, or not any more */ onKnock: (on: boolean) => void; onGone: (why: string) => void; onList: () => void; onRecording: (on: boolean) => void }) {
+export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start, onBring, onGone, onList, onKnock, onRecording }: { M: Milo; id: string; job?: Job | null; onJob?: (d: JobDone) => void; /** this screen is up and can be used (null: not any more) */ onHere?: (r: { id: string; className: string; own: boolean } | null) => void; classes: ClassName[]; /** the first thing to do in here */ start?: "invite"; /** alone, and now a friend comes in: a room of the two of us, with these on its screen */ onBring: (r: RoomView, shapes: Shape[]) => Promise<string>; paused: boolean; /** my past chats, on this Mac: only what I pick goes in */ chats: PastChat[]; /** someone is at the door, or not any more */ onKnock: (on: boolean) => void; onGone: (why: string) => void; onList: () => void; onRecording: (on: boolean) => void }) {
   const [r, setR] = useState<RoomView | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [note, setNote] = useState("");
@@ -571,6 +578,22 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
     const x = r && leftOver(r.things, Date.now(), tidied.current);
     if (x) (tidied.current.add(x), void M.friends({ do: "take", room: id, item: x }).catch(() => null));
   }, [r, M, id]);
+  // up and ready: said once, and what it was told to do from outside is done once
+  const up = !!r && sync.ready, seenR = useRef(r);
+  seenR.current = r;
+  const here = useRef(onHere);
+  here.current = onHere;
+  useEffect(() => {
+    if (!up) return;
+    here.current?.({ id, className: seenR.current!.className, own: !!seenR.current!.alone });
+    return () => here.current?.(null);
+  }, [up, id]);
+  const runJob = useRef<(j: Job) => Promise<void>>(async () => {}), ranJob = useRef(0);
+  useEffect(() => {
+    if (!up || !job || ranJob.current === job.id) return;
+    ranJob.current = job.id;
+    void runJob.current(job);
+  }, [up, job?.id]);
   const ends = r ? timerEnd(r.things, clock) : null, ran = useRef(0);
   useEffect(() => {
     if (ends) ran.current = Date.now() + ends.left;
@@ -706,6 +729,12 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
       putUp(x.w, x.h, (px, py) => [{ t: "img", x: px, y: py, w: x.w, h: x.h, src: x.src }]);
       setPic(null);
     }
+    // "... and save it to my notes", or only that: the screen can do it itself (he can't, from in here)
+    const l = alone && !pic ? takeLanding(text) : null;
+    if (l?.keep === "notes" || (l && !l.text && l.keep)) {
+      setAsk("");
+      return void runJob.current({ id: Date.now(), k: "ask", how: l.text ? "ask" : "keep", text: l.text, keep: true });
+    }
     const words = text || "What do you see in this picture?";
     if (!(await act("say", { do: "say", text: /\bmilo\b/i.test(words) ? words : `Milo, ${words}` }))) return;
     setAsk((a) => (a.trim() === text ? "" : a)); // (what they typed since stays)
@@ -720,6 +749,88 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
   const makeIt = async (kind: keyof typeof MAKE) => {
     const ok = kind === "problem" ? await act("add", { do: "piece", kind, title: "", text: about }) : await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: about, from: wordsHere().slice(0, 40_000), alone, className: r.className, topic: r.topic });
     if (ok) close();
+  };
+  /** What came up on the screen since `had`, once he is done putting it there. */
+  const newOnes = async (had: ReadonlySet<string>) => {
+    for (let i = 0; i < 100 && live.current; i++) {
+      await new Promise((go) => setTimeout(go, 300));
+      const l = syncRef.current.list.filter((t) => t.who === "milo" && !had.has(t.id));
+      if ((l.length && !syncRef.current.coming) || (!l.length && i > 12)) return l;
+    }
+    return [];
+  };
+  runJob.current = async (j) => {
+    const over = (ok: boolean, say: string) => {
+      if (ok && j.keep) flash(say);
+      else if (!ok) setNote(say);
+      if (j.friend && ok) setPanel(alone ? { k: "invite" } : null);
+      onJob?.({ id: j.id, ok, say });
+    };
+    const cls = r.className;
+    if (j.k === "words") return bring(j.title, j.text), over(true, "It's on your screen.");
+    if (j.k === "put") {
+      const m = j.made;
+      if (m.app === "note") {
+        const n = (await M.kit.notes().catch(() => [])).find((x: { id: string }) => x.id === m.id) as { title: string; body: string } | undefined;
+        if (!n) return over(false, "I couldn't find that one.");
+        if (noteWords(n.body)) bring(n.title, noteWords(n.body));
+        for (const p of noteParts(n.body)) if ("pic" in p) await putPicture(p.pic);
+        return over(true, "It's on your screen.");
+      }
+      if (m.app === "sketch") return (await putPicture(m.id)) ? over(true, "It's on your screen.") : over(false, "I couldn't put that picture up.");
+      const it = (await M.lib.list({ classId: "all", app: m.app }).catch(() => [])).find((x) => x.id === m.id);
+      if (!it) return over(false, "I couldn't find that one.");
+      if (m.app === "study" && (await act("add", { do: "share", id: `s:${m.id}` }))) return over(true, "It's on your screen.");
+      setNote("");
+      bring(it.title, wordsOf(m.app, it.data));
+      return over(true, "It's on your screen.");
+    }
+    /** What came up, into the notes: the words, and a picture of it. */
+    const toNotes = async (l: Thing[], said: string, fallback: string) => {
+      const b = l.length ? around(l.map((t) => boundsOf(t.data))) : null, words = l.flatMap((t) => ("text" in t.data && t.data.text?.trim() ? [t.data.text] : [])).join("\n");
+      const img = b ? await pictureOf(l, { x: b.x - 24, y: b.y - 24, w: b.w + 48, h: b.h + 48 }, 1100).catch(() => undefined) : undefined;
+      const title = (l.find((t) => t.data.t === "text" && t.data.s >= 28)?.data as { text?: string } | undefined)?.text?.split("\n")[0] || fallback.slice(0, 1).toUpperCase() + fallback.slice(1, 80);
+      const pic = img && img.length < 390_000 ? await M.lib.save({ app: "sketch", title, classId, data: { title, say: said, graph: null, svg: null, image_prompt: null, img } }).catch(() => null) : null;
+      return keepAsNote(M, { title, className: classId ? cls : "", text: [said, words].filter(Boolean).join("\n\n"), ...(pic ? { pic: pic.id } : {}) });
+    };
+    const notes = `your ${classId ? cls : "General"} notes`;
+    if (j.how === "keep") {
+      // what he showed last, or all of it when he showed nothing
+      const l = syncRef.current.list, last = l.filter((t) => t.who === "milo" && t.m).at(-1)?.m?.batch, some = last ? l.filter((t) => t.m?.batch === last) : l.filter((t) => t.data.t !== "card");
+      if (!some.length) return over(false, "There's nothing on the screen to save yet.");
+      const n = await toNotes(some, last ? seenR.current!.lines.filter((x) => x.who === "milo").at(-1)?.body ?? "" : "", r.topic || `${cls} screen`);
+      return over(!!n, n ? `Saved to ${notes}.` : "I couldn't save it. Try again.");
+    }
+    if (paused) return over(false, "I'm paused right now.");
+    const had = new Set(syncRef.current.list.map((t) => t.id)), things = new Set(seenR.current!.things.map((t) => t.id));
+    if (j.how === "ask" || j.how === "teach") {
+      // (one answer at a time: the last one may still be coming up)
+      for (let i = 0; i < 40 && doing.current.has("milo"); i++) await new Promise((go) => setTimeout(go, 500));
+      if (!(await act("say", { do: "say", text: `Milo, ${j.text}` }))) return over(false, "I couldn't do that on the screen. Try again.");
+      const lines = seenR.current!.lines.length;
+      await milo(j.how);
+      const said = seenR.current!.lines.slice(lines).filter((l) => l.who === "milo").at(-1)?.body ?? "";
+      const l = await newOnes(had);
+      if (!said && !l.length) return over(false, "I couldn't do that on the screen. Try again.");
+      if (!j.keep) return over(true, l.length ? "It's on your screen." : said);
+      const n = await toNotes(l, said, j.text);
+      return over(true, n ? `It's on your screen, and saved in ${notes}.` : "It's on your screen, but I couldn't save it to your notes. Try again.");
+    }
+    const kind = j.how, ok = await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: j.text, from: wordsHere().slice(0, 40_000), alone, className: cls, topic: r.topic });
+    const t = seenR.current!.things.find((x) => !things.has(x.id));
+    if (!ok || !t) return over(false, "I couldn't make that just now. Try again.");
+    if (!j.keep) return over(true, `${t.title} is on your screen.`);
+    const cards = (Array.isArray(t.data.cards) ? t.data.cards : []) as { front?: string; back?: string }[], qs = (Array.isArray(t.data.questions) ? t.data.questions : []) as { q?: string; options?: string[] }[];
+    const text = String(t.data.text ?? "") || cards.map((c) => `- ${c.front}: ${c.back}`).join("\n") || qs.map((x, i) => `${i + 1}. ${x.q}\n${(x.options ?? []).map((o) => `- ${o}`).join("\n")}`).join("\n\n");
+    const n = await keepAsNote(M, { title: t.title, className: classId ? cls : "", text });
+    over(true, n ? `It's on your screen, and saved in ${notes}.` : "It's on your screen, but I couldn't save it to your notes. Try again.");
+  };
+  const putPicture = async (libId: string): Promise<boolean> => {
+    const it = (await M.lib.list({ classId: "all", app: "sketch" }).catch(() => [])).find((x) => x.id === libId), p = it && (await pictureFrom(it.data as Sketch));
+    if (!it || !p) return false;
+    const w = Math.min(640, p.w), h = Math.round((p.h / p.w) * w);
+    putUp(w, h, (x, y) => [{ t: "img", x, y, w, h, src: p.src, text: `${it.title}. ${wordsOf("sketch", it.data)}`.trim() }]);
+    return true;
   };
   const flash = (t: string) => (setDone(t), window.setTimeout(() => setDone(""), 3000));
   const wordsHere = () => sync.list.flatMap((t) => (t.data.t === "doc" ? [`${t.data.title}\n${t.data.text}`] : "text" in t.data && t.data.text?.trim() ? [t.data.text] : [])).concat(all.filter((t) => t.kind === "guide" && !isTeach(t)).map((t) => `${t.title}\n${String(t.data.text ?? "")}`)).join("\n\n");
@@ -984,7 +1095,7 @@ export function Room({ M, id, paused, chats, classes, start, onBring, onGone, on
       )}
       {sync.ready && !sync.list.length && !panel && pick.kind === "move" && (
         <div className="br-empty">
-          <h2>{memory ? "Welcome back" : friend ? `This screen is yours and ${friend}'s` : left2 ? "Your friend left. The screen is still yours." : "Your open screen"}</h2>
+          <h2>{memory ? "Welcome back" : friend ? `This screen is yours and ${friend}'s` : left2 ? "Your friend left. The screen is still yours." : "Your screen"}</h2>
           <p>Draw, write, drop in a file, or ask Milo to show you something.</p>
           <div>
             <button onClick={() => use("picture")}>Add a file</button>

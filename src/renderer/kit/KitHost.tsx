@@ -33,6 +33,10 @@ export type KitHandle = {
   /** context: material to work from (the section of a study guide just taught), kept apart from the request */
   open: (app: KitApp, request?: string, context?: string) => void;
   close: () => void;
+  /** Something saved, by its id, in the app it was made with. */
+  openSaved: (id: string) => void;
+  /** Is this about finding something saved ("open my last sketch"), not making something? */
+  browses: (text: string) => boolean;
   current: () => KitApp | null;
   /** Unmistakable speech for the open app (instant). Returns true if handled. */
   voice: (text: string) => boolean;
@@ -814,6 +818,13 @@ const KitHost = forwardRef<KitHandle, {
   };
   useImperativeHandle(ref, () => ({
     open,
+    browses: (text) => !!parseBrowse(text),
+    openSaved: (id) =>
+      void window.milo.lib.list({ classId: "all" }).then((xs) => {
+        const it = xs.find((x) => x.id === id);
+        if (it) openItem(it);
+        else void p.say("I couldn't find that one.");
+      }),
     today: (classId, size) => void (classId ? today(classId, size) : showToday()),
     lesson: (q) => (q.id ? goLesson(q.id, !!q.over, "home") : q.classId && q.topic ? teach(q.classId, { kind: "topic", id: q.topic, title: q.topic }, "home") : undefined),
     close: () => {

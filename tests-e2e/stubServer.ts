@@ -56,13 +56,18 @@ export const STUB_QUIZ = { title: "Smoke quiz", questions: [{ q: "What is 1 + 1?
 /** What the stand-in brain answers for one Messages API request. */
 /** What Milo shows on the open screen in Friends. */
 const STUB_BOARD = { say: STUB_REPLY, show: [{ who: "a", do: "title", text: "Bar charts" }, { who: "b", do: "boxes", boxes: [{ id: "a", text: "One group", col: 0, row: 0 }, { id: "b", text: "One bar", col: 1, row: 0 }], arrows: [{ from: "a", to: "b", text: "" }] }] };
-export function answer(req: { tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
+/** A drawing he makes. */
+export const STUB_SKETCH = { title: "Smoke cell", say: "Here's the smoke cell.", graph: null, svg: '<svg viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg"><circle cx="200" cy="150" r="90" fill="none" stroke="#8b6cff" stroke-width="4"/><text x="200" y="155" text-anchor="middle" fill="#fff">Cell</text></svg>', image_prompt: null };
+export function answer(req: { messages?: unknown; tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
   const tools = Array.isArray(req.tools) ? req.tools : [];
+  // (one line is routed as the real one would: a drawing)
+  if (tools.some((t) => t.name === "route") && /draw me a cell/i.test(JSON.stringify(Array.isArray(req.messages) ? req.messages.at(-1) : ""))) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "kit", app: "sketch", request: "draw me a cell" } }];
   if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
   if (tools.some((t) => t.name === "doc_plan")) return [{ type: "tool_use", id: "toolu_smoke_plan", name: "doc_plan", input: STUB_PLAN }];
   // (a Friends room's quiz: two questions)
   if (tools.some((t) => t.name === "make")) return [{ type: "tool_use", id: "toolu_smoke_make", name: "make", input: STUB_QUIZ }];
   if (tools.some((t) => t.name === "board")) return [{ type: "tool_use", id: "toolu_smoke_board", name: "board", input: STUB_BOARD }];
+  if (tools.some((t) => t.name === "sketch")) return [{ type: "tool_use", id: "toolu_smoke_sketch", name: "sketch", input: STUB_SKETCH }];
   if (tools.length) {
     const forced = req.tool_choice?.type === "tool" ? req.tool_choice.name : undefined;
     const t = tools.find((x) => x.name === forced) ?? tools[0];
