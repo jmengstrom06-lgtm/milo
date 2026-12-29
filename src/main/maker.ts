@@ -11,7 +11,7 @@ import { ownVoice } from "./ownVoice";
 import { findSources, writePaper, type PaperProgress, type Source } from "./paper";
 import { citeList, mlaDate, parsePaperAsk, styleFrom, wordsFrom, type PaperAsk } from "./paperFormat";
 import { readGrid, type Grid } from "./sheetMath";
-import { streamTool } from "./toolStream";
+import { streamTool, TOO_LONG } from "./toolStream";
 
 export type MakeKind = "doc" | "slides" | "sheet" | "code";
 export type MadeThing = { app: "doc"; data: Doc } | { app: "slides"; data: Deck } | { app: "sheet"; data: SheetData };
@@ -143,7 +143,7 @@ async function write<T>(body: Record<string, unknown>, tool: string, c: MakeCtx,
   const r = await streamTool<T>(body, tool, told, c.signal, { eager: true });
   if (r.ok || c.signal.aborted) return r;
   bb("make", "stream_failed", { tool, why: r.text.slice(0, 120) });
-  if (/limit|credits|paused/i.test(r.text)) return r;
+  if (r.text === TOO_LONG || /limit|credits|paused/i.test(r.text)) return r; // (asking the same again gives the same)
   return callTool<T>(body, tool, undefined, c.signal);
 }
 const STOPPED = "Okay, I stopped.";
@@ -188,7 +188,7 @@ async function makePaper(a: MakeAsk, p: PaperAsk, c: MakeCtx): Promise<Out> {
   const role: Record<string, Block["t"]> = { heading: "h1", body: "p" };
   const doc = readDoc(tidy({ kind: a.kind, look: p.style, title: r.title, head: headFor(p.style, c), blocks: r.paras.filter((x) => role[x.role]).map((x) => ({ t: role[x.role], text: x.text })), cites: r.cites }));
   if (!doc) return { ok: false, text: "It came back empty. Ask me again." };
-  const n = docCount(doc), say = `“${doc.title}”: about ${Math.round(n / 10) * 10} words in ${p.style} format${r.cites.length ? `, with ${r.cites.length} real source${r.cites.length === 1 ? "" : "s"}` : ". I couldn't find sources I trust, so nothing is cited"}.${spotLine(doc)} Read it over and make it yours.`;
+  const n = docCount(doc), say = `“${doc.title}”: about ${Math.round(n / 10) * 10} words in ${p.style} format${r.cites.length ? `, with ${r.cites.length} real source${r.cites.length === 1 ? "" : "s"}` : r.sources ? ". The sources I found aren't used in it, so nothing is cited" : ". I couldn't find sources I trust, so nothing is cited"}.${r.missing ? ` I couldn't write ${r.missing === 1 ? "one part" : `${r.missing} parts`}: ${r.missing === 1 ? "it's" : "they're"} marked in yellow. Ask me to write ${r.missing === 1 ? "it" : "them"}.` : ""}${spotLine(doc)} Read it over and make it yours.`;
   return { ok: true, made: { app: "doc", data: { ...doc, say } }, title: doc.title, say };
 }
 /** How many slides: what they said, about one a minute for a talk, else eight. (pure) */
@@ -236,7 +236,7 @@ async function makeDeck(a: MakeAsk, c: MakeCtx): Promise<Out> {
   return { ok: true, made: { app: "slides", data: { ...d, say } }, title: d.title, say };
 }
 const byLine = (c: MakeCtx) => [c.name || "[YOUR NAME]", c.course, dateLine("", c.now)].filter(Boolean).join("  ·  ");
-const sorry = (t: string) => (/limit|credits|overloaded|moment|paused|key/i.test(t) && t.length < 200 ? t : "I couldn't finish it. Try again in a moment.");
+const sorry = (t: string, change = false) => (t === TOO_LONG ? (change ? "That's too much to change in one go. Ask for one part at a time, like “fix the grammar in the first three paragraphs”." : "That came out too long to finish. Ask for a shorter one, or one part at a time.") : /limit|credits|overloaded|moment|paused|key/i.test(t) && t.length < 200 ? t : "I couldn't finish it. Try again in a moment.");
 
 async function makeDocument(a: MakeAsk, c: MakeCtx): Promise<Out> {
   const m = material(c, a.text), style = /\b(?:mla|apa|chicago|turabian)\b/i.test(a.text) ? styleFrom(a.text) : "", words = /\d\s*(?:-|\s)?(?:words?|pages?)|\b(?:one|two|three|four|five)[\s-]pages?/i.test(a.text) ? wordsFrom(a.text) : 0;
@@ -274,10 +274,13 @@ function toSheet(v: Record<string, unknown>): SheetData | null {
   const chart = ch && ["bar", "line", "pie"].includes(String(ch.kind)) && col(ch.x) && col(ch.y) ? { kind: ch.kind as "bar", x: col(ch.x)!, y: col(ch.y)! } : null;
   return { ...g, title: String(v.title ?? "").trim().slice(0, 160) || "Spreadsheet", say: String(v.say ?? "").trim().slice(0, 400), chart };
 }
+const sheetWords = (now: SheetData) => JSON.stringify({ title: now.title, columns: now.columns, formats: now.fmt, rows: now.rows.map((r, i) => r.map((v, j) => (now.f?.[`${i},${j}`] !== undefined ? `=${now.f[`${i},${j}`]}` : v))), chart: now.chart ?? null });
+/** He gives all of it back when he changes it: past this it wouldn't fit, and rows would be gone. (pure) */
+export const tooBigToChange = (d: SheetData): boolean => sheetWords(d).length > 24_000;
 async function makeSheet(a: MakeAsk, c: MakeCtx, now?: SheetData): Promise<Changed> {
   const m = material(c, a.text);
   c.step(now ? "Changing the spreadsheet" : "Building the spreadsheet");
-  const shownNow = now ? `\n\n<material name="the spreadsheet as it is, row 1 is the header">\n${fence(JSON.stringify({ title: now.title, columns: now.columns, formats: now.fmt, rows: now.rows.map((r, i) => r.map((v, j) => (now.f?.[`${i},${j}`] !== undefined ? `=${now.f[`${i},${j}`]}` : v))), chart: now.chart ?? null })).slice(0, 60_000)}\n</material>\nGive back the whole spreadsheet with only what they asked changed.` : "";
+  const shownNow = now ? `\n\n<material name="the spreadsheet as it is, row 1 is the header">\n${fence(sheetWords(now))}\n</material>\nGive back the whole spreadsheet with only what they asked changed.` : "";
   const r = await write<Record<string, unknown>>(
     {
       model: models.smart(), max_tokens: 12_000,
@@ -288,12 +291,13 @@ async function makeSheet(a: MakeAsk, c: MakeCtx, now?: SheetData): Promise<Chang
     SHEET_TOOL.name, c, () => {}
   );
   if (c.signal.aborted) return { ok: false, text: STOPPED };
-  if (!r.ok) return { ok: false, text: sorry(r.text) };
+  if (!r.ok) return { ok: false, text: sorry(r.text, !!now) };
   if (now && String(r.data.answer ?? "").trim() && !(Array.isArray(r.data.rows) && r.data.rows.length)) return { ok: true, answer: noDash(String(r.data.answer).trim()) };
   const d = toSheet({ ...tidy(r.data), rows: r.data.rows });
   if (!d || !d.rows.length) return { ok: false, text: "The spreadsheet came back empty. Ask me again." };
   if (now) d.was = { ...now, was: undefined } as SheetData;
-  return { ok: true, made: { app: "sheet", data: d }, title: d.title, say: d.say || "Here's your spreadsheet." };
+  const fewer = !now ? "" : d.rows.length < now.rows.length ? ` It has ${d.rows.length} rows now. It had ${now.rows.length}.` : d.columns.length < now.columns.length ? ` It has ${d.columns.length} columns now. It had ${now.columns.length}.` : "";
+  return { ok: true, made: { app: "sheet", data: d }, title: d.title, say: `${d.say || "Here's your spreadsheet."}${fewer}` };
 }
 async function makeCode(a: MakeAsk, c: MakeCtx): Promise<Out> {
   const m = material(c, a.text);
@@ -333,7 +337,7 @@ const CHANGE_DOC = {
       ops: {
         type: "array",
         description: "In the numbers shown, which never shift while you work.",
-        items: { type: "object", properties: { op: { type: "string", enum: ["set", "add", "remove", "move", "title", "look", "head"], description: "set: new words (text) or a new block for number n. add: blocks after number `after` (0 = at the start). remove: n, or n to `to`. move: n to right after `after`. title: text. look: MLA, APA, Chicago, plain, resume or letter. head: the name lines." }, n: { type: "number" }, to: { type: "number" }, after: { type: "number" }, text: { type: "string" }, block: BLOCK, blocks: { type: "array", items: BLOCK }, look: { type: "string" }, lines: { type: "array", items: { type: "string" } } }, required: ["op"] },
+        items: { type: "object", properties: { op: { type: "string", enum: ["set", "add", "remove", "move", "title", "look", "head"], description: "set: new words (text) or a new block for number n. add: blocks after number `after` (0 = at the start), also where one was removed. remove: n, or n to `to`. move: n to right after `after`. title: text. look: MLA, APA, Chicago, plain, resume or letter. head: the name lines." }, n: { type: "number" }, to: { type: "number" }, after: { type: "number" }, text: { type: "string" }, block: BLOCK, blocks: { type: "array", items: BLOCK }, look: { type: "string" }, lines: { type: "array", items: { type: "string" } } }, required: ["op"] },
       },
       say: { type: "string", description: "One or two short plain sentences: what you changed and where." },
     },
@@ -347,12 +351,13 @@ const CHANGE_DECK = {
     type: "object",
     properties: {
       answer: CHANGE_DOC.input_schema.properties.answer, cant: CHANGE_DOC.input_schema.properties.cant,
-      ops: { type: "array", description: "In the numbers shown, which never shift while you work.", items: { type: "object", properties: { op: { type: "string", enum: ["set", "add", "remove", "move", "theme", "title", "by"], description: "set: the whole slide n, new. add: one slide after number `after` (0 = first). remove: n, or n to `to`. move: n to right after `after`." }, n: { type: "number" }, to: { type: "number" }, after: { type: "number" }, slide: SLIDE, theme: { type: "string", enum: [...THEMES] }, text: { type: "string" } }, required: ["op"] } },
+      ops: { type: "array", description: "In the numbers shown, which never shift while you work.", items: { type: "object", properties: { op: { type: "string", enum: ["set", "add", "remove", "move", "theme", "title", "by"], description: "set: the whole slide n, new. add: one slide after number `after` (0 = first), also where one was removed. remove: n, or n to `to`. move: n to right after `after`." }, n: { type: "number" }, to: { type: "number" }, after: { type: "number" }, slide: SLIDE, theme: { type: "string", enum: [...THEMES] }, text: { type: "string" } }, required: ["op"] } },
       say: CHANGE_DOC.input_schema.properties.say,
     },
     required: ["ops", "say"],
   },
 };
+const READS = 160_000; // characters of it he is shown
 type Change = { answer?: string; cant?: string; ops?: unknown[]; say?: string };
 /** `redo`: the same change on how it is by now. null: what it touches was changed meanwhile. */
 export type Changed = (Out & { redo?: (now: unknown) => MadeThing | null }) | { ok: true; answer: string };
@@ -371,6 +376,7 @@ export async function changeThing(app: "doc" | "slides" | "sheet", data: unknown
   try {
     if (app === "sheet") {
       const now = toSheet((data ?? {}) as Record<string, unknown>);
+      if (now && tooBigToChange(now)) return { ok: false, text: `That spreadsheet is too big for me to change by myself (${now.rows.length} rows). Open it and click any cell to change it.` };
       return now ? await makeSheet({ what: "sheet", kind: "spreadsheet", text: ask }, c, now) : { ok: false, text: "I couldn't open that spreadsheet." };
     }
     const doc = app === "doc" ? readDoc(data) : null, deck = app === "slides" ? readDeck(data) : null, m = material({ ...c, from: undefined }, ask, 40_000);
@@ -378,20 +384,23 @@ export async function changeThing(app: "doc" | "slides" | "sheet", data: unknown
     c.step(doc ? "Going through it" : "Going through the slides");
     const tool = doc ? CHANGE_DOC : CHANGE_DECK;
     const it = doc ? `Title: ${doc.title}\nLook: ${doc.look}\nName lines: ${JSON.stringify(doc.head)}\nWords: ${docCount(doc)}\n${doc.look === "own" ? "This is the student's own Word file. Its formatting is kept: give plain words, no ** or *. Pictures, charts and code cannot be put into it: if that is all they want, say so in cant and offer a new document with it.\n" : ""}${doc.cites?.length ? `Its source list (made for you, never write one):\n${citeList(doc.cites, doc.look === "APA" ? "APA" : doc.look === "Chicago" ? "Chicago" : "MLA").join("\n")}\n` : ""}\n${numbered(doc)}` : `Title: ${deck!.title}\nTheme: ${deck!.theme}\nBy: ${deck!.by}\n\n${deck!.slides.map((s, i) => `${i + 1} ${JSON.stringify({ ...s, src: s.src ? "(a picture, stays unless you set another)" : undefined })}`).join("\n")}`;
+    const partly = it.length > READS ? ` It's very long, so I only read the first ${Math.floor((READS / it.length) * 100)}% of it.` : "";
     const r = await write<Change>(
-      { model: models.smart(), max_tokens: 15_000, system: `You are Milo. You change a ${doc ? doc.kind : deck!.kind === "slides" ? "set of slides" : deck!.kind} for a college student, exactly as they ask.\n${KEEP}${doc ? ownVoice() : ""}`, tools: [tool], messages: [{ role: "user", content: content(`${about(c)}\n\n${m.text}\n\n<material name="the ${doc ? "document" : "slides"}">\n${fence(it.slice(0, 160_000))}\n</material>\n\nWhat the student asked for: ${ask}`, m.pics) }] },
+      { model: models.smart(), max_tokens: 15_000, system: `You are Milo. You change a ${doc ? doc.kind : deck!.kind === "slides" ? "set of slides" : deck!.kind} for a college student, exactly as they ask.\n${KEEP}${doc ? ownVoice() : ""}`, tools: [tool], messages: [{ role: "user", content: content(`${about(c)}\n\n${m.text}\n\n<material name="the ${doc ? "document" : "slides"}">\n${fence(it.slice(0, READS))}\n</material>\n\nWhat the student asked for: ${ask}`, m.pics) }] },
       tool.name, c, (j) => { const n = (j.match(/"op"\s*:/g) ?? []).length; if (n) c.step(n === 1 ? "Making the change" : `Making ${n} changes`); }
     );
     if (c.signal.aborted) return { ok: false, text: STOPPED };
-    if (!r.ok) return { ok: false, text: sorry(r.text) };
+    if (!r.ok) return { ok: false, text: sorry(r.text, true) };
     const x = tidy(r.data), ops = Array.isArray(x.ops) ? x.ops : [];
     if (!ops.length) return x.answer?.trim() ? { ok: true, answer: x.answer.trim() } : { ok: false, text: x.cant?.trim() || x.say?.trim() || "I didn't find anything to change." };
-    const say = x.say?.trim().slice(0, 500) || "Changed.";
+    let missed = 0;
+    const said = x.say?.trim().slice(0, 500) || "Changed.", skip = () => void missed++;
+    const sayNow = () => `${said}${missed ? ` ${missed === 1 ? "One change had" : `${missed} changes had`} no place to go, so check that nothing is missing.` : ""}${partly}`;
     if (doc) {
-      const next = changeDoc(doc, ops as DocOp[], m.pics);
+      const next = changeDoc(doc, ops as DocOp[], m.pics, skip), say = sayNow();
       return next ? { ok: true, made: { app: "doc", data: { ...next, say } }, title: next.title, say, redo: (v) => { const cur = readDoc(v), l = ops as DocOp[], out = cur && untouched(doc.blocks, cur.blocks, l) ? changeDoc(cur, l, m.pics) : null; return out && { app: "doc", data: { ...out, say } }; } } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
     }
-    const next = changeDeck(deck!, ops as DeckOp[], m.pics);
+    const next = changeDeck(deck!, ops as DeckOp[], m.pics, skip), say = sayNow();
     return next ? { ok: true, made: { app: "slides", data: { ...next, say: say + cutLine(next) } }, title: next.title, say: say + cutLine(next), redo: (v) => { const cur = readDeck(v), l = ops as DeckOp[], out = cur && untouched(deck!.slides, cur.slides, l) ? changeDeck(cur, l, m.pics) : null; return out && { app: "slides", data: { ...out, say: say + cutLine(out) } }; } } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
   } catch (e) {
     if (c.signal.aborted) return { ok: false, text: STOPPED };
@@ -426,8 +435,8 @@ export function notesFor<N extends NoteLike>(ask: string, course: string, all: N
   return { notes: l.slice(0, 6) };
 }
 /** A file the student added, as something to change: their Word file keeps its places, anything else is its words. (pure) */
-export function docFromFile(f: KeptFile, blocks: Block[] | null): Doc | null {
+export function docFromFile(f: KeptFile, blocks: Block[] | null, cut?: (what: string) => void): Doc | null {
   const name = f.title.replace(/\.(docx?|rtf|odt|txt|md|pdf|html?|pptx)$/i, "");
   if (blocks?.length) return readDoc({ kind: "document", look: "own", title: name, head: [], blocks, from: { id: f.id, name: f.title } });
-  return f.parts.length ? docFromWords(name, f.parts.map((p) => p.text).join("\n\n")) : null;
+  return f.parts.length ? docFromWords(name, f.parts.map((p) => p.text).join("\n\n"), {}, cut) : null;
 }

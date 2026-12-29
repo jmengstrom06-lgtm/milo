@@ -1,3 +1,4 @@
+import { resetsAt } from "./limitWords";
 import { log as bb } from "./blackbox";
 import { limited } from "./limiter";
 import { account, backend } from "./account";
@@ -31,7 +32,7 @@ async function viaBackend(audio: ArrayBuffer | Uint8Array): Promise<Heard> {
   try {
     const res = await backend("stt", { body: new Uint8Array(Buffer.from(audio as ArrayBuffer)), contentType: "audio/wav" });
     if (!res) return local();
-    if (res.status === 429) return { ok: false, text: "You've hit today's listening limit. Type to me instead, it resets at midnight." };
+    if (res.status === 429) return { ok: false, text: `You've hit today's listening limit. Type to me instead, it resets at ${resetsAt()}.` };
     if (!res.ok) {
       bb("ears", "backend_error", { status: res.status });
       return process.env.DEEPGRAM_API_KEY || process.env.ELEVENLABS_API_KEY ? local() : { ok: false, text: "I couldn't hear that. Try again?" };

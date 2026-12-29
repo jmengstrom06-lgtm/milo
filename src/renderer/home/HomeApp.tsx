@@ -581,8 +581,12 @@ export default function HomeApp() {
     asking(id, 150_000);
     const step = { text: using.length > 1 ? `Reading ${using.length} files` : `Reading ${using[0].title}`, at: Date.now(), state: "doing" as const, wait: true as const };
     setSteps([step]);
+    const run = -Date.now(); // (he can be stopped for as long as it takes)
+    filesOn.current.add(run);
     const r = await M.friends<{ text: string }>({ do: "file_ask", ids: using.map((f) => f.id), text, history: before.filter((m) => m.role !== "work").slice(-16).map((m) => ({ role: m.role, text: m.text })) }).catch(() => null);
+    filesOn.current.delete(run);
     setSteps((s) => s.filter((x) => x !== step));
+    if ((r as { stopped?: boolean } | null)?.stopped) return; // (whoever stopped him has said so)
     appendToChat({ role: "milo", text: r?.ok ? r.text : r?.text ?? "I couldn't answer that. Try again.", at: Date.now() }, id);
   };
   /** The files in the box become this chat's files: every question in it can use them. */
@@ -991,7 +995,7 @@ export default function HomeApp() {
   // he has said his answer since the last step: he is back, whatever the last step was
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
-  const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered));
+  const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || filesOn.current.size > 0 || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered)); // (a file can be quiet for longer than 45 seconds)
   busyNow.current = isOut || steps.length > 0 || filesOn.current.size > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
   const [screenOut, setScreenOut] = useState(false);
@@ -1081,6 +1085,13 @@ export default function HomeApp() {
     M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due } });
   };
   const stopAll = () => {
+    if (base) {
+      // the same word they would say: everything he is making, reading, drawing or looking up ends, and he says so once
+      finishSteps("Stopped");
+      filesOn.current.clear();
+      void M.jobStop();
+      return M.home.route("stop");
+    }
     M.stopResearch();
     M.stopTask();
     void M.jobStop();
@@ -1205,10 +1216,7 @@ export default function HomeApp() {
         picked={deployPick}
         onStart={(k: Kind, i) => startItem(k, i)}
         out={isOut ? doing || "He's out working" : null}
-        onStop={() => {
-          stopAll();
-          if (sweep) M.home.route("stop"); // the homework runs in the overlay: the same word the student would say
-        }}
+        onStop={stopAll}
         doc={paper?.url ? () => M.openUrl(paper.url!) : null}
         done={progress || null}
         onWatch={place === "chat" ? () => endRef.current?.scrollIntoView({ block: "end" }) : chat?.messages.length || steps.length ? () => go("chat") : paper?.url ? () => M.openUrl(paper.url!) : null}

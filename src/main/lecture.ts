@@ -203,9 +203,27 @@ const NOTES_TOOL = {
   },
 };
 
+type Finished = { ok: boolean; text: string; /** nothing is lost, and it is worth another try */ later?: true; lectureId?: string; needsClass?: boolean; noteId?: string; studyId?: string; minutes?: string; title?: string; flashcards?: number; alerts?: number };
+const finishing = new Map<string, Promise<Finished>>(); // (never the same class twice at once: that would be two notes)
+let again: NodeJS.Timeout | null = null, tries = 0;
+/** "I'll finish it when I can": tried again after 10 minutes, then less and less often, for as long as Milo is on. */
+function tryLater() {
+  if (again) return;
+  again = setTimeout(() => {
+    again = null;
+    if (isPaused()) return tryLater();
+    void finishLeftovers().then((n) => void (n && (tries = 0)), () => {});
+  }, Math.min(120, 10 * 2 ** tries++) * 60_000);
+  again.unref?.();
+}
 /** Class is over: finish every transcript, make the notes and flashcards, file them, delete the audio. */
-export async function finishLecture(id = current?.id): Promise<{ ok: boolean; text: string; lectureId?: string; needsClass?: boolean; noteId?: string; studyId?: string; minutes?: string; title?: string; flashcards?: number; alerts?: number }> {
-  if (!id) return { ok: false, text: "I wasn't listening to a class." };
+export function finishLecture(id = current?.id): Promise<Finished> {
+  if (!id) return Promise.resolve({ ok: false, text: "I wasn't listening to a class." });
+  const now = finishing.get(id) ?? finish(id).then((r) => (r.later && tryLater(), r)).finally(() => finishing.delete(id));
+  finishing.set(id, now);
+  return now;
+}
+async function finish(id: string): Promise<Finished> {
   const m = current?.id === id ? current : readMeta(id);
   if (!m) return { ok: false, text: "I couldn't find that lecture." };
   if (current?.id === id) {
@@ -230,7 +248,7 @@ export async function finishLecture(id = current?.id): Promise<{ ok: boolean; te
   const words = transcript.split(/\s+/).filter(Boolean).length;
   const length = minutesText(m.endedAt - m.startedAt);
   bb("lecture", "transcript", { chunks: m.chunks, missing, words });
-  if (missing) return { ok: false, text: `I saved the whole class, but couldn't turn ${missing} part${missing > 1 ? "s" : ""} into text yet (no internet?). I'll finish it when I can.` };
+  if (missing) return { ok: false, later: true, text: `I saved the whole class, but couldn't turn ${missing} part${missing > 1 ? "s" : ""} into text yet (no internet?). I'll finish it when I can.` };
   if (words < 40) {
     m.done = true;
     writeMeta(m);
@@ -248,10 +266,12 @@ export async function finishLecture(id = current?.id): Promise<{ ok: boolean; te
     },
     NOTES_TOOL.name
   );
-  if (!r.ok) return { ok: false, text: `I have the full transcript, but couldn't make notes yet: ${r.text}` };
+  if (!r.ok) return { ok: false, later: true, text: `I have the full transcript, but couldn't make notes yet: ${r.text}` };
   const n = { ...r.data, sections: r.data.sections ?? [], key_terms: r.data.key_terms ?? [], exam_alerts: r.data.exam_alerts ?? [], flashcards: r.data.flashcards ?? [], questions: r.data.questions ?? [] };
   const date = new Date(m.startedAt).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const note = addNote({ title: `${n.title}${m.course ? "" : ""}`, course: m.course || "General", body: notesText(n, { course: m.course, date, length }, transcript) });
+  // not on the disk: the class isn't done, and its recording stays
+  if (!note) return { ok: false, later: true, text: "I made your notes, but couldn't save them on this Mac. It may be full. I kept the recording and I'll try again." };
   const study = !n.flashcards.length
     ? null
     : saveItem({
@@ -272,7 +292,7 @@ export async function finishLecture(id = current?.id): Promise<{ ok: boolean; te
   // the audio's job is done: delete it (the transcript is in the note)
   if (!m.keepAudio) for (let i = 0; i < m.chunks; i++) fs.rmSync(path.join(dirOf(id), `chunk-${pad(i)}.wav`), { force: true });
   bb("lecture", "notes", { sections: n.sections.length, terms: n.key_terms.length, alerts: n.exam_alerts.length, cards: n.flashcards.length, words });
-  return { ok: true, text: "", lectureId: id, needsClass: !m.classId, noteId: note.id, studyId: study?.id, minutes: length, title: n.title, flashcards: n.flashcards.length, alerts: n.exam_alerts.length };
+  return { ok: true, text: "", lectureId: id, needsClass: !m.classId, noteId: note.id, studyId: study?.id, minutes: length, title: n.title, flashcards: study ? n.flashcards.length : 0, alerts: n.exam_alerts.length };
 }
 /** "Which class was that?" -> "stats": file the notes and flashcards there, and remember the time slot for next week. */
 export function fileLecture(lectureId: string, said: string): string | null {

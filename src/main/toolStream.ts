@@ -71,6 +71,8 @@ export function arrayClosed(partial: string, key: string): boolean {
   return false;
 }
 
+/** The answer was longer than there is room for: asking the same again gives the same. */
+export const TOO_LONG = "the answer was too long to finish";
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
 export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal, o: { /** hand every field over while it is being written */ eager?: boolean } = {}): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;
@@ -96,6 +98,7 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   let json = "";
   let idx = -1;
   let lastSent = 0;
+  let full = false; // he ran out of room before the end
   for (;;) {
     let value: Uint8Array | undefined;
     let done = false;
@@ -116,7 +119,7 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
         .map((l) => l.slice(5).trim())
         .join("");
       if (!data) continue;
-      let evt: { type: string; index?: number; content_block?: { type: string; name?: string }; delta?: { type: string; partial_json?: string }; error?: { message?: string } };
+      let evt: { type: string; index?: number; content_block?: { type: string; name?: string }; delta?: { type: string; partial_json?: string; stop_reason?: string }; error?: { message?: string } };
       try {
         evt = JSON.parse(data);
       } catch {
@@ -130,7 +133,8 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
           lastSent = json.length;
           onPartial(json);
         }
-      } else if (evt.type === "error") {
+      } else if (evt.type === "message_delta") full ||= evt.delta?.stop_reason === "max_tokens";
+      else if (evt.type === "error") {
         bb("stream", "error", { message: evt.error?.message?.slice(0, 160) });
         return { ok: false, text: evt.error?.message ?? "stream error" };
       }
@@ -142,7 +146,7 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   try {
     return { ok: true, data: JSON.parse(json || "{}") as T };
   } catch {
-    return { ok: false, text: "the answer came back cut off" };
+    return { ok: false, text: full ? TOO_LONG : "the answer came back cut off" };
   }
 }
 

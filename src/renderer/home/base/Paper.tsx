@@ -251,6 +251,7 @@ export function SheetView({ data, onCell }: { data: Table; onCell?: (r: number, 
           </tbody>
         </table>
       </div>
+      {g.rows.length > 300 && <p className="mk-hint">Showing the first 300 of {g.rows.length.toLocaleString("en-US")} rows. The Excel file has all of them.</p>}
       {chart && <><Style /><div className="mk-gridchart" dangerouslySetInnerHTML={{ __html: chartSvg(chart, { w: 7, h: 3.2, size: 11 }) }} /></>}
     </>
   );

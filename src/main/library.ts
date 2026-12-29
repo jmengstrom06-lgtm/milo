@@ -18,7 +18,7 @@ export type LibItem = {
 };
 
 const APPS: LibApp[] = ["sketch", "sheet", "study", "planner", "doc", "slides"];
-const MAX_ITEMS = 600;
+const MAX_ITEMS = 600; // past this the oldest drawings and plans go. Never a paper, slides, a table or a study set
 const MAX_BYTES = 400_000; // per item (big SVG drawings fit; runaway data doesn't)
 const MAX_BYTES_DOC = 1_400_000; // a paper or slides with a few pictures in them, and how it was before the last change
 
@@ -52,12 +52,15 @@ function all(): LibItem[] {
   }
   return cache;
 }
-function persist() {
+/** False: it isn't on the disk. */
+function persist(): boolean {
+  let ok = false;
   try {
     fs.mkdirSync(app.getPath("userData"), { recursive: true });
     const tmp = file() + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(cache ?? []));
     fs.renameSync(tmp, file()); // never leave a half-written library
+    ok = true;
     const cutoff = Date.now() - 60 * 86400e3;
     gone = tombstones().filter((t) => t.at > cutoff).slice(-2000);
     fs.writeFileSync(goneFile(), JSON.stringify(gone));
@@ -65,6 +68,7 @@ function persist() {
     bb("library", "save_failed", { error: (e as Error).message });
   }
   if (!quiet) for (const fn of listeners) fn();
+  return ok;
 }
 
 /** Add a new item, or update it if `id` is given and exists. */
@@ -95,8 +99,9 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown;
       data: input.data,
       updated: now,
     };
-    persist();
-    return items[i];
+    if (persist()) return items[i];
+    items[i] = cur; // (not saved: not said to be)
+    return null;
   }
   // A study set is only saved again to keep the student's place in it. Deleted meanwhile (here or on another Mac):
   // it stays deleted, it doesn't come back as a new, unfiled copy.
@@ -111,8 +116,13 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown;
     data: input.data,
   };
   items.unshift(item);
-  if (items.length > MAX_ITEMS) items.length = MAX_ITEMS; // oldest fall off
-  persist();
+  const old = items.length > MAX_ITEMS ? items.filter((x) => x !== item && (x.app === "sketch" || x.app === "planner")).sort((a, b) => a.updated - b.updated).slice(0, items.length - MAX_ITEMS) : [];
+  if (old.length) cache = items.filter((x) => !old.includes(x));
+  if (!persist()) {
+    cache = items.filter((x) => x !== item);
+    return null;
+  }
+  if (old.length) bb("library", "oldest_out", { n: old.length });
   bb("library", "saved", { app: item.app, filed: !!item.classId });
   return item;
 }

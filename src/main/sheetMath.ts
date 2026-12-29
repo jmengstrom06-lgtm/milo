@@ -61,7 +61,7 @@ class Bad extends Error {}
 /** How many things each one takes. */
 const TAKES: Record<string, [number, number]> = { IF: [2, 3], ROUND: [2, 2], ABS: [1, 1], SQRT: [1, 1] };
 /** The cells a formula looks at. */
-function cellsOf(src: string): [number, number][] {
+export function cellsOf(src: string): [number, number][] {
   const out: [number, number][] = [], at = (s: string): [number, number] => { const m = s.replace(/\$/g, "").toUpperCase().match(/^([A-Z]+)(\d+)$/)!; return [Number(m[2]) - 2, colOf(m[1])]; };
   for (const m of src.replace(/"(?:[^"]|"")*"/g, "").matchAll(/(\$?[A-Za-z]{1,2}\$?\d{1,4})(?::(\$?[A-Za-z]{1,2}\$?\d{1,4}))?/g)) {
     const [r1, c1] = at(m[1]), [r2, c2] = m[2] ? at(m[2]) : [r1, c1];

@@ -71,7 +71,12 @@ export type Deck = { kind: "slides" | "poster" | "flyer"; title: string; theme: 
 /** A spot only the student can fill: always yellow, in every format. */
 export const SPOT = /\[(?:YOUR|ADD|CHECK|MILO DIDN'T)[^\]\n]{0,200}\]/g;
 /** Long dashes are the first thing a professor reads as "a machine wrote this". */
-export const noDash = (s: string) => s.replace(/\s*\u2014\s*/g, ", ").replace(/ \u2013 /g, ", ").replace(/, ,/g, ",").replace(/^, /gm, "");
+export const noDash = (s: string) =>
+  s.replace(/\s*\u2014\s*| \u2013 /g, (_m, at: number, all: string) => (RANGE_FROM.test(all.slice(Math.max(0, at - 24), at)) && RANGE_TO.test(all.slice(at + _m.length, at + _m.length + 24)) ? " - " : ", ")).replace(/, ,/g, ",").replace(/^, /gm, "");
+/** "Aug 2023 – May 2024", "9 – 4", "June – Present": a dash between two times or two amounts means "to" or "minus", never a comma. */
+const TIME = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|Spring|Summer|Fall|Autumn|Winter|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)";
+const RANGE_FROM = new RegExp(`(?:\\d(?:st|nd|rd|th|s|%|\\))?|\\d ?[AaPp]\\.?[Mm]\\.?|\\b${TIME}\\.?|(?:^|[\\s(=])(?!a$|I$|A$)[a-zA-Z])$`);
+const RANGE_TO = new RegExp(`^(?:[$(]?\\.?\\d|${TIME}\\b|(?:[Pp]resent|[Nn]ow|[Tt]oday|[Cc]urrent|[Oo]ngoing|[Ee]xpected|[Nn]oon|[Mm]idnight)\\b|(?![aIA])[a-zA-Z](?:$|[\\s)=+*/^,.]))`);
 const str = (v: unknown, n: number) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "").slice(0, n);
 const line = (v: unknown, n = 300) => str(v, n).replace(/\s+/g, " ").trim();
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -275,7 +280,8 @@ export function lastName(head: string[]): string {
 export const spotsIn = (d: Doc | Deck): string[] => [...("blocks" in d ? [...(d.look === "MLA" && /\S/.test(d.head[0] ?? "") && !/^\[/.test(d.head[0]) ? [lastName(d.head)] : []), ...d.head, ...d.blocks.flatMap((b) => [b.text, b.right ?? "", b.sub ?? "", ...(b.rows ?? []).flat()])].join("\n") : `${d.by}\n${deckWords(d)}`).matchAll(SPOT)].map((m) => m[0]);
 
 /** Words with simple marks (a note, an answer, a study guide) as a document. */
-export function docFromWords(title: string, words: string, o: Partial<Doc> = {}): Doc | null {
+/** `cut`: told in a few words what didn't fit, so it is never left out without a word. */
+export function docFromWords(title: string, words: string, o: Partial<Doc> = {}, cut?: (what: string) => void): Doc | null {
   const blocks: Block[] = [], l = words.replace(/\r\n?/g, "\n").split("\n");
   let para: string[] = [];
   const flush = () => (para.length && blocks.push({ t: "p", text: para.join(" ") }), (para = []));
@@ -293,6 +299,9 @@ export function docFromWords(title: string, words: string, o: Partial<Doc> = {})
       const rows: string[][] = [];
       for (; i < l.length && /^\|.*\|$/.test(l[i].trim()); i++) if (!/^\|[\s:|-]+\|$/.test(l[i].trim())) rows.push(l[i].trim().slice(1, -1).split("|").map((c) => c.trim()));
       i--;
+      const wide = Math.max(0, ...rows.map((r) => r.length));
+      if (rows.length > 200) cut?.(`a table has ${rows.length} rows, and I kept the first 200`);
+      if (wide > 12) cut?.(`a table has ${wide} columns, and I kept the first 12`);
       if (rows.length) blocks.push({ t: "table", text: "", rows });
       continue;
     }
@@ -309,6 +318,7 @@ export function docFromWords(title: string, words: string, o: Partial<Doc> = {})
   flush();
   // the title said once more as the first line isn't said twice
   if (blocks[0]?.t === "h1" && bare(blocks[0].text).toLowerCase() === title.trim().toLowerCase()) blocks.shift();
+  if (blocks.length > 1500) cut?.("it's very long, and I kept the first part");
   return readDoc({ kind: "document", look: "plain", title, head: [], blocks, ...o });
 }
 
@@ -316,73 +326,83 @@ export function docFromWords(title: string, words: string, o: Partial<Doc> = {})
 const omitWas = <T extends { was?: unknown }>(d: T): Omit<T, "was"> => { const { was: _w, ...rest } = d; return rest; };
 export type DocOp = { op: string; n?: unknown; to?: unknown; after?: unknown; text?: unknown; block?: unknown; blocks?: unknown; look?: unknown; lines?: unknown };
 /** The changes, on the document's own numbers (from 1, as he was shown it). What doesn't fit is left out. null: nothing changed. */
-export function changeDoc(d: Doc, ops: DocOp[], pics: Record<string, string> = {}): Doc | null {
-  type Row = { n: number; b: Block };
-  let l: Row[] = d.blocks.map((b, i) => ({ n: i + 1, b })), title = d.title, look = d.look, head = d.head;
-  const num = (v: unknown) => Math.floor(Number(v)), at = (n: number) => l.findIndex((r) => r.n === n);
+export function changeDoc(d: Doc, ops: DocOp[], pics: Record<string, string> = {}, /** one of them had no place to go */ skip: () => void = () => {}): Doc | null {
+  // (what is taken out keeps its place until the end: "remove 2, add after 2" puts the new ones where 2 was)
+  type Row = { n: number; b: Block; out?: true };
+  const l: Row[] = d.blocks.map((b, i) => ({ n: i + 1, b }));
+  let title = d.title, look = d.look, head = d.head;
+  const num = (v: unknown) => Math.floor(Number(v)), at = (n: number) => l.findIndex((r) => r.n === n), there = (n: number) => l.findIndex((r) => r.n === n && !r.out);
   const many = (v: unknown) => arr(v).slice(0, 400).flatMap((x) => readBlock(x, pics) ?? []).filter((b) => d.look !== "own" || !["chart", "pic", "code"].includes(b.t)).map((b) => ({ n: 0, b: omitAt(b) }));
   // several "after 5" in a row stay in the order they were asked for
   const last = new Map<number, Row>();
   for (const o of ops.slice(0, 400)) {
     const n = num(o.n);
     if (o.op === "set") {
-      const i = at(n), was = l[i]?.b;
-      if (!was) continue;
+      const i = there(n), was = l[i]?.b;
+      if (!was) { skip(); continue; }
       // (a table of their own file keeps its size and its blank rows: only what he changed is different)
       const said = obj(o.block), rows = arr(said.rows).map((r) => arr(r).map((c) => String(c ?? ""))), wide = Math.max(0, ...rows.map((r) => r.length));
       const b = o.block && was.at !== undefined && said.t === was.t ? readBlock(was.t === "table" ? { ...was, rows: rows.map((r) => [...r, ...Array<string>(wide - r.length).fill("")]), ...(rows.length === was.rows?.length && wide === was.rows[0].length ? {} : { spans: undefined }) } : { ...said, at: was.at }) : o.block ? readBlock(o.block, pics) : readBlock({ ...was, text: o.text }, pics);
       if (b) l[i] = { n, b: was.at !== undefined && b.t === was.t ? { ...b, at: was.at } : omitAt(b) };
     } else if (o.op === "remove") {
-      const to = Math.max(n, num(o.to) || n);
-      l = l.filter((r) => !r.n || r.n < n || r.n > to);
+      const to = Math.max(n, num(o.to) || n), rows = l.filter((r) => r.n && r.n >= n && r.n <= to && !r.out);
+      if (!rows.length) skip();
+      for (const r of rows) r.out = true;
     } else if (o.op === "add") {
       const after = num(o.after) || 0, add = many(o.blocks), prev = last.get(after), i = prev ? l.indexOf(prev) : after ? at(after) : -1;
-      if (!add.length || (after && i < 0)) continue;
+      if (!add.length || (after && i < 0)) { skip(); continue; }
       l.splice(i + 1, 0, ...add);
       last.set(after, add.at(-1)!);
     } else if (o.op === "move") {
-      const i = at(n), to = num(o.after) || 0;
-      if (i < 0 || to === n || (to && at(to) < 0)) continue;
+      const i = there(n), to = num(o.after) || 0;
+      if (to === n) continue;
+      if (i < 0 || (to && at(to) < 0)) { skip(); continue; }
       const [r] = l.splice(i, 1);
       l.splice(to ? at(to) + 1 : 0, 0, r);
     } else if (o.op === "title" && line(o.text, 200)) title = line(o.text, 200);
     else if (o.op === "look" && LOOKS.includes(o.look as Look) && o.look !== "code" && o.look !== "own") look = o.look as Look;
     else if (o.op === "head") head = arr(o.lines).slice(0, 8).map((x) => line(x, 160)).filter(Boolean);
   }
-  const next = readDoc({ ...d, title, look, head, blocks: l.map((r) => r.b), was: undefined, hand: undefined });
+  const next = readDoc({ ...d, title, look, head, blocks: l.filter((r) => !r.out).map((r) => r.b), was: undefined, hand: undefined });
   if (!next || JSON.stringify([next.title, next.look, next.head, next.blocks]) === JSON.stringify([d.title, d.look, d.head, d.blocks])) return null;
   return { ...next, was: omitWas(d) };
 }
 const omitAt = (b: Block): Block => { const { at: _a, ...rest } = b; return rest; };
 export type DeckOp = { op: string; n?: unknown; to?: unknown; after?: unknown; slide?: unknown; theme?: unknown; text?: unknown };
-export function changeDeck(d: Deck, ops: DeckOp[], pics: Record<string, string> = {}): Deck | null {
-  type Row = { n: number; s: Slide };
-  let l: Row[] = d.slides.map((s, i) => ({ n: i + 1, s })), title = d.title, theme = d.theme, by = d.by;
-  const num = (v: unknown) => Math.floor(Number(v)), at = (n: number) => l.findIndex((r) => r.n === n), last = new Map<number, Row>();
+export function changeDeck(d: Deck, ops: DeckOp[], pics: Record<string, string> = {}, skip: () => void = () => {}): Deck | null {
+  type Row = { n: number; s: Slide; out?: true };
+  const l: Row[] = d.slides.map((s, i) => ({ n: i + 1, s }));
+  let title = d.title, theme = d.theme, by = d.by;
+  const num = (v: unknown) => Math.floor(Number(v)), at = (n: number) => l.findIndex((r) => r.n === n), there = (n: number) => l.findIndex((r) => r.n === n && !r.out), last = new Map<number, Row>();
   for (const o of ops.slice(0, 200)) {
     const n = num(o.n);
     if (o.op === "set") {
-      const i = at(n), said = obj(o.slide), s = i >= 0 ? readSlide({ ...(said.src === undefined && l[i].s.src ? { src: l[i].s.src } : {}), ...(said.notes === undefined && l[i].s.notes ? { notes: l[i].s.notes } : {}), ...said }, pics) : null;
+      const i = there(n), said = obj(o.slide), s = i >= 0 ? readSlide({ ...(said.src === undefined && l[i].s.src ? { src: l[i].s.src } : {}), ...(said.notes === undefined && l[i].s.notes ? { notes: l[i].s.notes } : {}), ...said }, pics) : null;
       if (s) l[i] = { n, s };
+      else skip();
     } else if (o.op === "remove") {
-      const to = Math.max(n, num(o.to) || n), rest = l.filter((r) => !r.n || r.n < n || r.n > to);
-      if (rest.length) l = rest;
+      const to = Math.max(n, num(o.to) || n), rows = l.filter((r) => r.n && r.n >= n && r.n <= to && !r.out);
+      if (!rows.length) skip();
+      for (const r of rows) r.out = true;
     } else if (o.op === "add") {
       const s = readSlide(o.slide, pics), after = num(o.after) || 0, prev = last.get(after), i = prev ? l.indexOf(prev) : after ? at(after) : -1;
-      if (!s || (after && i < 0)) continue;
+      if (!s || (after && i < 0)) { skip(); continue; }
       const r = { n: 0, s };
       l.splice(i + 1, 0, r);
       last.set(after, r);
     } else if (o.op === "move") {
-      const i = at(n), to = num(o.after) || 0;
-      if (i < 0 || to === n || (to && at(to) < 0)) continue;
+      const i = there(n), to = num(o.after) || 0;
+      if (to === n) continue;
+      if (i < 0 || (to && at(to) < 0)) { skip(); continue; }
       const [r] = l.splice(i, 1);
       l.splice(to ? at(to) + 1 : 0, 0, r);
     } else if (o.op === "theme" && (THEMES as readonly string[]).includes(String(o.theme))) theme = o.theme as ThemeName;
     else if (o.op === "title" && line(o.text, 200)) title = line(o.text, 200);
     else if (o.op === "by") by = line(o.text, 200);
   }
-  const next = readDeck({ ...d, title, theme, by, slides: l.map((r) => r.s), was: undefined, hand: undefined });
+  const left = l.filter((r) => !r.out);
+  if (!left.length) return null; // (never all of them)
+  const next = readDeck({ ...d, title, theme, by, slides: left.map((r) => r.s), was: undefined, hand: undefined });
   if (!next || JSON.stringify([next.title, next.theme, next.by, next.slides]) === JSON.stringify([d.title, d.theme, d.by, d.slides])) return null;
   return { ...next, was: omitWas(d) };
 }
