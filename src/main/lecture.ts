@@ -20,6 +20,7 @@ import { classById, classNamed } from "./classes";
 import { calendarNow, googleStatus } from "./google";
 import { hearChunk } from "./whisper";
 import { localEars } from "./onDevice";
+import { writeSafe } from "./safeFile";
 import { minutesText, notesText, scheduleMatch, type LectureNotes } from "./lectureNotes";
 
 type Meta = { id: string; course: string; classId: string | null; startedAt: number; endedAt?: number; chunks: number; done?: boolean; noteId?: string; studyId?: string; keepAudio?: boolean; how?: string };
@@ -33,7 +34,7 @@ const readMeta = (id: string): Meta | null => {
     return null;
   }
 };
-const writeMeta = (m: Meta) => fs.writeFileSync(path.join(dirOf(m.id), "meta.json"), JSON.stringify(m));
+const writeMeta = (m: Meta) => writeSafe(path.join(dirOf(m.id), "meta.json"), JSON.stringify(m));
 
 let current: Meta | null = null;
 let awake: number | null = null;

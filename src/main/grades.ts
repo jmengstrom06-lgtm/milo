@@ -2,7 +2,6 @@
 // happens in gradeMath.ts. Grade sheets are cached for a few hours so asking again is instant.
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
@@ -12,22 +11,19 @@ import { bookSheet, setWeight } from "./gradebook";
 import { courses as d2lCourses, gradeSheet as d2lSheet, matchCourse, SignInNeeded } from "./d2l";
 import { learnSyllabus } from "./syllabus";
 import { findBook } from "./gradebook";
+import { readSafe, writeSafe } from "./safeFile";
 
 const file = () => path.join(app.getPath("userData"), "grades.json");
 const FRESH = 6 * 3600e3;
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 function cache(): Record<string, GradeSheet> {
-  try {
-    return JSON.parse(fs.readFileSync(file(), "utf8")) ?? {};
-  } catch {
-    return {};
-  }
+  return readSafe<Record<string, GradeSheet>>(file) ?? {};
 }
 function remember(s: GradeSheet) {
   const c = cache();
   c[norm(s.course)] = { ...s, fetchedAt: Date.now() };
   try {
-    fs.writeFileSync(file(), JSON.stringify(c));
+    writeSafe(file(), JSON.stringify(c));
   } catch {
     /* not fatal */
   }

@@ -26,6 +26,7 @@ export default function WeekPanel({
   outfit,
   onClose,
   onConnect,
+  connectNote = "",
   onSay,
 }: {
   M: Bridge;
@@ -38,6 +39,8 @@ export default function WeekPanel({
   outfit: FrogOutfit;
   onClose: () => void;
   onConnect: () => void;
+  /** how connecting is going, or why it did not work */
+  connectNote?: string;
   onSay: (text: string) => void;
 }) {
   const [phase, setPhase] = useState<"loading" | "review" | "adding" | "done" | "error">("loading");
@@ -201,6 +204,7 @@ export default function WeekPanel({
                   Approve all {chosen.length} · {hoursText(Math.round(chosen.reduce((s, b) => s + (b.end - b.start), 0) / 60e3))}
                 </button>
               )}
+              {connectNote && !googleOn && <span role="status">{connectNote}</span>}
               <span className="hb-muted">Untick anything you don't want. Nothing is added until you approve.</span>
             </div>
           )}

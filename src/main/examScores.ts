@@ -1,9 +1,9 @@
 // What Milo said an exam would come to, and what it came to: userData/exam-scores.json, on this Mac only. What he said
 // follows the answers until the exam, and then stays as it was, so nothing done later makes him look better.
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { readSafe, writeSafe } from "./safeFile";
 import { daysTo, type Estimate } from "./studyPlan";
 
 /** score: null until the student says it. */
@@ -16,17 +16,14 @@ const file = () => path.join(app.getPath("userData"), "exam-scores.json");
 const keyOf = (classId: string, exam: string) => `${classId}|${exam}`;
 function load(): Scores {
   try {
-    const all = JSON.parse(fs.readFileSync(file(), "utf8")) as Scores;
-    return Object.fromEntries(Object.entries(all && typeof all === "object" ? all : {}).filter(([, e]) => typeof e?.classId === "string" && typeof e.exam === "string" && Number.isFinite(Date.parse(e.date))));
+    return Object.fromEntries(Object.entries(readSafe<Scores>(file) ?? {}).filter(([, e]) => typeof e?.classId === "string" && typeof e.exam === "string" && Number.isFinite(Date.parse(e.date))));
   } catch {
     return {};
   }
 }
 function save(all: Scores): void {
   try {
-    fs.mkdirSync(path.dirname(file()), { recursive: true });
-    fs.writeFileSync(`${file()}.tmp`, JSON.stringify(all, null, 1));
-    fs.renameSync(`${file()}.tmp`, file());
+    writeSafe(file(), JSON.stringify(all, null, 1));
   } catch (e) {
     bb("study", "scores_save_failed", { error: (e as Error).message.slice(0, 80) });
   }

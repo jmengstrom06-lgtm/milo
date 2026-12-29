@@ -10,7 +10,11 @@ import { log as bb } from "./blackbox";
 
 let client: WebSocket | null = null;
 let seq = 0;
-const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; sock: WebSocket }>();
+/** Chrome is there and does not answer. (Told apart by its name: d2l.ts stops waiting on it for a while.) */
+export class ChromeTimeout extends Error {
+  name = "ChromeTimeout";
+}
 const token = crypto.randomBytes(24).toString("hex");
 
 const BRIDGE_FILE = path.join(os.homedir(), "Library", "Application Support", "Milo", "bridge.json");
@@ -99,6 +103,8 @@ export function startBridge(extensionDir: string, port = 47321, tries = 0) {
     });
     sock.on("close", () => {
       clearInterval(ping);
+      // what was asked of it can't be answered any more: say so now, not when its time is up
+      for (const [id, p] of pending) if (p.sock === sock) (pending.delete(id), clearTimeout(p.timer), p.reject(new Error("Chrome extension disconnected")));
       if (client === sock) client = null;
       bb("bridge", "extension_disconnected");
     });
@@ -112,9 +118,9 @@ export function call<T = any>(cmd: string, args: Record<string, unknown> = {}, t
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new Error(`Chrome didn't answer (${cmd})`));
+      reject(new ChromeTimeout(`Chrome didn't answer (${cmd})`));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject, timer, sock: client! });
     client!.send(JSON.stringify({ id, cmd, args }));
   });
 }

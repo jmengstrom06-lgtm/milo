@@ -2,10 +2,10 @@
 // (notifications today). Saved on this Mac.
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "./models";
 import { setTalkSpeed, validSpeed } from "./talkSpeed";
+import { readSafe, writeSafe } from "./safeFile";
 
 /** Which body the new Milo look has: the light on a line, or the black block (3D, or drawn flat). */
 export type MiloBody = "light" | "block" | "flat";
@@ -17,11 +17,7 @@ let cache: Prefs | null = null;
 
 export function prefs(): Prefs {
   if (cache) return cache;
-  try {
-    cache = { ...DEFAULTS, ...(JSON.parse(fs.readFileSync(file(), "utf8")) as Partial<Prefs>) };
-  } catch {
-    cache = { ...DEFAULTS };
-  }
+  cache = { ...DEFAULTS, ...readSafe<Partial<Prefs>>(file) };
   if (!validSpeed(cache.talkSpeed)) cache.talkSpeed = 1;
   setTalkSpeed(cache.talkSpeed);
   return cache;
@@ -50,7 +46,7 @@ export function setPrefs(p: Partial<Prefs>): Prefs {
   cache = next;
   setTalkSpeed(next.talkSpeed);
   try {
-    fs.writeFileSync(file(), JSON.stringify(next), { mode: 0o600 });
+    writeSafe(file(), JSON.stringify(next));
   } catch {
     /* keep it in memory */
   }

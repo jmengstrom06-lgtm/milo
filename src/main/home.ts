@@ -6,6 +6,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { prefs, withEnv } from "./prefs";
 import { covers, needsPage } from "./aside";
+import { reloadOnCrash } from "./windowCare";
 
 let win: BrowserWindow | null = null;
 export const homeWin = () => (win && !win.isDestroyed() ? win : null);
@@ -78,6 +79,7 @@ export function openHome(isDev: boolean) {
   if (process.platform === "darwin") void app.dock?.show();
   win.once("ready-to-show", () => toFront(win));
   win.webContents.on("render-process-gone", () => onGone());
+  reloadOnCrash(win, "home");
   win.webContents.on("will-navigate", (e, url) => url.split("#")[0] !== win?.webContents.getURL().split("#")[0] && e.preventDefault()); // (a file dropped beside the box never replaces Home)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);

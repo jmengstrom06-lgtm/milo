@@ -6,6 +6,8 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { isSomeoneElse, ownedBy, settleOwner, takeOver, type Who } from "./owner";
+import { readSafe, writeSafe } from "./safeFile";
 import { resolveSupabaseTarget } from "./supabaseTarget";
 
 // Which project: live for students, the test copy in any test run (throws if a test run points at live).
@@ -17,30 +19,55 @@ type Session = { access_token: string; refresh_token: string; expires_at: number
 
 let session: Session | null = null;
 let loaded = false;
+/** The email of a real account whose sign-in ran out. Milo asks them to sign in again; he never makes a guest instead. */
+let lapsed = "";
+/** Someone else than the owner of what is on this Mac has signed in: nothing goes to the server until Milo has restarted
+ *  with their own things (owner.ts). */
+let leaving = false;
+/** Why there was no pass the last time one was asked for. */
+let why: "" | "offline" | "server" = "";
+export const OFFLINE = "I can't reach the internet right now. Check your connection and try again.";
 // Test runs keep their own sign-in, so a test-copy token never replaces (or signs out) the real one.
 const file = () => path.join(app.getPath("userData"), TARGET.mode === "test" ? "account-test.json" : "account.json");
 
 function load() {
   if (loaded) return;
   loaded = true;
-  try {
-    session = JSON.parse(fs.readFileSync(file(), "utf8"));
-  } catch {
-    session = null;
-  }
+  const s = readSafe<Session & { lapsed?: string }>(file);
+  if (typeof s?.lapsed === "string") lapsed = s.lapsed;
+  else session = s?.refresh_token ? s : null;
 }
 function save() {
   try {
-    if (session) fs.writeFileSync(file(), JSON.stringify(session), { mode: 0o600 });
+    if (session || lapsed) writeSafe(file(), JSON.stringify(session ?? { lapsed }));
     else fs.rmSync(file(), { force: true });
   } catch (e) {
     bb("account", "save_failed", { error: (e as Error).message });
   }
 }
 
+// ---- whose things are on this Mac (owner.ts) ----
+// (a test run signs in to the test copy: it never says whose the things here are, and never moves them)
+const OWNED = TARGET.mode !== "test";
+const dir = () => app.getPath("userData");
+const whoIs = (s: Session): Who => ({ id: s.user_id, guest: !!s.guest || !s.email });
+/** First thing at startup, before any file of the student's is read. */
+export function settleAccount(): void {
+  load();
+  if (!OWNED) return;
+  const how = settleOwner(dir(), session && session.user_id ? whoIs(session) : null);
+  if (how !== "same") bb("account", "owner", { how });
+}
+/** Are the things on this Mac this account's? Only then do they go to it. */
+export const mine = () => (load(), !leaving) && (!OWNED || ownedBy(dir(), session?.user_id ?? null));
+let onSwitch: () => void = () => {};
+/** Someone else signed in: Milo has to start again, with their own things. */
+export const onOtherStudent = (fn: () => void) => void (onSwitch = fn);
+
 async function auth(pathname: string, body: unknown) {
   const res = await fetch(`${SUPABASE_URL}/auth/v1/${pathname}`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { apikey: SUPABASE_ANON, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -57,8 +84,20 @@ function take(data: Record<string, any>) {
     user_id: data.user?.id ?? session?.user_id ?? "",
     guest: data.user ? !!data.user.is_anonymous : session?.guest,
   };
+  lapsed = why = "";
   save();
+  if (!OWNED || !session.user_id) return;
+  try {
+    if (isSomeoneElse(dir(), whoIs(session))) {
+      leaving = true;
+      bb("account", "other_student", {});
+      onSwitch();
+    } else takeOver(dir(), whoIs(session));
+  } catch (e) {
+    bb("account", "owner_failed", { error: (e as Error).message }); // (then nothing here is theirs yet: nothing is sent)
+  }
 }
+const signedInText = () => (leaving ? `Signed in as ${session!.email}. Milo is restarting, so your things and the last student's stay apart.` : `Signed in as ${session!.email}.`);
 
 // ---- sign-in ----------------------------------------------------------------------------
 // The email has a "Log In" link (and, once custom email is set up, a 6-digit code too).
@@ -68,10 +107,19 @@ function take(data: Record<string, any>) {
 export const CALLBACK_PORT = Number(process.env.MILO_AUTH_PORT || 47323);
 export const CALLBACK_URL = `http://127.0.0.1:${CALLBACK_PORT}/auth`;
 
-let onChange: () => void = () => {};
-/** Tell the window when sign-in finishes from the browser. */
+const changeListeners: (() => void)[] = [];
+/** Told, every one of them and in order, when the account changes (a sign-in by link or code, one that ran out). */
 export function onAccountChange(fn: () => void) {
-  onChange = fn;
+  changeListeners.push(fn);
+}
+function onChange() {
+  for (const fn of changeListeners) {
+    try {
+      fn();
+    } catch (e) {
+      bb("account", "listener_failed", { error: (e as Error).message });
+    }
+  }
 }
 
 const CALLBACK_PAGE = `<!doctype html><meta charset="utf-8"><title>Milo</title>
@@ -102,19 +150,27 @@ export async function startCallbackServer() {
       return res.end(CALLBACK_PAGE);
     }
     if (req.method === "POST" && url.pathname === "/auth/done") {
+      // only from the page Milo serves himself, never from another site or program
+      if (req.headers.origin !== new URL(CALLBACK_URL).origin || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+        bb("account", "callback_refused", {});
+        res.writeHead(403).end();
+        return void req.resume();
+      }
       let body = "";
       req.on("data", (c) => (body += c).length > 20_000 && req.destroy());
       req.on("end", async () => {
         let ok = false;
         try {
           const d = JSON.parse(body);
-          if (d.access_token && d.refresh_token) ok = await acceptTokens(d.access_token, d.refresh_token, Number(d.expires_in) || 3600);
-          else if (d.token_hash) ok = (await verifyHash(d.token_hash, d.type || "magiclink")).ok;
+          const asked = waiting && Date.now() < waiting.until ? waiting.email : ""; // only while a sign-in started on this Mac waits, and only for that email
+          if (!asked) ok = false;
+          else if (d.access_token && d.refresh_token) ok = await acceptTokens(d.access_token, d.refresh_token, Number(d.expires_in) || 3600, asked);
+          else if (d.token_hash) ok = (await verifyHash(d.token_hash, d.type || "magiclink", asked)).ok;
         } catch {
           ok = false;
         }
         bb("account", "verify", { ok, via: "browser" });
-        if (ok) onChange();
+        if (ok) (stopWaiting(), onChange());
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok }));
       });
@@ -130,20 +186,21 @@ export async function startCallbackServer() {
 }
 
 /** Tokens straight from the browser: check them with Supabase before trusting them. */
-async function acceptTokens(access: string, refresh: string, expiresIn: number): Promise<boolean> {
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${access}` } });
+async function acceptTokens(access: string, refresh: string, expiresIn: number, email: string): Promise<boolean> {
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { signal: AbortSignal.timeout(15_000), headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${access}` } });
   if (!res.ok) return false;
   const user = (await res.json()) as { id?: string; email?: string };
-  if (!user.id) return false;
+  if (!user.id || user.email?.toLowerCase() !== email) return false;
   take({ access_token: access, refresh_token: refresh, expires_in: expiresIn, user });
   return true;
 }
 
-async function verifyHash(tokenHash: string, type: string): Promise<{ ok: boolean; text: string }> {
+async function verifyHash(tokenHash: string, type: string, email?: string): Promise<{ ok: boolean; text: string }> {
   const r = await auth("verify", { type, token_hash: tokenHash });
   if (!r.ok || !r.data.access_token) return { ok: false, text: "That link didn't work (they expire after an hour). Send a new one." };
+  if (email && String(r.data.user?.email ?? "").toLowerCase() !== email) return { ok: false, text: "That link is for another email. Send a new one." };
   take(r.data);
-  return { ok: true, text: `Signed in as ${session!.email}.` };
+  return { ok: true, text: signedInText() };
 }
 
 // ---- sign-in from any device (PKCE + pairing) --------------------------------------------
@@ -153,7 +210,7 @@ async function verifyHash(tokenHash: string, type: string): Promise<{ ok: boolea
 
 export const PAIR_URL = `${SUPABASE_URL}/functions/v1/milo-auth`;
 const b64url = (b: Buffer) => b.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-let waiting: { pair: string; verifier: string; until: number; timer: NodeJS.Timeout | null } | null = null;
+let waiting: { email: string; pair: string; verifier: string; until: number; timer: NodeJS.Timeout | null } | null = null;
 
 function stopWaiting() {
   if (waiting?.timer) clearTimeout(waiting.timer);
@@ -165,7 +222,7 @@ async function pollPair() {
   if (!w) return;
   if (Date.now() > w.until) return stopWaiting();
   try {
-    const res = await fetch(PAIR_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pair: w.pair }) });
+    const res = await fetch(PAIR_URL, { method: "POST", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ pair: w.pair }) });
     const d = (await res.json().catch(() => ({}))) as { code?: string | null };
     if (d.code && waiting === w) {
       const r = await auth("token?grant_type=pkce", { auth_code: d.code, code_verifier: w.verifier });
@@ -197,11 +254,12 @@ export async function sendCode(email: string): Promise<{ ok: boolean; text: stri
     create_user: true,
     code_challenge: challenge,
     code_challenge_method: "s256",
-  });
+  }).catch(() => null);
+  if (!r) return { ok: false, text: OFFLINE };
   bb("account", "send_code", { ok: r.ok, status: r.status });
   if (r.ok) {
     stopWaiting();
-    waiting = { pair, verifier, until: Date.now() + 60 * 60_000, timer: null };
+    waiting = { email: e, pair, verifier, until: Date.now() + 60 * 60_000, timer: null };
     waiting.timer = setTimeout(pollPair, 2000);
     return { ok: true, text: "Check your email and tap Log In, on your phone or here. Milo signs in on his own." };
   }
@@ -223,12 +281,13 @@ export async function verifyCode(email: string, input: string): Promise<{ ok: bo
     } catch {
       /* not a URL */
     }
-    result = token ? await verifyHash(token, type) : { ok: false, text: "That link doesn't look right. Copy the Log In link from the email." };
+    result = token ? await verifyHash(token, type).catch(() => ({ ok: false, text: OFFLINE })) : { ok: false, text: "That link doesn't look right. Copy the Log In link from the email." };
   } else {
-    const r = await auth("verify", { type: "email", email: email.trim().toLowerCase(), token: raw.replace(/\s/g, "") });
-    result = r.ok && r.data.access_token ? (take(r.data), { ok: true, text: `Signed in as ${session!.email}.` }) : { ok: false, text: "That code didn't work. Check it, or send a new one." };
+    const r = await auth("verify", { type: "email", email: email.trim().toLowerCase(), token: raw.replace(/\s/g, "") }).catch(() => null);
+    result = !r ? { ok: false, text: OFFLINE } : r.ok && r.data.access_token ? (take(r.data), { ok: true, text: signedInText() }) : { ok: false, text: "That code didn't work. Check it, or send a new one." };
   }
   bb("account", "verify", { ok: result.ok, via: "manual" });
+  if (result.ok) (stopWaiting(), onChange());
   return result;
 }
 
@@ -238,9 +297,11 @@ let guestTry: Promise<boolean> | null = null;
 export function ensureAccount(): Promise<boolean> {
   load();
   if (session) return Promise.resolve(true);
+  if (lapsed) return Promise.resolve(false); // (they have an account: they sign in to it again)
   return (guestTry ??= (async () => {
     try {
       const r = await auth("signup", { data: { via: "milo-app" } });
+      if (session) return true; // (they signed in with their email meanwhile)
       if (r.ok && r.data.access_token) {
         take(r.data);
         bb("account", "guest_ok", {});
@@ -248,8 +309,10 @@ export function ensureAccount(): Promise<boolean> {
         return true;
       }
       bb("account", "guest_failed", { status: r.status, why: String(r.data.error_code ?? r.data.msg ?? "").slice(0, 80) });
+      why = "server";
       return false;
     } catch (e) {
+      why = "offline";
       bb("account", "guest_failed", { why: (e as Error).message.slice(0, 80) });
       return false;
     } finally {
@@ -260,28 +323,56 @@ export function ensureAccount(): Promise<boolean> {
 
 export function signOut() {
   session = null;
+  lapsed = "";
   save();
 }
 
-export function account(): { signedIn: boolean; email: string; guest: boolean } {
+/** again: the email of an account whose sign-in ran out ("sign in again"). */
+export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string } {
   load();
-  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest };
+  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}) };
+}
+/** Why Milo has no pass to his server right now, in words for the student. */
+export function noPassText(): string {
+  if (lapsed) return "Your sign-in ran out. Sign in again in Aevos: Settings, Account.";
+  if (leaving) return "Milo is restarting for the new student. Try again in a moment.";
+  if (why === "offline") return OFFLINE;
+  if (session || why === "server") return "My server is having a hiccup. Try again in a moment.";
+  return "Sign in to Milo to wake up my brain.";
 }
 
 /** A fresh access token, refreshing if it's about to expire. Null when signed out. */
 export async function accessToken(): Promise<string | null> {
   load();
+  if (leaving) return null;
   if (!session && !(await ensureAccount())) return null;
-  if (!session) return null;
+  if (!session || leaving) return null;
   if (session.expires_at - 60 > Date.now() / 1000) return session.access_token;
-  const r = await auth("token?grant_type=refresh_token", { refresh_token: session.refresh_token });
+  const was: Session = session;
+  if (renewing?.of !== was) renewing = { of: was, done: renew(was).finally(() => (renewing = null)) };
+  return renewing.done;
+}
+/** One at a time: a pass can be renewed only once, and everyone who asks waits for that one. */
+let renewing: { of: Session; done: Promise<string | null> } | null = null;
+async function renew(was: Session): Promise<string | null> {
+  const r = await auth("token?grant_type=refresh_token", { refresh_token: was.refresh_token }).catch((e) => {
+    why = "offline";
+    throw e;
+  });
+  if (session !== was) return leaving ? null : (session as Session | null)?.access_token ?? null; // (signed out, or in as someone else, meanwhile)
   if (!r.ok || !r.data.access_token) {
     bb("account", "refresh_failed", { status: r.status });
-    if (r.status === 400 || r.status === 401) signOut(); // refresh token revoked or expired
+    why = "server";
+    if (r.status === 400 || r.status === 401) {
+      // revoked or expired. What is on this Mac stays as it is; a real account is asked to sign in again
+      const email = whoIs(was).guest ? "" : was.email;
+      signOut();
+      if (email) ((lapsed = email), save(), onChange());
+    }
     return null;
   }
   take(r.data);
-  return session.access_token;
+  return session!.access_token;
 }
 
 export function userId(): string | null {
@@ -295,7 +386,7 @@ export async function backend(route: string, init: { body: BodyInit; contentType
   if (!token) return null;
   return fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
     method: "POST",
-    signal: init.signal,
+    signal: init.signal ?? AbortSignal.timeout(60_000), // (a server that never answers is never waited on for good)
     headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json" },
     body: init.body,
   });
@@ -307,6 +398,7 @@ export async function googleBackend(route: "config" | "token" | "refresh", body?
   if (!token) return null;
   const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-google/${route}`, {
     method: body === undefined ? "GET" : "POST",
+    signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => null);
@@ -320,6 +412,7 @@ export async function rest(pathAndQuery: string, init: { method?: string; body?:
   if (!token) return null;
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
     method: init.method ?? "GET",
+    signal: AbortSignal.timeout(30_000),
     headers: {
       Authorization: `Bearer ${token}`,
       apikey: SUPABASE_ANON,

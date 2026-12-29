@@ -2,10 +2,10 @@
 // data sets and histograms, an English class gets thesis practice and plot diagrams, and so on.
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { callTool, persona, type ApiErr, type ApiOk } from "./brain";
 import { resolveClass } from "./classResolve";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type Subject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
@@ -22,12 +22,8 @@ export const COLORS = ["#a78bfa", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#
 
 const file = () => path.join(app.getPath("userData"), "classes.json");
 export function loadClasses(): Store {
-  try {
-    const s = JSON.parse(fs.readFileSync(file(), "utf8")) as Store;
-    return { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0 };
-  } catch {
-    return { classes: [], active: null };
-  }
+  const s = readSafe<Store>(file);
+  return s ? { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0 } : { classes: [], active: null };
 }
 export function saveClasses(s: Store, fromSync?: number) {
   const before = loadClasses();
@@ -46,8 +42,7 @@ export function saveClasses(s: Store, fromSync?: number) {
   const changed = JSON.stringify(before.classes) !== JSON.stringify(clean.classes);
   clean.updated = fromSync ?? (changed ? Date.now() : before.updated ?? 0);
   try {
-    fs.mkdirSync(path.dirname(file()), { recursive: true });
-    fs.writeFileSync(file(), JSON.stringify(clean, null, 1));
+    writeSafe(file(), JSON.stringify(clean, null, 1));
   } catch {
     /* ignore */
   }

@@ -12,7 +12,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { log as bb } from "./blackbox";
-import { googleBackend } from "./account";
+import { account, googleBackend } from "./account";
+import { writeSafe } from "./safeFile";
 
 // Pilot scopes: Calendar + Docs only. Gmail and all-of-Drive are "restricted" at Google (a paid security audit to
 // get approved), so they're only asked for in developer copies (MILO_GOOGLE_FULL=1).
@@ -50,11 +51,14 @@ export async function refreshGoogleConfig(): Promise<boolean> {
 }
 const clientId = () => (local() ? localId() : serverId);
 export const googleReady = () => !!clientId();
+export const NO_GOOGLE = "I can't reach Google right now. Check your internet and try again.";
+const SLOW_MS = 30_000; // (one call; a big file gets two minutes)
 /** Trade a code / refresh token for tokens: directly with a developer's keys, otherwise through Milo's server. */
 async function tokenCall(params: Record<string, string>): Promise<{ access_token?: string; refresh_token?: string; expires_in?: number; id_token?: string; scope?: string; error?: string }> {
   if (local()) {
     const r = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
+      signal: AbortSignal.timeout(SLOW_MS),
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: localId(), client_secret: localSecret(), ...params }),
     });
@@ -62,7 +66,7 @@ async function tokenCall(params: Record<string, string>): Promise<{ access_token
   }
   const route = params.grant_type === "refresh_token" ? "refresh" : "token";
   const r = await googleBackend(route, route === "refresh" ? { refresh_token: params.refresh_token } : { code: params.code, code_verifier: params.code_verifier, redirect_uri: params.redirect_uri });
-  if (!r) return { error: "Sign in to Milo first (Aevos, Settings, Account)." };
+  if (!r) return { error: account().signedIn ? NO_GOOGLE : "Sign in to Milo first (Aevos, Settings, Account)." };
   return r.data ?? { error: "server_error" };
 }
 /** Did this sign-in include Gmail? (Pilot sign-ins don't: email opens in Gmail for the student to send.) */
@@ -83,7 +87,7 @@ function store(t: Tokens | null) {
   try {
     if (!t) return fs.rmSync(file(), { force: true });
     const json = JSON.stringify(t);
-    fs.writeFileSync(file(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : Buffer.from(json)); // encrypted with the Mac's keychain
+    writeSafe(file(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : Buffer.from(json)); // encrypted with the Mac's keychain
   } catch (e) {
     bb("google", "store_failed", { error: (e as Error).message });
   }
@@ -100,7 +104,7 @@ let signingIn: Promise<{ ok: boolean; text: string }> | null = null;
 export function googleConnect(): Promise<{ ok: boolean; text: string }> {
   if (signingIn) return signingIn;
   signingIn = new Promise<{ ok: boolean; text: string }>(async (resolve) => {
-    if (!googleReady() && !(await refreshGoogleConfig())) return resolve({ ok: false, text: "Google sign-in isn't set up on Milo's server yet. (Make sure you're signed in to Milo first.)" });
+    if (!googleReady() && !(await refreshGoogleConfig())) return resolve({ ok: false, text: account().signedIn ? "I couldn't start the Google sign-in. Check your internet and try again." : "Sign in to Milo first, then connect Google." });
     const verifier = crypto.randomBytes(48).toString("base64url");
     const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
     const state = crypto.randomBytes(16).toString("hex");
@@ -160,16 +164,20 @@ async function token(): Promise<string> {
   if (!t?.refresh) throw new GoogleNotConnected("Connect Google first.");
   if (Date.now() < t.expires - 60e3) return t.access;
   if (!googleReady()) await refreshGoogleConfig();
-  const j = await tokenCall({ refresh_token: t.refresh, grant_type: "refresh_token" });
-  if (!j.access_token) {
-    if (j.error === "invalid_grant") store(null); // they removed Milo's access in their Google account
+  const j = await tokenCall({ refresh_token: t.refresh, grant_type: "refresh_token" }).catch(() => null);
+  if (!j?.access_token) {
+    if (j?.error !== "invalid_grant") throw new Error(/^Sign in to Milo/.test(j?.error ?? "") ? j!.error! : NO_GOOGLE); // (no connection, or a server having a moment: they are still connected)
+    store(null); // they removed Milo's access in their Google account
     throw new GoogleNotConnected("Connect Google again.");
   }
   store({ ...t, access: j.access_token, expires: Date.now() + (j.expires_in ?? 3000) * 1000 });
   return j.access_token;
 }
 async function g<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(url, { ...init, headers: { authorization: `Bearer ${await token()}`, "content-type": "application/json", ...(init.headers ?? {}) } });
+  const pass = await token();
+  const r = await fetch(url, { signal: AbortSignal.timeout(url.includes("/upload/") ? 4 * SLOW_MS : SLOW_MS), ...init, headers: { authorization: `Bearer ${pass}`, "content-type": "application/json", ...(init.headers ?? {}) } }).catch(() => {
+    throw new Error(NO_GOOGLE);
+  });
   if (r.status === 401) throw new GoogleNotConnected("Connect Google again.");
   if (!r.ok) throw new Error(`Google said ${r.status}: ${(await r.text()).slice(0, 160)}`);
   return (r.status === 204 ? {} : await r.json()) as T;

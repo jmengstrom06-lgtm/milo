@@ -16,6 +16,7 @@ import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
+import AccountCard, { connectGoogle, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
@@ -54,6 +55,7 @@ type Step = { text: string; at: number; state: "done" | "doing"; /** only "Think
 type View = "today" | "chat" | "class" | "did" | "settings" | "milo" | /* the new Home base only: */ "home" | "tools" | "library" | "voice" | "friends";
 
 const DAY = 86400e3;
+const GOOGLE_WAIT = "Finish signing in with Google in your browser.";
 const mono = "ui-monospace, 'SF Mono', Menlo, monospace";
 const dotFor = (c?: Klass | null) => c?.color ?? "#6E6E78";
 const pct = (n: number | null | undefined) => (n == null ? "—" : n.toFixed(1));
@@ -233,11 +235,17 @@ export default function HomeApp() {
   const [mems, setMems] = useState<string[] | null>(null);
   const [teach, setTeach] = useState("");
   const [prefs, setPrefsState] = useState<MiloPrefs | null>(null);
-  const [acct, setAcct] = useState<{ signedIn: boolean; email: string; guest?: boolean } | null>(null);
-  const [acctEmail, setAcctEmail] = useState("");
-  const [acctCode, setAcctCode] = useState("");
-  const [acctStep, setAcctStep] = useState<"email" | "code">("email");
-  const [acctMsg, setAcctMsg] = useState("");
+  const [acct, setAcct] = useState<Acct | null>(null);
+  /** Why connecting Google didn't work. */
+  const [googleMsg, setGoogleMsg] = useState("");
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const joinGoogle = async () => {
+    setGoogleMsg("");
+    setGoogleBusy(true);
+    setGoogleMsg(await connectGoogle(M));
+    setGoogleBusy(false);
+    void M.google.status().then(setGoogle).catch(() => {});
+  };
   const [showAll, setShowAll] = useState(false);
   const [examNotes, setExamNotes] = useState<{ id: string; title: string; course: string; body: string; created: number }[]>([]);
   const [examSets, setExamSets] = useState(0);
@@ -1505,7 +1513,8 @@ export default function HomeApp() {
       dueErr={dueErr}
       outfit={outfit}
       onClose={() => setWeek(false)}
-      onConnect={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}
+      onConnect={() => void joinGoogle()}
+      connectNote={googleBusy ? GOOGLE_WAIT : googleMsg}
       onSay={(t) => setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: t }])}
     />
   );
@@ -2349,7 +2358,7 @@ export default function HomeApp() {
                   <i className={`hb-dot ${google?.connected ? "ok" : "off"}`} aria-hidden="true" />
                   Google
                 </b>
-                <span>{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Sending and adding always wait for your yes.` : "Calendar, Gmail drafts and Docs."}</span>
+                <span role="status">{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Sending and adding always wait for your yes.` : googleBusy ? GOOGLE_WAIT : googleMsg || "Calendar, Gmail drafts and Docs."}</span>
               </div>
               {google?.connected ? (
                 <button
@@ -2361,7 +2370,7 @@ export default function HomeApp() {
                   Disconnect
                 </button>
               ) : (
-                <button className="hb-ghost hb-sm" onClick={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}>
+                <button className="hb-ghost hb-sm" onClick={() => void joinGoogle()}>
                   Connect
                 </button>
               )}
@@ -2448,78 +2457,7 @@ export default function HomeApp() {
             <div className="hb-cardhead">
               <span className="hb-kicker">ACCOUNT</span>
             </div>
-            {acct?.signedIn ? (
-              <div className="hb-set">
-                <div>
-                  <b>
-                    <i className="hb-dot ok" aria-hidden="true" />
-                    {acct.email || "This Mac"}
-                  </b>
-                  <span>{acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
-                </div>
-                {!acct.guest && (
-                  <button className="hb-ghost hb-sm" onClick={() => void M.accountSignOut().then(setAcct)}>
-                    Sign out
-                  </button>
-                )}
-              </div>
-            ) : (
-              <form
-                className="hb-signin"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setAcctMsg("");
-                  if (acctStep === "email") {
-                    const em = acctEmail.trim();
-                    if (!/^\S+@\S+\.\S+$/.test(em)) return setAcctMsg("That doesn't look like an email.");
-                    void M.accountSend(em).then((r) => (r.ok ? (setAcctStep("code"), setAcctMsg(`Code sent to ${em}.`)) : setAcctMsg(r.text)));
-                  } else {
-                    void M.accountVerify(acctEmail.trim(), acctCode.trim()).then((r) => {
-                      if (!r.ok) return setAcctMsg(r.text);
-                      setAcctStep("email");
-                      setAcctCode("");
-                      void M.account().then(setAcct);
-                    });
-                  }
-                }}
-              >
-                <div>
-                  <b>Sign in to sync</b>
-                  <span>Your memory, classes and plans follow you to any Mac.</span>
-                </div>
-                <div className="hb-teach">
-                  {acctStep === "email" ? (
-                    <>
-                      <label htmlFor="hb-email" className="hb-sr">
-                        Email
-                      </label>
-                      <input id="hb-email" type="email" autoComplete="email" value={acctEmail} onChange={(e) => setAcctEmail(e.target.value)} placeholder="you@tcu.edu" />
-                      <button className="hb-primary hb-sm" type="submit">
-                        Send code
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <label htmlFor="hb-code" className="hb-sr">
-                        6-digit code
-                      </label>
-                      <input id="hb-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={acctCode} onChange={(e) => setAcctCode(e.target.value.replace(/\D/g, ""))} placeholder="6-digit code" />
-                      <button className="hb-primary hb-sm" type="submit">
-                        Sign in
-                      </button>
-                      <button className="hb-ghost hb-sm" type="button" onClick={() => (setAcctStep("email"), setAcctMsg(""))}>
-                        Back
-                      </button>
-                    </>
-                  )}
-                </div>
-                {acctMsg && (
-                  <p className="hb-muted" role="status">
-                    {acctMsg}
-                  </p>
-                )}
-              </form>
-            )}
+            <AccountCard M={M} acct={acct} onAcct={setAcct} />
             <div className="hb-set">
               <div>
                 <b>Plan</b>

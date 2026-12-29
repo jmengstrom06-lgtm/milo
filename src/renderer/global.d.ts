@@ -347,7 +347,7 @@ declare global {
       stt: (audio: ArrayBuffer) => Promise<{ ok: true; text: string } | Err>;
       micAccess: () => Promise<boolean>;
       tts: (text: string, urgent?: boolean, around?: { previous?: string; next?: string }) => Promise<{ ok: true; audio: string; engine?: "kokoro" | "elevenlabs" } | Err>;
-      account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean }>;
+      account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean; /** the email of a sign-in that ran out */ again?: string }>;
       accountSend: (email: string) => Promise<{ ok: boolean; text: string }>;
       perms: () => Promise<{ mic: boolean; screen: boolean; hands: boolean }>;
       profileGet: () => Promise<Record<string, string>>;

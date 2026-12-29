@@ -37,12 +37,14 @@ export function newer(a: string, b: string): boolean {
 export const SWAP_SCRIPT = `#!/bin/bash
 PID="$1"; NEW="$2"; APP="$3"; RELAUNCH="$4"
 for i in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
-rm -rf "$APP.old"
-if mv "$APP" "$APP.old" && ditto "$NEW" "$APP"; then
+rm -rf "$APP.new"
+# the slow copy goes beside the app: cut off half way (the Mac shutting down), the app he has is still whole
+if ditto "$NEW" "$APP.new"; then
   rm -rf "$APP.old"
-else
-  rm -rf "$APP"; mv "$APP.old" "$APP"
+  if mv "$APP" "$APP.old"; then mv "$APP.new" "$APP" || mv "$APP.old" "$APP"; fi
+  if [ -e "$APP" ]; then rm -rf "$APP.old"; fi
 fi
+rm -rf "$APP.new"
 xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1
 if [ "$RELAUNCH" = "1" ]; then open "$APP"; fi
 `;
@@ -80,7 +82,7 @@ export function startUpdates(win: BrowserWindow) {
     if (busy) return "Already downloading the new Milo…";
     busy = true;
     try {
-      const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "Milo" } });
+      const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "Milo" }, signal: AbortSignal.timeout(30_000) });
       if (!r.ok) throw new Error(`GitHub said ${r.status}`);
       const rel = (await r.json()) as { tag_name: string; assets: { name: string; browser_download_url: string }[] };
       const latest = rel.tag_name.replace(/^v/, "");
@@ -109,7 +111,7 @@ export function startUpdates(win: BrowserWindow) {
       fs.mkdirSync(work, { recursive: true });
       const zip = path.join(work, "Milo.zip");
       bb("update", "downloading", { version: latest });
-      const d = await net.fetch(asset.browser_download_url);
+      const d = await net.fetch(asset.browser_download_url, { signal: AbortSignal.timeout(30 * 60_000) });
       if (!d.ok) throw new Error(`download ${d.status}`);
       fs.writeFileSync(zip, Buffer.from(await d.arrayBuffer()));
       const out = path.join(work, "out");

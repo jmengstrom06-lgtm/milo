@@ -56,7 +56,7 @@ export type GuideDeps = {
   notes: () => { title: string; body: string }[];
   /** The writer (an AI call in the app, a recorded answer in tests). `fromClass` false = general textbook topics. */
   write: (q: { className: string; exam: ExamFound | null; covers: string; material: GuideMaterial; fromClass: boolean; focus?: GuideFocus }) => Promise<{ ok: true; title: string; sections: GuideSection[] } | { ok: false; text: string }>;
-  saveNote: (n: { title: string; course: string; body: string }) => { id: string };
+  saveNote: (n: { title: string; course: string; body: string }) => { id: string } | null; // (null: the disk would not take it)
   linkNote: (id: string, url: string) => void;
   google: { connected: () => boolean; create: (folders: string[], title: string, body: string) => Promise<{ url: string; filed: boolean }> };
   log: (ev: string, data: Record<string, unknown>) => void;
@@ -353,13 +353,14 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
       const doc = await d.google.create([GUIDE_FOLDER, folderName(k.name)], title, body);
       docUrl = doc.url;
       filed = doc.filed;
-      d.linkNote(note.id, doc.url);
+      if (note) d.linkNote(note.id, doc.url);
     } catch (e) {
       if (/connect google/i.test((e as Error).message)) connect = true;
       else docFailed = true;
       d.log("doc_failed", { error: (e as Error).message.slice(0, 120) });
     }
   }
+  if (!note && !docUrl) return { ok: false, text: "I wrote it, but I couldn't save it. Your Mac may be out of space." };
   d.log("built", { class: k.name, sections: w.sections.length, sources: sources.length, fromClass, doc: !!docUrl, filed, connect, chars: body.length });
 
   // 5. say what it is, plainly
@@ -371,7 +372,7 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
     : fromClass
       ? `${none}, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
       : `${none}, so this one is from general textbook topics. Want me to use something else?`;
-  return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note.id, docUrl, connect, reconnect: !!docUrl && !filed, sources, fromClass, exam, title };
+  return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note?.id ?? "", docUrl, connect, reconnect: !!docUrl && !filed, sources, fromClass, exam, title };
 }
 
 // ---------- the Google Doc ----------

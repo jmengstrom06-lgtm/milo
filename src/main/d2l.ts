@@ -297,7 +297,8 @@ async function chromeFetchOnce(portal: string, path: string, binary = false, max
     return r;
   } catch (e) {
     lastChrome = { status: -1, type: "", where: (e as Error).message.slice(0, 80) };
-    if (/time ?d? ?out|timeout/i.test(lastChrome.where)) {
+    // (a big file can take its whole time: that says nothing about the rest)
+    if (!binary && ((e as Error).name === "ChromeTimeout" || /time ?d? ?out|timeout/i.test(lastChrome.where))) {
       // it timed out once: stop waiting on it for a while (Milo's own page answers), until it reconnects
       chromeSlowUntil = Date.now() + CHROME_SLOW_MS;
       bb("d2l", "chrome_slow", { forS: CHROME_SLOW_MS / 1000 });
@@ -352,6 +353,7 @@ function watchSignIn() {
     }
     if (bridgeConnected()) {
       chromeOutUntil = 0;
+      chromeSlowUntil = 0;
       const c = await chromeFetchOnce(statePortal, `/d2l/api/lp/${LP}/users/whoami`).catch(() => null);
       if (c?.s === 200) {
         using("chrome");
@@ -390,6 +392,7 @@ async function api<T>(portal: string, path: string): Promise<T> {
   } catch (e) {
     if (e instanceof SignInNeeded && bridgeConnected()) {
       chromeOutUntil = 0;
+      chromeSlowUntil = 0; // (slow a while ago is not signed out: asked once more before saying so)
       chromeAbsentAt = 0;
       const c = await chromeFetchOnce(portal, path).catch(() => null);
       if (c?.s === 200 && c.b) {
@@ -923,36 +926,43 @@ export async function topicPosts(portal: string, c: Course, t: Pick<DTopic, "for
 }
 export const topicUrl = (portal: string, ou: number, topicId: number) => `${originOf(portal)}/d2l/le/${ou}/discussions/topics/${topicId}/View`;
 
+/** A write to D2L from its page, given up after 25 s. s 0 = nobody knows if it arrived. */
+const writeJs = (path: string, how: string) =>
+  `(() => { const x = localStorage.getItem("XSRF.Token") || ""; const c = new AbortController(); const t = setTimeout(() => c.abort(), ${PAGE_FETCH_ABORT_MS}); return fetch(${JSON.stringify(path)}, { credentials: "include", signal: c.signal, ${how} }).then(async (r) => ({ s: r.status, b: await r.text() })).catch(() => ({ s: 0, b: "" })).finally(() => clearTimeout(t)); })()`;
 /** Post to a topic (only ever after the student says yes). Through Milo's own signed-in D2L page, which has the
- *  session's anti-forgery token. Null = couldn't (not signed in there): the caller hands the student the draft instead. */
-export async function postToTopic(portal: string, ou: number, t: Pick<DTopic, "forumId" | "topicId">, post: { subject: string; html: string; parentId?: number | null }): Promise<{ postId: number } | null> {
+ *  session's anti-forgery token. Null = it surely did not post (not signed in there, D2L said no): the caller hands the
+ *  student the draft instead. "unsure" = D2L never said, and it may well be there: nobody may be told to post it again. */
+export async function postToTopic(portal: string, ou: number, t: Pick<DTopic, "forumId" | "topicId">, post: { subject: string; html: string; parentId?: number | null }): Promise<{ postId: number } | "unsure" | null> {
   const w = await d2lPage(portal).catch(() => null);
   if (!w) return null;
   const path = `/d2l/api/le/${LE}/${ou}/discussions/forums/${t.forumId}/topics/${t.topicId}/posts/`;
   const body = { ParentPostId: post.parentId ?? null, Subject: post.subject.slice(0, 200), Message: { Content: post.html, Type: "Html" }, IsAnonymous: false };
   const r = (await w.webContents
-    .executeJavaScript(
-      `(() => { const x = localStorage.getItem("XSRF.Token") || ""; return fetch(${JSON.stringify(path)}, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Accept: "application/json", "X-Csrf-Token": x }, body: ${JSON.stringify(JSON.stringify(body))} }).then(async (r) => ({ s: r.status, b: await r.text() })); })()`,
-      true
-    )
+    .executeJavaScript(writeJs(path, `method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", "X-Csrf-Token": x }, body: ${JSON.stringify(JSON.stringify(body))}`), true)
     .catch(() => null)) as { s: number; b: string } | null;
   bb("d2l", "post", { status: r?.s ?? 0 });
-  if (!r || r.s !== 200) return null;
+  if (!r || r.s === 0 || r.s >= 500) {
+    // it may have arrived: look for it in the topic itself
+    const back = await topicPosts(portal, { id: ou } as Course, t).catch(() => null), me = back && (await myUserId(portal));
+    const words = plainWords(strip(post.html)), there = me ? back!.find((p) => p.userId === me && p.parentId === (post.parentId ?? null) && plainWords(p.text) === words) : undefined;
+    bb("d2l", "post_unsure", { found: !!there });
+    return there ? { postId: there.id } : "unsure";
+  }
+  if (r.s < 200 || r.s >= 300) return null;
   try {
     return { postId: Number(JSON.parse(r.b).PostId) };
   } catch {
     return { postId: 0 };
   }
 }
+const plainWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** Take a post back (Undo). */
 export async function deletePost(portal: string, ou: number, t: Pick<DTopic, "forumId" | "topicId">, postId: number): Promise<boolean> {
   const w = await d2lPage(portal).catch(() => null);
   if (!w) return false;
   const path = `/d2l/api/le/${LE}/${ou}/discussions/forums/${t.forumId}/topics/${t.topicId}/posts/${postId}`;
-  const s = (await w.webContents
-    .executeJavaScript(`(() => { const x = localStorage.getItem("XSRF.Token") || ""; return fetch(${JSON.stringify(path)}, { method: "DELETE", credentials: "include", headers: { "X-Csrf-Token": x } }).then((r) => r.status); })()`, true)
-    .catch(() => 0)) as number;
-  return s === 200;
+  const r = (await w.webContents.executeJavaScript(writeJs(path, `method: "DELETE", headers: { "X-Csrf-Token": x }`), true).catch(() => null)) as { s: number } | null;
+  return r?.s === 200;
 }
 
 // ---------- assignments (the prompt + rubric behind a paper) ----------

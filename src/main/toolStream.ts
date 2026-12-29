@@ -150,7 +150,10 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   }
 }
 
-/** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. */
+/** What is said under an answer that ran out of room. */
+export const CUT_OFF = "(I ran out of room there. Say “go on” for the rest.)";
+/** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. One that stops before
+ *  its end is a failure, never half an answer passed on as a whole one. */
 export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
   let res: Response;
   try {
@@ -166,6 +169,8 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
   const decoder = new TextDecoder();
   let buf = "";
   let text = "";
+  let ended = false; // the service said that this was all of it
+  let full = false;
   for (;;) {
     let value: Uint8Array | undefined;
     let done = false;
@@ -186,7 +191,7 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
         .map((l) => l.slice(5).trim())
         .join("");
       if (!data) continue;
-      let evt: { type: string; delta?: { type: string; text?: string }; error?: { message?: string } };
+      let evt: { type: string; delta?: { type: string; text?: string; stop_reason?: string }; error?: { message?: string } };
       try {
         evt = JSON.parse(data);
       } catch {
@@ -195,11 +200,18 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
       if (evt.type === "content_block_delta" && evt.delta?.type === "text_delta" && evt.delta.text) {
         text += evt.delta.text;
         onText(evt.delta.text);
-      } else if (evt.type === "error") {
+      } else if (evt.type === "message_delta") full ||= evt.delta?.stop_reason === "max_tokens";
+      else if (evt.type === "message_stop") ended = true;
+      else if (evt.type === "error") {
         bb("stream", "error", { message: evt.error?.message?.slice(0, 160) });
         return { ok: false, text: evt.error?.message ?? "stream error" };
       }
     }
   }
+  if (!ended) {
+    bb("stream", "cut_off", { chars: text.length });
+    return { ok: false, text: "the answer came back cut off" };
+  }
+  if (full && text.trim()) (onText(`\n\n${CUT_OFF}`), (text = `${text.trimEnd()}\n\n${CUT_OFF}`));
   return { ok: true, text };
 }

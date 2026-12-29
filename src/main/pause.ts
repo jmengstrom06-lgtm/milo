@@ -3,9 +3,9 @@
 // turn itself back on after a set time.
 
 import { app, BrowserWindow } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type PauseState = { on: boolean; since: number | null; until: number | null };
 
@@ -17,17 +17,13 @@ let timer: NodeJS.Timeout | null = null;
 function load() {
   if (loaded) return;
   loaded = true;
-  try {
-    const s = JSON.parse(fs.readFileSync(file(), "utf8")) as PauseState;
-    if (s && typeof s.on === "boolean") state = s;
-  } catch {
-    /* never paused */
-  }
+  const s = readSafe<PauseState>(file); // (none: never paused)
+  if (s && typeof s.on === "boolean") state = s;
   arm();
 }
 function save() {
   try {
-    fs.writeFileSync(file(), JSON.stringify(state), { mode: 0o600 });
+    writeSafe(file(), JSON.stringify(state));
   } catch (e) {
     bb("pause", "save_failed", { error: (e as Error).message });
   }
