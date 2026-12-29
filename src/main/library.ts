@@ -106,7 +106,7 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown;
     data: input.data,
   };
   items.unshift(item);
-  const old = items.length > MAX_ITEMS ? items.filter((x) => x !== item && (x.app === "sketch" || x.app === "planner")).sort((a, b) => a.updated - b.updated).slice(0, items.length - MAX_ITEMS) : [];
+  const old = items.length > MAX_ITEMS ? [...items].reverse() /* (made in the same moment: the first one made) */.filter((x) => x !== item && (x.app === "sketch" || x.app === "planner")).sort((a, b) => a.updated - b.updated).slice(0, items.length - MAX_ITEMS) : [];
   if (old.length) cache = items.filter((x) => !old.includes(x));
   if (!persist()) {
     cache = items.filter((x) => x !== item);
