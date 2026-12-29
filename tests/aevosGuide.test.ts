@@ -11,6 +11,7 @@ import { aevosLocal } from "../src/renderer/aevosGo";
 import { parse } from "../src/renderer/commands";
 import { whereGoes } from "../src/renderer/exact";
 import { localRoute } from "../src/renderer/localRoute";
+import { takeLanding } from "../src/renderer/landing";
 import { changesIt, fileAsk } from "../src/renderer/makeAsk";
 import { controlWords } from "../src/renderer/micPolicy";
 import { forClass, TOOLS } from "../src/renderer/home/base/data";
@@ -53,7 +54,7 @@ describe("the guide is true", () => {
       const ROUTER = ["any new emails?", "build me a GPA calculator", "help me with this", "do my discussion post", "look up", "what's my grade in", "open spotify"];
       for (const s of said(e.how)) {
         const t = s + (PARTS[s] ?? ""), to = whereGoes(t), p = parse(t, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind;
-        const does = to !== "router" || !!aevosLocal(t, []) || !!lectureCommand(t) || !!controlWords(t) || p !== "chat" || !!fileAsk(t) || changesIt(t) || ROUTER.includes(s);
+        const does = to !== "router" || !!aevosLocal(t, []) || !!lectureCommand(t) || !!controlWords(t) || p !== "chat" || !!fileAsk(t) || changesIt(t) || !!takeLanding(t).keep || ROUTER.includes(s); // ("save it to my notes" is a landing. It used to pass as a fact to remember)
         expect(does, `“${s}” does nothing on its own (${to}, ${p})`).toBe(true);
       }
     });

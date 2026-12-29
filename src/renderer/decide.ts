@@ -291,20 +291,27 @@ export function parseGoogle(text: string): GoogleAsk | null {
   return null;
 }
 
-/** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
+const YES = "yes|yeah|yea|yep|yup|ya|sure(?: thing)?|do it|go(?: ahead)?|go for it|run it|(?:send|add|save|post|book) (?:it|that|this|the (?:email|event|message))|ok|okay|sounds good|looks (?:good|great|right)|that works|perfect|please(?: do)?|correct|that's (?:right|good|fine)|confirm|absolutely|definitely|of course|i'm sure|for sure";
+const YES_LINE = new RegExp(`^(?:${YES})(?: (?:and )?(?:${YES}|now|then|thanks|thank you|milo|for me|to (?:him|her|them|my calendar|the calendar)))*$`);
+const NO_LINE = /^(?:no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|forget it)\b/;
+/** The words of an answer, with "hey Milo" gone. */
+const answerWords = (text: string) => text.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
+/** An answer to Milo's own yes/no question (Alexa-style follow-up). A yes is a line of nothing but yes: "sure, what's due
+ *  tomorrow" is a new request, and "yes but make it 4" a change. "Please don't send it" and "yeah no" are a no. (Dec 29: any
+ *  line that began with "please" or "sure" sent the email.) */
 export function parseAnswer(text: string): "yes" | "no" | null {
-  const t = text
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .replace(/[^a-z' ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
+  const t = answerWords(text);
   if (!t || t.split(" ").length > 6) return null;
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
-  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on)\b/.test(t)) return "no";
-  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) return "yes";
-  return null;
+  if (NO_LINE.test(t)) return "no";
+  if (YES_LINE.test(t)) return "yes";
+  const rest = t.replace(new RegExp(`^(?:(?:${YES}|oh|um|uh|well|and)(?: |$))+`), "");
+  return rest !== t && NO_LINE.test(rest) ? "no" : null;
+}
+/** The same for the changes to their paper: "keep them", "accept", "apply it", "put it in" say yes too. */
+export function keepsChanges(text: string): boolean {
+  const t = answerWords(text).replace(/^(?:yes|yeah|yep|sure|ok(?:ay)?|perfect|great|looks (?:good|great)) (?=(?:keep|accept|apply|put|save)\b)/, "").replace(/ (?:please|now|thanks|thank you)$/, "");
+  return parseAnswer(text) === "yes" || /^(?:great|good|awesome)$/.test(t) || /^(?:accept|keep|apply|save|put)(?: (?:it|that|this|them|all|those|these|everything|all of (?:it|them|those)|(?:all )?(?:the|my|your|these|those) (?:changes|edits)))?(?: (?:all|in(?: (?:my|the) (?:doc|paper|essay))?))?$/.test(t);
 }
 
 /** "What's on my calendar this week, and any new emails?" = two questions. Only read-only asks are split
@@ -323,7 +330,8 @@ export function parseGoogleMulti(text: string): GoogleAsk[] | null {
 /** "Milo, remember my favorite study spot is the library common area" -> the fact to keep. */
 export function parseRemember(text: string): string | null {
   const t = text.trim().replace(/[.!]+$/, "").replace(/^(hey |ok |okay )?(milo|mylo),?\s*/i, "");
-  const m = t.match(/^(?:please\s+)?(?:remember|don'?t forget|keep in mind|note|save)\s+(?:that\s+)?(.{4,})$/i);
+  // ("save this essay to my desktop" and "note this page" are things to do, not facts: only "note that ..." is one)
+  const m = t.match(/^(?:please\s+)?(?:(?:remember|don'?t forget|keep in mind)\s+(?:that\s+)?|(?:note|save)\s+that\s+(?=(?:i|i'm|my|we|our|the|he|she|it'?s|there)\b(?!.*\b(?:to|on|in|as)\s+(?:my|a|the)\s+(?:desktop|downloads?|drive|computer|mac|notes|pdf|folder)\b)))(.{4,})$/i);
   if (!m) return null;
   const f = m[1].trim();
   if (/^(this|that|it|to )\b/i.test(f) && f.split(" ").length < 4) return null; // "remember this" alone = not a fact
@@ -370,6 +378,7 @@ export function parseOfferAnswer(raw: string): "together" | "do" | "do_submit" |
   if (/^(no|nope|nah|not (now|yet|right now|today)|later|maybe later|never ?mind|i'?m good|no thanks?|not now thanks?)\b/.test(t)) return "no";
   if (/\b(don'?t|didn'?t|do not|never|no need to|not)( (want|need) (you )?to)?( you)?( (just|really|actually))? (do|finish|complete)\b/.test(t)) return null; // "don't do it for me" is not a yes
   if (/\b(do it (for me|yourself|all|by yourself)|you do it|do the (whole|entire) (thing|assignment)|just do it|you (can )?(do|handle|take care of) it|do it (all )?(on your own|alone)|(by|for) yourself|do (it|this|that) for me|^(just )?do it (but|without)\b|finish it for me|complete it (for me)?|i'?m (slammed|swamped|out of time))\b/.test(t)) return "do";
-  if (/^(yes|yeah|yep|yup|sure|ok(ay)?|let'?s (do it|go|start)|together|help me|work through it|with me|go( ahead)?|start|sounds good|please|do it with me)\b/.test(t)) return "together";
+  // (nothing but the answer: "sure, what's due tomorrow" is a new request)
+  if (t.split(" ").length <= 10 && /^(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|sounds good|please|perfect|great|and|then|let'?s (?:do (?:it|this)|go|start(?: (?:it|this|now))?)|together|(?:can you )?help me(?: (?:do|with|start) (?:it|this|that))?(?: do it)?|work (?:through|on) it|with (?:me|you|your help)|go(?: ahead)?|start(?: (?:it|this|now))?|do it|now|first)(?: |$))+$/.test(t)) return "together";
   return null;
 }

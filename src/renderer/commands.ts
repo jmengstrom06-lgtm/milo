@@ -1,6 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
+import { parseAnswer } from "./decide";
 import { afterLead, askedNumbers, hasStopWord, spokenAnswer, workQuestion } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
@@ -307,9 +308,10 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (ctx.pendingAsk) {
     // A bare yes/no answers his question. "No, close the whole thing" is a NEW command, not a "no".
     const short = t.replace(/[^a-z' ]+/g, " ").trim().split(/\s+/).length <= 4;
-    if (short && /^(yes|yeah|yep|yup|sure|go ahead|do it|ok|okay|send it|please do|go for it|confirm)\b/.test(t)) return { kind: "yes" };
+    const said = short ? parseAnswer(t) : null; // (a line that only begins with "sure" is not a yes, and "please don't" is a no)
+    if (said && !(said === "yes" && /\b(?:send|save|post|submit|add|book)\b/.test(t))) return { kind: said };
     // the very word he asked about ("Want me to send it?" "send"), never another one
-    const verb = t.replace(/[^a-z ]+/g, "").trim().match(/^(?:just )?(send|save|post|submit|add)(?: it)?(?: now| please)?$/)?.[1];
+    const verb = t.replace(/[^a-z ]+/g, "").trim().match(/^(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|go ahead)(?: and)? )*(?:just )?(send|save|post|submit|add)(?: it)?(?: now| please)?$/)?.[1];
     if (verb && typeof ctx.pendingAsk === "string" && new RegExp(`\\b${verb}\\b`, "i").test(ctx.pendingAsk)) return { kind: "yes" };
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
