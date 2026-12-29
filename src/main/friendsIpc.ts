@@ -21,12 +21,13 @@ import { chatFiles, filesPrompt } from "./chatFiles";
 import { deckWords, docFromWords, docWords, readDeck, readDoc, undoOnce } from "./docShape";
 import { docxBlocks } from "./docxPatch";
 import { keepRaw, sweepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
-import { changeThing, docFromFile, fileMeant, makeThing, notesFor, type MadeThing, type MakeCtx, type MakeKind, type SheetData } from "./maker";
+import { changeThing, tooBigToChange, docFromFile, fileMeant, makeThing, notesFor, type MadeThing, type MakeCtx, type MakeKind, type SheetData } from "./maker";
 import { loadClasses } from "./classes";
 import { classFilesOn, loadIndex } from "./classFiles";
 import { findFiles, whereOf } from "./fileFind";
 import { fileWords } from "./fileWords";
 import { ownScreens } from "./ownScreens";
+import { sheetIn } from "./sheetFile";
 import { lastAnswers, recordAnswer } from "./studyStore";
 
 const MAKE = {
@@ -75,7 +76,7 @@ const deps: Omit<ActDeps, "about"> = {
     const note = id.startsWith("n:") ? allNotes().find((n) => n.id === at) : undefined;
     return note?.body.trim() ? { kind: "guide", title: note.title, data: { text: note.body } } : null;
   },
-  keep: (n) => void addNote(n),
+  keep: (n) => addNote(n),
 };
 
 /** What the Mac knows that this file has to ask for. */
@@ -171,8 +172,8 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     }
     if (a.do === "file_words") {
       // words he already wrote, as a document of its own: no AI
-      const d = docFromWords(text(a.title, 200) || "From Milo", text(a.text, 200_000)), kept = d && saveItem({ app: "doc", title: d.title, classId: text(a.classId, 80) || null, data: d });
-      return kept ? { ok: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I couldn't make that into a document.");
+      const cut: string[] = [], d = docFromWords(text(a.title, 200) || "From Milo", text(a.text, 200_000), {}, (x) => cut.push(x)), kept = d && saveItem({ app: "doc", title: d.title, classId: text(a.classId, 80) || null, data: d });
+      return kept ? { ok: true, ...(cut.length ? { say: cutSay(cut) } : {}), made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I couldn't make that into a document.");
     }
     if (a.do === "file_make" || a.do === "file_change") {
       if (isPaused()) return no("paused");
@@ -209,7 +210,19 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
           return r.ok ? keepMade(r.made, r.title, r.say, text(a.classId, 80) || null) : say(r.text);
         }
         // something he made is changed where it is; a file they added stays as it is, and a new copy is made
-        const f = from ? null : fileMeant(got, ask), raw = f ? files.raw(f.id) : null, own = f ? docFromFile(f, raw && docxBlocks(raw)) : null;
+        const f = from ? null : fileMeant(got, ask), cut: string[] = [];
+        if (f?.kind === "slides") return say(`I can't change a PowerPoint file itself yet. I can make new slides from it: say “make slides from this file”, and what should be different. “${f.title}” stays as it is.`);
+        if (f?.kind === "sheet") {
+          // a spreadsheet becomes one here, with its numbers and its formulas, and that is changed
+          const x = files.raw(f.id, "sheet"), s = x && sheetIn(x), at = text(a.classId, 80) || null;
+          if (!s) return say(x ? "I couldn't open that spreadsheet as a table. Save it again in Excel or as a CSV, then add that." : "I only kept the words of that spreadsheet. Add the file to this chat once more, and I can change it.");
+          const data: SheetData = { ...s.grid, title: f.title, say: "", chart: null }, copy = `${s.said ? `${s.said} ` : ""}Your own file hasn't changed.`;
+          if (tooBigToChange(data)) return keepMade({ app: "sheet", data }, f.title, `I opened it here, but it's too big for me to change by myself (${data.rows.length} rows). Open it and click any cell to change it. ${copy}`, at);
+          const r = await changeThing("sheet", data, ask, { ...c, files: got.filter((y) => y !== f) });
+          if (!r.ok) return say(r.text);
+          return "answer" in r ? { ok: true, answer: s.said ? `${r.answer} ${s.said}` : r.answer } : keepMade(r.made, r.title, `${r.say} This is a new copy. ${copy}`, at);
+        }
+        const raw = f ? files.raw(f.id) : null, own = f ? docFromFile(f, raw && docxBlocks(raw), (x) => cut.push(x)) : null;
         if (!from && !own) return say(f ? "I can only read pictures of that one, so I can't change its words. Tell me what to make from it instead." : "I can't find that one any more.");
         if (from && !["doc", "slides", "sheet"].includes(from.app)) return say("I can't change that one from here.");
         const r = await changeThing(from ? (from.app as "doc") : "doc", from ? from.data : own, ask, { ...c, files: f ? got.filter((x) => x !== f) : got });
@@ -223,7 +236,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
           const on = r.redo?.(cur.data) ?? null;
           return on ? keepMade(on, cur.title, r.say, undefined, cur.id) : keepMade(r.made, `${r.title} (Milo's version)`, `${r.say} You changed it while I worked, so mine is a separate copy and yours is just as you left it.`, cur.classId);
         }
-        return keepMade(r.made, from?.title.startsWith("Resume: ") ? from.title : r.title, f ? `${r.say} This is a new copy. Your own file hasn't changed.` : r.say, from ? undefined : text(a.classId, 80) || null, from?.id);
+        return keepMade(r.made, from?.title.startsWith("Resume: ") ? from.title : r.title, f ? `${r.say}${cut.length ? ` ${cutSay(cut)}` : ""} This is a new copy. Your own file hasn't changed.` : r.say, from ? undefined : text(a.classId, 80) || null, from?.id);
       } finally {
         making.delete(ctl);
         if (change && from) busyOn.delete(from.id);
@@ -231,7 +244,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       }
     }
     if (a.do === "file_put") {
-      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics, raw: (a.kind as string) === "word" ? bytesOf(a.bytes) : null });
+      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics, raw: ["word", "sheet"].includes(a.kind as string) ? bytesOf(a.bytes) : null });
       return id ? { ok: true, id } : say("I couldn't keep that file on this Mac.");
     }
     if (a.do === "file_ask") {
@@ -239,7 +252,10 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), question = text(a.text, 20_000);
       if (!got.length) return say("I don't have those files any more. Add them again.");
       const history = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
-      const r = await callClaude({ model: models.smart(), ...filesPrompt(got, history, question || "What is this, and what matters most in it?", need.name()) }, AbortSignal.timeout(120_000));
+      const ctl = new AbortController();
+      making.add(ctl); // ("Stop" ends this too)
+      const r = await callClaude({ model: models.smart(), ...filesPrompt(got, history, question || "What is this, and what matters most in it?", need.name()) }, AbortSignal.any([ctl.signal, AbortSignal.timeout(120_000)])).finally(() => making.delete(ctl));
+      if (ctl.signal.aborted) return { ...say("Okay, I stopped."), stopped: true };
       const t = r.ok ? r.data.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n").trim() : "";
       return t ? { ok: true, text: t } : say(r.ok ? "I couldn't answer that one. Try asking it another way." : r.text);
     }
@@ -271,13 +287,15 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     return a.do === "list" ? { ...r, practice: pretend } : r;
   });
 }
+/** What didn't fit is always said. */
+const cutSay = (cut: string[]) => `Not all of it fit: ${[...new Set(cut)].slice(0, 3).join("; ")}.`;
 const wordsOfItem = (i: { app: string; data: unknown }): string => {
   const d = i.app === "doc" ? readDoc(i.data) : null, s = i.app === "slides" ? readDeck(i.data) : null;
   return d ? docWords(d) : s ? deckWords(s) : JSON.stringify(i.data ?? "").slice(0, 60_000);
 };
 function keepMade(m: MadeThing, title: string, line: string, classId: string | null | undefined, over?: string) {
   const kept = saveItem({ ...(over ? { id: over } : {}), app: m.app, title, data: m.data, ...(classId === undefined ? {} : { classId }) });
-  return kept ? { ok: true as const, say: line, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I made it, but I couldn't save it. It may be too big: take a picture or two out and ask again.");
+  return kept ? { ok: true as const, say: line, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I made it, but I couldn't save it. It may be too big, or this Mac may be full.");
 }
 const RECAP = `You write the note a college student (or two who study together) reads at the start of their next session, from what is on their screen and what was said.
 Three short parts, each on its own lines, in plain words, no headings but these:
