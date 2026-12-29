@@ -51,7 +51,7 @@ export type BlockInput = {
   leap?: { phase: "crouch" | "air" | "land"; u: number; dir: number; height: number } | null;
   /** he has something in his hands */
   carry?: boolean;
-  /** his panel is open: at rest he gets up and pays attention */
+  /** his panel is open: at rest he wakes up and pays attention */
   attend?: boolean;
   /** still pictures only (reduced motion) */
   reduced?: boolean;
@@ -75,8 +75,8 @@ export const GOALS: Record<Moment, Goal> = {
   eclipse: { ...STAND, sit: 1, open: 0.36, glow: 0, nod: 0.06 },
 };
 
-/** At rest with his panel open: up on his feet, eyes wide, his light on. */
-const ATTEND: Goal = { ...STAND, yaw: -0.2, open: 1.04, glow: 0.8, sq: 1.01 };
+/** At rest with his panel open: sitting in it, wide awake, his light on. */
+const ATTEND: Goal = { ...STAND, sit: 1, yaw: -0.2, open: 0.98, glow: 0.8 };
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 /** A moment that can draw at a lower frame rate once he has settled. */

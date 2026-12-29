@@ -1,21 +1,17 @@
-// The panel when you click Milo (new Home base look): ask him anything, one click on what most people need, or one of his
-// four tools. It is Home base's message box, out on the desktop: the same sky, light and Deploy button. Settings and quit
-// are in the Mac menu bar; every other tool is in Home base.
+// The panel when you click Milo (new Home base look): a small piece of Home base, opened where he stands. The same scene in the
+// same order: the sky with him on the light, the one message box with Deploy, his tools as plain words, and what is due.
+// Settings and quit are in the Mac menu bar; every other tool is in Home base.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MutableRefObject } from "react";
 import Deploy from "./home/base/Deploy";
-import type { CardPlace } from "./panelLayout";
 import "./miloCard.css";
 
 export type CardDoor = "snap" | "look" | "talk" | "home";
 export const DOORS: { id: CardDoor; name: string; does: string; d: string }[] = [
-  { id: "snap", name: "Snap", does: "Box a problem", d: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M9 9h6v6H9z" },
-  { id: "look", name: "Look", does: "Read this page", d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" },
+  { id: "snap", name: "Snap", does: "Draw a box around a problem", d: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M9 9h6v6H9z" },
+  { id: "look", name: "Look", does: "I read this page and offer help", d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" },
   { id: "talk", name: "Talk", does: "Say it out loud", d: "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" },
-  { id: "home", name: "Home", does: "Classes and work", d: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" },
+  { id: "home", name: "Home", does: "Your classes and saved work", d: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" },
 ];
-/** One click asks, in words he already understands from the message box. */
-export const ASKS = ["Check my work", "Explain this page", "Quiz me on this"];
-
 /** What is due next, as the panel shows it. A test is never "Start": he only gets them ready for it. */
 export type CardDue = { title: string; course: string; when: string; test: boolean };
 
@@ -40,13 +36,19 @@ export function step(all: Spot[], from: number, key: string): number {
   return best;
 }
 
+export type CardAt = { x: number; y: number; width: number; height: number; /** where his feet go: the middle of the light he sits on */ seat: { x: number; y: number } | null };
+
 type Props = {
-  place: CardPlace;
+  style: CSSProperties;
+  /** he is on the screen, so he sits in it (not while he is in Home base) */
+  seated?: boolean;
   /** his mic is open for a request: Talk turns it off */
   listening?: boolean;
   /** how loud they are, 0 to 1 */
   level?: number;
-  /** something he says while the card is open */
+  /** his mic or "Watching" sign is up: it hangs at his feet, so the box makes room */
+  signs?: boolean;
+  /** what he says or hears while the card is open */
   note?: string | null;
   due?: CardDue | null;
   /** what was typed, if the card had to step aside */
@@ -56,20 +58,31 @@ type Props = {
   onDoor: (d: CardDoor) => void;
   onDue?: () => void;
   onDrop?: (e: DragEvent) => void;
-  /** where Milo should look: at the panel, and along the line as it is typed */
+  /** a click on him */
+  onMilo?: () => void;
+  /** where Milo looks: at you, and down along the line as it is typed */
   onGaze?: (at: { x: number; y: number } | null) => void;
-  /** where it is on the screen, so a file dragged over it lands on it; null when it closes */
-  onPlace?: (at: { x: number; y: number; width: number; height: number } | null) => void;
+  /** where it is on the screen and where he sits in it; null when it closes */
+  onPlace?: (at: CardAt | null) => void;
   onClose: () => void;
 };
 
-export default function MiloCard({ place, note, listening, level = 0, due, draft, hover, onAsk, onDoor, onDue, onDrop, onGaze, onPlace, onClose }: Props) {
+export default function MiloCard({ style, seated, signs, note, listening, level = 0, due, draft, hover, onAsk, onDoor, onDue, onDrop, onMilo, onGaze, onPlace, onClose }: Props) {
   const [text, setText] = useState(draft.current);
   draft.current = text;
   const typed = !!text.trim();
   const [over, setOver] = useState(false); // a file is held over it
+  const [tip, setTip] = useState<CardDoor | null>(null);
+  // it opens under the mouse that clicked him: the second half of a double click presses nothing, and a tool lights up only
+  // once the mouse really moves on it
+  const [awake, setAwake] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setAwake(true), 450);
+    return () => window.clearTimeout(t);
+  }, []);
   const input = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const light = useRef<HTMLButtonElement>(null);
   const now = useRef({ onClose, onDoor, onGaze, onPlace });
   now.current = { onClose, onDoor, onGaze, onPlace };
   useEffect(() => {
@@ -96,16 +109,21 @@ export default function MiloCard({ place, note, listening, level = 0, due, draft
       now.current.onGaze?.(null);
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
     // (its own size, not the one it has while it is still opening)
-    const tell = () => now.current.onPlace?.({ x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
+    const tell = () => {
+      const l = light.current;
+      now.current.onPlace?.({ x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, seat: l && { x: el.offsetLeft + l.offsetLeft + l.offsetWidth / 2, y: el.offsetTop + l.offsetTop + l.offsetHeight } });
+    };
     tell();
     const size = new ResizeObserver(tell);
     size.observe(el);
+    if (light.current) size.observe(light.current);
+    if (input.current) size.observe(input.current); // (a long ask moves things without changing how big the panel is)
     return () => size.disconnect();
-  }, [place.side, place.style.left, place.style.top, place.style.bottom]);
+  }, [style.left, style.top, style.bottom, seated, signs, !!note]);
   useEffect(() => () => now.current.onPlace?.(null), []);
   // the box grows with a long ask, then scrolls
   useLayoutEffect(() => {
@@ -114,12 +132,9 @@ export default function MiloCard({ place, note, listening, level = 0, due, draft
     el.style.height = "auto";
     el.style.height = `${Math.min(96, el.scrollHeight)}px`;
   }, [text]);
-  // he looks at the panel, and his eyes run along the line while it is typed
-  const { side } = place;
-  const along = typed ? ((text.length % 40) / 40) * 1.2 - 0.6 : 0;
-  useEffect(() => {
-    now.current.onGaze?.(side === "above" || side === "below" ? { x: along, y: side === "above" ? 0.85 : -0.7 } : { x: (side === "left" ? -0.75 : 0.75) + along * 0.3, y: 0.15 });
-  }, [side, along]);
+  // he sits right above the box: he looks at you, and down along the line while it is typed
+  const along = typed ? ((text.length % 40) / 40) * 1.4 - 0.7 : 0;
+  useEffect(() => now.current.onGaze?.({ x: along, y: typed ? -0.75 : 0 }), [typed, along]);
 
   const send = () => {
     const ask = text.trim();
@@ -133,23 +148,21 @@ export default function MiloCard({ place, note, listening, level = 0, due, draft
     const box = input.current;
     // in the box the arrows move in the words; down leaves it from the end
     if (e.target === box && !(e.key === "ArrowDown" && box && box.selectionStart === box.value.length)) return;
-    const all = [...(root.current?.querySelectorAll<HTMLElement>("textarea, button:not(:disabled)") ?? [])].filter((x) => x === box || !x.closest(".mcard__ask"));
+    const all = [...(root.current?.querySelectorAll<HTMLElement>("textarea, button:not(:disabled)") ?? [])].filter((x) => x === box || !x.closest(".mcard__box, .mcard__sky"));
     const next = step(all.map((x) => { const r = x.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }), all.indexOf(e.target as HTMLElement), e.key);
     if (next < 0) return;
     e.preventDefault();
     all[next].focus();
   };
-  const upright = side === "above" || side === "below";
-  const low = "bottom" in place.style; // it hangs from its bottom edge
-  const near = upright ? { x: `${place.at}px`, y: side === "above" ? "100%" : "0%" } : { x: side === "left" ? "100%" : "0%", y: low ? `calc(100% - ${place.at}px)` : `${place.at}px` };
-  const status = over ? "Drop it here" : note ?? (listening ? "I'm listening. Just say it." : null);
+  const door = DOORS.find((d) => d.id === tip);
+  const status = over ? "Drop it here" : listening ? (tip === "talk" ? "Turn my mic off" : "I'm listening. Just say it.") : null;
   return (
     <div
       ref={root}
       className="mcard"
-      style={{ ...place.style, "--near-x": near.x, "--near-y": near.y, "--loud": Math.max(0, Math.min(1, level)) } as CSSProperties}
-      data-listening={listening ? "" : undefined}
+      style={{ ...style, "--loud": Math.max(0, Math.min(1, level)) } as CSSProperties}
       data-over={over ? "" : undefined}
+      data-awake={awake ? "" : undefined}
       role="dialog"
       aria-label="Milo"
       onMouseEnter={() => hover(true)}
@@ -160,50 +173,51 @@ export default function MiloCard({ place, note, listening, level = 0, due, draft
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (setOver(false), hover(false))}
       onDrop={(e) => (e.preventDefault(), setOver(false), onDrop?.(e))}
     >
-      <div className="mcard__sky" aria-hidden="true"><i /><i /></div>
       <div className="mcard__in">
-        <form className="mcard__ask" onSubmit={(e) => (e.preventDefault(), send())}>
-          <textarea
-            ref={input}
-            rows={1}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-              e.preventDefault();
-              if (!e.repeat) send();
-            }}
-            placeholder="What do you need?"
-            aria-label="Ask Milo"
-          />
-          <Deploy mood={typed ? "type" : "rest"} done={null} label="Send to Milo" title={typed ? "Send (Enter)" : "Type what you need first"} onClick={() => {}} />
-        </form>
-        <div className="mcard__asks">
-          {ASKS.map((a) => <button key={a} type="button" onClick={() => onAsk(a)}>{a}</button>)}
+        <div className="mcard__sky">
+          <div className="mcard__stars" aria-hidden="true"><i /><i /></div>
+          <p className="mcard__note" role="status">{note}</p>
+          {seated && <button ref={light} type="button" className="mcard__seat" tabIndex={-1} aria-label="Close" onClick={onMilo ?? onClose} />}
         </div>
-        {due && (
-          <button type="button" className="mcard__due" onClick={onDue} aria-label={`${due.test ? "Get ready for" : "Start"} ${due.title}${due.course ? `, ${due.course}` : ""}, ${due.when}`}>
-            <i aria-hidden="true" />
-            <span><b>{due.title}</b><small>{[due.course, due.when].filter(Boolean).join(" · ")}</small></span>
-            <em>{due.test ? "Get ready" : "Start"}</em>
-          </button>
-        )}
-        <div className="mcard__doors">
-          {DOORS.map((d, i) => {
-            const stop = d.id === "talk" && listening;
-            return (
-              <button key={d.id} type="button" aria-label={stop ? "Stop listening" : `${d.name}: ${d.does}`} aria-keyshortcuts={`Meta+${i + 1}`} data-on={stop ? "" : undefined} onClick={() => onDoor(d.id)}>
-                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={stop ? "M7 7h10v10H7z" : d.d} /></svg>
-                <span><b>{stop ? "Stop" : d.name}</b><small>{stop ? "Turn my mic off" : d.does}</small></span>
-                <kbd aria-hidden="true">⌘{i + 1}</kbd>
-              </button>
-            );
-          })}
-        </div>
-        <div className="mcard__foot">
-          {listening && !over && <span className="mcard__wave" aria-hidden="true">{[0.5, 0.85, 1, 0.7, 0.45].map((h, i) => <i key={i} style={{ "--h": h } as CSSProperties} />)}</span>}
-          <p role="status">{status ?? <span>Or drop a file on me</span>}</p>
-          <small aria-hidden="true"><kbd>{typed ? "return" : "esc"}</kbd>{typed ? "to send" : "to close"}</small>
+        <div className="mcard__sea" data-signs={signs && seated ? "" : undefined}>
+          <form className="mcard__box" onSubmit={(e) => (e.preventDefault(), send())}>
+            <textarea
+              ref={input}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                if (!e.repeat) send();
+              }}
+              placeholder="What do you need?"
+              aria-label="Ask Milo"
+            />
+            <div className="mcard__row">
+              {listening && !over && <span className="mcard__wave" aria-hidden="true">{[0.5, 0.85, 1, 0.7, 0.45].map((h, i) => <i key={i} style={{ "--h": h } as CSSProperties} />)}</span>}
+              {/* one line for everything he has to tell: what is going on, else what the tool under the mouse does */}
+              <p>{status ? <b role="status">{status}</b> : door ? <span aria-hidden="true">{door.does}<kbd>⌘{DOORS.indexOf(door) + 1}</kbd></span> : <span>{typed ? "Return to send" : "Or drop a file on me"}</span>}</p>
+              <Deploy mood={typed ? "type" : "rest"} done={null} label="Send to Milo" title={typed ? "Send (Return)" : "Type what you need first"} onClick={() => {}} />
+            </div>
+          </form>
+          <div className="mcard__doors">
+            {DOORS.map((d, i) => {
+              const stop = d.id === "talk" && listening;
+              return (
+                <button key={d.id} type="button" aria-label={stop ? "Stop listening" : `${d.name}: ${d.does}`} aria-keyshortcuts={`Meta+${i + 1}`} data-on={stop ? "" : undefined} data-tip={tip === d.id ? "" : undefined} onMouseMove={(e) => (e.movementX || e.movementY) && setTip(d.id)} onMouseLeave={() => setTip(null)} onFocus={() => setTip(d.id)} onBlur={() => setTip(null)} onClick={() => onDoor(d.id)}>
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d={stop ? "M7 7h10v10H7z" : d.d} /></svg>
+                  {stop ? "Stop" : d.name}
+                </button>
+              );
+            })}
+          </div>
+          {due && (
+            <button type="button" className="mcard__due" onClick={onDue} title={[due.title, due.course].filter(Boolean).join(" · ")} aria-label={`${due.test ? "Get ready for" : "Start"} ${due.title}${due.course ? `, ${due.course}` : ""}, ${due.when}`}>
+              <span><b>{due.title}</b><small>{[due.course, due.when].filter(Boolean).join(" · ")}</small></span>
+              <em>{due.test ? "Get ready" : "Start"}<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></em>
+            </button>
+          )}
         </div>
       </div>
     </div>

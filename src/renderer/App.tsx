@@ -77,7 +77,7 @@ import { lectureCommand, minutesText } from "../main/lectureNotes";
 import { LectureRecorder } from "./lectureRecorder";
 import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
-import MiloCard from "./MiloCard";
+import MiloCard, { type CardAt } from "./MiloCard";
 import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
@@ -617,7 +617,7 @@ export default function App() {
   const [sweep, setSweep] = useState<SweepState | null>(null);
   const [tagsUp, setTagsUp] = useState<Map<string, MiloBox>>(new Map()); // the answer tags that are beside their question right now, and where
   const [cardAt, setCardAt] = useState<MiloBox | null>(null); // where the card with the answers is
-  const [panelAt, setPanelAt] = useState<MiloBox | null>(null); // where his own panel is, while it is open: a file can be dropped on it
+  const [panelAt, setPanelAt] = useState<CardAt | null>(null); // where his own panel is, while it is open: a file can be dropped on it
   const watchAt = panelAt ?? cardAt;
   // (main watches the mouse over it as over the frog: the page behind him tells the window of the mouse only now and then)
   useEffect(() => window.milo.frogRect({ x: posRef.current.x, y: posRef.current.y, width: MILO_W, height: MILO_H }, watchAt), [watchAt]);
@@ -1017,6 +1017,7 @@ export default function App() {
   // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
   const lastReply = useRef(""); // his last real answer (short lines like "Saved." are not one): what "save that" keeps
   const sentHome = useRef(""); // the last line Home base got too
+  const cardFrom = useRef<Pos | null>(null); // where he stood when his card opened
   const cardDraft = useRef(""); // what is typed in his card, kept if something covers it
   const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
     if (!opts.progress) progress.current.answered();
@@ -9063,7 +9064,15 @@ export default function App() {
 
   const bStyle = bubblePos();
   // what his panel offers to start: the next thing due this week
-  const cardDue = menu && newBase ? upcoming(radar, Date.now(), 7).find((x) => x.dueAt != null && !feedOnly(radar, x)) ?? null : null;
+  const cardOpen = menu && newBase;
+  // it stays where it opened: he may still be on his last steps of a stroll, or start on a job while it is open
+  if (!cardOpen) cardFrom.current = null;
+  else cardFrom.current ??= pos;
+  const cardSpot = cardFrom.current ?? pos;
+  // what he says, else what he hears: in the panel's sky, not in a bubble on top of it
+  const cardNote = bubble ? short(bubble) : heard ? `“${short(heard)}”` : live ? short(live) : null;
+  const cardDue = cardOpen ? upcoming(radar, Date.now(), 7).find((x) => x.dueAt != null && !feedOnly(radar, x)) ?? null : null;
+  const seat = panelAt?.seat ?? null; // his place in it: only where he is drawn, he himself hasn't moved
   const cardTest = !!cardDue && theirTest(cardDue);
 
   return (
@@ -9417,7 +9426,8 @@ export default function App() {
       <div
         className="milo-wrap"
         data-home={drawnOnScreen(homeNow) ? undefined : ""}
-        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, visibility: setup ? "hidden" : undefined }}
+        data-seat={seat ? "" : undefined}
+        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, ...(seat ? { left: cardSpot.x, top: cardSpot.y, translate: `${seat.x - cardSpot.x - MILO_W / 2}px 0`, transform: `translateY(${seat.y - cardSpot.y - MILO_H + 10}px)` } : {}), visibility: setup ? "hidden" : undefined }}
         onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
         onMouseLeave={() => !chatOpen && hover(false)}
         onClick={() => {
@@ -9491,8 +9501,11 @@ export default function App() {
       )}
       {menu && !pending && newBase && (
         <MiloCard
-          place={placeCard(W, H, { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H })}
-          note={bubble ? short(bubble) : null}
+          style={placeCard(W, H, { x: cardSpot.x, y: cardSpot.y, w: MILO_W, h: MILO_H }).style}
+          seated={drawn}
+          onMilo={() => (speaking ? ((interrupted.current = true), hush(), setBubble(null)) : (setMenu(false), hover(false)))}
+          note={cardNote}
+          signs={watching || micLive}
           listening={earState !== "off" && ears.current?.mode === "once"}
           level={earState !== "off" && ears.current?.mode === "once" ? level : 0}
           onPlace={setPanelAt}
@@ -9613,7 +9626,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {proof && !pending && (
+      {proof && !pending && !cardOpen && (
         <button
           className="proof"
           style={{ ...bStyle, ...(bubble ? { transform: "translateY(-46px)" } : {}) }}
@@ -9649,7 +9662,7 @@ export default function App() {
       {working && (
         <button
           className="stop-pill"
-          style={{ left: pos.x + MILO_W / 2 - 50, top: pos.y + MILO_H + 4 }}
+          style={panelAt ? { left: panelAt.x + panelAt.width / 2 - 50, top: panelAt.y >= 44 ? panelAt.y - 38 : panelAt.y + panelAt.height + 8 } : { left: pos.x + MILO_W / 2 - 50, top: pos.y + MILO_H + 4 }}
           onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
           onMouseLeave={() => hover(false)}
           onClick={() => window.milo.stopTask()}
@@ -9657,10 +9670,10 @@ export default function App() {
           Stop (Esc)
         </button>
       )}
-      {!bubble && !pending && heard && <Bubble text={`“${short(heard)}”`} style={bStyle} heard />}
-      {!bubble && !pending && !heard && earState === "thinking" && <Bubble text={liveFinal && live ? live : "…"} style={bStyle} heard />}
-      {!bubble && !pending && !heard && live && earState !== "thinking" && <Bubble text={live} style={bStyle} heard live={!liveFinal} />}
-      {!bubble && !pending && !heard && !live && hearingDots && earState !== "thinking" && <Bubble text={HEARING_DOTS} style={bStyle} heard live />}
+      {!cardOpen && !bubble && !pending && heard && <Bubble text={`“${short(heard)}”`} style={bStyle} heard />}
+      {!cardOpen && !bubble && !pending && !heard && earState === "thinking" && <Bubble text={liveFinal && live ? live : "…"} style={bStyle} heard />}
+      {!cardOpen && !bubble && !pending && !heard && live && earState !== "thinking" && <Bubble text={live} style={bStyle} heard live={!liveFinal} />}
+      {!cardOpen && !bubble && !pending && !heard && !live && hearingDots && earState !== "thinking" && <Bubble text={HEARING_DOTS} style={bStyle} heard live />}
       {confetti && <Confetti key={confetti.seed} {...confetti} />}
       {updateReady && !setup && (
         <button className="upd-pill" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)} onClick={() => window.milo.updateInstall()} title="Restart Milo to finish updating">

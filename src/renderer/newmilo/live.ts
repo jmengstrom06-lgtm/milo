@@ -19,7 +19,7 @@ export type LiveSignals = MomentSignals & {
   /** read every frame: is he waiting for the student's answer right now (see characterState `awaiting`) */
   awaitingNow?: () => boolean;
   followingNow?: () => boolean;
-  /** his panel is open: he stands up and looks at it (-1..1 each way), or null */
+  /** his panel is open: he looks at you, or at what is typed (-1..1 each way), or null */
   attend?: { x: number; y: number } | null;
 };
 

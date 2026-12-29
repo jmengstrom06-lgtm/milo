@@ -1,70 +1,80 @@
-/* The panel when you click Milo: Home base's message box out on the desktop, with its sky, its light line and its colors. */
+/* The panel when you click Milo: a small piece of Home base, opened where he stands. One frame, one box in it, one purple
+   thing to press. Everything else is plain words on the water, lined up with the box, as in Home. */
 @font-face { font-family: "Instrument Sans"; src: url("./assets/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: block; }
-.mcard { --edge: inset 0 1px 0 rgba(255, 255, 255, 0.07); --muted: #a99fbb; position: fixed; z-index: 47; box-sizing: border-box; display: flex; overflow: hidden; color: #f3f0f9; background: #0b0813; border-radius: 9px; box-shadow: 0 0 0 1px #3a2f56, 0 18px 44px rgba(4, 2, 8, 0.5), 0 0 44px rgba(98, 52, 220, 0.2); font: 500 14px/1.35 "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif; transform-origin: var(--near-x) var(--near-y); animation: mcardIn 0.3s cubic-bezier(0.2, 1.1, 0.35, 1) both; transition: box-shadow 0.25s; }
-.mcard:focus-within { box-shadow: 0 0 0 1px #5c479a, 0 18px 44px rgba(4, 2, 8, 0.5), 0 0 54px rgba(112, 64, 240, 0.28); }
-.mcard[data-over] { box-shadow: 0 0 0 2px #8f6bff, 0 18px 44px rgba(4, 2, 8, 0.5), 0 0 60px rgba(140, 92, 255, 0.5); }
-/* Home's light line */
-.mcard::after { content: ""; position: absolute; z-index: 2; left: 0; right: 0; top: 0; height: 1px; background: linear-gradient(90deg, transparent, #cdb6ff 22%, #fff 50%, #cdb6ff 78%, transparent); pointer-events: none; animation: mcardLine 0.7s 0.08s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-/* the sky: Home's nebula, a glow on the side where he stands, and two fields of stars that take turns */
-.mcard__sky { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(240px 150px at var(--near-x) var(--near-y), rgba(130, 84, 255, calc(0.3 + var(--loud) * 0.35)), transparent 72%), linear-gradient(rgba(11, 8, 19, 0.05), rgba(11, 8, 19, 0.6)), url("./assets/sky/nebula.webp") 34% 30% / auto 215%; }
-.mcard__sky i { position: absolute; inset: 0; background-repeat: repeat; background-image: radial-gradient(1px 1px at 22px 31px, #fff, transparent), radial-gradient(1px 1px at 97px 74px, #cdb6ff, transparent), radial-gradient(1.4px 1.4px at 151px 18px, #fff, transparent), radial-gradient(1px 1px at 63px 139px, #e6d6ff, transparent), radial-gradient(1px 1px at 183px 117px, #fff, transparent); background-size: 211px 167px; animation: mcardStars 4.6s ease-in-out infinite alternate; }
-.mcard__sky i + i { background-size: 173px 229px; background-position: 40px 61px; animation-duration: 6.3s; animation-direction: alternate-reverse; }
-.mcard__in { position: relative; flex: 1; min-width: 0; overflow: hidden auto; scrollbar-width: none; padding: 14px; }
-.mcard__in > * { animation: mcardUp 0.34s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
-.mcard__in > :nth-child(2) { animation-delay: 0.04s; }
-.mcard__in > :nth-child(3) { animation-delay: 0.08s; }
-.mcard__in > :nth-child(n + 4) { animation-delay: 0.12s; }
-.mcard button { font: inherit; color: inherit; cursor: pointer; }
-.mcard button:focus-visible { outline: 2px solid #b79cff; outline-offset: 1px; }
+.mcard { --pad: 14px; --muted: #b1a7c2; position: fixed; z-index: 47; box-sizing: border-box; display: flex; overflow: hidden; color: #f3f0f9; background: #0d0917; border-radius: 12px; box-shadow: 0 0 0 1px #3a2f56, 0 18px 44px rgba(4, 2, 8, 0.45); font: 500 15px/1.35 "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif; transform-origin: 50% 100%; animation: mcardIn 0.3s cubic-bezier(0.2, 1, 0.35, 1) both; transition: box-shadow 0.2s; }
+.mcard[data-over] { box-shadow: 0 0 0 2px #8f6bff, 0 18px 44px rgba(4, 2, 8, 0.45); }
+.mcard__in { position: relative; flex: 1; min-width: 0; overflow: hidden auto; scrollbar-width: none; }
+.mcard button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; background: none; }
+.mcard button:focus-visible { outline: 2px solid #b79cff; outline-offset: -2px; border-radius: 6px; }
 .mcard svg { stroke-linecap: round; stroke-linejoin: round; }
 
-.mcard__ask { display: flex; align-items: flex-end; gap: 10px; min-height: 46px; }
-.mcard__ask textarea { flex: 1; min-width: 0; box-sizing: border-box; display: block; align-self: center; max-height: 96px; margin: 0; padding: 4px 0 4px 2px; border: 0; outline: 0; resize: none; background: none; color: #fff; caret-color: #b594ff; font: 500 18px/1.35 "Instrument Sans", -apple-system, sans-serif; letter-spacing: -0.01em; scrollbar-width: none; }
-.mcard__ask textarea::placeholder { color: #c3b9d6; opacity: 1; }
-.mcard .bd { flex: none; display: block; padding: 0; border: 0; background: none; line-height: 0; border-radius: 3px; filter: drop-shadow(0 4px 12px rgba(98, 52, 220, 0.5)); transition: filter 0.2s; }
-.mcard .bd svg { width: 124px; height: 40px; }
+.mcard:not([data-awake]) button { pointer-events: none; }
+
+/* the sky, with Home's nebula off to the right where no words are, and the light he sits on */
+.mcard__sky { position: sticky; top: 0; z-index: 1; min-height: 28px; background: radial-gradient(46% 78% at 50% 100%, rgba(150, 104, 255, calc(0.42 + var(--loud) * 0.4)), transparent), linear-gradient(rgba(13, 9, 23, 0) 40%, rgba(43, 28, 82, 0.55)), url("./assets/sky/nebula.webp") calc(50% + 235px) 42% / 689px auto no-repeat, linear-gradient(#0d0918, #150e29); background-blend-mode: normal, normal, screen, normal; }
+.mcard__sky::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, #a583f5 24%, #fff 50%, #a583f5 76%, transparent); animation: mcardLine 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.mcard__stars, .mcard__stars i { position: absolute; inset: 0; pointer-events: none; }
+.mcard__stars i { background-image: radial-gradient(1px 1px at 22px 31px, #fff, transparent), radial-gradient(1px 1px at 97px 74px, #cdb6ff, transparent), radial-gradient(1.4px 1.4px at 151px 18px, #fff, transparent), radial-gradient(1px 1px at 63px 109px, #e6d6ff, transparent), radial-gradient(1px 1px at 183px 57px, #fff, transparent); background-size: 211px 127px; animation: mcardStars 4.6s ease-in-out infinite alternate; }
+.mcard__stars i + i { background-size: 173px 149px; background-position: 40px 61px; animation-duration: 6.3s; animation-direction: alternate-reverse; }
+.mcard__note:empty { display: none; }
+.mcard__note { position: relative; margin: 0; padding: 14px 22px 0; text-align: center; font-size: 15px; color: #fff; text-shadow: 0 0 10px #0b0910, 0 0 10px #0b0910; }
+.mcard .mcard__seat { position: relative; display: block; width: 120px; height: 124px; margin: 0 auto; cursor: pointer; }
+
+/* the water, and the one box on it */
+.mcard__sea { padding: 20px var(--pad) 8px; background: linear-gradient(#1d1433, #120c20 34%, #0d0917); }
+.mcard__sea[data-signs] { padding-top: 32px; }
+.mcard__box { border-radius: 9px; background: linear-gradient(#141021, #0b0813); box-shadow: 0 0 0 1px #3a2f56, inset 0 1px 0 rgba(255, 255, 255, 0.07); transition: box-shadow 0.2s; }
+.mcard__box:focus-within { box-shadow: 0 0 0 1px #8f6bff, inset 0 1px 0 rgba(255, 255, 255, 0.07); }
+.mcard__box textarea { display: block; box-sizing: border-box; width: 100%; max-height: 118px; margin: 0; padding: 14px var(--pad) 12px; border: 0; outline: 0; resize: none; background: none; color: #fff; caret-color: #b594ff; font: 500 17.5px/1.35 "Instrument Sans", -apple-system, sans-serif; scrollbar-width: none; }
+.mcard__box textarea::placeholder { color: #c3b9d6; opacity: 1; }
+.mcard__row { display: flex; align-items: center; gap: 9px; padding: 7px 8px 8px var(--pad); border-top: 1px solid #231b36; }
+.mcard__row p { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--muted); }
+.mcard__row p b { font-weight: 500; color: #fff; }
+.mcard__row p > * { animation: mcardFade 0.16s ease-out; }
+.mcard kbd { margin-left: 8px; font: inherit; font-size: 13px; color: #8f84a4; }
+.mcard .bd { flex: none; display: block; line-height: 0; border-radius: 3px; filter: drop-shadow(0 4px 12px rgba(98, 52, 220, 0.5)); transition: filter 0.2s; }
+.mcard .bd svg { width: 130px; height: 42px; }
 .mcard .bd:hover, .mcard .bd[data-mood="type"] { filter: drop-shadow(0 4px 16px rgba(140, 92, 255, 0.8)); }
 
-.mcard__asks { display: flex; gap: 6px; margin-top: 12px; }
-.mcard__asks button { flex: auto; height: 30px; padding: 0 9px; border: 0; border-radius: 5px; background: rgba(38, 28, 66, 0.72); box-shadow: var(--edge), 0 0 0 1px rgba(140, 116, 200, 0.24); font-size: 13px; white-space: nowrap; transition: background 0.15s, box-shadow 0.15s; }
-.mcard__asks button:hover { background: #33246a; box-shadow: var(--edge), 0 0 0 1px #8f6bff; }
-
-.mcard__due { display: flex; align-items: center; gap: 11px; width: 100%; margin-top: 10px; padding: 8px 10px 8px 12px; border: 0; border-radius: 6px; background: rgba(16, 12, 26, 0.72); box-shadow: var(--edge), 0 0 0 1px #2c2344; text-align: left; transition: box-shadow 0.15s, background 0.15s; }
-.mcard__due > i { flex: none; width: 3px; height: 28px; border-radius: 1px; background: linear-gradient(#fff, #b594ff 35%, #5f2fd6); }
-.mcard__due em { flex: none; padding: 5px 10px; border-radius: 4px; background: linear-gradient(#7447e0, #5a2bcb); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); color: #fff; font-style: normal; font-size: 13px; font-weight: 600; }
-.mcard__due:hover { background: #1a1330; box-shadow: var(--edge), 0 0 0 1px #6a4fc0; }
-.mcard__due span, .mcard__doors span { flex: 1; min-width: 0; display: grid; }
-.mcard b { font-weight: 600; font-size: 14px; }
-.mcard b, .mcard__due small, .mcard__doors small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcard small { color: var(--muted); font-size: 12px; }
-
-.mcard__doors { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin-top: 12px; border-radius: 6px; overflow: hidden; background: #2c2344; box-shadow: 0 0 0 1px #2c2344; }
-.mcard__doors button { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; height: 54px; padding: 0 9px 0 11px; border: 0; background: rgba(13, 9, 23, 0.94); text-align: left; transition: background 0.15s; }
-.mcard__doors svg { flex: none; fill: none; stroke: #b594ff; stroke-width: 1.7; transition: stroke 0.15s, transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1); }
-.mcard__doors button:hover, .mcard__doors button:focus-visible { background: #1f1836; }
-.mcard__doors button:hover svg, .mcard__doors button:focus-visible svg { stroke: #e6d6ff; transform: translateY(-1px) scale(1.06); }
-.mcard__doors button:focus-visible { outline-offset: -2px; }
-.mcard__doors button[data-on] { background: #2b1f52; box-shadow: inset 0 0 0 1px #8f6bff; }
+/* his tools: plain words, one even row, as Home's rooms are */
+.mcard__doors { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 6px; }
+.mcard .mcard__doors button { display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px; border-radius: 6px; font-size: 16px; color: #efe9f8; transition: color 0.15s, background 0.15s; }
+.mcard__doors svg { flex: none; fill: none; stroke: #a98bf5; stroke-width: 1.8; transition: stroke 0.15s; }
+.mcard .mcard__doors button[data-tip] { background: #1f1836; color: #fff; }
+.mcard__doors button[data-tip] svg { stroke: #d9c8ff; }
+.mcard .mcard__doors button[data-on] { background: #2b1f52; color: #fff; }
 .mcard__doors button[data-on] svg { stroke: #fff; fill: #fff; }
-.mcard kbd { flex: none; font: 500 11.5px/1 "Instrument Sans", -apple-system, sans-serif; color: #9489aa; }
 
-.mcard__foot { display: flex; align-items: center; gap: 9px; min-height: 18px; margin-top: 11px; }
-.mcard__foot p { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: #f3f0f9; }
-.mcard__foot p span { color: #c3b9d6; }
-.mcard__foot small { flex: none; align-self: flex-end; }
-.mcard__foot kbd { margin-right: 5px; padding: 2px 5px; border-radius: 3px; box-shadow: 0 0 0 1px #3a2f56; color: #c9bfdc; }
+/* the next thing due: one line, under a hair of light */
+.mcard .mcard__due { position: relative; display: flex; align-items: center; gap: 14px; box-sizing: border-box; width: 100%; min-height: 58px; margin-top: 6px; padding: 9px var(--pad) 5px; text-align: left; }
+.mcard__due::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: #231b36; }
+.mcard__due span { flex: 1; min-width: 0; display: grid; }
+.mcard__due b, .mcard__due small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcard__due b { font-weight: 500; }
+.mcard__due small { font-size: 13.5px; color: var(--muted); }
+.mcard__due em { flex: none; display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-weight: 600; color: #fff; }
+.mcard__due em svg { fill: none; stroke: currentColor; stroke-width: 2.2; transition: transform 0.2s; }
+.mcard__due:hover em { color: #cdb6ff; }
+.mcard__due:hover em svg { transform: translateX(3px); }
+
 /* your voice, as loud as it is */
 .mcard__wave { flex: none; display: flex; align-items: center; gap: 2.5px; height: 18px; }
 .mcard__wave i { width: 2.5px; height: 18px; border-radius: 1px; background: linear-gradient(#fff, #a57dff); transform: scaleY(calc(0.16 + var(--loud) * var(--h) * 0.84)); transition: transform 0.09s linear; }
 
-@keyframes mcardIn { from { opacity: 0; transform: scale(0.86); } }
+/* he hops up from where he stood and sits on the light; when it closes he hops back down */
+.milo-wrap { transition: translate 0.32s cubic-bezier(0.3, 0.1, 0.3, 1), transform 0.4s cubic-bezier(0.25, 1.5, 0.45, 1); }
+.milo-wrap[data-seat] { pointer-events: none; }
+.milo-wrap[data-seat] > button { pointer-events: auto; }
+
+@keyframes mcardIn { from { opacity: 0; transform: translateY(14px) scale(0.94); } }
 @keyframes mcardLine { from { transform: scaleX(0); opacity: 0; } }
-@keyframes mcardUp { from { opacity: 0; transform: translateY(7px); } }
-@keyframes mcardStars { from { opacity: 0.25; } to { opacity: 1; } }
+@keyframes mcardFade { from { opacity: 0; } }
+@keyframes mcardStars { from { opacity: 0.3; } to { opacity: 1; } }
 /* He is in Home base: his spot on the screen is empty and lets clicks through. The mic sign and "Watching" stay. */
 .milo-wrap[data-home] { pointer-events: none; }
 .milo-wrap[data-home] > button { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
-  .mcard, .mcard *, .mcard::after { animation: none !important; transition: none !important; }
-  .mcard__sky i { opacity: 0.5; }
+  .mcard, .mcard *, .mcard *::after { animation: none !important; transition: none !important; }
+  .milo-wrap { transition: none; }
+  .mcard__stars i { opacity: 0.6; }
 }
