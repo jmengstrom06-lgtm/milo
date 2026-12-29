@@ -3,6 +3,7 @@
 // - Not signed in but a local ANTHROPIC_API_KEY exists (development): calls Anthropic directly.
 // Also turns on prompt caching and picks the right model tier.
 
+import { realReset } from "./limitWords";
 import { backend } from "./account";
 import { log as bb } from "./blackbox";
 import { guard, record } from "./usage";
@@ -218,7 +219,7 @@ export async function limitText(res: Response): Promise<string | null> {
   if (res.status !== 429) return null;
   try {
     const d = (await res.clone().json()) as { error?: string; text?: string };
-    if (d.error === "limit") return d.text || "You've hit today's limit. It resets at midnight.";
+    if (d.error === "limit") return realReset(d.text || "You've hit today's limit. It resets at midnight.");
     return "I'm getting a lot of requests. Give me a second.";
   } catch {
     return "I'm getting a lot of requests. Give me a second.";
