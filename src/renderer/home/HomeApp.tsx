@@ -959,7 +959,7 @@ export default function HomeApp() {
   useEffect(() => {
     setSideOpen(false);
     setDeploy(false);
-    if (view !== "library") (setOpened(null), setOpenedFrom(null));
+    if (view !== "library") (setOpened(null), setOpenedFrom(null), setLibClass(null));
   }, [view, chatId, classId]);
   // he has said his answer since the last step: he is back, whatever the last step was
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
@@ -1291,7 +1291,7 @@ export default function HomeApp() {
                   <span>Pick up</span>
                   {screens.slice(0, review ? 1 : 2).map((x) => (
                     <button key={x.id} onClick={() => toScreen({ id: x.id, own: !x.friend })}>
-                      <b>{x.friend ? `You and ${x.friend}` : "Your room"}</b> {[x.className, x.topic].filter(Boolean).join(", ")}
+                      <b>{x.friend ? `You and ${x.friend}` : "Your room"}</b> {[x.className === "My screen" ? "" : x.className, x.topic].filter(Boolean).join(", ")}
                     </button>
                   ))}
                   {review && <button onClick={() => (setToolCourse(review.name), send(`Quiz me on what I'm shaky on in ${review.name}`))}><b>{review.n} to review</b> {review.name}</button>}

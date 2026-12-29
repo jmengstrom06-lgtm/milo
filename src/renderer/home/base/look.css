@@ -236,8 +236,8 @@
 .bw-grades h2, .bw-later h2 { margin-bottom: 8px; }
 .bw-grades h2 em { margin-left: 12px; font-style: normal; font-size: 15px; font-weight: 450; color: #b1a7c2; }
 .hb--base .bw-grades button { display: grid; grid-template-columns: minmax(0, 300px) 1fr 104px; align-items: center; gap: 20px; width: 100%; min-height: 46px; padding-right: 4px; border-top: 1px solid var(--line); text-align: left; color: #e2dbee; }
-.hb--base .bw-later button { display: grid; grid-template-columns: minmax(0, 300px) 1fr 70px; align-items: center; gap: 20px; width: 100%; min-height: 46px; padding-right: 4px; border-top: 1px solid var(--line); text-align: left; color: #fff; }
-.hb--base .bw-grades button:hover, .hb--base .bw-later button:hover, .hb--base .bw-later button[aria-pressed="true"] { background: #130e20; color: #fff; }
+.hb--base .bw-later > button { display: grid; grid-template-columns: minmax(0, 300px) 1fr 70px; align-items: center; gap: 20px; width: 100%; min-height: 46px; padding-right: 4px; border-top: 1px solid var(--line); text-align: left; color: #fff; }
+.hb--base .bw-grades button:hover, .hb--base .bw-later > button:hover, .hb--base .bw-later > button[aria-pressed="true"] { background: #130e20; color: #fff; }
 .bw-grades span, .bw-later span, .bw-later small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bw-later small { font-size: 14px; color: #c5bbd6; }
 .bw-grades i { height: 3px; background: #251c3a; }
@@ -336,7 +336,7 @@
   .bf-join label, .bq footer span:last-child { display: none; }
   .hb--base .bw-grades button { grid-template-columns: minmax(0, 1fr) 104px; }
   .bw-grades i { display: none; }
-  .hb--base .bw-later button { grid-template-columns: minmax(0, 1fr) 70px; }
+  .hb--base .bw-later > button { grid-template-columns: minmax(0, 1fr) 70px; }
   .bw-later small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .hb--base svg * { animation: none !important; transition: none !important; } }

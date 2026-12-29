@@ -118,7 +118,7 @@ function step(raw: string, classes: GoClass[], names: Map<string, string>, o: { 
   };
   const what = (s: string): AevosGo | null =>
     NEW_CHAT.test(s) ? { place: "new_chat" } : LAST_CHAT.test(s) ? { place: "chat", chat: "last" } : SCREEN.test(s) && (/\b(?:own|open|white ?board|solo|private|blank|new|study)\b/.test(s) || new RegExp(ALONE).test(s)) ? { place: "screen" } : new RegExp(`^${ALONE}(?: (?:open )?screen)?$`).test(s) ? { place: "screen" } : null;
-  if (feet && /\broom$/.test(x)) return null; // (a room on campus)
+  if (feet && /\brooms?\b/.test(x)) return null; // (a room on campus)
   const only = what(x);
   if (only) return only.place === "new_chat" && !verb && !/new/.test(x) ? null : only;
   if (/^(?:the chat|(?:a )?new one)$/.test(x) && !o.first) return { place: "new_chat" };

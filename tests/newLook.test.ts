@@ -64,8 +64,12 @@ it("counts every tool", () => expect(TOOL_COUNT).toBe(Object.values(TOOLS).flat(
 it("a study room is where a screen was, in what he says and what he understands", () => {
   expect(resolveGo({ place: "friends" }, { classes: [], chats: [] })).toMatchObject({ ok: true, say: "Here are your study rooms." });
   for (const t of ["put it in my study room", "put that in a study room", "put it on my board", "put it on my screen"]) expect(takeLanding(t), t).toMatchObject({ to: "screen" });
+  for (const t of ["put it in my stats study room", "add that to the criminal justice study room", "put it in this study room", "make a sign chart in my study room"]) expect(takeLanding(t), t).toMatchObject({ to: "screen" });
+  const t0 = performance.now();
+  takeLanding(`summarize this: ${"word ".repeat(13_000)}`);
+  expect(performance.now() - t0).toBeLessThan(400);
   // a room on campus is not the board
   for (const t of ["write an email to Sam to meet me in the study room", "create a calendar event to meet Sam in a study room", "make a sign for no talking in the study room", "add it to my calendar for the study room", "send it to Sam in the study room"]) expect(takeLanding(t), t).toMatchObject({ text: t, to: "" });
-  for (const t of ["i need to go to a study room", "let's go to a study room", "i need to go to the study room"]) expect(aevosLocal(t, []), t).toBeNull();
+  for (const t of ["i need to go to a study room", "let's go to a study room", "i need to go to the study room", "i need to go to a study room for stats"]) expect(aevosLocal(t, []), t).toBeNull();
   expect(aevosLocal("open a new room for stats", [{ id: "s", name: "Stats" }])).toBeTruthy();
 });
