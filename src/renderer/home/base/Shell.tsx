@@ -257,8 +257,8 @@ export function NextDue({ items, onStart }: { items: (Item & { when: string })[]
   if (!items.length) return null;
   return (
     <div className="bx-nextdue" role="group" aria-label="Next due">
-      {items.map((i) => (
-        <button key={`${i.course}|${i.title}`} onClick={() => onStart(i)}>
+      {items.map((i, k) => (
+        <button key={k} onClick={() => onStart(i)}>
           <b>{i.title}</b>
           <small>{i.course}</small>
           <span><i>{i.when}</i><em>{onlyTeach(i) ? "Get ready" : "Start"}</em></span>
@@ -556,10 +556,10 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
     top.current?.closest(".hb-scroll")?.scrollTo(0, 0);
   }, [opened?.id]);
   const w = opened?.kind === "homework" ? work.find((x) => x.id === opened.id) : undefined, note = opened?.kind === "note" ? notes.find((x) => x.id === opened.id) : undefined, item = opened?.kind === "item" ? items.find((x) => x.id === opened.id) : undefined;
-  const title = w?.title ?? note?.title ?? item?.title;
+  const title = (w?.title ?? note?.title ?? item?.title ?? "").trim() || "Untitled";
   const gone = { label: "Delete", go: () => void (opened && window.confirm(`Delete "${title}"? This can't be undone.`) && (onRemove(opened), onBack())) };
   const copy = (text: string): Way => ({ label: "Copy", go: () => navigator.clipboard.writeText(text).then(() => "Copied", () => "I couldn't copy it.") });
-  if (opened && title)
+  if (opened && (w || note || item))
     return (
       <div className="bx-page" ref={top}>
         <button className="bx-link bx-back" onClick={onBack}>

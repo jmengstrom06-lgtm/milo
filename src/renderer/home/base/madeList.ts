@@ -17,7 +17,7 @@ export function readMade(v: unknown): Made | null {
 
 export type Kind = "chat" | "note" | "cards" | "homework" | "picture" | "table" | "paper" | "screen";
 export const KINDS: [Kind, string][] = [["chat", "Chats"], ["note", "Notes"], ["cards", "Cards"], ["homework", "Homework"], ["paper", "Papers"], ["picture", "Pictures"], ["table", "Tables and plans"], ["screen", "Screens"]];
-export type Row = { key: string; kind: Kind; id: string; title: string; what: string; classId: string | null; at: number; /** a screen a friend is on */ friend?: string; link?: string; /** what a search looks through */ words: string };
+export type Row = { key: string; kind: Kind; id: string; title: string; what: string; classId: string | null; at: number; /** a screen a friend is on */ friend?: string; link?: string; /** the class it was filed under by name, when that class isn't in the list any more */ course?: string; /** what a search looks through */ words: string };
 type Cls = { id: string; name: string };
 type Act = { id: string; at: number; kind: string; title: string; detail?: string; link?: string; undone?: number };
 type ScreenRow = { id: string; className: string; topic: string; at: string; friend?: string };
@@ -52,8 +52,8 @@ const DOC = /^(?:wrote|outlined|answered|made a google doc:?)\s+(.+)$/i;
 export function rowsOf(s: Shelf): Row[] {
   const out: Row[] = [];
   for (const c of s.chats) if (c.messages.length) out.push({ key: `chat ${c.id}`, kind: "chat", id: c.id, title: c.title, what: "Chat", classId: classOfChat(c, s.classes), at: c.at, words: "" });
-  for (const w of s.work) out.push({ key: `work ${w.id}`, kind: "homework", id: w.id, title: w.title, what: workLine(w), classId: w.classId ?? classNamed(w.course, s.classes), at: w.updated, words: w.lines.map((l) => `${l.label} ${l.answer}`).join(" ") });
-  for (const x of s.notes) out.push({ key: `note ${x.id}`, kind: "note", id: x.id, title: x.title, what: x.kind === "guide" ? "Study guide" : "Note", classId: classNamed(x.course, s.classes), at: x.updated, words: x.body });
+  for (const w of s.work) out.push({ key: `work ${w.id}`, kind: "homework", id: w.id, title: w.title, what: workLine(w), classId: w.classId ?? classNamed(w.course, s.classes), course: w.course, at: w.updated, words: w.lines.map((l) => `${l.label} ${l.answer}`).join(" ") });
+  for (const x of s.notes) out.push({ key: `note ${x.id}`, kind: "note", id: x.id, title: x.title, what: x.kind === "guide" ? "Study guide" : "Note", classId: classNamed(x.course, s.classes), course: x.course === "General" ? "" : x.course, at: x.updated, words: x.body });
   for (const i of s.items) {
     const kind: Kind = i.app === "study" ? "cards" : i.app === "sketch" ? "picture" : "table";
     out.push({ key: `item ${i.id}`, kind, id: i.id, title: i.title.replace(/^Lesson: /, ""), what: whatOf(i.app, i.data), classId: i.classId, at: i.updated, words: textOf(i.app, i.data) });
@@ -71,7 +71,7 @@ export function rowsOf(s: Shelf): Row[] {
 /** The rows with every word they typed, in the name first. Chats are searched with their own finder (chats.ts). */
 export function findRows(rows: Row[], q: string, chatHits: ReadonlySet<string>, nameOf: (id: string | null) => string): Row[] {
   if (!q.trim()) return rows;
-  const top = (r: Row) => has(`${r.title} ${r.what} ${nameOf(r.classId)}`, q);
+  const top = (r: Row) => has(`${r.title} ${r.what} ${nameOf(r.classId) || r.course || ""}`, q);
   const l = rows.filter((r) => top(r) || (r.kind === "chat" ? chatHits.has(r.id) : has(`${r.title} ${r.words}`, q)));
   return [...l.filter(top), ...l.filter((r) => !top(r))];
 }
@@ -87,6 +87,14 @@ export function textOf(app: LibApp | "note", data: unknown): string {
   }
   if (app === "planner") return ((data as Plan).days ?? []).map((d) => `${d.label}\n${(d.tasks ?? []).map((t) => `- ${t.text}${t.minutes ? ` (${t.minutes} min)` : ""}`).join("\n")}`).join("\n\n");
   return (setOf(data)?.items ?? []).map((i, k) => `${k + 1}. ${i.prompt}\n${i.answer}`).join("\n\n");
+}
+
+/** Papers live in Google Docs and are only listed among what he did, and that list forgets. Their links are kept here for good:
+ *  the newest word on each one wins (undone: gone). */
+export function keepPapers(kept: Act[], acts: Act[]): Act[] {
+  const by = new Map(kept.map((a) => [a.id, a]));
+  for (const a of acts) if (a.kind === "doc" && a.link) by.set(a.id, { id: a.id, at: a.at, kind: a.kind, title: a.title, link: a.link, ...(a.detail ? { detail: a.detail.slice(0, 300) } : {}), ...(a.undone ? { undone: a.undone } : {}) });
+  return [...by.values()].filter((a) => !a.undone).sort((a, b) => b.at - a.at).slice(0, 2000);
 }
 
 // ---------- a picture in a note ----------

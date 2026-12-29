@@ -30,6 +30,19 @@ describe("takeLanding: the ask, and where it goes", () => {
     ["make a graph of sine in the chat", "make a graph of sine", "", "chat"],
     // the box on a class page adds its class
     ["draw a neuron and save it to my notes (for Cell Biology)", "draw a neuron (for Cell Biology)", "notes", ""],
+    // said the way people say it (fresh review)
+    ["yes save it to my notes", "", "notes", ""],
+    ["perfect, save that to my notes", "", "notes", ""],
+    ["i want you to save it to my notes", "", "notes", ""],
+    ["great now put that on my screen", "", "", "screen"],
+    ["put it on my screen and save it to my notes", "", "notes", "screen"],
+    ["draw a cell but don't save it to my notes", "draw a cell but don't save it to my notes", "", ""],
+    ["draw a cell and don't put it on my screen", "draw a cell and don't put it on my screen", "", ""],
+    ["show me how to save it in my notes", "show me how to save it in my notes", "", ""],
+    ["explain why romans put it on the board", "explain why romans put it on the board", "", ""],
+    ["explain why romans built roads and save it to my notes", "explain why romans built roads", "notes", ""],
+    ["save it to my desktop folder", "save it to my desktop folder", "", ""],
+    ["draw a neuron save it to my notes", "draw a neuron", "notes", ""],
     // left alone
     ["explain this on my screen", "explain this on my screen", "", ""],
     ["explain what's on my screen", "explain what's on my screen", "", ""],
@@ -79,6 +92,10 @@ describe("forScreen: what their own open screen does itself", () => {
     ["make a google doc about mitosis", null],
     ["show me my calendar", null],
     ["what is mitosis", null],
+    ["show me the weather", null],
+    ["show me my last sketch", null],
+    ["create a new class", null],
+    ["write my lab report", null],
     ["", null],
   ];
   it.each(rows)("%s", (said, how) => expect(forScreen(said)?.how ?? null).toBe(how));

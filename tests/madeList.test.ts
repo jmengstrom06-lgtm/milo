@@ -1,6 +1,6 @@
 // One list of everything a student makes and keeps (madeList.ts), and the pages built on it.
 import { describe, expect, it } from "vitest";
-import { classNamed, findRows, noteParts, noteWords, picLine, readMade, rowsOf, textOf, whatOf, type Shelf } from "../src/renderer/home/base/madeList";
+import { classNamed, findRows, keepPapers, noteParts, noteWords, picLine, readMade, rowsOf, textOf, whatOf, type Shelf } from "../src/renderer/home/base/madeList";
 import { ownWords, whole } from "../src/renderer/home/base/chats";
 import { inOrder, whenDue } from "../src/renderer/home/base/ClassHome";
 import { daysOf } from "../src/renderer/home/base/WeekDays";
@@ -73,6 +73,17 @@ it("ownWords: only a class of theirs is taken off", () => {
   expect(ownWords("draw a cell (for Statistics)", classes)).toBe("draw a cell");
   expect(ownWords("draw a cell (for Mom)", classes)).toBe("draw a cell (for Mom)");
 });
+it("a class that left the list keeps its name, and is found by it", () => {
+  const l = rowsOf({ ...shelf, notes: [{ id: "g", title: "Rocks", course: "Geology Lab", body: "", updated: 1 }] } as never);
+  expect(l.find((r) => r.id === "g")).toMatchObject({ classId: null, course: "Geology Lab" });
+  expect(findRows(l, "geology", new Set(), () => "").map((r) => r.id)).toEqual(["g"]);
+});
+it("keepPapers: a paper stays when the list of what he did forgets it, and goes when it was undone", () => {
+  const a = { id: "a", at: 1, kind: "doc", title: "Wrote X", link: "https://docs.google.com/document/d/1" };
+  expect(keepPapers([a], []).map((x) => x.id)).toEqual(["a"]);
+  expect(keepPapers([a], [{ ...a, undone: 5 }])).toEqual([]);
+  expect(keepPapers([], [{ ...a, kind: "event" }, { ...a, id: "b", link: undefined }])).toEqual([]);
+});
 it("readMade takes only what he can make", () => {
   expect(readMade({ id: "1", app: "sketch", title: "T", classId: "" })).toEqual({ id: "1", app: "sketch", title: "T", classId: null });
   for (const bad of [null, {}, { id: 1, app: "sketch" }, { id: "1", app: "shell" }]) expect(readMade(bad)).toBeNull();
@@ -88,7 +99,8 @@ describe("whole: the full answer replaces the first lines", () => {
 describe("dates on the class page and My week", () => {
   const now = new Date(2026, 11, 28, 15).getTime(), d = (day: number, h = 23) => ({ title: `d${day}`, course: "C", due: "", due_iso: new Date(2026, 11, day, h, 59).toISOString() });
   it("whenDue", () => {
-    expect([28, 29, 27].map((x) => whenDue(d(x).due_iso, now))).toEqual(["Today", "Tomorrow", "Past due"]);
+    expect([28, 29, 27].map((x) => whenDue(d(x).due_iso, now))).toEqual(["Today, 11:59 PM", "Tomorrow, 11:59 PM", "Past due"]);
+    expect(whenDue(d(28, 9).due_iso, now)).toBe("Past due"); // (earlier today)
     expect(whenDue(undefined, now, "Friday")).toBe("Friday");
     expect(whenDue("junk", now, "Friday")).toBe("Friday");
   });
@@ -100,6 +112,10 @@ describe("dates on the class page and My week", () => {
     expect(w.days.length).toBe(7);
     expect(w.days.map((x) => x.items.length)).toEqual([2, 0, 1, 0, 0, 0, 0]);
     expect(w.later.map((x) => x.title)).toEqual(["jan"]);
+  });
+  it("just after midnight, last night's work is still there", () => {
+    const w = daysOf([d(27)], new Date(2026, 11, 28, 0, 5).getTime());
+    expect(w.days[0].items.length).toBe(1);
   });
   it("the week the clocks change still has seven whole days", () => {
     const w = daysOf([], new Date(2027, 2, 12, 12).getTime());

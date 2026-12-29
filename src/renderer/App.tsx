@@ -21,7 +21,7 @@ import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLin
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import type { AevosPlace } from "../main/aevosPlaces";
-import { aboutAevos, aevosLocal, answerGo, goFrom, joined, NOT_MINE, onlyWaits, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
+import { aboutAevos, aevosLocal, answerGo, classesFor, goFrom, joined, NOT_MINE, onlyWaits, resolveGo, type AevosGo, type AevosTo, type GoClass } from "./aevosGo";
 import type { PastChat } from "./home/base/chats";
 import { asksWhatHeDoes, CAN_DO, guideFor, guideSays } from "../main/aevosGuide";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
@@ -584,6 +584,8 @@ export default function App() {
   const homeAt = useRef<At | null>(null);
   const lastMade = useRef<(Made & { at: number }) | null>(null);
   const carry = useRef<(Landing & { at: number }) | null>(null); // "... and save it to my notes", for what is being made now
+  /** When his last whole answer came, and when the screen they have open was opened: "save it" means the newest. */
+  const lastAnswerAt = useRef(0), screenSince = useRef(0);
   const screenJob = useRef<{ id: number; spoken: boolean; late: number } | null>(null);
   const makeRun = useRef(0);
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
@@ -5040,6 +5042,7 @@ export default function App() {
           const text = ev.report ? `${ev.report.text}${ev.report.saved ? `\n\nSaved in your Library${ev.report.course ? ` under ${ev.report.course}` : ""}.` : "\n\nI couldn't save this one, so copy it if you want to keep it."}` : quick;
           setMessages((m) => [...m, { role: "user", content: h.q, at: Date.now() }, { role: "assistant", content: text.slice(0, 6000), at: Date.now(), feature: "research" }]);
           lastReply.current = text;
+          lastAnswerAt.current = Date.now();
           window.milo.home.echo("report", text);
           turns.current = noteReply(turns.current, ev.answer, Date.now(), "research", false);
           if (!homeOpen.current) void say(ev.report?.saved ? "Your research is done. It's in your Library." : "Your research is done.").then(() => setBubble(null)); // home was closed or put away meanwhile
@@ -5161,7 +5164,7 @@ export default function App() {
     const next: Msg[] = [...msgs, { role: "user", content }];
     return (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
   };
-  const chat = async (text: string, spoken = false, o: { inLesson?: boolean } = {}) => {
+  const chat = async (text: string, spoken = false, o: { inLesson?: boolean; /** his whole answer, only when he really gave one */ onAnswer?: (t: string) => void } = {}) => {
     const history = chatHistory(text, messages);
     if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
@@ -5212,6 +5215,8 @@ export default function App() {
     if (stopRun.current !== stop) return void (setBusy(false), setMood("idle"));
     lastFeature.current = "chat";
     lastReply.current = reply.text;
+    if (reply.ok) lastAnswerAt.current = Date.now();
+    if (reply.ok) o.onAnswer?.(reply.text);
     const atHome = newBaseRef.current && Date.now() < homeQuietUntil.current; // (typed in Aevos)
     setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
@@ -5357,7 +5362,7 @@ export default function App() {
   const routeAgain = (text: string, spoken: boolean, sure: boolean) => {
     turnTrusted.current = sure;
     // (typed in Aevos: the steps after the first are answered there too, quietly. Dec 28: he said them out loud)
-    if (!spoken && Date.now() < homeQuietUntil.current) (homeQuietUntil.current = Date.now() + 120e3), (fromHome.current = true);
+    if (newBaseRef.current && !spoken && Date.now() < homeQuietUntil.current) (homeQuietUntil.current = Date.now() + 120e3), (fromHome.current = true);
     routeRef.current(text, spoken);
   };
   /** "Explain it differently" / "I don't get it" / "simpler": the same problem and part, a NEW approach. The old
@@ -6056,7 +6061,7 @@ export default function App() {
     function runIntent(intent: Intent) {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
-      case "hush":
+      case "hush": {
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
         cutRef.current = null; // (stopped: nothing to pick back up by itself)
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
@@ -6064,6 +6069,12 @@ export default function App() {
         if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
         problemQ.current = null;
         makeRun.current++;
+        const stoppedScreen = !!screenJob.current;
+        if (screenJob.current) {
+          window.clearTimeout(screenJob.current.late);
+          window.milo.home.echo("screen_stop", { id: screenJob.current.id });
+          screenJob.current = null;
+        }
         studyRun.current++;
         void window.milo.studyStop();
         hush();
@@ -6074,10 +6085,11 @@ export default function App() {
         {
           const had = !!homeResearch.current;
           window.milo.stopResearch();
-          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", "Okay, I stopped."); // (a computer task and research say it themselves)
+          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", stoppedScreen ? "Okay, I stopped. Something may still come up on your screen, but I won't save it." : "Okay, I stopped."); // (a computer task and research say it themselves)
         }
         setBubble(null);
         return;
+      }
       case "task":
         void work(intent.task, spoken);
         return;
@@ -6258,7 +6270,7 @@ export default function App() {
         if (lastSaid.current) say(lastSaid.current).then(() => setBubble(null));
         return;
       case "chat":
-        void chat(intent.text, spoken).then(keepAnswer);
+        void chat(intent.text, spoken, { onAnswer: keepAnswer() });
         return;
     }
     }
@@ -6703,7 +6715,7 @@ export default function App() {
         return;
       }
       default:
-        void chat(text, spoken).then(keepAnswer);
+        void chat(text, spoken, { onAnswer: keepAnswer() });
     }
   };
 
@@ -6889,7 +6901,11 @@ export default function App() {
           return void (snapFor.current = { id: String(k.id), name: String(k.name).slice(0, 120), at: Date.now() });
         }
         const where = readWhere(a);
-        if (where) homeAt.current = readAt((a as unknown as { at?: unknown }).at);
+        if (where) {
+          const now = readAt((a as unknown as { at?: unknown }).at);
+          if (now?.screen?.id !== homeAt.current?.screen?.id) screenSince.current = Date.now();
+          homeAt.current = now;
+        }
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         homeQuietUntil.current = Date.now() + 120e3;
         typedAsk.current = true; // clicked
@@ -6952,6 +6968,12 @@ export default function App() {
   // ---------- where things land (landing.ts) ----------
   const nameOf = (id: string | null) => aevosClasses.current.find((c) => c.id === id)?.name ?? "";
   /** The class something is made for: one the words name, else the one they are in. undefined: neither says. */
+  /** The class they named for keeping it ("my bio notes"): a short name counts, two that fit don't. */
+  const classSaid = (t: string): string | undefined => {
+    if (!t) return undefined;
+    const l = classesFor(t, aevosClasses.current);
+    return l.length === 1 ? l[0].id : classIn(t, aevosClasses.current) ?? undefined;
+  };
   const classHere = (text: string): string | undefined => classIn(text, aevosClasses.current) ?? homeAt.current?.classId ?? undefined;
   const done = (line: string, spoken: boolean) => {
     setMood("happy");
@@ -7005,8 +7027,9 @@ export default function App() {
     setMood("writing");
     lastFeature.current = "kit";
     const step = (t: string) => window.milo.home.echo("step", t);
+    window.milo.home.echo("making", { run: mine }); // (Home keeps which chat asked)
     const fail = (line: string) => (endedAtHome("Couldn't finish"), setMood("idle"), void say(line).then(() => setBubble(null)));
-    const named = o.classId !== undefined ? o.classId : o.over ? o.over.classId : classHere(land?.keepIn ? `${request} ${land.keepIn}` : request);
+    const named = o.classId !== undefined ? o.classId : o.over ? o.over.classId : classSaid(land?.keepIn ?? "") ?? classHere(request);
     const task = await window.milo.kit.taskClass({ request, app: app === "note" ? "notes" : app, portal: portal || "", soft: !guide, ...(named !== undefined ? { classId: named } : {}) }).catch(() => null);
     if (left()) return;
     if (task?.ask) {
@@ -7065,7 +7088,7 @@ export default function App() {
     lastMade.current = { ...made, at: Date.now() };
     window.milo.convo.note({ type: "did", what: `Made “${made.title}”${cls ? ` for ${cls}` : ""}` });
     bb("made_at_home", { app, guide, filed: !!classId, keep: land?.keep ?? "", chars: textOf(app, data).length });
-    window.milo.home.echo("made", made);
+    window.milo.home.echo("made", { ...made, run: mine, show: land?.to === "chat" });
     if (land?.to === "screen") window.milo.home.echo("put_up", { id: Date.now(), made, classId });
     setMood("happy");
     await say(line);
@@ -7086,9 +7109,14 @@ export default function App() {
     const request = raw.trim();
     if (!newBaseRef.current || kitApp || !request || !(homeFront.current || Date.now() < homeQuietUntil.current)) return false;
     const land = carry.current && Date.now() - carry.current.at < 60e3 ? carry.current : null;
-    if (homeAt.current?.screen && !["notes", "pocket"].includes(app)) {
+    if (homeAt.current?.screen && land?.to !== "chat" && !["notes", "pocket"].includes(app)) {
       const ask = forScreen(request) ?? (app === "sketch" ? { how: "ask" as const, text: request } : null);
       if (ask) return screenDo(ask, land?.keep === "notes", spoken), (carry.current = null), true;
+    }
+    if (app === "study" && land?.keep) {
+      carry.current = null;
+      window.milo.home.echo("said", "I'm making it in Study. It's saved in your Library by itself, not in your notes.");
+      return false;
     }
     if (app === "study" || app === "pocket" || !makes(request) && app !== "sketch") return false;
     if (kitRef.current?.browses(request)) return false; // ("open my last sketch")
@@ -7103,20 +7131,26 @@ export default function App() {
     const app = m.app as "sketch";
     void window.milo.lib.list({ classId: "all", app }).then((l) => {
       const it = l.find((x) => x.id === m.id);
-      void makeAtHome(app, it ? changeAsk(ask, app, it.title, it.data) : ask, { spoken, ...(it ? { over: m } : {}) });
+      if (!it) return done(`I can't find “${m.title}” any more, so I can't change it.`, spoken);
+      void makeAtHome(app, changeAsk(ask, app, it.title, it.data), { spoken, over: m });
     });
     return true;
   };
   /** "Now save it to my notes", "put that on my screen": the last thing he made or said. */
   const landLast = async (l: Landing, spoken: boolean) => {
     progress.current.answered();
-    const at = homeAt.current, m = lastMade.current && Date.now() - lastMade.current.at < 20 * 60e3 ? lastMade.current : null;
-    if (at?.screen && l.keep && !m) return void screenDo({ how: "keep", text: "" }, true, spoken);
+    const at = homeAt.current, last = lastMade.current;
+    // "it" is the newest thing: what he made, what he answered since, or the screen they opened since
+    const m = last && Date.now() - last.at < 20 * 60e3 && last.at > lastAnswerAt.current && !(at?.screen && last.at < screenSince.current) ? last : null;
+    if (at?.screen && l.keep && !l.to && !m) return void screenDo({ how: "keep", text: "" }, true, spoken);
     const answer = lastReply.current.replace(/\*\*/g, "").trim();
     if (!m && !answer) return done("There's nothing to save yet. Ask me for something first.", spoken);
-    const into = l.keepIn ? classIn(l.keepIn, aevosClasses.current) ?? m?.classId ?? at?.classId ?? null : m?.classId ?? at?.classId ?? null, cls = nameOf(into);
-    if (l.to === "screen") return window.milo.home.echo("put_up", { id: Date.now(), classId: into, ...(m ? { made: m } : { title: "From Milo", text: answer }) }), done("It's going on your screen.", spoken);
-    if (l.to === "chat") return m ? (window.milo.home.echo("made", m), done(`Here's “${m.title}”.`, spoken)) : done(answer, spoken);
+    const into = l.keepIn ? classSaid(l.keepIn) ?? m?.classId ?? at?.classId ?? null : m?.classId ?? at?.classId ?? null, cls = nameOf(into);
+    if (l.to === "screen") {
+      window.milo.home.echo("put_up", { id: Date.now(), classId: into, ...(m ? { made: m } : { title: "From Milo", text: answer }) });
+      if (!l.keep) return done("It's going on your screen.", spoken);
+    }
+    if (l.to === "chat") return m ? (window.milo.home.echo("made", { ...m, show: true }), done(`Here's “${m.title}”.`, spoken)) : done(answer, spoken);
     if (m && m.app !== "note" && into !== m.classId) await window.milo.lib.move(m.id, into).catch(() => null);
     if (l.keep === "class") return done(m ? `“${m.title}” is saved in ${cls || "your Library"}.` : (await keepAsNote(window.milo, { title: answer.split(/[.\n]/)[0].slice(0, 60), className: cls, text: answer })) ? `Saved in ${cls || "your Library"}, as a note.` : "I couldn't save it. Try again.", spoken);
     if (m?.app === "note") return done(`“${m.title}” is already in your ${cls || "General"} notes.`, spoken);
@@ -7131,9 +7165,9 @@ export default function App() {
     if (!(typed || homeFront.current) || kitApp || lessonRef.current || tool || quiz || researchQ) return false;
     const at = homeAt.current, l = again ? carry.current! : takeLanding(text);
     if (!l.text) return void landLast(l, spoken), true;
-    const cls = saveInClass(text), into = cls && lastMade.current && Date.now() - lastMade.current.at < 20 * 60e3 ? classIn(cls, aevosClasses.current) : null;
+    const cls = saveInClass(text), into = cls && lastMade.current && Date.now() - lastMade.current.at < 20 * 60e3 ? classSaid(cls) : null;
     if (into) return void landLast({ text: "", keep: "class", keepIn: cls, to: "" }, spoken), true;
-    const ask = at?.screen || l.to === "screen" ? forScreen(l.text) : null;
+    const ask = l.to !== "chat" && (at?.screen || l.to === "screen") ? forScreen(l.text) : null;
     if (ask && at?.screen) return (carry.current = null), screenDo(ask, l.keep === "notes", spoken), true;
     if (ask) {
       // no screen is open: theirs for this class is opened first, and then it does it
@@ -7148,19 +7182,18 @@ export default function App() {
     if (again || !(l.keep || l.to) || !makes(l.text)) return false;
     // the ask on its own goes the usual way; where it goes comes along
     carry.current = { ...l, at: Date.now() };
-    if (typed) fromHome.current = true;
+    fromHome.current = true; // (their words are in the chat already)
     routeNow(l.text, spoken, sure);
     return true;
   };
-  /** "Explain it and save it to my notes": his answer is kept once he has given it. */
-  const keepAnswer = async () => {
+  /** "Explain it and save it to my notes": his answer is kept once he has really given it. Taken now, for this ask only. */
+  const keepAnswer = (): ((text: string) => void) | undefined => {
     const l = carry.current;
     carry.current = null;
-    const text = lastReply.current.trim();
-    if (!l?.keep || !text) return;
-    const cls = nameOf(classIn(`${l.keepIn} ${l.text}`, aevosClasses.current) ?? homeAt.current?.classId ?? null);
-    const n = await keepAsNote(window.milo, { title: l.text.replace(/\s*\(for [^()]+\)$/, "").slice(0, 80), className: cls, text });
-    done(n ? `Saved to your ${cls || "General"} notes.` : "I couldn't save that to your notes. Try again.", false);
+    if (!l?.keep) return undefined;
+    const cls = nameOf(classSaid(l.keepIn) ?? classHere(l.text) ?? null);
+    return (text) =>
+      void keepAsNote(window.milo, { title: l.text.replace(/\s*\(for [^()]+\)$/, "").slice(0, 80), className: cls, text: text.trim() }).then((n) => done(n ? `Saved to your ${cls || "General"} notes.` : "I couldn't save that to your notes. Try again.", false));
   };
   const lastAnswer = () => (researchThread.current.at(-1)?.a || lastSaid.current || "").replace(/\*\*/g, "");
 

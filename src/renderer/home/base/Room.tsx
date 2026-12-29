@@ -442,6 +442,8 @@ function BringIn({ M, chats, start, them, busy, onText, onCards }: { M: Milo; ch
 
 /** Something this screen is told to do from outside it: by Milo ("make me an image on my screen"), or by a click ("Put on my screen"). */
 export type Job = { id: number; keep?: boolean; /** then the way to bring a friend in */ friend?: boolean } & ({ k: "ask"; how: ScreenAsk["how"]; text: string } | { k: "put"; made: Made } | { k: "words"; title: string; text: string });
+/** Jobs a screen has taken: never done twice, even when they leave and come back. */
+const TAKEN = new Set<number>();
 export type JobDone = { id: number; ok: boolean; say: string };
 type Panel = null | { k: "make"; kind: keyof typeof MAKE } | { k: "teach" } | { k: "bring"; from: "chats" | "library"; q: string } | { k: "topic"; how: "teach" | "duet" | "explain" } | { k: "files"; list: Ready[] } | { k: "wrap" } | { k: "invite" };
 const CARD_W: Record<string, number> = { quiz: 520, problem: 480, cards: 420, guide: 460, teach: 480 };
@@ -588,10 +590,12 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     here.current?.({ id, className: seenR.current!.className, own: !!seenR.current!.alone });
     return () => here.current?.(null);
   }, [up, id]);
-  const runJob = useRef<(j: Job) => Promise<void>>(async () => {}), ranJob = useRef(0);
+  const runJob = useRef<(j: Job) => Promise<void>>(async () => {}), jobNow = useRef(job);
+  jobNow.current = job;
   useEffect(() => {
-    if (!up || !job || ranJob.current === job.id) return;
-    ranJob.current = job.id;
+    if (!up || !job || TAKEN.has(job.id)) return;
+    TAKEN.add(job.id);
+    if (!seenR.current!.alone || Date.now() - job.id > 60_000) return onJob?.({ id: job.id, ok: false, say: "I couldn't put that on your screen. Ask me once more." }); // (only ever on their own, and never one from a while ago)
     void runJob.current(job);
   }, [up, job?.id]);
   const ends = r ? timerEnd(r.things, clock) : null, ran = useRef(0);
@@ -760,7 +764,11 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     return [];
   };
   runJob.current = async (j) => {
+    const outside = jobNow.current?.id === j.id;
+    const stopped = () => live.current && outside && jobNow.current?.id !== j.id; // ("stop" took it back)
     const over = (ok: boolean, say: string) => {
+      if (stopped()) return;
+      if (!live.current) (ok = false), (say = `You left your screen before I was done. What I put up is still on it.${j.keep ? " It isn't in your notes: open it and say “save it to my notes”." : ""}`);
       if (ok && j.keep) flash(say);
       else if (!ok) setNote(say);
       if (j.friend && ok) setPanel(alone ? { k: "invite" } : null);
@@ -774,8 +782,10 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
         const n = (await M.kit.notes().catch(() => [])).find((x: { id: string }) => x.id === m.id) as { title: string; body: string } | undefined;
         if (!n) return over(false, "I couldn't find that one.");
         if (noteWords(n.body)) bring(n.title, noteWords(n.body));
-        for (const p of noteParts(n.body)) if ("pic" in p) await putPicture(p.pic);
-        return over(true, "It's on your screen.");
+        let missing = 0, up = noteWords(n.body) ? 1 : 0;
+        for (const p of noteParts(n.body)) if ("pic" in p) (await putPicture(p.pic)) ? up++ : missing++;
+        if (!up) return over(false, "I couldn't put that one up. Its picture isn't in your Library any more.");
+        return over(true, missing ? "The words are on your screen. A picture in it couldn't be found." : "It's on your screen.");
       }
       if (m.app === "sketch") return (await putPicture(m.id)) ? over(true, "It's on your screen.") : over(false, "I couldn't put that picture up.");
       const it = (await M.lib.list({ classId: "all", app: m.app }).catch(() => [])).find((x) => x.id === m.id);
@@ -791,7 +801,8 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       const img = b ? await pictureOf(l, { x: b.x - 24, y: b.y - 24, w: b.w + 48, h: b.h + 48 }, 1100).catch(() => undefined) : undefined;
       const title = (l.find((t) => t.data.t === "text" && t.data.s >= 28)?.data as { text?: string } | undefined)?.text?.split("\n")[0] || fallback.slice(0, 1).toUpperCase() + fallback.slice(1, 80);
       const pic = img && img.length < 390_000 ? await M.lib.save({ app: "sketch", title, classId, data: { title, say: said, graph: null, svg: null, image_prompt: null, img } }).catch(() => null) : null;
-      return keepAsNote(M, { title, className: classId ? cls : "", text: [said, words].filter(Boolean).join("\n\n"), ...(pic ? { pic: pic.id } : {}) });
+      const n = stopped() || !live.current ? null : await keepAsNote(M, { title, className: classId ? cls : "", text: [said, words].filter(Boolean).join("\n\n"), ...(pic ? { pic: pic.id } : {}) });
+      return n && { bare: !pic };
     };
     const notes = `your ${classId ? cls : "General"} notes`;
     if (j.how === "keep") {
@@ -799,7 +810,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       const l = syncRef.current.list, last = l.filter((t) => t.who === "milo" && t.m).at(-1)?.m?.batch, some = last ? l.filter((t) => t.m?.batch === last) : l.filter((t) => t.data.t !== "card");
       if (!some.length) return over(false, "There's nothing on the screen to save yet.");
       const n = await toNotes(some, last ? seenR.current!.lines.filter((x) => x.who === "milo").at(-1)?.body ?? "" : "", r.topic || `${cls} screen`);
-      return over(!!n, n ? `Saved to ${notes}.` : "I couldn't save it. Try again.");
+      return over(!!n, n ? (n.bare ? `I saved the words to ${notes}, but not the picture.` : `Saved to ${notes}.`) : "I couldn't save it. Try again.");
     }
     if (paused) return over(false, "I'm paused right now.");
     const had = new Set(syncRef.current.list.map((t) => t.id)), things = new Set(seenR.current!.things.map((t) => t.id));
@@ -814,7 +825,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       if (!said && !l.length) return over(false, "I couldn't do that on the screen. Try again.");
       if (!j.keep) return over(true, l.length ? "It's on your screen." : said);
       const n = await toNotes(l, said, j.text);
-      return over(true, n ? `It's on your screen, and saved in ${notes}.` : "It's on your screen, but I couldn't save it to your notes. Try again.");
+      return over(true, n ? (n.bare ? `It's on your screen. I saved the words in ${notes}, but not the picture.` : `It's on your screen, and saved in ${notes}.`) : "It's on your screen, but I couldn't save it to your notes. Try again.");
     }
     const kind = j.how, ok = await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: j.text, from: wordsHere().slice(0, 40_000), alone, className: cls, topic: r.topic });
     const t = seenR.current!.things.find((x) => !things.has(x.id));
@@ -822,6 +833,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     if (!j.keep) return over(true, `${t.title} is on your screen.`);
     const cards = (Array.isArray(t.data.cards) ? t.data.cards : []) as { front?: string; back?: string }[], qs = (Array.isArray(t.data.questions) ? t.data.questions : []) as { q?: string; options?: string[] }[];
     const text = String(t.data.text ?? "") || cards.map((c) => `- ${c.front}: ${c.back}`).join("\n") || qs.map((x, i) => `${i + 1}. ${x.q}\n${(x.options ?? []).map((o) => `- ${o}`).join("\n")}`).join("\n\n");
+    if (stopped() || !live.current) return over(true, "");
     const n = await keepAsNote(M, { title: t.title, className: classId ? cls : "", text });
     over(true, n ? `It's on your screen, and saved in ${notes}.` : "It's on your screen, but I couldn't save it to your notes. Try again.");
   };

@@ -11,7 +11,7 @@ export const day = (t: number, now = Date.now()) => {
 export default function ShelfList({ rows, nameOf, onOpen, first = 12, hits, empty, children }: { rows: Row[]; /** the class of a row, or "" where every row is of one class */ nameOf?: (id: string | null) => string; onOpen: (r: Row) => void; /** how many before "Show all" */ first?: number; /** the words around what a search matched, by row */ hits?: ReadonlyMap<string, { before: string; hit: string; after: string }>; empty: string; /** beside the filters */ children?: React.ReactNode }) {
   const [only, setOnly] = useState<Kind | null>(null), [all, setAll] = useState(false);
   const there = KINDS.filter(([k]) => rows.some((r) => r.kind === k)), at = only && there.some(([k]) => k === only) ? only : null;
-  const list = at ? rows.filter((r) => r.kind === at) : rows, shown = all ? list.slice(0, 400) : list.slice(0, first);
+  const list = at ? rows.filter((r) => r.kind === at) : rows, shown = all ? list : list.slice(0, first);
   return (
     <section className="bs" aria-label="Everything">
       <div className="bs-top">
@@ -29,9 +29,9 @@ export default function ShelfList({ rows, nameOf, onOpen, first = 12, hits, empt
         return (
           <button key={r.key} className="bs-row" data-class={nameOf ? "" : undefined} onClick={() => onOpen(r)}>
             <Icon k={ICON[r.kind]} size={17} />
-            <b>{r.title}</b>
+            <b>{r.title.trim() || "Untitled"}</b>
             <span>{h && (h.before || h.hit) ? <>{h.before}<mark>{h.hit}</mark>{h.after}</> : r.what}</span>
-            {nameOf && <i>{nameOf(r.classId)}</i>}
+            {nameOf && <i>{nameOf(r.classId) || r.course}</i>}
             <em>{day(r.at)}</em>
           </button>
         );

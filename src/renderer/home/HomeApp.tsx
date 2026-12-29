@@ -29,7 +29,7 @@ import type { Job, JobDone } from "./base/Room";
 import WeekDays from "./base/WeekDays";
 import ClassHome, { inOrder, whenDue } from "./base/ClassHome";
 import { isLesson, keepAsNote, MadeCard, madeToNote, Ways, type Way } from "./base/Made";
-import { classNamed, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
+import { keepPapers, classNamed, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
 import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
@@ -63,6 +63,14 @@ const whenShort = (iso?: string) => {
 };
 const timeOf = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "");
 const hoursUntil = (iso?: string) => (iso ? Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 3600e3)) : null);
+const keptPapers = (): Parameters<typeof keepPapers>[0] => {
+  try {
+    const l = JSON.parse(localStorage.getItem("milo.home.papers") || "[]") as unknown;
+    return Array.isArray(l) ? l.filter((x) => x && typeof x.id === "string" && typeof x.title === "string") : [];
+  } catch {
+    return [];
+  }
+};
 const loadChats = (): Chat[] => {
   try {
     return JSON.parse(localStorage.getItem("milo.home.chats") || "[]");
@@ -319,8 +327,8 @@ export default function HomeApp() {
           // (to the chat it was asked in, wherever they are by now)
           const made = newMade.current; // (what he just made comes right before the line about it)
           newMade.current = null;
-          if (text && !moved) appendToChat({ role: "milo", text, at: Date.now(), ...(made ? { made } : {}) }, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
-          if (made && document.hasFocus() && !askedIn.current && onView.current !== "friends") setView("chat"); // (asked out loud: it is shown)
+          if (text && !moved) appendToChat({ role: "milo", text, at: Date.now(), ...(made ? { made } : {}) }, made && madeFor.current !== undefined ? madeFor.current : Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
+          if (made && document.hasFocus() && (showMade.current || (!askedIn.current && onView.current !== "friends"))) setView("chat"); // (asked out loud, or for the chat: it is shown)
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
         } else if (e.kind === "mic") {
@@ -335,8 +343,17 @@ export default function HomeApp() {
           if (text && id) editChats((all) => all.map((c) => (c.id === id ? { ...c, at: Date.now(), messages: whole(c.messages, text, Date.now()) } : c)));
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
         } else if (e.kind === "made") {
+          const p = e.payload as { run?: number; show?: boolean } | null;
           newMade.current = readMade(e.payload);
+          showMade.current = !!p?.show;
+          madeFor.current = p?.run ? makingIn.current.get(p.run) : undefined;
           setMadeN((n) => n + 1);
+        } else if (e.kind === "making") {
+          const run = Number((e.payload as { run?: number } | null)?.run) || 0;
+          if (run) makingIn.current.set(run, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
+        } else if (e.kind === "screen_stop") {
+          const id = Number((e.payload as { id?: number } | null)?.id) || 0;
+          setScreenJob((j) => (j?.id === id ? null : j));
         } else if (e.kind === "screen_do") {
           const p = e.payload as { id: number; how: "ask"; text: string; keep?: boolean } | null;
           if (p?.id && p.text !== undefined) setScreenJob({ id: p.id, k: "ask", how: p.how, text: String(p.text), keep: !!p.keep });
@@ -442,6 +459,7 @@ export default function HomeApp() {
   const researchIn = useRef<string | null>(localStorage.getItem("milo.researchIn") || null);
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
   const askedAt = useRef(0);
+  const makingIn = useRef(new Map<number, string | null>()), madeFor = useRef<string | null | undefined>(undefined), showMade = useRef(false); // the chat each thing he is making was asked in
   const busyNow = useRef(false); // he is at work on something: it can take a while
   /** Typed or clicked in this chat, now. If nothing at all comes back, they are told, instead of looking at their own words. */
   const asking = (id: string | null, wait = 100_000) => {
@@ -766,7 +784,8 @@ export default function HomeApp() {
   }, [portal, classes, grades]);
   const known = classes.map((c) => gradeOf(c.name)).filter((g): g is number => g != null);
   const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-  const thisWeek = week.filter((d) => new Date(d.due_iso!).getTime() < now + 7 * DAY);
+  const weekEnd = base ? new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate() + 7).getTime() : now + 7 * DAY; // (the same seven days My week shows)
+  const thisWeek = week.filter((d) => new Date(d.due_iso!).getTime() < weekEnd);
   const dayStart = new Date(new Date(now).toDateString()).getTime();
   const nowPos = ((now - dayStart) / (7 * DAY)) * 100;
   const marks = thisWeek.map((d) => ({ d, left: ((new Date(d.due_iso!).getTime() - dayStart) / (7 * DAY)) * 100 })).filter((m) => m.left <= 100);
@@ -921,7 +940,19 @@ export default function HomeApp() {
     return () => window.removeEventListener("focus", read);
   }, [base, view, madeN]);
   const [allScreens, setAllScreens] = useState<(Screen & { friend?: string })[]>([]);
-  const shelf: Shelf = useMemo(() => ({ chats, work: workItems, notes: libNotes, items: libItems, screens: allScreens, acts, classes }), [chats, workItems, libNotes, libItems, allScreens, acts, classes]);
+  // (papers are kept past what the list of what he did remembers)
+  const papers = useMemo(() => {
+    if (DEMO) return acts;
+    const l = keepPapers(keptPapers(), acts);
+    try {
+      localStorage.setItem("milo.home.papers", JSON.stringify(l));
+    } catch {
+      /* full: this time only what the list has */
+    }
+    return l;
+  }, [acts]);
+  const shelf: Shelf = useMemo(() => ({ chats, work: workItems, notes: libNotes, items: libItems, screens: allScreens, acts: papers, classes }), [chats, workItems, libNotes, libItems, allScreens, papers, classes]);
+  const classRows = useMemo(() => (base && view === "class" ? rowsOf(shelf).filter((x) => x.classId === classId) : []), [base, view, shelf, classId]);
   useEffect(() => {
     setSideOpen(false);
     setDeploy(false);
@@ -1053,7 +1084,7 @@ export default function HomeApp() {
       setRoom(null);
       setLitTool(null);
       if ("pick" in t) return void (hasBox || setView("home"), window.setTimeout(() => files.pick(), 60));
-      if ("page" in t) return t.page === "friends" && course ? toScreen({ className: course }) : setView(t.page);
+      if ("page" in t) return t.page === "friends" && course ? void myScreen(classes.find((c) => c.name === course)?.id ?? null) : setView(t.page);
       if (t.quiet && !DEMO && !paused?.on) {
         const at = classes.find((c) => c.name === course) ?? null;
         if (at) M.home.action({ kind: "snap_for", id: at.id, name: at.name }); // what he solves can be saved in this class
@@ -1241,7 +1272,7 @@ export default function HomeApp() {
             <>
               <div className="hb-scroll" key={place === "class" ? `class ${classId}` : place}>
                 {place === "class" && cls ? (
-                  <ClassHome key={cls.id} M={M} cls={cls} code={cls.code} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} now={now} rows={rowsOf(shelf).filter((x) => x.classId === cls.id)} rules={<RulesCard cls={cls} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (done(), startItem(k, i))} />} onRow={(x) => openRow(x, { view: "class", name: cls.name })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(cls.id)} onAsk={send} />
+                  <ClassHome key={cls.id} M={M} cls={cls} code={cls.code} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} trouble={dueErr ? sub : ""} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} now={now} rows={classRows} rules={<RulesCard cls={cls} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (done(), startItem(k, i))} />} onRow={(x) => openRow(x, { view: "class", name: cls.name })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(cls.id)} onAsk={send} />
                 ) : pages}
                 {place === "tools" && <ToolsPage pick={forWhich} first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
@@ -1557,14 +1588,15 @@ export default function HomeApp() {
 
           {base ? (
             <WeekDays
-              due={dueErr ? [] : due}
+              due={due}
+              trouble={dueErr ? sub : ""}
               pending={duePending}
               now={now}
               classes={classes.map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
               choice={(d, over) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />}
               onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })}
               onClass={(id) => (setClassId(id), setView("class"))}
-              onPlan={() => (setWeek(false), window.setTimeout(() => setWeek(true), 0))}
+              onPlan={paused?.on ? undefined : () => (setWeek(false), window.setTimeout(() => setWeek(true), 0))}
             />
           ) : (
             <>

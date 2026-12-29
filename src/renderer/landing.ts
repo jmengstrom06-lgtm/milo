@@ -28,7 +28,7 @@ export type Landing = {
 };
 const IT = "(?:it|that|this|them|those|these|one|a copy(?: of (?:it|that))?|the (?:image|picture|drawing|diagram|graph|chart|table|cards?|flash ?cards|guide|study guide|answer|notes?|result|summary))";
 const LINK = "(?:^|[\\s,;.:]+)(?:(?:and|then|also|please|now|after that|can you|could you|you can)[\\s,]+)*";
-const SAVE = new RegExp(`${LINK}(?:save|put|add|file|keep|store|drop|stick|copy|move)\\s+${IT}\\s+(?:in|into|to|under|inside|with|on)\\s+(?:(?:my|the|our|your|this|that)\\s+)?(?:(.{2,48}?)\\s+)?(notes?|note ?book|library|class|project|folder)$`, "i");
+const SAVE = new RegExp(`${LINK}(?:save|put|add|file|keep|store|drop|stick|copy|move)\\s+${IT}\\s+(?:in|into|to|under|inside|with|on)\\s+(?:(?:my|the|our|your|this|that)\\s+)?(?:((?:(?!\\b(?:then|screen|board|chat|save|put)\\b)[^,;.]){2,48}?)\\s+)?(notes?|note ?book|library|class|project|folder)$`, "i");
 const SAVE_CLASS = new RegExp(`${LINK}(?:save|file|keep|store)\\s+${IT}\\s+(?:in|to|under|for)\\s+(?:(?:my|the)\\s+)?(.{3,60})$`, "i");
 const SAVE_BARE = new RegExp(`${LINK}save\\s+${IT}(?: for (?:me|later))?$`, "i");
 const CHAT = new RegExp(`${LINK}(?:paste|put|show|write|drop|post|send|give|leave)\\s+(?:me\\s+)?${IT}\\s+(?:(?:right|back|here)\\s+)*(?:in|into|to|inside)\\s+(?:(?:the|this|our|my)\\s+)?chat(?: box| window| here)?$`, "i");
@@ -37,29 +37,37 @@ const SCREEN = new RegExp(`${LINK}(?:put|show|drop|draw|place|pin|stick|throw|mo
 /** "... on my screen", with no "put it": only at the end of an ask to make something. */
 const SCREEN_TAIL = /\s+(?:up )?(?:on|onto) (?:my|the|our) (?:(?:own|open|private|class|study) )*(?:screen|board|white ?board)$/i;
 const FROM_SCREEN = /\b(?:what(?:'s| is|ever is)|from|about|based on|everything|this|that|see|look at|read)\b[^,;.]*$/i;
-const OTHER_NOTES = /\b(?:apple|google|sticky|bear|notion|one ?note|evernote)\b/i;
+const OTHER_NOTES = /\b(?:apple|google|sticky|bear|notion|one ?note|evernote|desktop|downloads?|documents|photos|one ?drive|dropbox|i ?cloud|drive|usb)\b/i;
 
+// What can be left in front of "save it": nothing that is an ask of its own.
+const FILLER = /^(?:(?:yes|yeah|yep|yup|sure|perfect|great|good|nice|cool|awesome|amazing|love it|thanks|thank you|ok(?:ay)?|alright|hey|milo|now|just|so|that'?s (?:great|perfect|good|it)|i (?:want|need|would like|'?d like) you to|can you|could you|and|then|please)[\s,.!]*)+$/i;
+/** "don't save it", "show me how to save it", "why romans put it on the board": the words are part of the ask, not where it goes. */
+const partOfIt = (rest: string, cut: string): boolean =>
+  /\b(?:don'?t|do not|never|not|without|how to|how (?:do|can|would|should) (?:i|you|we)|(?:should|can|could|may|did|do|does) (?:i|you|we|he|she|they)|why|to)$/i.test(rest) ||
+  (/\b(?:why|how|who|when|where|whether|if)\b/i.test(rest) && !/^[\s]*(?:[,;.:]|(?:and|then|also|please|now)\b)/i.test(cut));
 /** The ask, and where it goes. */
 export function takeLanding(raw: string): Landing {
   const out: Landing = { text: raw.trim(), keep: "", keepIn: "", to: "" };
   const tail = out.text.match(/\s*\(for [^()]+\)\s*$/)?.[0] ?? ""; // (the box on a class page adds its class)
   let t = out.text.slice(0, out.text.length - tail.length).replace(/[\s.!?]+$/, "").replace(/[\s,]+(?:please|thanks|thank you|for me|if you can)$/i, "");
-  const cut = (m: RegExpMatchArray) => (t = t.slice(0, m.index).replace(/(?:[\s,;.]|\b(?:and|then|also|please)\b)+$/i, ""));
+  const before = (m: RegExpMatchArray) => t.slice(0, m.index).replace(/(?:[\s,;.]|\b(?:and|then|also|please)\b)+$/i, "");
+  const cut = (m: RegExpMatchArray) => (t = FILLER.test(before(m)) ? "" : before(m));
+  const fits = (m: RegExpMatchArray | null): m is RegExpMatchArray => !!m && (FILLER.test(before(m)) || !partOfIt(before(m), m[0]));
   for (let i = 0; i < 4; i++) {
     let m: RegExpMatchArray | null;
-    if (!out.keep && (m = t.match(SAVE)) && !OTHER_NOTES.test(m[0])) {
+    if (!out.keep && fits((m = t.match(SAVE))) && !OTHER_NOTES.test(m[0])) {
       out.keep = /^note/i.test(m[2]) ? "notes" : "class";
       out.keepIn = word(m[1] ?? "").replace(/^(?:my|the|project|class|course|school|own)\b\s*/i, "").replace(/\s*\b(?:project|class|course)$/i, "");
       cut(m);
-    } else if (!out.to && (m = t.match(CHAT))) (out.to = "chat"), cut(m);
-    else if (!out.to && (m = t.match(SCREEN))) (out.to = "screen"), cut(m);
-    else if (!out.keep && (m = t.match(SAVE_BARE))) (out.keep = "class"), cut(m);
+    } else if (!out.to && fits((m = t.match(CHAT)))) (out.to = "chat"), cut(m);
+    else if (!out.to && fits((m = t.match(SCREEN)))) (out.to = "screen"), cut(m);
+    else if (!out.keep && fits((m = t.match(SAVE_BARE)))) (out.keep = "class"), cut(m);
     else break;
   }
   if (!out.to && makes(t)) {
     const c = t.match(CHAT_TAIL), s = t.match(SCREEN_TAIL);
     if (c) (out.to = "chat"), (t = t.slice(0, c.index));
-    else if (s && !FROM_SCREEN.test(t.slice(0, s.index))) (out.to = "screen"), (t = t.slice(0, s.index));
+    else if (s && !/\b(?:don'?t|do not|never|without|why)\b/i.test(t.slice(0, s.index)) && !FROM_SCREEN.test(t.slice(0, s.index))) (out.to = "screen"), (t = t.slice(0, s.index));
   }
   if (out.keep || out.to) out.text = t.trim() ? `${t.trim()}${tail}` : ""; // (nothing about where it goes: their words as they are)
   return out;
@@ -74,11 +82,12 @@ export const makes = (text: string): boolean => MAKES.test(start(text));
 
 export type ScreenAsk = { how: "ask" | "teach" | "cards" | "quiz" | "guide" | "any" | /** what is there already, into the notes */ "keep"; /** what the screen's own Milo is told, or what the set is about */ text: string };
 // Things that are never drawn on a study screen, whatever verb they come with.
-const NOT_THERE = /\b(?:e-?mails?|calendar|events?|reminders?|appointments?|papers?|essays?|discussion|homework|worksheets?|assignments?|grades?|docs?|google|due|alarms?|timers?|tabs?|apps?|tools?|calculators?|lecture|(?:my|this) (?:page|pdf|file)|works cited|citations?|sources|spotify|music)\b/i;
+const NOT_THERE = /\b(?:e-?mails?|calendar|events?|reminders?|appointments?|papers?|essays?|discussion|homework|worksheets?|assignments?|grades?|docs?|google|due|alarms?|timers?|tabs?|apps?|tools?|calculators?|lecture|(?:my|this) (?:page|pdf|file)|works cited|citations?|sources|spotify|music|weather|news|scores?|sessions?|lock ?in|focus|reports?|new class|my (?:last|latest|old|saved))\b/i;
 const ABOUT = /^.*?\b(?:flash ?cards?|cards|quiz(?:zes)?|questions|problems|study guide|guide|test)\b\s*(?:me\s*)?(?:(?:on|about|for|of|over|covering)\s+)?/i;
 /** With their own screen open: what the screen itself should do with this, or null when it belongs somewhere else. */
 export function forScreen(raw: string): ScreenAsk | null {
   const t = start(raw);
+  if (/^show (?:me )?my\b/i.test(t)) return null; // (theirs already: not something to draw)
   if (!t || t.length > 600 || !MAKES.test(t) || namesElsewhere(t) || NOT_THERE.test(t)) return null;
   const about = t.replace(ABOUT, "").trim();
   if (/\b(?:flash ?cards?|(?:set of|study) cards)\b/i.test(t)) return { how: "cards", text: about };

@@ -724,7 +724,7 @@
 .hb--base .bt-big[data-short] { width: 340px; }
 .bt-big[data-short] > div { columns: 1; }
 .hb--base .bt-more b { color: #dccfff; }
-@media (max-height: 760px) { .bx-resume { display: none; } }
+@media (max-height: 690px) { .bx-resume { display: none; } }
 @media (max-height: 660px) { .bx-nextdue small { display: none; } }
 
 /* my week */
