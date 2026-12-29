@@ -82,7 +82,7 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
-import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
+import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, namedIn, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
 import { keepAsNote, madeToNote } from "./home/base/Made";
@@ -7238,7 +7238,13 @@ export default function App() {
       if (j.google) {
         const g = await window.milo.friends<{ text: string }>({ do: "file_google", id: made.id, kind: made.app as never }).catch(() => null);
         line += g?.ok ? " It's in your Google Drive too." : ` ${(g as { text?: string } | null)?.text ?? "Google didn't take it, so it's here."}`;
-      } else if (j.as === "pdf") line += " Press PDF under it to save it as one.";
+      } else if (j.as) {
+        // the kind of file they asked for, when it can be one
+        const can = { doc: ["docx", "pdf"], slides: ["pptx", "pdf"], sheet: ["xlsx", "csv", "pdf"] }[made.app as "doc"] ?? [];
+        const f = can.includes(String(j.as)) ? await window.milo.friends<{ name: string; text: string }>({ do: "file_save", id: made.id, kind: made.app as never, as: j.as }).catch(() => null) : undefined;
+        if (f) line += f.ok ? ` ${f.name}: ${f.text}` : ` ${(f as { text?: string }).text ?? "I couldn't save the file."}`;
+        else if (f === null) line += " I couldn't save the file. Press its name under it to try again.";
+      }
       setMessages((m) => [...m, { role: "assistant", content: line, at: Date.now() }]);
       if (!homeOpen.current) (await Promise.resolve(window.milo.home.open()).catch(() => {}), await new Promise((ok) => setTimeout(ok, 2000)));
       over(line, { made, how: "Finished" });
@@ -7256,14 +7262,14 @@ export default function App() {
     // "make a presentation" with a file in the chat is about the file
     const a = ask.bare && !ask.open && hasFiles ? { ...ask, bare: false, from: true } : ask;
     if (a.bare) return fileAsked({ ask: a, at: Date.now(), ...(chat ? { chat } : {}) }), tell(whatFor(a), spoken, chat);
-    const quoted = a.text.match(/“([^”]{2,200})”/)?.[1], shelf = quoted ? (await window.milo.lib.list({ classId: "all" }).catch(() => [])).find((x) => x.title === quoted) : undefined, notes = MY_NOTES.test(a.text);
+    const shelf = /[“"]/.test(line) ? namedIn(line, await window.milo.lib.list({ classId: "all" }).catch(() => [])) : undefined, notes = MY_NOTES.test(a.text);
     const from = shelf ? { id: shelf.id, app: shelf.app as Made["app"] } : a.from && !hasFiles && !notes ? madeIn(c, true) : null;
     // "save that as a PDF", "put it in Google Docs", "save it as a PowerPoint": the same thing in another file, with nothing written again
     const words = c ? (c.messages.filter((m) => m.role === "milo" && !m.made).at(-1)?.text ?? "") : lastReply.current;
     if (a.from && !notes && ((a.what === "doc" && !a.kind && (from || (!hasFiles && words))) || (from && from.app === a.what && a.what !== "doc" && (a.as || a.google) && /^\W*(?:\w+\W+){0,4}?(?:save|export|download|put|send|get|give|convert|turn|make)\b/i.test(a.text)))) return void sameThing(a, from, words, chat, spoken);
     // "turn that into slides", when all there is is what he said
     const said = a.from && !from && !hasFiles && !notes && words ? { said: words.slice(0, 40_000) } : {};
-    void runFile(line, spoken, { do: "file_make", text: a.text, what: a.what, kind: a.kind, ids: c?.files?.map((f) => f.id) ?? [], google: a.google, as: a.as, ...said, ...(from ? { from: from.id } : {}) });
+    void runFile(line, spoken, { do: "file_make", text: a.text, what: a.what, kind: a.kind, ids: shelf ? [] : c?.files?.map((f) => f.id) ?? [], google: a.google, as: a.as, ...said, ...(from ? { from: from.id } : {}) });
   };
   const sameThing = async (a: FileAsk, from: { id: string; app: Made["app"] } | null, said: string, chat: string | null, spoken: boolean) => {
     progress.current.answered();
@@ -7273,7 +7279,7 @@ export default function App() {
       if (!r?.ok || !r.made) return tell(r?.text ?? "I couldn't make that into a file.", spoken, chat);
       m = r.made;
       lastMade.current = { ...r.made, at: Date.now() };
-      tell("Here it is as a document.", spoken && !a.as && !a.google, chat, { made: r.made });
+      tell(`Here it is as a document.${r.say ? ` ${r.say}` : ""}`, spoken && !a.as && !a.google, chat, { made: r.made });
       if (!a.as && !a.google) return;
     }
     const as = a.as || (m.app === "slides" ? "pptx" : m.app === "sheet" ? "xlsx" : "docx");

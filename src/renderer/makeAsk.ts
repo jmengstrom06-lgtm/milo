@@ -61,6 +61,12 @@ const GOOGLE = /\bgoogle (?:docs?|slides?|sheets?|drive|documents?)\b/i;
 /** "gimme", "can i get", "we need": said the plain way. */
 const plainly = (t: string) => t.replace(/\b(?:gimme|lemme (?:get|have)|(?:can|could|may) (?:i|we) (?:please )?(?:get|have))\b/gi, "give me").replace(/^we (need|want)\b/i, "i $1");
 const clean = (raw: string) => plainly(stripFiller(raw).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[“”]/g, '"').replace(/’/g, "'").replace(/\s+/g, " ").trim());
+const flat = (s: string) => s.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+/** "Make slides from “My paper”": the thing with that title, the longest name first, whichever quotes it went through. (pure) */
+export function namedIn<T extends { title: string }>(raw: string, l: T[]): T | undefined {
+  const t = flat(raw);
+  return t.includes('"') ? [...l].sort((a, b) => b.title.length - a.title.length).find((x) => x.title.trim().length > 1 && t.includes(`"${flat(x.title)}"`)) : undefined;
+}
 /** The ask without its small talk, and without where it should be made. */
 export const askOnly = (raw: string) => clean(raw).replace(ACCESS, "").replace(PLACE, "").replace(/\s+([,.?!])/g, "$1").replace(/\s+/g, " ").trim();
 
