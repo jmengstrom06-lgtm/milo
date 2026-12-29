@@ -284,6 +284,28 @@ export function misquoted(text: string, xs: number[]): string | null {
   return null;
 }
 
+/** A number as written: an optional "$" and minus, thousands commas, an optional "%". */
+const AMOUNT = String.raw`(?<![\w.])-?\$?-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![.,]?\d|\w)%?`;
+const MARGIN = new RegExp(String.raw`margin of error(?:\s*(?:is\b|of\b|about\b|=|:|≈))*\s*(${AMOUNT})`, "gi");
+const INTERVAL = new RegExp([
+  String.raw`(${AMOUNT})\s+to\s+(${AMOUNT})`,
+  String.raw`[([]\s*(${AMOUNT})\s*,\s*(${AMOUNT})\s*[)\]]`,
+  String.raw`\bbetween\s+(${AMOUNT})\s+and\s+(${AMOUNT})`,
+].join("|"), "gi");
+const amount = (s: string) => ({ x: Number(s.replace(/[$,%]/g, "")), unit: 10 ** -(/\.(\d+)/.exec(s)?.[1].length ?? 0), percent: s.endsWith("%") });
+/** One margin of error and one interval in an answer, and half the interval's width is not that margin, within rounding.
+ *  null = they fit, or there is not exactly one of each. (pure) */
+export function intervalOff(text: string): string | null {
+  const margins = [...text.matchAll(MARGIN)], intervals = [...text.matchAll(INTERVAL)];
+  if (margins.length !== 1 || intervals.length !== 1) return null;
+  const [from, to] = intervals[0].slice(1).filter((s) => s !== undefined), m = amount(margins[0][1]), a = amount(from), b = amount(to);
+  const percent = a.percent || b.percent;
+  // (a percent beside a proportion: also the same after a factor of 100)
+  const factors = m.percent === percent ? [1] : [1, m.percent ? 100 : 0.01];
+  const fits = factors.some((k) => Math.abs((k * (b.x - a.x)) / 2 - m.x) <= Math.max(0.01 * Math.abs(m.x), m.unit, k * a.unit, k * b.unit) + 1e-9);
+  return fits ? null : `the interval ${from} to ${to} does not fit the margin of error ${margins[0][1]}`;
+}
+
 /** The answers to these questions. What comes back without an answer, or with a sum that does not work, is asked for once
  *  more. Every question gets its line, answered or not. */
 export async function answerThem(pages: Page[], some: Question[], data: string, said: string, o: { ask?: Ask; run?: typeof runMath; signal?: AbortSignal } = {}): Promise<ApiOk<Answered[]> | ApiErr> {
@@ -306,6 +328,8 @@ export async function answerThem(pages: Page[], some: Question[], data: string, 
       if (done.has(id)) return;
       const off = text && !i ? misquoted(String(a.answer), sums[k]) : null; // (asked once more; the second time it may be meant)
       if (off) return void wrong.push(`id ${id} (you wrote ${off} yourself, and it is not what your calc gives)`);
+      const apart = text && !i ? intervalOff(text) : null;
+      if (apart) return void wrong.push(`id ${id} (${apart})`);
       if (/^\W*(?:skipped|not asked|left out)\b/i.test(text ?? "")) return void wrong.push(`id ${id} (it is asked for: answer it)`);
       if (file) done.set(id, { id, answer: null, work: "", file });
       else if (text) done.set(id, { id, answer: text, work: fillIn(line(a.work, 400), sums[k]) ?? "" });

@@ -35,6 +35,8 @@ gets the right result. For each area below: run its check, and only call it done
 ### Homework help (Teach me / Help me / Do it for me, worksheets)
 - **Bench:** `eval:writing` (sources, discussion, reading), `eval:sweep`, `eval:preflight`, `eval` (router).
 - **Done means:** the right mode, correct answers on the bench problems, nothing submitted for the student.
+- **An interval fits its margin of error:** `tests/intervalFitsMargin.test.ts` (a fake AI, the sums in the real
+  sandbox). An answer whose interval does not fit its margin is asked for once more.
 - **Several problems in a picked area:** `eval:area` (real AI on real screenshots: a 13-question test with #2
   marked wrong, part of a page, lettered parts, one named problem) and `tests/problemQueue.test.ts`. Done means
   he starts at the first problem in the area, lists every one in it (none outside), asks "all nonstop or one at
