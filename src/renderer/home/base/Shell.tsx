@@ -14,6 +14,7 @@ import { classOfChat, findChats, newest, type PastChat } from "./chats";
 import { type Attached, type ChatFile, Tags } from "./Attach";
 import Deploy from "./Deploy";
 import { useDrop } from "./Drop";
+import { deployWords } from "./homeLogic";
 import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, TOOL_COUNT, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
@@ -362,7 +363,7 @@ export function AskBox(p: {
   /** the mic is open for dictation */
   onRecording: (on: boolean) => void;
   /** talking with Milo out loud, right here in the box */
-  talking: { lines: { who: "you" | "milo"; text: string }[]; again: () => void; end: () => void } | null;
+  talking: { text: string; label: string; /** these are his words */ him: boolean; /** the button that opens the mic, or turns him on */ go: string; again: () => void; end: () => void } | null;
   deploy: boolean;
   setDeploy: (on: boolean) => void;
   /** the next real things due */
@@ -382,7 +383,8 @@ export function AskBox(p: {
 }) {
   const [item, setItem] = useState<Item | null>(p.picked);
   const [how, setHow] = useState<Kind>("together");
-  const own = p.draft.trim();
+  const [had, setHad] = useState<string | null>(null); // the words that were in the box when they pressed an assignment: that one is meant, not them
+  const own = p.deploy ? deployWords(p.draft, had) : p.draft.trim();
   const can = !!own || (!p.deploy && p.files.list.length > 0); // a file alone is a question too
   const d = useDictation(p.M, p.paused, (t) => (p.setDraft(joined(p.draft, t)), window.setTimeout(() => p.inputRef.current?.focus(), 30)), p.onRecording);
   const talk = !!p.talking;
@@ -391,7 +393,7 @@ export function AskBox(p: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [talk]);
   useEffect(() => {
-    if (p.deploy) setItem(p.picked ?? p.items[0] ?? null);
+    if (p.deploy) (setItem(p.picked ?? p.items[0] ?? null), setHad(p.picked ? p.draft : null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.deploy, p.picked]);
   useEffect(() => {
@@ -422,15 +424,14 @@ export function AskBox(p: {
       else if (!p.files.reading) p.onSend(p.draft);
     }
   };
-  const last = p.talking?.lines.at(-1);
   if (p.talking)
     return (
       <section className="bx-box bx-talkbox" ref={(el) => void (p.boxRef.current = el)} aria-label="Talking with Milo">
-        <p className={last?.who === "milo" ? "milo" : ""} role="status">{last ? (last.who === "you" ? `“${last.text}”` : last.text) : "Milo is listening. Just talk."}</p>
+        <p className={p.talking.him ? "milo" : ""} role="status">{p.talking.text}</p>
         <div className="bx-row bx-talkrow">
-          <span className="bx-out">{last?.who === "milo" ? "Milo" : "Listening"}</span>
+          <span className="bx-out">{p.talking.label}</span>
           <span className="bx-flex" />
-          <button className="bx-quiet" onClick={p.talking.again}>Talk again</button>
+          <button className="bx-quiet" onClick={p.talking.again}>{p.talking.go}</button>
           <button className="bx-go" onClick={p.talking.end}>End</button>
         </div>
       </section>

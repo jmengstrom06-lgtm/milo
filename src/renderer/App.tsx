@@ -4999,6 +4999,21 @@ export default function App() {
       } else setBrief({ phase: "signin" });
     });
   };
+  // Connected or turned off in Aevos (its Settings): the same here at once, not after a restart.
+  const connectedRef = useRef<(p: string) => void>(() => {});
+  connectedRef.current = (p) => void ensureFeed(p);
+  useEffect(() => {
+    const on = (e: StorageEvent) => {
+      if (e.key === "milo.feed") return setFeed(e.newValue ?? "");
+      if (e.key !== "milo.portal") return;
+      const p = e.newValue ?? "";
+      setPortal(p);
+      setBrief(null);
+      if (p) connectedRef.current(p);
+    };
+    window.addEventListener("storage", on);
+    return () => window.removeEventListener("storage", on);
+  }, []);
   // Greet once a day when Milo starts.
   useEffect(() => {
     const today = new Date().toDateString();

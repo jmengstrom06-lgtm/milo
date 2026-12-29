@@ -7,6 +7,7 @@ import { firstOffer, stripFiller } from "../decide";
 import MiloFrog, { type FrogMood, type FrogOutfit } from "./MiloFrog";
 import { levelSeen, markLevelSeen, OUTFITS, readGrowth, readMoments, setOutfit, unlocked, XP } from "./growth";
 import SchoolPicker from "./SchoolPicker";
+import { readSchool, SCHOOLS } from "../schools";
 import ExamNight from "./ExamNight";
 import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
@@ -35,6 +36,7 @@ import { classNamed, jobStop, keepPapers, readMade, rowsOf, type Made, type Row,
 import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
+import { classOfName, dueLine, dueTrouble, examSoon, feedOfPortal, gradeOfName, notAboutFiles, schoolUrl, stepsAfterLeaving, talkWords } from "./base/homeLogic";
 import { useBase } from "./base/useBase";
 import "./base/base.css";
 import "./base/look.css";
@@ -149,7 +151,7 @@ const Ico = ({ d, size = 16, w = 1.8 }: { d: JSX.Element; size?: number; w?: num
 );
 
 export default function HomeApp() {
-  const [portal] = useState(() => localStorage.getItem("milo.portal") || (DEMO ? "demo.school.edu" : ""));
+  const [portal, setPortal] = useState(() => localStorage.getItem("milo.portal") || (DEMO ? "demo.school.edu" : ""));
   /** the new Home base (pref newHome). Everything below is shared; only what is drawn differs. */
   const base = useBase();
   const [view, setView] = useState<View>(base ? "home" : "today");
@@ -216,6 +218,9 @@ export default function HomeApp() {
   const [voiceLines, setVoiceLines] = useState<{ who: "you" | "milo"; text: string }[]>([]);
   const [google, setGoogle] = useState<{ connected: boolean; email: string | null } | null>(null);
   const [d2l, setD2l] = useState<{ ok: boolean; via?: string } | null>(null);
+  const [address, setAddress] = useState(() => SCHOOLS.find((s) => s.id === readSchool()?.id)?.d2l ?? ""), [schoolSay, setSchoolSay] = useState("");
+  const [trying, setTrying] = useState(false); // asked D2L again, by a click
+  const [notice, setNotice] = useState(""); // something they clicked didn't work: said once, over the page
   const [online, setOnline] = useState(() => navigator.onLine);
   const [welcomed, setWelcomed] = useState(() => !!localStorage.getItem("milo.home.welcomed"));
   const [outfit, setOutfitState] = useState<FrogOutfit>(() => readGrowth().outfit);
@@ -435,7 +440,12 @@ export default function HomeApp() {
     void M.account().then(setAcct);
   }, [view]);
   useEffect(() => M.onAccountChange(() => void M.account().then(setAcct)), []);
-  const setPref = (p: Partial<MiloPrefs>) => void M.prefs.set(p).then(setPrefsState);
+  const setPref = (p: Partial<MiloPrefs>) => void M.prefs.set(p).then((n) => (n ? setPrefsState({ ...n }) : setNotice("I couldn't save that. Try again.")), () => setNotice("I couldn't save that. Try again."));
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(""), 8000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 7000);
@@ -458,6 +468,45 @@ export default function HomeApp() {
     if (n) appendToChat({ role: "work", text: `${n} step${n > 1 ? "s" : ""} · ${summary}`, at: Date.now() }, into);
   };
   const working = !!(paper || lecture || (job && ["planning", "running", "checking"].includes(job.status)) || steps.some((s) => s.state === "doing" && now - s.at < 45e3));
+
+  /** Connect, or sign in again. With no school yet: the place in Settings where its address goes. */
+  const connectSchool = () => {
+    if (portal) return M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), void window.setTimeout(() => void loadDue(), 45e3);
+    setView("settings");
+    window.setTimeout(() => (document.getElementById("hb-school")?.scrollIntoView({ block: "center" }), document.getElementById("hb-school")?.focus()), 80);
+  };
+  const lineUp = (at: string) => M.classesSync(at).then(() => M.kit.classes()).then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []), () => {});
+  const connectTo = async () => {
+    const url = schoolUrl(address);
+    if (!url) return setSchoolSay("That doesn't look like a school's D2L address. It's the page where you sign in to D2L.");
+    try {
+      localStorage.setItem("milo.portal", url); // (Milo on the screen hears this too)
+    } catch {
+      /* this time only */
+    }
+    setSchoolSay("Checking");
+    setDueErr(null);
+    setPortal(url);
+    const c = await M.d2lCheck(url).catch(() => null);
+    if (c) setD2l({ ok: c.ok, via: c.via });
+    if (c?.ok) return void lineUp(url), setSchoolSay("Connected.");
+    setSchoolSay("Sign in to D2L in Chrome and I'll pick it up.");
+    M.openUrl(url);
+    window.setTimeout(() => void loadDueRef.current(), 45e3);
+  };
+  const loadDueRef = useRef(loadDue);
+  loadDueRef.current = loadDue;
+  useEffect(() => {
+    if (DEMO) return;
+    const on = (e: StorageEvent) => e.key === "milo.portal" && setPortal(e.newValue ?? ""); // (connected during his first hello, or in his morning card)
+    window.addEventListener("storage", on);
+    return () => window.removeEventListener("storage", on);
+  }, []);
+  const tryAgain = async () => {
+    setTrying(true);
+    await loadDue();
+    setTrying(false);
+  };
 
   // ---------------- chats ----------------
   const [knock, setKnock] = useState(false);
@@ -482,6 +531,7 @@ export default function HomeApp() {
   const makingIn = useRef(new Map<number, string | null>()), madeFor = useRef<string | null | undefined>(undefined), showMade = useRef(false); // the chat each thing he is making was asked in
   const runChat = useRef(new Map<number, string | null>());
   const filesOn = useRef(new Set<number>()); // the files he is making right now
+  const outNow = useRef(false);
   const busyNow = useRef(false); // he is at work on something: it can take a while
   /** Typed or clicked in this chat, now. If nothing at all comes back, they are told, instead of looking at their own words. */
   const asking = (id: string | null, wait = 100_000) => {
@@ -527,8 +577,8 @@ export default function HomeApp() {
     });
   const chat = chats.find((c) => c.id === chatId) ?? null;
   const send = (raw: string) => {
-    const text = raw.trim();
-    if (base && files.list.length) return void sendWithFiles(text); // (a file on its own is a question too)
+    const text = raw.trim(), toHim = base && notAboutFiles(text); // (the screen, the lecture, what's due: never a question about a file)
+    if (base && files.list.length && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
     // "Want me to open it?" answered right under it: a yes opens it, a no is the end of it
     const l = base && !paused?.on && view === "chat" ? chatsRef.current.find((c) => c.id === chatIdRef.current)?.messages.filter((m) => m.role !== "work") ?? [] : [];
@@ -540,7 +590,7 @@ export default function HomeApp() {
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
     const makes = base && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
-    const using = !go && !makes && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    const using = !go && !makes && !toHim && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
@@ -630,7 +680,7 @@ export default function HomeApp() {
     setChatId(null);
     chatIdRef.current = null;
     setView(base ? "home" : "chat");
-    setSteps([]);
+    setSteps((s) => (base ? stepsAfterLeaving(s, outNow.current, Date.now()) : [])); // (he is still at it: Home goes on saying so, with Stop)
     window.setTimeout(() => inputRef.current?.focus(), 50);
   };
   // ---- Milo goes somewhere in here for them (src/renderer/aevosGo.ts). Only moves: nothing is sent, changed or deleted. ----
@@ -766,8 +816,8 @@ export default function HomeApp() {
     [due, now]
   );
   const next = useMemo(() => firstOffer(week.map((d) => ({ ...d, urgent: d.due_iso ? new Date(d.due_iso).getTime() - now < 48 * 3600e3 : false })), now), [week, now]);
-  const exam = week.find((d) => d.kind === "exam" && d.due_iso && new Date(d.due_iso).getTime() - now < 36 * 3600e3);
-  const classOf = (name: string) => classes.find((c) => c.name === name || name.startsWith(c.name) || c.name.startsWith(name)) ?? null;
+  const exam = examSoon(week, now);
+  const classOf = (name: string) => classOfName(name, classes);
   // D2L just came back (signed in again, Chrome reopened): fill the grades in right away, don't wait 10 minutes
   const d2lWas = useRef<boolean | null>(null);
   useEffect(() => {
@@ -775,12 +825,13 @@ export default function HomeApp() {
     if (ok && d2lWas.current === false && portal) {
       void M.home.grades(portal, true).then(setGrades);
       void loadDue();
+      if (!classes.length) void lineUp(portal);
     }
     d2lWas.current = ok;
   }, [d2l?.ok, portal]);
   // Milo tells Home the moment D2L signs out or back in (no button, no waiting 10 minutes)
   useEffect(() => M.home.onD2lState?.((s) => setD2l((d) => ({ ok: s.ok, via: d?.via }))), []);
-  const gradeOf = (name: string) => grades.find((g) => g.name === name || g.name.startsWith(name) || name.startsWith(g.name))?.grade ?? null;
+  const gradeOf = (name: string) => gradeOfName(name, grades);
   // ---- checkup: run on open and every 30 minutes; fixes rerun it ----
   const [check, setCheck] = useState<MiloCheckItem[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -800,8 +851,7 @@ export default function HomeApp() {
     const k = i.fix?.kind;
     if (k === "sign-in") setView("settings");
     else if (k === "d2l") {
-      if (portal) M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`);
-      else send("Help me connect my school's D2L");
+      connectSchool();
     } else if (k === "unpause") {
       await M.pause.set(false).then(setPaused);
     } else if (k === "google" || k === "chrome") {
@@ -830,19 +880,8 @@ export default function HomeApp() {
     const n = (localStorage.getItem("milo.name") || "").split(" ")[0];
     return `${h < 5 ? "Hey" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}${n ? `, ${n}` : ""}.`;
   })();
-  const sub = dueErr === "signin"
-    ? "Your D2L sign-in ran out. Sign in to D2L in Chrome and I'll pick it up."
-    : dueErr === "setup"
-      ? "Connect your school's D2L and I'll keep track of everything due."
-      : !due
-        ? "Checking D2L…"
-        : duePending > 0
-          ? thisWeek.length
-            ? `Here's what I've found due this week so far. I'm still checking ${duePending} more.`
-            : `I'm still checking ${duePending} of your due dates in D2L…`
-        : thisWeek.length
-          ? `${thisWeek.length} thing${thisWeek.length > 1 ? "s" : ""} due this week.${next?.due_iso ? ` The first one is ${whenShort(next.due_iso) === "TODAY" ? "today" : whenShort(next.due_iso) === "TMRW" ? "tomorrow" : new Date(next.due_iso).toLocaleDateString("en-US", { weekday: "long" })}.` : ""}`
-          : "Nothing due this week. You're all caught up.";
+  const sub = dueLine({ err: dueErr, loaded: !!due, pending: duePending, n: thisWeek.length, first: !next?.due_iso ? "" : whenShort(next.due_iso) === "TODAY" ? "today" : whenShort(next.due_iso) === "TMRW" ? "tomorrow" : new Date(next.due_iso).toLocaleDateString("en-US", { weekday: "long" }) });
+  const trouble = dueTrouble(dueErr);
   const chips = [
     "What's next?",
     next ? `Start ${next.title}` : "What's due this week?",
@@ -873,8 +912,7 @@ export default function HomeApp() {
   const today = useToday(M, portal, due, view === "today");
   useEffect(() => {
     if (!exam) return;
-    const first = exam.course.split(" ")[0];
-    void M.kit.notes().then((n) => setExamNotes(n.filter((x) => x.course === exam.course || x.course.startsWith(first))));
+    void M.kit.notes().then((n) => setExamNotes(n.filter((x) => x.course === exam.course || (!!examCls && classOf(x.course)?.id === examCls.id))));
     if (examCls) void M.lib.list({ classId: examCls.id, app: "study" }).then((l) => setExamSets(l.length));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exam?.title, examCls?.id]);
@@ -922,6 +960,7 @@ export default function HomeApp() {
     const k = (e: KeyboardEvent) => {
       if (e.metaKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (overlayNow.current === "voice" && document.querySelector(".hb--base")) M.home.action({ kind: "mic_off" }); // (the talk box goes, so his mic does too)
         setOverlay((o) => (o === "cmdk" ? null : "cmdk"));
       } else if (e.metaKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
@@ -996,6 +1035,7 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || filesOn.current.size > 0 || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered)); // (a file can be quiet for longer than 45 seconds)
+  outNow.current = isOut;
   busyNow.current = isOut || steps.length > 0 || filesOn.current.size > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
   const [screenOut, setScreenOut] = useState(false);
@@ -1073,16 +1113,24 @@ export default function HomeApp() {
   const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due, kind: next.kind });
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
   const startItem = (how: "together" | "do" | "teach", next: { title: string; course: string; due: string; kind?: string }) => {
+    const words = (k: typeof how) => (k === "together" ? `Help me do ${next.title}` : k === "teach" ? `Teach me what I need for ${next.title}` : `Do ${next.title} for me`);
     const kind = onlyTeach(next) ? "teach" : how; // (a test is theirs alone)
     startIn.current = classOf(next.course)?.id ?? null;
     setPicking(null);
     setView("chat");
     setChatId(null);
     chatIdRef.current = null;
-    appendToChat({ role: "user", text: kind === "together" ? `Help me do ${next.title}` : kind === "teach" ? `Teach me what I need for ${next.title}` : `Do ${next.title} for me`, at: Date.now() });
+    appendToChat({ role: "user", text: words(kind), at: Date.now() });
+    if (paused?.on) return appendToChat({ role: "milo", text: "I'm paused right now, so I didn't start it. Turn me back on in Settings and press Start again.", at: Date.now() + 1 });
     asking(chatIdRef.current);
     setSteps([]);
     M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due } });
+  };
+  /** "Watch": the chat it was asked in. With none (asked out loud), the steps on a page of their own. */
+  const watch = () => {
+    const id = askedIn.current;
+    if (id && chatsRef.current.some((c) => c.id === id)) (setChatId(id), (chatIdRef.current = id));
+    setView("chat");
   };
   const stopAll = () => {
     if (base) {
@@ -1099,11 +1147,18 @@ export default function HomeApp() {
   };
   const openVoice = () => {
     setVoiceLines([]);
+    setOpening(true);
     setOverlay("voice");
     if (base && !["home", "chat", "class"].includes(view)) setView("home"); // (there is no message box on the other pages)
-    M.home.talk();
+    if (!paused?.on) M.home.talk();
   };
-
+  const [opening, setOpening] = useState(false); // his mic was asked for and hasn't come on yet
+  useEffect(() => {
+    if (!opening) return;
+    if (mic) return setOpening(false);
+    const t = window.setTimeout(() => setOpening(false), 5000);
+    return () => window.clearTimeout(t);
+  }, [opening, mic]);
   const endVoice = () => {
     setOverlay(null);
     M.home.action({ kind: "mic_off" });
@@ -1111,7 +1166,7 @@ export default function HomeApp() {
   /** The new Home base (Jake, Dec 25 2026): Milo sits on the horizon, home is one message box, and everything he
    *  brings back is in the library. Same data, same doors as the look before it. */
   function newHome() {
-    const empty = view === "chat" && !chat?.messages.length && !steps.length;
+    const empty = view === "chat" && !chat?.messages.length && !steps.length && !isOut;
     const place: Place = empty ? "home" : view;
     const hasBox = place === "home" || place === "chat" || place === "class";
     const inClass = place === "class" && !!cls; // (an empty class page: Milo on the line, the box in the middle, like Home)
@@ -1145,7 +1200,7 @@ export default function HomeApp() {
         inputRef.current?.setSelectionRange(words.text.length, words.text.length);
       }, 40);
     };
-    const connect = () => (portal ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3)) : send("Help me connect my school's D2L"));
+    const connect = connectSchool;
     const fresh = freshWork(workItems, now, seenWork);
     const lookOver = (w: WorkItem) => {
       const mark = `${w.id}:${w.updated}`;
@@ -1177,9 +1232,11 @@ export default function HomeApp() {
       : !online
         ? { head: "You're offline", text: "Your notes, flashcards and library still work. The rest waits for wifi." }
         : isOut
-          ? { head: "He's on it", text: doing, action: { label: "Watch", go: () => go("chat") } }
+          ? { head: "He's on it", text: doing, action: { label: "Watch", go: watch } }
           : dueErr === "setup" || dueErr === "signin"
             ? { head: hello, text: sub, action: { label: dueErr === "setup" ? "Connect it" : "Sign back in", go: connect } }
+            : dueErr === "offline"
+              ? { head: hello, text: sub, action: { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } }
             : fresh
               ? { head: hello, text: `${fresh.title}: ${workLine(fresh).replace(/^All/, "all")}`, action: { label: "Look it over", go: () => lookOver(fresh) } }
               : exam
@@ -1209,7 +1266,7 @@ export default function HomeApp() {
         M={M}
         paused={!!paused?.on}
         onRecording={setRecording}
-        talking={overlay === "voice" ? { lines: voiceLines, again: () => M.home.talk(), end: endVoice } : null}
+        talking={overlay === "voice" ? { ...talkWords({ paused: !!paused?.on, mic, opening, last: voiceLines.at(-1) }), him: voiceLines.at(-1)?.who === "milo" && !paused?.on, go: paused?.on ? "Turn him back on" : "Talk again", again: () => (setOpening(true), paused?.on ? void M.pause.set(false).then((p) => (setPaused(p), M.home.talk())) : M.home.talk()), end: endVoice } : null}
         deploy={deploying}
         setDeploy={(on) => (setDeployPick(null), setDeploy(on))}
         items={(place === "class" && cls ? week.filter((d) => classOf(d.course)?.id === cls.id) : week).slice(0, 3).map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind }))}
@@ -1219,7 +1276,7 @@ export default function HomeApp() {
         onStop={stopAll}
         doc={paper?.url ? () => M.openUrl(paper.url!) : null}
         done={progress || null}
-        onWatch={place === "chat" ? () => endRef.current?.scrollIntoView({ block: "end" }) : chat?.messages.length || steps.length ? () => go("chat") : paper?.url ? () => M.openUrl(paper.url!) : null}
+        onWatch={place === "chat" ? () => endRef.current?.scrollIntoView({ block: "end" }) : isOut ? watch : null}
         tools={place === "home" ? null : { onUse: use, onLight: setLitTool, onAll: () => allTools(null) }}
       />
     );
@@ -1247,11 +1304,11 @@ export default function HomeApp() {
           chats={chats}
           onFile={(id, k) => editChats((all) => all.map((c) => (c.id === id ? { ...c, classId: k, set: true } : c)))}
           onName={(id, title) => editChats((all) => all.map((c) => (c.id === id ? { ...c, title } : c)))}
-          onDrop={(id) => (void M.friends({ do: "file_drop", ids: chats.find((c) => c.id === id)?.files?.map((f) => f.id) ?? [] }), editChats((all) => all.filter((c) => c.id !== id)), id === chatId && newChat())}
+          onDrop={(id) => (void M.friends({ do: "file_drop", ids: chats.find((c) => c.id === id)?.files?.map((f) => f.id) ?? [] }), editChats((all) => all.filter((c) => c.id !== id)), id === chatId && (view === "chat" ? newChat() : (setChatId(null), (chatIdRef.current = null))))}
           name={name}
           under={school}
           onNew={newChat}
-          onFind={() => setOverlay("cmdk")}
+          onFind={() => (overlay === "voice" && endVoice(), setOverlay("cmdk"))}
           onGo={(v) => (setSideOpen(false), v === "home" ? newChat() : (setOpened(null), setOpenedFrom(null), setLibClass(null), go(v)))}
           onClass={(id) => (setSideOpen(false), setClassId(id), setView("class"))}
           onChat={(id) => (setSideOpen(false), setChatId(id), setView("chat"))}
@@ -1290,7 +1347,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={dueErr ? sub : ""} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
@@ -1350,7 +1407,7 @@ export default function HomeApp() {
                     onOpen={(o) => (setOpened(o), setOpenedFrom(null))}
                     onRow={(x) => openRow(x)}
                     onBack={() => (openedFrom ? setView(openedFrom.view) : setOpened(null))}
-                    onRemove={(o) => void (o.kind === "homework" ? M.work.remove(o.id) : o.kind === "note" ? M.kit.deleteNote(o.id) : M.lib.remove(o.id)).then(() => setMadeN((n) => n + 1), () => {})}
+                    onRemove={(o) => void (o.kind === "homework" ? M.work.remove(o.id) : o.kind === "note" ? M.kit.deleteNote(o.id) : M.lib.remove(o.id)).then((ok) => (setMadeN((n) => n + 1), ok === false && setNotice("I couldn't delete that. Try again.")), () => setNotice("I couldn't delete that. Try again."))}
                     first={libClass}
                     onLink={(u) => M.openUrl(u)}
                     onChanged={() => setMadeN((n) => n + 1)}
@@ -1437,6 +1494,21 @@ export default function HomeApp() {
   };
   // ---------------- what both looks share: the pages, and what lies over them ----------------
   const classPage = () => <ClassPage cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
+  // (on exam night too: "Find me time for it" is on the top line then as well)
+  const weekPanel = weekOpen && !paused?.on && (
+    <WeekPanel
+      M={M}
+      due={due}
+      pending={duePending}
+      demo={DEMO}
+      googleOn={!!google?.connected}
+      dueErr={dueErr}
+      outfit={outfit}
+      onClose={() => setWeek(false)}
+      onConnect={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}
+      onSay={(t) => setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: t }])}
+    />
+  );
   const pages = (
     <>
       {DEMO && (
@@ -1450,6 +1522,7 @@ export default function HomeApp() {
       {/* ================= TODAY ================= */}
       {view === "today" && exam && !showAll && !paused?.on && (
         <div className="hb-page">
+          {weekPanel}
           <ExamNight
             exam={exam}
             color={dotFor(examCls)}
@@ -1488,20 +1561,7 @@ export default function HomeApp() {
           )}
 
           {!paused?.on && <Checkup items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />}
-          {weekOpen && !paused?.on && (
-            <WeekPanel
-              M={M}
-              due={due}
-              pending={duePending}
-              demo={DEMO}
-              googleOn={!!google?.connected}
-              dueErr={dueErr}
-              outfit={outfit}
-              onClose={() => setWeek(false)}
-              onConnect={() => void M.google.connect().then(() => M.google.status().then(setGoogle))}
-              onSay={(t) => setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: t }])}
-            />
-          )}
+          {weekPanel}
           {paused?.on && (
             <section className="hb-state hb-state-paused" role="status">
               <MiloFrog size={64} mood="sleep" outfit={outfit} />
@@ -1526,7 +1586,7 @@ export default function HomeApp() {
               </button>
             </section>
           )}
-          {online && (dueErr === "signin" || dueErr === "setup" || d2l?.ok === false) && (
+          {online && (dueErr === "signin" || dueErr === "setup" || (d2l?.ok === false && dueErr !== "offline")) && (
             <section className="hb-state hb-state-warn" role="status">
               <MiloFrog size={64} mood="worried" outfit={outfit} />
               <div>
@@ -1535,13 +1595,21 @@ export default function HomeApp() {
               </div>
               <button
                 className="hb-primary hb-sm"
-                onClick={() =>
-                  portal
-                    ? (M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), window.setTimeout(() => void loadDue(), 45e3))
-                    : send("Help me connect my school's D2L")
-                }
+                onClick={connectSchool}
               >
                 {dueErr === "setup" ? "Connect D2L" : "Sign back in"}
+              </button>
+            </section>
+          )}
+          {online && dueErr === "offline" && (
+            <section className="hb-state hb-state-off" role="status">
+              <MiloFrog size={64} mood="worried" outfit={outfit} />
+              <div>
+                <b>I couldn't reach D2L just now</b>
+                <span>{due?.length ? "What's below is the last I saw, so it might be out of date." : "So I can't tell you what's due yet."} I try again by myself every 10 minutes.</span>
+              </div>
+              <button className="hb-primary hb-sm" disabled={trying} onClick={() => void tryAgain()}>
+                {trying ? "Checking" : "Try again"}
               </button>
             </section>
           )}
@@ -1692,7 +1760,7 @@ export default function HomeApp() {
           {base ? (
             <WeekDays
               due={due}
-              trouble={dueErr ? sub : ""}
+              trouble={trouble}
               pending={duePending}
               now={now}
               classes={classes.map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
@@ -1838,13 +1906,14 @@ export default function HomeApp() {
       {view === "chat" && (
         <div className="hb-chat hb-rise">
           <div className="hb-thread">
-            {!chat?.messages.length && !steps.length && (
+            {!chat?.messages.length && !steps.length && !(base && isOut) && (
               <div className="hb-hero">
                 <MiloFrog size={110} mood={working ? "think" : "wave"} outfit={outfit} />
                 <h2>What should we get done?</h2>
                 <p>I can see your classes, your due dates and your notes, and I can do the work, not just talk about it.</p>
               </div>
             )}
+            {base && isOut && !chat?.messages.length && !steps.length && <p className="bx-sub" role="status">{running[0] ? `${running[0].what}, ${running[0].detail}` : "He's working. Each step shows up here."}</p>}
             {base && !!chat?.files?.length && <p className="bx-using">Using {chat.files.map((f) => f.title).join(", ")}</p>}
             {chat?.messages.map((m, i) =>
               m.role === "user" ? (
@@ -2232,16 +2301,16 @@ export default function HomeApp() {
                 </b>
                 <span>{d2l?.ok ? `Due dates, grades and syllabi, through ${d2l.via === "chrome" ? "your Chrome sign-in" : "Milo's own sign-in"}. Checks every 10 minutes while Home is open.` : portal ? "Signed out. Sign in to D2L in Chrome and I'll pick it up." : "Not set up yet."}</span>
               </div>
-              <div className="hb-row">
+              <div className="hb-row" style={portal ? undefined : { display: "none" }}>
                 <button
                   className="hb-ghost hb-sm"
+                  disabled={trying}
                   onClick={() => {
-                    if (!portal) return send("Help me connect my school's D2L");
-                    void M.d2lCheck(portal).then((c) => setD2l({ ok: c.ok, via: c.via }));
-                    void loadDue();
+                    setTrying(true);
+                    void Promise.all([M.d2lCheck(portal).then((c) => (setD2l({ ok: c.ok, via: c.via }), c.ok), () => false), loadDue()]).then(([ok]) => (setTrying(false), setSchoolSay(ok ? "Checked just now. It's working." : "I couldn't get in. Sign in to D2L in Chrome, then press Recheck.")));
                   }}
                 >
-                  {portal ? "Recheck" : "Set up"}
+                  {trying ? "Checking" : "Recheck"}
                 </button>
                 {portal && (
                   <button
@@ -2249,7 +2318,8 @@ export default function HomeApp() {
                     onClick={() => {
                       if (!window.confirm("Turn off D2L? Milo stops reading your due dates and grades until you set it up again.")) return;
                       try {
-                        localStorage.removeItem("milo.portal");
+                        localStorage.removeItem("milo.portal"); // (Milo on the screen hears it and lets go of it too)
+                        if (feedOfPortal(localStorage.getItem("milo.feed") ?? "", portal)) localStorage.removeItem("milo.feed"); // (D2L's own calendar link reads due dates as well)
                       } catch {
                         /* ignore */
                       }
@@ -2260,7 +2330,19 @@ export default function HomeApp() {
                   </button>
                 )}
               </div>
+              {!portal && (
+                <form className="hb-teach" onSubmit={(e) => (e.preventDefault(), void connectTo())}>
+                  <label htmlFor="hb-school" className="hb-sr">
+                    Your school, or its D2L address
+                  </label>
+                  <input id="hb-school" value={address} autoComplete="off" spellCheck={false} placeholder="TCU, or your school's D2L address" onChange={(e) => setAddress(e.target.value)} />
+                  <button className="hb-primary hb-sm" type="submit" disabled={!address.trim()}>
+                    Connect
+                  </button>
+                </form>
+              )}
             </div>
+            {schoolSay && <p className="hb-muted" role="status">{schoolSay}</p>}
             <div className="hb-set">
               <div>
                 <b>
@@ -2487,7 +2569,7 @@ export default function HomeApp() {
           </section>
 
           <section className="hb-card" aria-label="More">
-            <div className="hb-set">
+            {!base && <div className="hb-set">
               <div>
                 <b>Milo's look</b>
                 <span>Unlock outfits by studying</span>
@@ -2495,7 +2577,7 @@ export default function HomeApp() {
               <button className="hb-ghost hb-sm" onClick={() => setView("milo")}>
                 Wardrobe
               </button>
-            </div>
+            </div>}
             <div className="hb-set">
               <div>
                 <b>Shortcuts</b>
@@ -2580,12 +2662,19 @@ export default function HomeApp() {
           <span>{toast.title}</span>
           <button
             onClick={() => {
-              void M.activity.undo(toast.id);
+              void M.activity.undo(toast.id).then((r) => r && !r.ok && setNotice(r.text), () => setNotice("I couldn't undo that. Try again."));
               setToast(null);
             }}
           >
             Undo
           </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="hb-toast" role="alert">
+          <span>{notice}</span>
+          <button onClick={() => setNotice("")}>Okay</button>
         </div>
       )}
 
@@ -2973,7 +3062,7 @@ function DidPage({
                   {a.undone ? "UNDONE" : PROOF_LABEL[a.proof?.level ?? "confirmed"]}
                 </span>
                 {a.canUndo ? (
-                  <button className="hb-mini" onClick={() => void M.activity.undo(a.id)}>
+                  <button className="hb-mini" onClick={() => (setSel(a.id), void M.activity.undo(a.id).catch(() => {}))}>
                     Undo
                   </button>
                 ) : (

@@ -33,6 +33,7 @@ function saveLocal() {
 /** Pull the account's memories down (call after sign-in and at launch). */
 export async function syncMemories() {
   if (!userId()) return;
+  if (!(await finishForgetting())) return; // (what they asked to forget never comes back from the account)
   const rows = (await rest("memories?select=fact&order=created_at.desc&limit=60")) as { fact: string }[] | null;
   if (!rows) return;
   const merged = [...new Set([...rows.map((r) => r.fact), ...loadLocal()])].slice(0, MAX);
@@ -79,7 +80,38 @@ export async function forgetAll() {
   facts = [];
   saveLocal();
   const uid = userId();
-  if (uid) await rest(`memories?user_id=eq.${uid}`, { method: "DELETE" });
+  if (!uid) return;
+  owe(uid); // (written down first: offline, or closed in the middle, it is finished at the next sync)
+  await finishForgetting();
+}
+
+// ---- a "forget everything" the account hasn't heard yet ----
+const owedFile = () => path.join(app.getPath("userData"), "memories-forget.json");
+function owed(): string[] {
+  try {
+    const l = JSON.parse(fs.readFileSync(owedFile(), "utf8")) as unknown;
+    return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function saveOwed(l: string[]) {
+  try {
+    fs.writeFileSync(owedFile(), JSON.stringify(l), { mode: 0o600 });
+  } catch {
+    /* disk full or similar: memory is best effort */
+  }
+}
+const owe = (uid: string) => saveOwed([...new Set([...owed(), uid])]);
+/** True when nothing is left to forget for who is signed in. What was learned since then is put back on the account. */
+async function finishForgetting(): Promise<boolean> {
+  const uid = userId();
+  if (!uid || !owed().includes(uid)) return true;
+  const since = [...loadLocal()];
+  if ((await rest(`memories?user_id=eq.${uid}`, { method: "DELETE" }).catch(() => null)) === null) return false;
+  saveOwed(owed().filter((x) => x !== uid));
+  for (const f of since.reverse()) await rest("memories", { method: "POST", body: { fact: f }, prefer: "return=minimal" }).catch(() => null);
+  return true;
 }
 
 // ---- learning from chats ----------------------------------------------------------------

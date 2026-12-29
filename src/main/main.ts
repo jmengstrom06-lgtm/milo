@@ -2017,6 +2017,7 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
 // "Do it for me": what kind of work it is, then the tool made for that kind (never clicking around a site)
 let opened: { key: string; a: OpenedAssignment; sorted: Sorted; spec: Spec | null; portal: string; want: { title: string; course: string } } | null = null;
 ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean; chosen?: string }) => {
+  if (isPaused()) return { ok: false, text: PAUSED_TEXT };
   try {
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };

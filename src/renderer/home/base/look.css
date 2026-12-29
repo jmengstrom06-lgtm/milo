@@ -242,6 +242,7 @@
 .bf-for { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 18px 0 12px; color: #b1a7c2; }
 .hb--base .bf-for select, .hb--base .bf-for input { min-height: 34px; padding: 0 4px; border: 0; border-bottom: 1px solid #8f6bff; border-radius: 0; background: #0c0915; color: #fff; font: inherit; font-weight: 560; }
 .hb--base .bf-for input { width: 240px; }
+.hb--base .bf-for select { max-width: min(100%, 420px); text-overflow: ellipsis; }
 .bf-for input::placeholder { font-weight: 400; color: var(--muted); }
 .bf-for select + .bx-link + label, .bf-for select + label, .bf-for input + .bx-link + label, .bf-for input + label { margin-left: 14px; }
 .bf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

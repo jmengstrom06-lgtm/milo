@@ -2,6 +2,7 @@
 import { asksWhatHeDoes, guideFor } from "../../../main/aevosGuide";
 import { fastDecide } from "../../decide";
 import { controlWords } from "../../micPolicy";
+import { classOfName } from "./homeLogic";
 import type { WorkItem } from "../../../main/work";
 
 export type ToolGroup = "Solve" | "Write" | "Study" | "Research" | "Plan";
@@ -113,7 +114,7 @@ export function seaWords(d: { classes: { id: string; name: string }[]; due: { ti
     const t = s.replace(/\s+/g, " ").trim();
     return t.length <= 34 ? t : t.slice(0, 34).replace(/\s\S*$/, "");
   };
-  const idOf = (course: string) => d.classes.find((c) => c.name === course || course.startsWith(c.name) || c.name.startsWith(course))?.id ?? "you";
+  const idOf = (course: string) => classOfName(course, d.classes)?.id ?? "you";
   const out: SeaWord[] = [];
   const add = (t: string, k: string) => {
     const s = cut(t);

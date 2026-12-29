@@ -36,6 +36,14 @@ export function useAttach(M: Milo): Attached {
   /** Kept on this Mac for the chat they go into. Null when one couldn't be. */
   const keep = async (): Promise<ChatFile[] | null> => {
     const out: ChatFile[] = [];
+    if (now.current.some((f) => f.scan)) setReading((n) => n + 1); // (a scan takes a while: it says so, and Deploy waits)
+    try {
+      return await put(out);
+    } finally {
+      setReading((n) => Math.max(0, n - 1));
+    }
+  };
+  const put = async (out: ChatFile[]): Promise<ChatFile[] | null> => {
     for (const f of now.current) {
       let pics = f.pic ? [f.pic.src] : [];
       if (f.scan) {

@@ -14,6 +14,20 @@ export const QUESTIONS = [
   "What is one thing you would change about how college works? Make your case.",
 ];
 export const MAX_SECONDS = 180;
+/** What they said, pasted or got back and haven't used yet: still here when they look at another page (this window only). */
+type Kept = { n: number; said: string; paper: string | null; draft: string; out: Extract<Rewrite, { ok: true }> | null; no: Set<number>; run: Promise<Rewrite> | null };
+export const nothingKept = (): Kept => ({ n: 0, said: "", paper: null, draft: "", out: null, no: new Set(), run: null });
+let kept = nothingKept();
+/** A rewrite goes on when they leave the page, and what came of it is there when they come back. Asked twice, it is one. */
+export function rewriteKept(k: Kept, ask: () => Promise<Rewrite>): Promise<Rewrite> {
+  return (k.run ??= ask()
+    .catch((): Rewrite => ({ ok: false, text: "That didn't work. Try again." }))
+    .then((r) => {
+      k.run = null;
+      if (r.ok) ((k.out = r), (k.no = new Set()));
+      return r;
+    }));
+}
 const HEAR: Record<Exclude<Heard, { ok: true }>["why"], string> = {
   paused: "Milo is paused. Turn him back on first.",
   getting_ready: "I'm still getting ready to hear you on this Mac. Give me a few minutes, or type your answer.",
@@ -72,7 +86,7 @@ export class Answer {
 }
 
 function Talk({ M, paused, onRecording, onDone, onState }: { M: Milo; paused: boolean; /** the wake listener looks away while this is true */ onRecording: (on: boolean) => void; onDone: () => void; onState: (s: VoiceState) => void }) {
-  const [n, setN] = useState(0);
+  const [n, setN] = useState(kept.n);
   const [on, setOn] = useState(false);
   const [starting, setStarting] = useState(false);
   const [ears, setEars] = useState<{ ready: boolean; can: boolean } | null>(null);
@@ -93,8 +107,10 @@ function Talk({ M, paused, onRecording, onDone, onState }: { M: Milo; paused: bo
   const [busy, setBusy] = useState(false);
   const [secs, setSecs] = useState(0);
   const [level, setLevel] = useState(0);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(kept.said);
+  useEffect(() => void ((kept.n = n), (kept.said = text)), [n, text]);
   const [note, setNote] = useState("");
+  const [refused, setRefused] = useState(""); // the answer that couldn't be kept, when they were leaving: a second press leaves it
   const rec = useRef<Answer | null>(null);
   const tell = useRef(onRecording);
   tell.current = onRecording;
@@ -110,7 +126,7 @@ function Talk({ M, paused, onRecording, onDone, onState }: { M: Milo; paused: bo
     setBusy(true);
     const h = await M.ownVoice.hear(wav).catch((): Heard => ({ ok: false, why: "failed" }));
     setBusy(false);
-    if (h.ok) setText((t) => (t ? `${t} ${h.text}` : h.text));
+    if (h.ok) ((kept.said = kept.said ? `${kept.said} ${h.text}` : h.text), setText((t) => (t ? `${t} ${h.text}` : h.text)));
     else setNote(HEAR[h.why]);
   };
   useEffect(() => {
@@ -155,14 +171,18 @@ function Talk({ M, paused, onRecording, onDone, onState }: { M: Milo; paused: bo
   useEffect(() => {
     if (on && secs >= MAX_SECONDS) void stopRef.current();
   }, [on, secs]);
-  const keep = async () => {
+  /** `leaving`: they are done talking. What they said last is kept first. */
+  const keep = async (leaving = false) => {
+    if (leaving && (!text.trim() || refused === text)) return setText(""), (kept.said = ""), onDone();
+    if (leaving) setRefused(text);
     const r = await M.ownVoice.ask<{ state: VoiceState; problems: { why: string }[] }>({ do: "talk", title: QUESTIONS[n], text }).catch(() => null);
     if (!r) return setNote("I couldn't save that. Try again.");
     if (r.problems[0]) return setNote(r.problems[0].why);
     onState(r.state);
     setText("");
     setNote("");
-    if (n + 1 >= QUESTIONS.length) onDone();
+    ((kept.said = ""), (kept.n = n + 1 >= QUESTIONS.length ? 0 : n + 1));
+    if (leaving || n + 1 >= QUESTIONS.length) onDone();
     else setN(n + 1);
   };
   return (
@@ -212,8 +232,8 @@ function Talk({ M, paused, onRecording, onDone, onState }: { M: Milo; paused: bo
             Skip this one
           </button>
         )}
-        <button className="bx-link" onClick={onDone}>
-          I'm done talking
+        <button className="bx-link" disabled={on || busy || starting} onClick={() => void keep(true)}>
+          {refused && refused === text ? "Leave without this answer" : "I'm done talking"}
         </button>
       </footer>
     </section>
@@ -225,11 +245,18 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
   const [talk, setTalk] = useState(false);
   const [busy, setBusy] = useState<"" | "learn" | "rewrite" | "files">("");
   const [problems, setProblems] = useState<string[]>([]);
-  const [draft, setDraft] = useState("");
-  const [out, setOut] = useState<Extract<Rewrite, { ok: true }> | null>(null);
-  const [no, setNo] = useState<Set<number>>(new Set());
+  const [draft, setDraft] = useState(kept.draft);
+  const [out, setOut] = useState<Extract<Rewrite, { ok: true }> | null>(kept.out);
+  const [no, setNo] = useState<Set<number>>(kept.no);
   const [copied, setCopied] = useState(false);
-  const [paper, setPaper] = useState<string | null>(null); // one they paste in
+  const [paper, setPaper] = useState<string | null>(kept.paper); // one they paste in
+  const here = useRef(true);
+  useEffect(() => void ((kept.draft = draft), (kept.no = no), (kept.paper = paper)), [draft, no, paper]);
+  useEffect(() => {
+    here.current = true;
+    if (kept.run) void rewrite(); // (asked before they looked at another page)
+    return () => void (here.current = false);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [card, setCard] = useState<string | null>(null);
   useEffect(() => void M.ownVoice.ask({ do: "get" }).then((r) => setV(r.state)).catch(() => setProblems(["I couldn't open what I know about your writing."])), []);
   if (!v) return <div className="bx-page">{problems[0] && <p className="bx-problem">{problems[0]}</p>}</div>;
@@ -264,14 +291,15 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
     setProblems(r.problems.map((p) => p.why));
     if (!r.problems.length) (setV(r.state), setPaper(null));
   };
-  const rewrite = async () => {
+  async function rewrite() {
     setBusy("rewrite");
-    setOut(null);
-    const r = await M.ownVoice.ask<Rewrite>({ do: "rewrite", text: draft }).catch((): Rewrite => ({ ok: false, text: "That didn't work. Try again." }));
+    setOut((kept.out = null));
+    const r = await rewriteKept(kept, () => M.ownVoice.ask<Rewrite>({ do: "rewrite", text: draft }));
+    if (!here.current) return;
     setBusy("");
     if (r.ok) (setOut(r), setNo(new Set()), setProblems([]));
     else setProblems([r.text]);
-  };
+  }
   return (
     <div className="bx-page bx-voice">
       <p className="bx-sub">{v.samples.length ? "Milo uses this when he writes papers, posts and edits for you." : "Show Milo how you sound. He'll write that way."}</p>
@@ -387,7 +415,7 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
                 </button>
               </div>
             ))}
-            <button className="bx-link" onClick={() => void change({ do: "forget" }).then((ok) => ok && setOut(null))}>
+            <button className="bx-link" onClick={() => window.confirm("Forget everything about how you write? What you added goes too. This can't be undone.") && void change({ do: "forget" }).then((ok) => ok && (setOut((kept.out = null))))}>
               Forget everything about how I write
             </button>
           </details>
@@ -402,7 +430,7 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
               <label htmlFor="bx-draft" className="hb-sr">
                 Your draft
               </label>
-              <textarea id="bx-draft" rows={8} value={draft} placeholder="Paste your draft here" onChange={(e) => setDraft(e.target.value)} />
+              <textarea id="bx-draft" rows={8} value={draft} placeholder="Paste your draft here" disabled={busy === "rewrite"} onChange={(e) => setDraft(e.target.value)} />
               <footer>
                 <button className="bx-go" disabled={!!busy || !draft.trim()} onClick={() => void rewrite()}>
                   {busy === "rewrite" ? "Rewriting" : "Make it sound like me"}
@@ -446,7 +474,7 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
                 >
                   {copied ? "Copied" : "Copy the draft"}
                 </button>
-                <button className="bx-link" onClick={() => (setOut(null), setDraft(""))}>
+                <button className="bx-link" onClick={() => (setOut((kept.out = null)), setDraft(""))}>
                   Another draft
                 </button>
               </footer>

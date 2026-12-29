@@ -127,14 +127,14 @@ type ClassName = { id: string; name: string };
 /** What was right, once it is over, and what I missed on its way to my own study plan. Only mine: nobody else sees it. */
 function Learned({ M, t, right, topics, mine, classes, classId, onClass }: { M: Milo; t: RoomThing; right: number[]; topics: string[]; mine: (number | undefined)[]; classes: ClassName[]; classId: string | null; onClass: (id: string) => void }) {
   const [had, setHad] = useState<ReadonlySet<number>>(new Set()); // "I had it right": Milo can be wrong
-  const [done, setDone] = useState<"" | "busy" | "saved" | "before">("");
+  const [done, setDone] = useState<"" | "busy" | "saved" | "before" | "failed">("");
   const sure = right.map((x, i) => ({ i, ok: x === mine[i] || had.has(i), known: x >= 0 && mine[i] !== undefined && !!topics[i] })).filter((x) => x.known);
   const missed = sure.filter((x) => !x.ok);
   if (!sure.length) return null;
   const save = async () => {
     setDone("busy");
     const x = await M.friends<{ added: number }>({ do: "learned", id: classId, results: sure.map((q) => ({ topic: topics[q.i], right: q.ok, item: `${t.id}:${q.i}` })) }).catch(() => null);
-    setDone(x?.ok ? (x.added ? "saved" : "before") : "");
+    setDone(x?.ok ? (x.added ? "saved" : "before") : "failed");
   };
   return (
     <section className="bx-split bx-learned">
@@ -155,6 +155,7 @@ function Learned({ M, t, right, topics, mine, classes, classId, onClass }: { M: 
           </select>
         </>
       ) : null}
+      {done === "failed" && <p className="bx-problem" role="alert">I couldn't add that. Try again.</p>}
     </section>
   );
 }
@@ -982,7 +983,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     if (panel.k === "topic") {
       const both = panel.how === "duet", tell = panel.how === "explain", go = async () => {
         const t = about.trim();
-        if (!t || thinking) return;
+        if (!t || thinking || paused) return;
         close();
         const line = tell ? `Milo, let me teach you: ${t}. Then ask me the one question that shows if I really get it.` : both ? `Both Milos, teach ${us} ${t}` : `Milo, teach ${us} ${t} on the screen`;
         if (await act("say", { do: "say", text: line })) await milo(tell ? "ask" : panel.how);
