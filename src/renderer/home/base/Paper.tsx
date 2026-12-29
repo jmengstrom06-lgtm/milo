@@ -216,9 +216,9 @@ export function SheetView({ data, onCell }: { data: Table; onCell?: (r: number, 
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { const last = () => box.current?.contains(document.activeElement) && (document.activeElement as HTMLElement).blur(); window.addEventListener("pagehide", last); return () => window.removeEventListener("pagehide", last); }, []); // (quitting inside a cell keeps it)
   const g = useMemo(() => readGrid(data), [data]), chart = useMemo(() => g && chartOf(g, data.chart), [g, data]);
+  const ids = useRef<{ g: Grid; l: number[]; next: number } | null>(null);
   if (!g) return <p className="bx-sub">There is nothing in this table.</p>;
   // (a row keeps its number while they type in it, its name too; a row put in or taken out moves the others with their numbers)
-  const ids = useRef<{ g: Grid; l: number[]; next: number } | null>(null);
   if (ids.current?.g !== g) {
     const o = ids.current, n = g.rows.length;
     if (!o || o.g.rows.length === n) ids.current = { g, l: o?.l ?? g.rows.map((_, i) => i), next: o?.next ?? n };
