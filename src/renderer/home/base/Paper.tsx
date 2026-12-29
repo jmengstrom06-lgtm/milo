@@ -106,7 +106,9 @@ function useZoom(wide: number, most: number) {
   useLayoutEffect(() => {
     const at = el.current;
     if (!at) return;
-    const look = () => { const p = getComputedStyle(at), room = at.clientWidth - (parseFloat(p.paddingLeft) || 0) - (parseFloat(p.paddingRight) || 0); if (room > 0) setZ(Math.min(most, room / wide)); };
+    // (a scrollbar that comes makes it narrower, so shorter, so the scrollbar goes, and round again: that little bit is never taken back)
+    let had = 0;
+    const look = () => { const p = getComputedStyle(at), room = at.clientWidth - (parseFloat(p.paddingLeft) || 0) - (parseFloat(p.paddingRight) || 0); if (room <= 0 || (room > had && room - had < 24)) return; had = room; setZ(Math.min(most, room / wide)); };
     look();
     const o = new ResizeObserver(look);
     o.observe(at);

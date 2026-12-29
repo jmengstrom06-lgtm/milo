@@ -383,7 +383,7 @@
 .mk-paper .mk-break { margin-top: 0.9in; position: relative; }
 .mk-paper .mk-break::before { content: ""; position: absolute; left: -1in; right: -1in; top: -0.5in; border-top: 2px dashed #c9ccd3; }
 .bm-card .bm-body[data-paper] { max-height: none; padding: 14px 18px; background: #0f0c17; }
-.bm-card .bm-body[data-paper] .mk-desk { max-height: 520px; overflow-y: auto; }
+.bm-card .bm-body[data-paper] .mk-desk { max-height: 520px; overflow-y: auto; scrollbar-gutter: stable; }
 .mk-codefile { margin: 0; max-height: 460px; overflow: auto; padding: 16px 18px; border-radius: 6px; background: #0b0911; color: #e8e2f4; font: 14px/1.55 "SF Mono", Menlo, Consolas, monospace; tab-size: 4; }
 .mk-page .mk-codefile { max-height: none; }
 [data-p][contenteditable="true"] { border-radius: 2px; cursor: text; outline: none; }
