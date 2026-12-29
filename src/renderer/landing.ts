@@ -40,11 +40,11 @@ const FROM_SCREEN = /\b(?:what(?:'s| is|ever is)|from|about|based on|everything|
 const OTHER_NOTES = /\b(?:apple|google|sticky|bear|notion|one ?note|evernote|desktop|downloads?|documents|photos|one ?drive|dropbox|i ?cloud|drive|usb)\b/i;
 
 // What can be left in front of "save it": nothing that is an ask of its own.
-const FILLER = /^(?:(?:yes|yeah|yep|yup|sure|perfect|great|good|nice|cool|awesome|amazing|love it|thanks|thank you|ok(?:ay)?|alright|hey|milo|now|just|so|that'?s (?:great|perfect|good|it)|i (?:want|need|would like|'?d like) you to|can you|could you|and|then|please)[\s,.!]*)+$/i;
+const FILLER = /^(?:(?:yes|yeah|yep|yup|sure|actually|wow|wait|oh|no|hmm+|um+|uh+|looks (?:good|great)|i (?:like|love) (?:it|that|this)|let'?s|go ahead(?: and)?|will you|would you|perfect|great|good|nice|cool|awesome|amazing|love it|thanks|thank you|ok(?:ay)?|alright|hey|milo|now|just|so|that'?s (?:great|perfect|good|it)|(?:i (?:want|need|would like)|i'?d like) you to|can you|could you|and|then|please)[\s,.!]*)+$/i;
 /** "don't save it", "show me how to save it", "why romans put it on the board": the words are part of the ask, not where it goes. */
 const partOfIt = (rest: string, cut: string): boolean =>
   /\b(?:don'?t|do not|never|not|without|how to|how (?:do|can|would|should) (?:i|you|we)|(?:should|can|could|may|did|do|does) (?:i|you|we|he|she|they)|why|to)$/i.test(rest) ||
-  (/\b(?:why|how|who|when|where|whether|if)\b/i.test(rest) && !/^[\s]*(?:[,;.:]|(?:and|then|also|please|now)\b)/i.test(cut));
+  (/\b(?:why|how|who|when|where|whether|if)\b/i.test(rest) && !/^[\s]*save\b/i.test(cut) && !/^[\s]*(?:[,;.:]|(?:and|then|also|please|now)\b)/i.test(cut));
 /** The ask, and where it goes. */
 export function takeLanding(raw: string): Landing {
   const out: Landing = { text: raw.trim(), keep: "", keepIn: "", to: "" };
@@ -72,8 +72,15 @@ export function takeLanding(raw: string): Landing {
   if (out.keep || out.to) out.text = t.trim() ? `${t.trim()}${tail}` : ""; // (nothing about where it goes: their words as they are)
   return out;
 }
-/** "save it to ethics", with a class of theirs named and nothing else. */
-export const saveInClass = (raw: string): string => word(raw.replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[\s.!?]+$/, "").match(SAVE_CLASS)?.[1] ?? "").replace(/^(?:my|the)\s+/i, "").replace(/\s+(?:class|project|course)$/i, "");
+/** "save it to ethics": the class they named, and the ask in front of it ("" when that was all). null: not that. */
+export function saveInClass(raw: string): { cls: string; rest: string } | null {
+  const t = raw.replace(/\s*\(for [^()]+\)\s*$/, "").replace(/[\s.!?]+$/, ""), m = t.match(SAVE_CLASS);
+  if (!m) return null;
+  const rest = t.slice(0, m.index).replace(/(?:[\s,;.]|\b(?:and|then|also|please)\b)+$/i, ""), bare = !rest || FILLER.test(rest);
+  if (!bare && partOfIt(rest, m[0])) return null;
+  const cls = word(m[1]).replace(/^(?:my|the)\s+/i, "").replace(/\s+(?:class|project|course)$/i, "");
+  return cls ? { cls, rest: bare ? "" : rest } : null;
+}
 
 const start = (s: string) => stripFiller(s).replace(/\s*\(for [^()]+\)\s*$/, "").replace(/^(?:(?:please|can you|could you|will you|now|then|and|also|just|go ahead and|i (?:want|need) you to|help me)[\s,]+)+/i, "").trim();
 const MAKES = /^(?:make|draw|create|sketch|illustrate|diagram|graph|plot|map out|show|give|build|write|generate|design|put up|quiz|teach|explain|walk me|visuali[sz]e|break down|summari[sz]e|compare)\b/i;

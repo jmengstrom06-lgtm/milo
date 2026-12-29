@@ -29,7 +29,7 @@ import type { Job, JobDone } from "./base/Room";
 import WeekDays from "./base/WeekDays";
 import ClassHome, { inOrder, whenDue } from "./base/ClassHome";
 import { isLesson, keepAsNote, MadeCard, madeToNote, Ways, type Way } from "./base/Made";
-import { keepPapers, classNamed, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
+import { classNamed, jobStop, keepPapers, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
 import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
@@ -353,6 +353,7 @@ export default function HomeApp() {
           if (run) makingIn.current.set(run, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
         } else if (e.kind === "screen_stop") {
           const id = Number((e.payload as { id?: number } | null)?.id) || 0;
+          jobStop.at = Date.now();
           setScreenJob((j) => (j?.id === id ? null : j));
         } else if (e.kind === "screen_do") {
           const p = e.payload as { id: number; how: "ask"; text: string; keep?: boolean } | null;

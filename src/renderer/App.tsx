@@ -274,6 +274,8 @@ const savedChats = (): PastChat[] => {
   }
 };
 
+/** An answer kept in their notes: got it, then said so once he has finished saying it. */
+type KeepAnswer = { got: (text: string) => void; tell: () => Promise<void> };
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
   // a file dropped anywhere else on the see-through window must never replace the window with the file
@@ -585,7 +587,7 @@ export default function App() {
   const lastMade = useRef<(Made & { at: number }) | null>(null);
   const carry = useRef<(Landing & { at: number }) | null>(null); // "... and save it to my notes", for what is being made now
   /** When his last whole answer came, and when the screen they have open was opened: "save it" means the newest. */
-  const lastAnswerAt = useRef(0), screenSince = useRef(0);
+  const lastAnswerAt = useRef(0), screenSince = useRef(0), stoppedScreen = useRef(false);
   const screenJob = useRef<{ id: number; spoken: boolean; late: number } | null>(null);
   const makeRun = useRef(0);
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
@@ -6061,7 +6063,7 @@ export default function App() {
     function runIntent(intent: Intent) {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
-      case "hush": {
+      case "hush":
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
         cutRef.current = null; // (stopped: nothing to pick back up by itself)
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
@@ -6069,7 +6071,7 @@ export default function App() {
         if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
         problemQ.current = null;
         makeRun.current++;
-        const stoppedScreen = !!screenJob.current;
+        stoppedScreen.current = !!screenJob.current;
         if (screenJob.current) {
           window.clearTimeout(screenJob.current.late);
           window.milo.home.echo("screen_stop", { id: screenJob.current.id });
@@ -6085,11 +6087,10 @@ export default function App() {
         {
           const had = !!homeResearch.current;
           window.milo.stopResearch();
-          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", stoppedScreen ? "Okay, I stopped. Something may still come up on your screen, but I won't save it." : "Okay, I stopped."); // (a computer task and research say it themselves)
+          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", stoppedScreen.current ? "Okay, I stopped. Something may still come up on your screen, but I won't save it." : "Okay, I stopped."); // (a computer task and research say it themselves)
         }
         setBubble(null);
         return;
-      }
       case "task":
         void work(intent.task, spoken);
         return;
@@ -6270,7 +6271,10 @@ export default function App() {
         if (lastSaid.current) say(lastSaid.current).then(() => setBubble(null));
         return;
       case "chat":
-        void chat(intent.text, spoken, { onAnswer: keepAnswer() });
+        {
+          const keep = keepAnswer();
+          void chat(intent.text, spoken, { onAnswer: keep?.got }).then(keep?.tell);
+        }
         return;
     }
     }
@@ -6715,7 +6719,10 @@ export default function App() {
         return;
       }
       default:
-        void chat(text, spoken, { onAnswer: keepAnswer() });
+        {
+        const keep = keepAnswer();
+        void chat(text, spoken, { onAnswer: keep?.got }).then(keep?.tell);
+      }
     }
   };
 
@@ -7004,6 +7011,7 @@ export default function App() {
     if (!j || j.id !== d.id) return; // (one the student clicked themselves: the screen says it)
     window.clearTimeout(j.late);
     screenJob.current = null;
+    if (d.ok) screenSince.current = Date.now(); // (what is on the screen is the newest thing now)
     bb("screen_done", { ok: d.ok });
     done(d.say, j.spoken);
   };
@@ -7111,11 +7119,11 @@ export default function App() {
     const land = carry.current && Date.now() - carry.current.at < 60e3 ? carry.current : null;
     if (homeAt.current?.screen && land?.to !== "chat" && !["notes", "pocket"].includes(app)) {
       const ask = forScreen(request) ?? (app === "sketch" ? { how: "ask" as const, text: request } : null);
-      if (ask) return screenDo(ask, land?.keep === "notes", spoken), (carry.current = null), true;
+      if (ask) return screenDo(ask, !!land?.keep, spoken), (carry.current = null), true;
     }
     if (app === "study" && land?.keep) {
       carry.current = null;
-      window.milo.home.echo("said", "I'm making it in Study. It's saved in your Library by itself, not in your notes.");
+      window.milo.home.echo("said", "I'm making it in Study. When it's done it saves in your Library, not in your notes.");
       return false;
     }
     if (app === "study" || app === "pocket" || !makes(request) && app !== "sketch") return false;
@@ -7142,7 +7150,7 @@ export default function App() {
     const at = homeAt.current, last = lastMade.current;
     // "it" is the newest thing: what he made, what he answered since, or the screen they opened since
     const m = last && Date.now() - last.at < 20 * 60e3 && last.at > lastAnswerAt.current && !(at?.screen && last.at < screenSince.current) ? last : null;
-    if (at?.screen && l.keep && !l.to && !m) return void screenDo({ how: "keep", text: "" }, true, spoken);
+    if (at?.screen && l.keep && !l.to && !m && lastAnswerAt.current <= screenSince.current) return void screenDo({ how: "keep", text: "" }, true, spoken);
     const answer = lastReply.current.replace(/\*\*/g, "").trim();
     if (!m && !answer) return done("There's nothing to save yet. Ask me for something first.", spoken);
     const into = l.keepIn ? classSaid(l.keepIn) ?? m?.classId ?? at?.classId ?? null : m?.classId ?? at?.classId ?? null, cls = nameOf(into);
@@ -7150,7 +7158,11 @@ export default function App() {
       window.milo.home.echo("put_up", { id: Date.now(), classId: into, ...(m ? { made: m } : { title: "From Milo", text: answer }) });
       if (!l.keep) return done("It's going on your screen.", spoken);
     }
-    if (l.to === "chat") return m ? (window.milo.home.echo("made", { ...m, show: true }), done(`Here's “${m.title}”.`, spoken)) : done(answer, spoken);
+    if (l.to === "chat") {
+      if (m) window.milo.home.echo("made", { ...m, show: true });
+      if (m || !l.keep) done(m ? `Here's “${m.title}”.` : answer, spoken);
+      if (!l.keep) return;
+    }
     if (m && m.app !== "note" && into !== m.classId) await window.milo.lib.move(m.id, into).catch(() => null);
     if (l.keep === "class") return done(m ? `“${m.title}” is saved in ${cls || "your Library"}.` : (await keepAsNote(window.milo, { title: answer.split(/[.\n]/)[0].slice(0, 60), className: cls, text: answer })) ? `Saved in ${cls || "your Library"}, as a note.` : "I couldn't save it. Try again.", spoken);
     if (m?.app === "note") return done(`“${m.title}” is already in your ${cls || "General"} notes.`, spoken);
@@ -7163,17 +7175,19 @@ export default function App() {
     const again = carry.current?.text === text && Date.now() - carry.current.at < 2000; // (the ask on its own, coming by once more)
     if (!again) carry.current = null;
     if (!(typed || homeFront.current) || kitApp || lessonRef.current || tool || quiz || researchQ) return false;
-    const at = homeAt.current, l = again ? carry.current! : takeLanding(text);
+    const at = homeAt.current;
+    let l = again ? carry.current! : takeLanding(text);
     if (!l.text) return void landLast(l, spoken), true;
-    const cls = saveInClass(text), into = cls && lastMade.current && Date.now() - lastMade.current.at < 20 * 60e3 ? classSaid(cls) : null;
-    if (into) return void landLast({ text: "", keep: "class", keepIn: cls, to: "" }, spoken), true;
+    const named = l.keep ? null : saveInClass(text), into = named ? classSaid(named.cls) : undefined;
+    if (named && into && !named.rest && (lastMade.current && Date.now() - lastMade.current.at < 20 * 60e3 || lastReply.current)) return void landLast({ text: "", keep: "class", keepIn: named.cls, to: "" }, spoken), true;
+    if (named && into && makes(named.rest)) l = { text: named.rest, keep: "class", keepIn: named.cls, to: "" };
     const ask = l.to !== "chat" && (at?.screen || l.to === "screen") ? forScreen(l.text) : null;
-    if (ask && at?.screen) return (carry.current = null), screenDo(ask, l.keep === "notes", spoken), true;
+    if (ask && at?.screen) return (carry.current = null), screenDo(ask, !!l.keep, spoken), true;
     if (ask) {
       // no screen is open: theirs for this class is opened first, and then it does it
       const k = classHere(text);
       bb("route_instant", { kind: "screen_first" });
-      return void goAevos({ place: "screen", ...(k ? { cls: nameOf(k) } : {}) }, text, spoken, sure, `${l.text}${l.keep === "notes" ? " and save it to my notes" : ""}`), true;
+      return void goAevos({ place: "screen", ...(k ? { cls: nameOf(k) } : {}) }, text, spoken, sure, `${l.text}${l.keep ? " and save it to my notes" : ""}`), true;
     }
     if (wantsClassGuide(l.text) && !/\b(?:sources|google docs?|research)\b/i.test(l.text)) {
       bb("route_instant", { kind: "study_guide" });
@@ -7187,13 +7201,18 @@ export default function App() {
     return true;
   };
   /** "Explain it and save it to my notes": his answer is kept once he has really given it. Taken now, for this ask only. */
-  const keepAnswer = (): ((text: string) => void) | undefined => {
+  const keepAnswer = (): KeepAnswer | undefined => {
     const l = carry.current;
     carry.current = null;
     if (!l?.keep) return undefined;
     const cls = nameOf(classSaid(l.keepIn) ?? classHere(l.text) ?? null);
-    return (text) =>
-      void keepAsNote(window.milo, { title: l.text.replace(/\s*\(for [^()]+\)$/, "").slice(0, 80), className: cls, text: text.trim() }).then((n) => done(n ? `Saved to your ${cls || "General"} notes.` : "I couldn't save that to your notes. Try again.", false));
+    let saving: Promise<unknown> | null = null;
+    return {
+      got: (text) => void (saving = keepAsNote(window.milo, { title: l.text.replace(/\s*\(for [^()]+\)$/, "").slice(0, 80), className: cls, text: text.trim() })),
+      tell: async () => {
+        if (saving) done((await saving) ? `Saved to your ${cls || "General"} notes.` : "I couldn't save that to your notes. Try again.", false);
+      },
+    };
   };
   const lastAnswer = () => (researchThread.current.at(-1)?.a || lastSaid.current || "").replace(/\*\*/g, "");
 

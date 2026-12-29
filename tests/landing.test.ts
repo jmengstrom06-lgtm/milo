@@ -41,6 +41,10 @@ describe("takeLanding: the ask, and where it goes", () => {
     ["show me how to save it in my notes", "show me how to save it in my notes", "", ""],
     ["explain why romans put it on the board", "explain why romans put it on the board", "", ""],
     ["explain why romans built roads and save it to my notes", "explain why romans built roads", "notes", ""],
+    ["actually save it to my notes", "", "notes", ""],
+    ["I'd like you to save it to my notes", "", "notes", ""],
+    ["looks good save it to my notes", "", "notes", ""],
+    ["explain how enzymes work save it to my notes", "explain how enzymes work", "notes", ""],
     ["save it to my desktop folder", "save it to my desktop folder", "", ""],
     ["draw a neuron save it to my notes", "draw a neuron", "notes", ""],
     // left alone
@@ -70,7 +74,8 @@ describe("takeLanding: the ask, and where it goes", () => {
 });
 
 describe("saveInClass", () => {
-  it.each([["save it to ethics", "ethics"], ["file that under my cell biology class", "cell biology"], ["save this in Stats.", "Stats"], ["what is ethics", ""]])("%s", (said, cls) => expect(saveInClass(said)).toBe(cls));
+  it.each([["save it to ethics", "ethics", ""], ["file that under my cell biology class", "cell biology", ""], ["actually save this in Stats.", "Stats", ""], ["draw a graph of supply and demand and save it to statistics", "statistics", "draw a graph of supply and demand"]])("%s", (said, cls, rest) => expect(saveInClass(said)).toEqual({ cls, rest }));
+  it.each(["what is ethics", "don't save it to biology", "should I save it to statistics", "how do I save it to ethics"])("not: %s", (said) => expect(saveInClass(said)).toBeNull());
 });
 
 describe("forScreen: what their own open screen does itself", () => {

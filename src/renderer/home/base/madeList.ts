@@ -6,6 +6,8 @@ import type { LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "../..
 import { classIn, classOfChat, has, type PastChat } from "./chats";
 import { workLine } from "./data";
 
+/** "Stop": every job for a screen asked for before this moment is off (a job's id is when it was asked). */
+export const jobStop = { at: 0 };
 /** Something he just made, as a chat keeps it: enough to find it again. */
 export type Made = { id: string; app: LibApp | "note"; title: string; classId: string | null };
 /** A message from the screen, checked. */
