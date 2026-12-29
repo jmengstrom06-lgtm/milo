@@ -67,6 +67,8 @@ gets the right result. For each area below: run its check, and only call it done
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
 - **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.
+- **Tests:** `tests/dueWindow.test.ts` (which days a "what's due" line asks for: the one rule in
+  `src/renderer/dueWindow.ts` that the app and the fake student share).
 
 ### First run (the first impression)
 - **Tests:** `tests/firstRun.test.ts` (every line 15 words or fewer, titles, days, grades, school search).
