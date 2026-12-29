@@ -1,6 +1,7 @@
 // Small decisions Home makes, kept pure so each has a test (tests/healthScreens.test.ts).
 import { controlWords } from "../../micPolicy";
 import { SCHOOLS } from "../../schools";
+import { parseForecast, parseGoogle, parseGradeNow } from "../../decide";
 import { classNamed } from "./madeList";
 
 type Cls = { id: string; name: string };
@@ -57,7 +58,13 @@ export function notAboutFiles(raw: string): boolean {
     /^lock (?:me )?in\b/.test(t) ||
     /^(?:what's|what is) (?:next|due)(?: (?:today|tomorrow|this week|next week))?$|^(?:fix|plan) my week$/.test(t) ||
     /^remind me (?:to|at|in|on|about|tomorrow|tonight)\b/.test(t) ||
-    /^help me connect my school/.test(t)
+    /^help me connect my school/.test(t) ||
+    /^(?:when's|when is) my (?:next )?(?:exam|quiz|test|midterm|final|class|assignment)\b(?!.* (?:in|on|from) (?:this|the) (?:file|syllabus|pdf|page|slides?)\b)/.test(t) ||
+    /^(?:did i|have i) (?:turn(?:ed)?|hand(?:ed)?|submit(?:ted)?)\b/.test(t) ||
+    /^open (?:my |up )?(?:d2l|canvas|chrome|safari|gmail|google (?:docs|drive|calendar)|spotify)$/.test(t) ||
+    /^(?:start|set) a (?:\d+ minute )?timer\b/.test(t) ||
+    // (his grades, his mail and his calendar, unless the line points at the file)
+    (!/\b(?:this|file|pdf|syllabus|document|attached|slides?|it says)\b/.test(t) && (!!parseGradeNow(t) || !!parseForecast(t) || ["draft", "mail", "calendar", "event"].includes(parseGoogle(t)?.do ?? "")))
   );
 }
 

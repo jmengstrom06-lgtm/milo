@@ -584,7 +584,8 @@ export default function HomeApp() {
       return next;
     });
   const chat = chats.find((c) => c.id === chatId) ?? null;
-  const send = (raw: string) => {
+  /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
+  const send = (raw: string, tool?: unknown) => {
     const text = raw.trim(), toHim = base && notAboutFiles(text); // (the screen, the lecture, what's due: never a question about a file)
     if (base && files.list.length && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
@@ -598,7 +599,7 @@ export default function HomeApp() {
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
     const makes = base && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
-    const using = !go && !makes && !toHim && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    const using = !go && !makes && !toHim && tool !== true && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
@@ -1200,7 +1201,7 @@ export default function HomeApp() {
         return void M.home.route(words.text);
       }
       if (place !== "chat") (setChatId(null), (chatIdRef.current = null)); // a tool starts its own chat, unless it was picked in one
-      if (words.send) return send(words.text);
+      if (words.send) return send(words.text, true);
       if (place !== "class" && place !== "chat") setView("home");
       setDraft(words.text);
       window.setTimeout(() => {

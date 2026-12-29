@@ -68,6 +68,15 @@ export type Covers = { from: number; to: number; turnedIn?: { title: string; cou
 export type Alert = { item: RadarItem; why: Warn[] };
 
 export const emptyRadar = (): Radar => ({ items: [], scans: 0, lastScan: 0 });
+/** D2L (or the calendar link) was turned off: what only it listed goes, and with D2L what it said about turning in. (pure) */
+export function withoutSource(r: Radar, source: "d2l" | "feed"): Radar {
+  const items = r.items.flatMap((x) => {
+    if (!x.sources) return source === "d2l" ? [] : [x]; // (read off a D2L page)
+    const { [source]: _gone, ...sources } = x.sources;
+    return Object.keys(sources).length ? [{ ...x, sources }] : [];
+  });
+  return source === "d2l" ? { items, scans: 0, lastScan: 0 } : { ...r, items };
+}
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 

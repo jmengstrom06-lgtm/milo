@@ -39,9 +39,9 @@ import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
-import { keepsChanges, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { keepsChanges, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail, yesTo } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, withoutSource, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -2246,7 +2246,7 @@ export default function App() {
   jobRef.current = job;
   const jobSaid = useRef<string>("");
   // Google: an email waiting to be sent, or an event waiting to be added: both need a yes
-  const pendingGoogle = useRef<{ kind: "send"; draftId: string; at: number } | { kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
+  const pendingGoogle = useRef<{ kind: "send"; draftId: string; /** who it is for, in his words and theirs */ to: string; at: number } | { kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
   const googleConnecting = useRef(false);
   // ---- Follow-up answers, like Alexa/Siri: after Milo ASKS something, the mic opens for a short
   // answer with no "Milo" needed. The clock starts when he stops talking, gets longer once you start
@@ -2324,7 +2324,7 @@ export default function App() {
     setMood("thinking");
     setBubble("Writing it…");
     void window.milo.google.draft(request).then((r) => {
-      if (r.ok && r.draftId) pendingGoogle.current = { kind: "send", draftId: r.draftId, at: Date.now() };
+      if (r.ok && r.draftId) pendingGoogle.current = { kind: "send", draftId: r.draftId, to: `${r.to ?? ""} ${request}`, at: Date.now() };
       if (!r.ok && r.needAddress) pendingAddr.current = { request, name: r.needAddress, at: Date.now() };
       setMood(r.ok ? "happy" : "thinking");
       showProof(r);
@@ -2359,7 +2359,7 @@ export default function App() {
     }
     const pg = pendingGoogle.current;
     if (pg && Date.now() - pg.at < 60e3) {
-      const ans = parseAnswer(t);
+      const ans = parseAnswer(pg.kind === "send" ? yesTo(t, pg.to) : t);
       if (ans === "yes") {
         endAnswer("yes");
         pendingGoogle.current = null;
@@ -5013,11 +5013,15 @@ export default function App() {
   connectedRef.current = (p) => void ensureFeed(p);
   useEffect(() => {
     const on = (e: StorageEvent) => {
-      if (e.key === "milo.feed") return setFeed(e.newValue ?? "");
+      if (e.key === "milo.feed") {
+        if (!e.newValue) setRadar(withoutSource(radarRef.current, "feed"));
+        return setFeed(e.newValue ?? "");
+      }
       if (e.key !== "milo.portal") return;
       const p = e.newValue ?? "";
       setPortal(p);
       setBrief(null);
+      if (!p) (setRadar(withoutSource(radarRef.current, "d2l")), setRadarView(null)); // (turned off: what D2L said is let go of too)
       if (p) connectedRef.current(p);
     };
     window.addEventListener("storage", on);

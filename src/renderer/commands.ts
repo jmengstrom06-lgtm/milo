@@ -308,8 +308,9 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (ctx.pendingAsk) {
     // A bare yes/no answers his question. "No, close the whole thing" is a NEW command, not a "no".
     const short = t.replace(/[^a-z' ]+/g, " ").trim().split(/\s+/).length <= 4;
-    const said = short ? parseAnswer(t) : null; // (a line that only begins with "sure" is not a yes, and "please don't" is a no)
-    if (said && !(said === "yes" && /\b(?:send|save|post|submit|add|book)\b/.test(t))) return { kind: said };
+    const heard = parseAnswer(t), said = short || heard === "yes" ? heard : null; // (a line that only begins with "sure" is not a yes, and "please don't" is a no)
+    const does = t.match(/\b(?:send|save|post|submit|add|book)\b/)?.[0]; // (a word of his own question, never another one, and "it": "send this" may be something new)
+    if (said && !(said === "yes" && does && !(typeof ctx.pendingAsk === "string" && new RegExp(`\\b${does}\\b`, "i").test(ctx.pendingAsk) && new RegExp(`\\b${does} (?:it|them)\\b`).test(t)))) return { kind: said };
     // the very word he asked about ("Want me to send it?" "send"), never another one
     const verb = t.replace(/[^a-z ]+/g, "").trim().match(/^(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|go ahead)(?: and)? )*(?:just )?(send|save|post|submit|add)(?: it)?(?: now| please)?$/)?.[1];
     if (verb && typeof ctx.pendingAsk === "string" && new RegExp(`\\b${verb}\\b`, "i").test(ctx.pendingAsk)) return { kind: "yes" };

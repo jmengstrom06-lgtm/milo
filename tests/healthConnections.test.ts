@@ -531,6 +531,80 @@ describe("the small ones", () => {
   });
 });
 
+describe("cross check", () => {
+  it("'forget everything' while signed out, or with a sign-in that ran out, stays forgotten after signing in again", async () => {
+    for (const how of ["out", "ranOut"]) {
+      const s = server(), base = globalThis.fetch;
+      let kept: string[] = [];
+      globalThis.fetch = (async (u: string, i: RequestInit = {}) => {
+        if (!String(u).includes("/memories") || new Headers(i.headers).get("authorization")?.includes("guest")) return base(u, i);
+        if (i.method === "POST") return (kept.push(JSON.parse(String(i.body)).fact), new Response("", { status: 201 }));
+        if (i.method === "DELETE") return ((kept = []), new Response(null, { status: 204 }));
+        return json(kept.map((fact) => ({ fact })));
+      }) as typeof fetch;
+      let m = await start();
+      await m.account.verifyCode("a@tcu.edu", "123456");
+      await m.memory.remember("Struggles with calculus");
+      expect(kept).toHaveLength(1);
+      if (how === "out") (m.account.signOut(), await m.account.ensureAccount());
+      else {
+        put("account.json", JSON.stringify({ ...JSON.parse(read("account.json")), expires_at: 1 }));
+        m = await start();
+        s.refuse = true;
+        await m.account.accessToken();
+        s.refuse = false;
+        expect(m.account.account().again).toBe("a@tcu.edu");
+      }
+      await m.memory.forgetAll();
+      m = await start();
+      await m.account.verifyCode("a@tcu.edu", "123456");
+      await m.memory.syncMemories();
+      expect([how, m.memory.memories(), kept]).toEqual([how, [], []]);
+    }
+  });
+  it("'forget everything' on a full disk still tells the account, and doesn't fail", async () => {
+    server();
+    const m = await start();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    const base = globalThis.fetch;
+    let gone = 0;
+    globalThis.fetch = (async (u: string, i: RequestInit = {}) => (i.method === "DELETE" ? (gone++, new Response(null, { status: 204 })) : base(u, i))) as typeof fetch;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {
+      throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+    });
+    await m.memory.forgetAll();
+    spy.mockRestore();
+    expect(gone).toBe(1);
+  });
+  it("a yes with who it goes to is a yes to this email, and only to this one", async () => {
+    const { parseAnswer, yesTo } = await import("../src/renderer/decide"), { parse } = await import("../src/renderer/commands");
+    const to = "Dr. Amy Lee email my professor that I'm sick", yes = (t: string) => parseAnswer(yesTo(t, to));
+    for (const t of ["yes, send it to my professor", "Yes, send it to Dr. Lee please", "yes send it to him please", "yeah send it off", "yes do that", "let's do it", "alright", "yes sir", "sure, why not"]) expect(yes(t), t).toBe("yes");
+    for (const t of ["yes, send it to my mom", "send it to my other professor", "yes, send it to my other professor", "yes and what's due", "do that one about cells", "alright quiz me"]) expect(yes(t), t).toBeNull();
+    const card = (t: string) => parse(t, { inLesson: false, awaitingAnswer: false, pendingAsk: "Want me to send it?" }).kind;
+    expect(["yes send it to him please", "yeah send it off", "yes do that"].map(card)).toEqual(["yes", "yes", "yes"]);
+    expect([card("yes post it"), card("no, close the whole thing")]).not.toContain("yes");
+    expect(card("no, close the whole thing")).not.toBe("no");
+  });
+  it("in a chat with files, his grades, mail and exams go to him; what is about the file stays", async () => {
+    const { notAboutFiles } = await import("../src/renderer/home/base/homeLogic");
+    for (const t of ["What's my grade in stats?", "When is my next exam?", "Email my professor that I'm sick", "Open D2L", "Did I turn in the lab?", "What do I need on the final in stats for an A?", "Start a timer for 10 minutes"]) expect(notAboutFiles(t), t).toBe(true);
+    for (const t of ["When is the exam in this syllabus?", "Email my professor about this file", "What grade does the syllabus say is passing?", "When is my exam in the syllabus?", "Who wrote this?", "Check my work"]) expect(notAboutFiles(t), t).toBe(false);
+    const home = src("src/renderer/home/HomeApp.tsx");
+    expect(home).toContain("if (words.send) return send(words.text, true);");
+    expect(home).toContain("!toHim && tool !== true && base");
+  });
+  it("D2L turned off: what it listed goes from Milo's list, the student's own calendar stays", async () => {
+    const { emptyRadar, withoutSource } = await import("../src/renderer/radar");
+    const item = (title: string, sources?: Record<string, number>) => ({ title, sources }) as any;
+    const r = { ...emptyRadar(), scans: 3, lastScan: 9, turnedIn: {}, items: [item("lab", { d2l: 1 }), item("both", { d2l: 1, feed: 1 }), item("gym", { feed: 1 }), item("read off the page")] } as any;
+    expect(withoutSource(r, "d2l")).toEqual({ items: [item("both", { feed: 1 }), item("gym", { feed: 1 })], scans: 0, lastScan: 0 });
+    expect(withoutSource(r, "feed").items.map((x: any) => x.title)).toEqual(["lab", "both", "read off the page"]);
+    const app = src("src/renderer/App.tsx");
+    expect(app).toMatch(/if \(!p\) \(setRadar\(withoutSource\(radarRef\.current, "d2l"\)\)/);
+  });
+});
+
 // (last: it plays its own Electron)
 describe("7. a discussion post nobody confirmed", () => {
   const T = { forumId: 1, topicId: 2 };
