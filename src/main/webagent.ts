@@ -8,6 +8,7 @@ import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
 import { noteLine, wantsAnswer } from "./taskLoop";
+import { liveAttempt, onlyPractice, THEIR_TEST } from "./theirTest";
 import { chatbotSend, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
@@ -26,6 +27,7 @@ export type WebResult =
   | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean; unsure?: boolean }
   | { status: "blocked"; text: string; blocker: string }
   | { status: "need_screen"; text: string; history: string[] }
+  | { status: "theirs"; text: string } // a quiz or test they are taking: theirs alone
   | { status: "error"; text: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -118,8 +120,14 @@ export async function runWebTask(
     if (!r.ok) return { status: "error", text: r.text };
     bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });
 
+    // A quiz or test they are taking: he can leave the page, and nothing more (theirTest.ts).
+    const theirs = liveAttempt(snap.url, snap.title) && !onlyPractice((snap.text ?? "").trim().split("\n")[0].slice(0, 80));
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
+      if (theirs && !["navigate", "new_tab", "switch_tab", "back"].includes(a.action)) {
+        bb("web", "their_test_held", { action: a.action });
+        return { status: "theirs", text: THEIR_TEST };
+      }
       const noted = noteLine(a.note);
       if (noted) history.push(noted);
       if (a.action === "done") {
@@ -346,6 +354,7 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      if (liveAttempt(snap.url, snap.title)) return { ok: false, at: i, why: "missing" }; // (a test: nothing from memory. The page is read, and he says so)
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
         await call("click", { tabId: snap.tabId, id: el.id }, 12000);

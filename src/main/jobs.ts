@@ -11,6 +11,7 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
+import { asksToTake, THEIR_TEST } from "./theirTest";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -39,7 +40,7 @@ export type Job = {
 
 /** What the engine needs from the rest of Milo (kept as inputs so it's easy to test). */
 export type JobDeps = {
-  doTask: (task: string) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean }>;
+  doTask: (task: string) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean; theirs?: boolean }>;
   look: (opts?: { shot?: boolean }) => Promise<Look>;
   emit: (job: Job) => void;
   aborted: () => boolean;
@@ -250,10 +251,29 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     save(j, deps);
     return j;
   }
+  if (asksToTake(j.goal)) {
+    // (a quiz or an exam is theirs alone)
+    j.status = "done";
+    j.summary = THEIR_TEST;
+    save(j, deps);
+    return j;
+  }
+  if (!running) deps.resetAbort(); // (a stop left over from before. Not after the plan: a stop pressed while he plans counts)
   save(j, deps);
   bb("job", "start", { goal: j.goal.slice(0, 200), approved: j.approved });
   startMeter(j.id);
+  return planJob(j, deps);
+}
+/** The plan, then the work. Stopped while he plans: nothing is done, and "keep going" starts from here. */
+async function planJob(j: Job, deps: JobDeps): Promise<Job> {
   const p = await plan(j.goal, []);
+  if (deps.aborted()) {
+    j.steps = p.ok ? p.steps : [];
+    j.status = "stopped";
+    save(j, deps);
+    bb("job", "stopped", { id: j.id, done: 0, planning: true });
+    return j;
+  }
   if (!p.ok) {
     j.status = "failed";
     j.question = p.text;
@@ -271,7 +291,14 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
   if (!j) return null;
   if (opts.approve) j.approved = true;
   j.question = undefined;
+  if (!running) deps.resetAbort();
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
+  if (!j.steps.length) {
+    j.status = "planning"; // (stopped before there was a plan)
+    save(j, deps);
+    startMeter(j.id);
+    return planJob(j, deps);
+  }
   return runJob(j, deps);
 }
 
@@ -283,7 +310,6 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
     return j;
   }
   running = j.id;
-  deps.resetAbort();
   startMeter(j.id); // (again on resume: each run's cost adds to the job's total)
   const base = { cost: j.cost ?? 0, calls: j.aiCalls ?? 0 };
   const tally = () => {
@@ -378,6 +404,15 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             j.actions++;
           }
           if (r.status === "stopped") return stopNow();
+          if (r.theirs) {
+            // he is on a quiz or test they are taking: he stops here, and says so
+            for (const s of j.steps.slice(i)) s.status = "skipped";
+            j.status = "done";
+            j.summary = r.text || THEIR_TEST;
+            save(j, deps);
+            bb("job", "their_test_left", { step: i + 1 });
+            return j;
+          }
           if (r.status === "blocked") {
             // a sign-in / 2-step code / "are you human": the student's part, and it doesn't count as a failed try
             step.status = "todo";

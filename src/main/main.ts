@@ -141,6 +141,7 @@ import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow, windowsOnScreen } from "./focus";
+import { asksToTake, liveAttempt, onlyPractice, THEIR_TEST } from "./theirTest";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setNewHome, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -881,8 +882,9 @@ async function startLocate(shot: Shot, cursor: { x: number; y: number }, request
   return prep;
 }
 ipcMain.handle("milo:look-prepare", async (_e, request: string) => {
+  const theirsP = theirTestNow(String(request ?? ""));
   const c = await captureScreen(true);
-  if (!c.ok) return { ok: false };
+  if (!c.ok || (await theirsP)) return { ok: false }; // (a test of theirs: the look itself says why)
   const p = await startLocate(c.shot, screen.getCursorScreenPoint(), String(request ?? ""));
   prepared = p;
   setTimeout(() => prepared === p && (prepared = null), PREP_MS);
@@ -924,6 +926,32 @@ async function freshShot(): Promise<{ ok: true; shot: Shot; early: boolean } | {
 }
 
 type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { label: string; box: Box }[]; area: boolean; label: string; plan: ReturnType<typeof planLesson> | null; cached?: boolean; streamed?: boolean } | { ok: false; text: string; asked?: boolean };
+/** A quiz or an exam is the student's alone (theirTest.ts): every door that would answer, fill in or check what is on the
+ *  screen asks here first. The page in front is an attempt that is going on, or their own words ask him to take it. The page
+ *  can't be read (another kind of app, no permission): only the words count. */
+async function theirTestNow(said = ""): Promise<{ ok: false; text: string; theirs: true } | null> {
+  const no = (why: string) => (bb("their_test", "held", { why }), { ok: false as const, text: THEIR_TEST, theirs: true as const });
+  if (asksToTake(said)) return no("words");
+  if (isPaused() || smokeOn()) return null;
+  const read = async () => {
+    const front = await frontApp().catch(() => ""), app = !front || MILO_APP.test(front) ? workWindow?.app ?? "" : front;
+    if (!isBrowser(app)) return null;
+    const chrome = /Google Chrome/i.test(app) && bridgeConnected();
+    const tab = (chrome ? (await ext<{ url: string; title: string; active: boolean }[]>("tabs", {}, 1000).catch(() => [])).find((t) => t.active) : null) ?? (await activeTab(app).catch(() => null));
+    if (!tab || !liveAttempt(tab.url, tab.title)) return null;
+    // (some attempt pages have no name in their title: a practice one says so at the top of the page)
+    const page = chrome ? ((await ext("snapshot", {}, 3000).catch(() => null)) as { url?: string; text?: string } | null) : null;
+    return page?.url === tab.url && onlyPractice(String(page.text ?? "").trim().split("\n")[0].slice(0, 80)) ? null : no("page");
+  };
+  let late: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([read(), new Promise<null>((ok) => (late = setTimeout(() => ok(null), 5000)))]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(late);
+  }
+}
 // Same problem, same screen, within 10 minutes: the lesson is reused (src/main/lookFast.ts).
 const lookCache = new LessonCache<LookResult>();
 
@@ -957,11 +985,14 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
   const run = Number(opts?.run) || 0; // whose progress it is: two boxes picked quickly must never mix
+  const theirsP = theirTestNow(String(request ?? "")); // (beside the picture: it adds no wait)
   const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", { ...ev, run });
   const prep = opts?.stream === true && !focus && !again ? await takePrepared(String(request ?? "")) : null;
   if (prep) lastShot = prep.shot;
   const cap = prep ? { ok: true as const, shot: prep.shot, early: true } : await freshShot();
   if (!cap.ok) return cap;
+  const theirs = await theirsP;
+  if (theirs) return theirs;
   send({ kind: "captured", early: cap.early });
   const { shot } = cap;
   // reuse only a plain ask: not a hovered box, not "explain it differently", not a picked area (a set of problems)
@@ -1163,6 +1194,7 @@ let studyGen = 0; // each study run has its own number: "stop", or a newer run, 
 ipcMain.handle("milo:study-stop", () => void studyGen++);
 ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, known: string[]) => {
   const gen = ++studyGen;
+  if (await theirTestNow()) return { ok: false as const, why: "theirs", headings: [] as string[] };
   let k = 1; // screenshot pixels per point, from the latest capture
   let last = null as Shot | null;
   let focus = null as ScreenRect | null;
@@ -2335,6 +2367,7 @@ async function doTask(task: string) {
     for (let i = 0; i < 40 && taskRunning; i++) await new Promise((r) => setTimeout(r, 100));
     if (taskRunning) return { ok: false, text: "I'm still finishing the last thing. Try again in a second." };
   }
+  if (asksToTake(task)) return { ok: true, status: "done", text: THEIR_TEST, theirs: true };
   taskRunning = true;
   taskAbort = false;
   // Milo must never hold the keyboard while he works, or his typing lands in his own window.
@@ -2435,7 +2468,7 @@ async function doTask(task: string) {
     const inApp = appRoad(task); // "Opened the ChatGPT app", and the rest is about that app: not a second copy in the browser
     const webby = !inApp && WEBBY.test(task);
     /** The browser road: null = it isn't the way (or no longer), so the screen road goes on. */
-    const web = async (late = false): Promise<{ ok: boolean; status?: string; text: string; replayed?: boolean; unsure?: boolean } | null> => {
+    const web = async (late = false): Promise<{ ok: boolean; status?: string; text: string; replayed?: boolean; unsure?: boolean; theirs?: boolean } | null> => {
       webTried = true; // once per task: a page he can't read there is the screen's from then on
       const wa = screen.getPrimaryDisplay().workArea;
       bb("task", "web_mode", { task });
@@ -2450,6 +2483,7 @@ async function doTask(task: string) {
       if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false, ...("unsure" in w && w.unsure ? { unsure: true } : {}) };
       // a sign-in, 2-step code or "are you human" check: the student's part
       if (w.status === "blocked") return { ok: true, status: "blocked", text: w.text };
+      if (w.status === "theirs") return { ok: true, status: "done", text: w.text, theirs: true };
       if (w.status === "error") return { ok: false, text: w.text };
       if (w.status === "need_screen" && w.history !== history) history.splice(0, history.length, ...w.history); // what he learned there goes on here
       bb("task", "web_mode_handoff_to_screen", { why: w.text });
@@ -2498,6 +2532,8 @@ async function doTask(task: string) {
       const r = await nextActions(small.b64, small.size, task, history);
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       if (!r.ok) return r;
+      // a test they are taking: he can go somewhere else from here, and nothing more
+      if (r.data.some((a) => !["open_app", "open_url", "wait"].includes(a.action)) && (await theirTestNow())) return { ok: true, status: "done", text: THEIR_TEST, theirs: true };
       bb("task", "plan", { round, steps: r.data.map((a) => `${a.action}${a.keys ? " " + a.keys : ""}${a.app ? " " + a.app : ""}${a.text && a.action === "type" ? " \"" + a.text.slice(0, 30) + "\"" : ""}`) });
 
       for (let si = 0; si < r.data.length; si++) {
@@ -2697,6 +2733,8 @@ function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, 
 }
 
 ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean; /** the whole homework at once: from its file, from these screens, or (true) keep sharp pictures from now on */ whole?: "file" | number[] | true }) => {
+  const theirs = await theirTestNow(askWords(extra));
+  if (theirs) return { ...theirs, ask: true as const };
   if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
   if (opts?.run && placeRun?.id !== opts.run) forgetPlaces(), (placeRun = { id: opts.run, found: false, typed: false, over: new AbortController(), win: null });
   const run = opts?.run ? placeRun : null;
@@ -3058,6 +3096,7 @@ ipcMain.handle(
   "milo:sweep-fill",
   async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }, opts?: { next?: boolean }) => {
     if (!item.screen) return { ok: true };
+    if (await theirTestNow()) return { ok: false }; // (a page that turned into a test since he read it)
     if (opts?.next) places.moved({ kind: "next" });
     handsBusy++;
     overlay?.setFocusable(false);
@@ -3200,6 +3239,8 @@ function changed(a: Buffer | null, b: Buffer) {
 }
 
 ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
+  const theirs = await theirTestNow();
+  if (theirs) return theirs;
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const { shot } = cap;
@@ -3225,6 +3266,8 @@ ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
 ipcMain.on("milo:watch-reset", () => (lastThumb = null));
 /** "Milo, handle this": look at the screen and offer 2-3 things to do. */
 ipcMain.handle("milo:suggest", async (_e, said: string) => {
+  const theirs = await theirTestNow(String(said ?? ""));
+  if (theirs) return theirs;
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const fj = await focusedJpeg(cap.shot, 1280, String(said ?? ""));
@@ -3238,6 +3281,8 @@ ipcMain.handle("milo:suggest", async (_e, said: string) => {
 });
 /** "Milo, check this" (Preflight beta): the work on screen against the rubric they copied (if any). */
 ipcMain.handle("milo:preflight", async () => {
+  const theirs = await theirTestNow();
+  if (theirs) return theirs;
   const clip = clipboard.readText().trim();
   const rubric = looksLikeRubric(clip) ? clip : "";
   const cap = await captureScreen();
@@ -3332,6 +3377,8 @@ ipcMain.handle("milo:open-dropped", async (_e, what: { path?: string; url?: stri
 
 // ---------- quiz -----------------------------------------------------------------------------
 ipcMain.handle("milo:quiz", async (_e, focus: string) => {
+  const theirs = await theirTestNow();
+  if (theirs) return theirs;
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const fj = await focusedJpeg(cap.shot, 1568, String(focus ?? ""));
@@ -3736,6 +3783,8 @@ setTimeout(() => {
 // "Milo, look at my screen and find out when my next exam is": answer from the page text (Chrome) + a screenshot.
 ipcMain.handle("milo:screen-ask", async (_e, question: string) => {
   const q = String(question ?? "").slice(0, 500);
+  const theirs = await theirTestNow();
+  if (theirs) return theirs;
   const front = await frontApp().catch(() => "");
   let page: { text?: string; url?: string; title?: string; canvasHeavy?: boolean } | null = null;
   if (bridgeConnected() && /Google Chrome|Electron|Milo/i.test(front)) {
@@ -3757,6 +3806,8 @@ ipcMain.handle("milo:gameplan", async (_e, hint: string, brief?: { text: string;
     if (r.ok) bb("homework", "plan", { found: r.data.found, title: r.data.title, steps: r.data.steps.length, minutes: r.data.total_minutes, from: "d2l" });
     return r;
   }
+  const theirs = await theirTestNow();
+  if (theirs) return theirs;
   const front = await frontApp().catch(() => "");
   let page: { text?: string; url?: string; title?: string; canvasHeavy?: boolean } | null = null;
   if (bridgeConnected() && /Google Chrome/i.test(front)) page = await ext("snapshot", { max: 30 }, 8000).catch(() => null);
@@ -4107,7 +4158,10 @@ app.whenReady().then(() => {
   // Talk to Milo from anywhere.
   globalShortcut.register("CommandOrControl+Shift+H", () => void openHome(isDev));
   // Pick an area (like the Mac's ⌘⇧3/4/5 screenshot keys): drag a box over what you need help with.
-  globalShortcut.register("CommandOrControl+Shift+2", () => overlay?.webContents.send("milo:pick-area"));
+  globalShortcut.register("CommandOrControl+Shift+2", () => {
+    overlay?.webContents.send("milo:pick-area");
+    overlay?.focus(); // (so Escape and Return reach the box)
+  });
   globalShortcut.register("CommandOrControl+Shift+Space", () => {
     if (isPaused()) return void openHome(isDev);
     overlay?.webContents.send("milo:talk");

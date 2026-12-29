@@ -137,7 +137,7 @@ declare global {
     printed?: boolean; // only when showing answers: its number is on the page
   };
   type MiloBox = { x: number; y: number; width: number; height: number };
-  type Err = { ok: false; text: string };
+  type Err = { ok: false; text: string; /** a quiz or a test they are taking: theirs alone (theirTest.ts) */ theirs?: true };
   type ResearchEvent =
     | { type: "status"; text: string }
     | { type: "query"; text: string }
@@ -534,7 +534,7 @@ declare global {
       onFocusState: (cb: (s: MiloFocusState) => void) => () => void;
       forgetAll: () => Promise<boolean>;
       reportError: (err: { name?: string; message?: string; stack?: string }) => void;
-      task: (task: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; unsure?: boolean; replayed?: boolean } | Err>;
+      task: (task: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; unsure?: boolean; replayed?: boolean; theirs?: boolean } | Err>;
       stopTask: () => void;
       handsAccess: () => Promise<boolean>;
       onTaskStep: (cb: (step: { say: string; action: string; point?: { x: number; y: number } | null }) => void) => () => void;
