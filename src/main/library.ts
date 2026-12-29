@@ -5,6 +5,7 @@ import { app, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type LibApp = "sketch" | "sheet" | "study" | "planner" | /** a document and slides (docShape.ts) */ "doc" | "slides";
 export type LibItem = {
@@ -27,15 +28,10 @@ const goneFile = () => path.join(app.getPath("userData"), "library-deleted.json"
 let cache: LibItem[] | null = null;
 // Deletes are remembered (for 60 days) so sync can tell your other Macs, and a deleted thing never comes back.
 let gone: { id: string; at: number }[] | null = null;
+const KEEP_GONE_MS = 60 * 86400e3;
 function tombstones() {
   if (gone) return gone;
-  try {
-    const raw = JSON.parse(fs.readFileSync(goneFile(), "utf8"));
-    gone = Array.isArray(raw) ? raw : [];
-  } catch {
-    gone = [];
-  }
-  return gone;
+  return (gone = readSafe<{ id: string; at: number }[]>(goneFile, Array.isArray) ?? []);
 }
 // "Something changed": sync uses this to follow up a few seconds after you edit.
 const listeners: (() => void)[] = [];
@@ -44,13 +40,7 @@ let quiet = false; // while applying changes that came FROM sync, don't announce
 
 function all(): LibItem[] {
   if (cache) return cache;
-  try {
-    const raw = JSON.parse(fs.readFileSync(file(), "utf8"));
-    cache = Array.isArray(raw) ? (raw as LibItem[]) : [];
-  } catch {
-    cache = [];
-  }
-  return cache;
+  return (cache = readSafe<LibItem[]>(file, Array.isArray) ?? []);
 }
 function persist() {
   try {
@@ -58,9 +48,9 @@ function persist() {
     const tmp = file() + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(cache ?? []));
     fs.renameSync(tmp, file()); // never leave a half-written library
-    const cutoff = Date.now() - 60 * 86400e3;
+    const cutoff = Date.now() - KEEP_GONE_MS;
     gone = tombstones().filter((t) => t.at > cutoff).slice(-2000);
-    fs.writeFileSync(goneFile(), JSON.stringify(gone));
+    writeSafe(goneFile(), JSON.stringify(gone));
   } catch (e) {
     bb("library", "save_failed", { error: (e as Error).message });
   }
@@ -169,6 +159,7 @@ export function applyLibraryRows(rows: SyncRow[]): number {
     const i = items.findIndex((x) => x.id === r.id);
     if (i >= 0 && items[i].updated >= r.updated) continue;
     if (r.deleted) {
+      if (i < 0 && r.updated <= Date.now() - KEEP_GONE_MS) continue; // (an old delete of something that isn't here: nothing changed)
       if (i >= 0) items.splice(i, 1);
       if (!tombstones().some((t) => t.id === r.id)) tombstones().push({ id: r.id, at: r.updated });
       n++;

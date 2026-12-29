@@ -13,23 +13,16 @@ import { canHear, localEars } from "./onDevice";
 import { changes, countWords, LIMITS, makeVoice, NOT_SAVED, paragraphs, setOwnVoice, voicePrompt, type Change, type VoiceState } from "./ownVoice";
 import { isPaused } from "./pause";
 import { pdfPages } from "./pdfText";
+import { readSafe, writeSafe } from "./safeFile";
 import { docxText } from "./syllabus";
 import { SPEECH_RMS, wavRms } from "./whisper";
 
 const file = () => path.join(app.getPath("userData"), "voice.json");
 export const voice = makeVoice({
-  load: () => {
-    try {
-      return JSON.parse(fs.readFileSync(file(), "utf8"));
-    } catch {
-      return null;
-    }
-  },
+  load: () => readSafe(file),
   save: (v) => {
     try {
-      const tmp = file() + ".tmp";
-      fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 });
-      fs.renameSync(tmp, file());
+      writeSafe(file(), JSON.stringify(v));
       return true;
     } catch (e) {
       bb("voice", "save_failed", { error: (e as Error).message.slice(0, 80) });

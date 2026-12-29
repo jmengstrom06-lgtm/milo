@@ -3,11 +3,11 @@
 // Facts are pulled out of conversations by the fast model in the background, a few turns at a time.
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
-import { rest, userId } from "./account";
+import { mine, rest, userId } from "./account";
 import { log as bb } from "./blackbox";
 import type { ChatMessage } from "./brain";
+import { readSafe, writeSafe } from "./safeFile";
 
 const MAX = 40;
 let facts: string[] | null = null;
@@ -15,16 +15,11 @@ const file = () => path.join(app.getPath("userData"), "memories.json");
 
 function loadLocal(): string[] {
   if (facts) return facts;
-  try {
-    facts = (JSON.parse(fs.readFileSync(file(), "utf8")) as string[]).filter((f) => typeof f === "string");
-  } catch {
-    facts = [];
-  }
-  return facts;
+  return (facts = (readSafe<string[]>(file, Array.isArray) ?? []).filter((f) => typeof f === "string"));
 }
 function saveLocal() {
   try {
-    fs.writeFileSync(file(), JSON.stringify(facts ?? []), { mode: 0o600 });
+    writeSafe(file(), JSON.stringify(facts ?? []));
   } catch {
     /* disk full or similar: memory is best effort */
   }
@@ -32,9 +27,9 @@ function saveLocal() {
 
 /** Pull the account's memories down (call after sign-in and at launch). */
 export async function syncMemories() {
-  if (!userId()) return;
+  if (!userId() || !mine()) return;
   const rows = (await rest("memories?select=fact&order=created_at.desc&limit=60")) as { fact: string }[] | null;
-  if (!rows) return;
+  if (!rows || !mine()) return;
   const merged = [...new Set([...rows.map((r) => r.fact), ...loadLocal()])].slice(0, MAX);
   facts = merged;
   saveLocal();
@@ -64,7 +59,7 @@ export async function remember(fact: string, how: "asked" | "learned" = "asked")
   onLearn?.(f, how);
   facts = [f, ...all].slice(0, MAX);
   saveLocal();
-  if (userId()) await rest("memories", { method: "POST", body: { fact: f }, prefer: "return=minimal" });
+  if (userId() && mine()) await rest("memories", { method: "POST", body: { fact: f }, prefer: "return=minimal" });
 }
 
 /** Forget one fact (Undo for something Milo learned). */
@@ -72,7 +67,7 @@ export async function forget(fact: string) {
   const f = fact.trim().toLowerCase();
   facts = loadLocal().filter((x) => x.toLowerCase() !== f);
   saveLocal();
-  if (userId()) await rest(`memories?fact=eq.${encodeURIComponent(fact.trim())}`, { method: "DELETE" });
+  if (userId() && mine()) await rest(`memories?fact=eq.${encodeURIComponent(fact.trim())}`, { method: "DELETE" });
 }
 
 export async function forgetAll() {

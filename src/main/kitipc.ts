@@ -18,6 +18,7 @@ import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { registerStudyMap } from "./studyIpc";
 import { registerStudyLesson } from "./studyLessonIpc";
 import { registerStudyToday } from "./studyTodayIpc";
+import { readSafe, writeSafe } from "./safeFile";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -44,30 +45,27 @@ type Deps = {
 const MAKES = new Set(["kit:study", "kit:sketch", "kit:table", "kit:table-ops", "kit:note-make", "kit:notes-ask", "kit:plan", "kit:guide"]);
 const dataFile = (name: string) => path.join(app.getPath("userData"), name);
 function load<T>(name: string, fallback: T): T {
-  try {
-    return JSON.parse(fs.readFileSync(dataFile(name), "utf8")) as T;
-  } catch {
-    return fallback;
-  }
+  return readSafe<T>(() => dataFile(name), (v) => !!v && typeof v === "object" && Array.isArray(v) === Array.isArray(fallback)) ?? fallback;
 }
-function save(name: string, v: unknown) {
+/** false: it could not be saved (a full disk), and the file is as it was. */
+function save(name: string, v: unknown): boolean {
   try {
-    fs.mkdirSync(app.getPath("userData"), { recursive: true });
-    fs.writeFileSync(dataFile(name), JSON.stringify(v, null, 1));
+    writeSafe(dataFile(name), JSON.stringify(v, null, 1));
+    return true;
   } catch (e) {
     bb("kit", "save_failed", { name, error: (e as Error).message });
+    return false;
   }
 }
 
 export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number; /** its Google Doc */ doc?: string; /** a study guide Milo built (never counted as class material) */ kind?: "guide" };
-/** Add a note from elsewhere in Milo (lecture notes). Returns it. */
+/** Add a note from elsewhere in Milo (lecture notes). Returns it, or null when it could not be saved. */
 export const allNotes = () => load<Note[]>("notes.json", []);
-export function addNote(n: { title: string; course: string; body: string }): Note {
+export function addNote(n: { title: string; course: string; body: string }): Note | null {
   const notes = load<Note[]>("notes.json", []);
   const note: Note = { id: Date.now().toString(36), title: n.title.slice(0, 200), course: n.course.slice(0, 80) || "General", body: n.body.slice(0, 100000), created: Date.now(), updated: Date.now() };
   notes.unshift(note);
-  save("notes.json", notes);
-  return note;
+  return save("notes.json", notes) ? note : null;
 }
 export function setNoteCourse(id: string, course: string) {
   const notes = load<Note[]>("notes.json", []);
@@ -401,7 +399,7 @@ export function registerKit(d: Deps) {
     if (n.kind === "guide" || (i >= 0 && notes[i].kind === "guide")) clean.kind = "guide";
     if (i >= 0) notes[i] = clean;
     else notes.unshift(clean);
-    save("notes.json", notes);
+    if (!save("notes.json", notes)) throw new Error("the note was not saved"); // (never "Saved" when it isn't)
     return clean;
   });
   handle("kit:note-delete", (_e, id: string) => {
@@ -436,7 +434,7 @@ export function registerKit(d: Deps) {
         saveNote: (n) => {
           const note = addNote(n);
           const notes = load<Note[]>("notes.json", []);
-          const mine = notes.find((x) => x.id === note.id);
+          const mine = note && notes.find((x) => x.id === note.id);
           if (mine) (mine.kind = "guide"), save("notes.json", notes);
           return note;
         },

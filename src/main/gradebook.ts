@@ -4,11 +4,11 @@
 // - The forecaster does exact math on that (gradeMath.ts).
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import type { GradeSheet } from "./gradeMath";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type Score = { name: string; cat: string; earned: number; possible: number; at: number };
 export type ClassBook = { course: string; cats: { name: string; weight: number }[]; scheme?: { letter: string; min: number }[]; scores: Score[]; updated: number };
@@ -16,15 +16,11 @@ export type ClassBook = { course: string; cats: { name: string; weight: number }
 const file = () => path.join(app.getPath("userData"), "gradebook.json");
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 function load(): Record<string, ClassBook> {
-  try {
-    return JSON.parse(fs.readFileSync(file(), "utf8")) ?? {};
-  } catch {
-    return {};
-  }
+  return readSafe<Record<string, ClassBook>>(file) ?? {};
 }
 function store(all: Record<string, ClassBook>) {
   try {
-    fs.writeFileSync(file(), JSON.stringify(all, null, 1));
+    writeSafe(file(), JSON.stringify(all, null, 1));
   } catch {
     /* not fatal */
   }

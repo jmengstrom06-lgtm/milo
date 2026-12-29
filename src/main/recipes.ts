@@ -8,8 +8,8 @@
 // - If the page changed and a step can't be matched, the replay stops and the AI takes over from there.
 
 import { app } from "electron";
-import fs from "node:fs";
 import path from "node:path";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type ElDesc = { tag: string; role?: string; type?: string; label: string; placeholder?: string };
 export type RStep = {
@@ -86,17 +86,11 @@ const file = () => path.join(app.getPath("userData"), "recipes.json");
 let book: Recipe[] | null = null;
 const all = () => {
   if (book) return book;
-  try {
-    book = JSON.parse(fs.readFileSync(file(), "utf8"));
-    if (!Array.isArray(book)) book = [];
-  } catch {
-    book = [];
-  }
-  return book!;
+  return (book = readSafe<Recipe[]>(file, Array.isArray) ?? []);
 };
 const persist = () => {
   try {
-    fs.writeFileSync(file(), JSON.stringify(all().slice(0, 300)));
+    writeSafe(file(), JSON.stringify(all().slice(0, 300)));
   } catch {
     /* not fatal */
   }

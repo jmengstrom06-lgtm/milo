@@ -161,6 +161,7 @@ export async function readThis(src: { file?: string; pdf?: Uint8Array; text?: st
   if (!done.length) return { ok: false, text: "I couldn't read that one. Try again in a minute." };
   const n = mergeNotes(done);
   const note = addNote({ title: n.title, course: course || "General", body: readingText(n, { course, source: name, pages }) });
+  if (!note) return { ok: false, text: "I read it, but I couldn't save the notes. Your Mac may be out of space." };
   const study = n.flashcards.length
     ? saveItem({
         app: "study",

@@ -37,7 +37,7 @@ export type ActDeps = {
   /** what the student could put on the table from their own Library, by name */
   mine: () => { id: string; title: string; what: string }[];
   pick: (id: string) => { kind: RoomKind; title: string; data: Record<string, unknown> } | null;
-  keep: (n: { title: string; course: string; body: string }) => void;
+  keep: (n: { title: string; course: string; body: string }) => unknown; // (null: it could not be saved)
   /** what this Mac knows the student knows and doesn't, for them to look at: nothing is sent until they press Show */
   about: (className: string) => { strong: string[]; weak: string[] };
   /** right or wrong, into the student's own study plan on this Mac. How many were new. */
@@ -138,8 +138,7 @@ export async function friendAct(d: ActDeps, f: Friends, a: FriendAsk): Promise<u
       // my own copy, in my own Library
       const text = String(a.text ?? "").trim();
       if (!text) return no("empty");
-      d.keep({ title: str(a.title, 200) || "From our room", course: str(a.className, 80), body: text });
-      return { ok: true };
+      return d.keep({ title: str(a.title, 200) || "From our room", course: str(a.className, 80), body: text }) === null ? no("failed") : { ok: true };
     }
     case "leave":
       return f.leave(room);

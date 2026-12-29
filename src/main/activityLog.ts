@@ -1,27 +1,21 @@
 // The app's one timeline, saved on this Mac (userData/activity.json), plus the IPC for the panel.
 import { app, BrowserWindow, ipcMain } from "electron";
-import fs from "node:fs";
 import path from "node:path";
 import { convo } from "./convoState";
 import { makeActivity, proofOf, sayActivity, type ActEntry } from "./activity";
 import { log as bb } from "./blackbox";
 import { track } from "./telemetry";
 import { makeMetrics, type MetricsState } from "./metrics";
+import { readSafe, writeSafe } from "./safeFile";
 
 const mfile = () => path.join(app.getPath("userData"), "metrics.json");
 /** Retention, first value, success: see metrics.ts. */
 export const metrics = makeMetrics(
   {
-    load: () => {
-      try {
-        return JSON.parse(fs.readFileSync(mfile(), "utf8")) as MetricsState;
-      } catch {
-        return null;
-      }
-    },
+    load: () => readSafe<MetricsState>(mfile),
     save: (s) => {
       try {
-        fs.writeFileSync(mfile(), JSON.stringify(s), { mode: 0o600 });
+        writeSafe(mfile(), JSON.stringify(s));
       } catch {
         /* fine */
       }
@@ -34,16 +28,10 @@ const file = () => path.join(app.getPath("userData"), "activity.json");
 
 export const activity = makeActivity(
   {
-    load: () => {
-      try {
-        return JSON.parse(fs.readFileSync(file(), "utf8")) as ActEntry[];
-      } catch {
-        return [];
-      }
-    },
+    load: () => readSafe<ActEntry[]>(file, Array.isArray) ?? [],
     save: (all) => {
       try {
-        fs.writeFileSync(file(), JSON.stringify(all), { mode: 0o600 });
+        writeSafe(file(), JSON.stringify(all));
       } catch (e) {
         bb("activity", "save_failed", { error: (e as Error).message });
       }

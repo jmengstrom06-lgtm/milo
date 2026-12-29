@@ -10,6 +10,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { readSafe, writeSafe } from "./safeFile";
 import { checkBeforeCall, countCall } from "./evalSpendCap";
 
 /** $ per million tokens. Haiku 5.5 is 5x pricier for prompts over 100k tokens. */
@@ -48,12 +49,8 @@ const file = () => path.join(app.getPath("userData"), "usage.json");
 function load() {
   if (loaded) return;
   loaded = true;
-  try {
-    const d = JSON.parse(fs.readFileSync(file(), "utf8"));
-    if (d?.date === today() && d.t && d.v === 2) day = { date: d.date, t: { ...blank(), ...d.t } };
-  } catch {
-    /* first run */
-  }
+  const d = readSafe<{ date?: string; t?: Tally; v?: number }>(file);
+  if (d?.date === today() && d.t && d.v === 2) day = { date: d.date, t: { ...blank(), ...d.t } };
 }
 let saveTimer: NodeJS.Timeout | null = null;
 function save() {
@@ -61,7 +58,7 @@ function save() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      fs.writeFileSync(file(), JSON.stringify({ ...day, v: 2 }));
+      writeSafe(file(), JSON.stringify({ ...day, v: 2 }));
     } catch {
       /* not fatal */
     }

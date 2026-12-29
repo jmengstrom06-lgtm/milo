@@ -75,7 +75,7 @@ const deps: Omit<ActDeps, "about"> = {
     const note = id.startsWith("n:") ? allNotes().find((n) => n.id === at) : undefined;
     return note?.body.trim() ? { kind: "guide", title: note.title, data: { text: note.body } } : null;
   },
-  keep: (n) => void addNote(n),
+  keep: (n) => addNote(n),
 };
 
 /** What the Mac knows that this file has to ask for. */

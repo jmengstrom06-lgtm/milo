@@ -20,6 +20,7 @@ import { classById, classNamed } from "./classes";
 import { calendarNow, googleStatus } from "./google";
 import { hearChunk } from "./whisper";
 import { localEars } from "./onDevice";
+import { writeSafe } from "./safeFile";
 import { minutesText, notesText, scheduleMatch, type LectureNotes } from "./lectureNotes";
 
 type Meta = { id: string; course: string; classId: string | null; startedAt: number; endedAt?: number; chunks: number; done?: boolean; noteId?: string; studyId?: string; keepAudio?: boolean; how?: string };
@@ -33,7 +34,7 @@ const readMeta = (id: string): Meta | null => {
     return null;
   }
 };
-const writeMeta = (m: Meta) => fs.writeFileSync(path.join(dirOf(m.id), "meta.json"), JSON.stringify(m));
+const writeMeta = (m: Meta) => writeSafe(path.join(dirOf(m.id), "meta.json"), JSON.stringify(m));
 
 let current: Meta | null = null;
 let awake: number | null = null;
@@ -252,6 +253,7 @@ export async function finishLecture(id = current?.id): Promise<{ ok: boolean; te
   const n = { ...r.data, sections: r.data.sections ?? [], key_terms: r.data.key_terms ?? [], exam_alerts: r.data.exam_alerts ?? [], flashcards: r.data.flashcards ?? [], questions: r.data.questions ?? [] };
   const date = new Date(m.startedAt).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const note = addNote({ title: `${n.title}${m.course ? "" : ""}`, course: m.course || "General", body: notesText(n, { course: m.course, date, length }, transcript) });
+  if (!note) return { ok: false, text: "I have the whole class, but I couldn't save the notes. Your Mac may be out of space. I'll try again when Milo starts." };
   const study = !n.flashcards.length
     ? null
     : saveItem({
