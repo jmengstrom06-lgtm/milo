@@ -23,6 +23,7 @@ import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../
 import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
+import { askedDays } from "../../src/renderer/dueWindow";
 import { pickSpoken, whereGoes } from "../../src/renderer/exact";
 import { emptyRadar, listDue, listLine, mergeScan, pastDue, upcoming, whenText } from "../../src/renderer/radar";
 import { fixWeek } from "../../src/renderer/home/weekFix";
@@ -124,7 +125,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const id = (name: string) => list.find((c) => c.short === name || c.name === name)?.id ?? null;
     convo.showed({ kind: "due", items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, courseId: id(x.course), due: x.due, kind: x.kind ?? null })), total: all.length, days: days != null && Number.isFinite(days) ? days : null });
   }
-  const radarDays = (text: string) => (/\btoday\b/i.test(text) ? 0 : /\btomorrow\b/i.test(text) ? 1 : /\bweek\b/i.test(text) ? 7 : 14);
+  const radarDays = (text: string) => askedDays(text) ?? 14;
   /** "what should I work on" / "fix my week": the app opens the week planner in Home base (fixWeek over D2L's
    *  due dates; no calendar connected here). */
   async function week(): Promise<Out> {

@@ -48,6 +48,7 @@ import { readThrough } from "../main/readThrough";
 import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
 import { askLine, askOrder, askQuestion } from "./askKind";
+import { askedDays } from "./dueWindow";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
@@ -5848,7 +5849,7 @@ export default function App() {
         return;
       case "brief":
         // "what's due…" is a radar question: answered instantly from D2L's data, not the slow page read
-        if (/\b(due|deadline|homework|assignment|coming up)\b/i.test(text)) askRadar(/\btoday\b/i.test(text) ? 0 : /\btomorrow\b/i.test(text) ? 1 : /\bweek\b/i.test(text) ? 7 : 14);
+        if (/\b(due|deadline|homework|assignment|coming up)\b/i.test(text)) askRadar(askedDays(text) ?? 14);
         else startBrief(spoken);
         return;
       case "chain":
@@ -6400,7 +6401,7 @@ export default function App() {
         return;
       case "brief":
         // "what's due…" is a radar question: answered instantly from D2L's data, not the slow page read
-        if (/\b(due|deadline|homework|assignment|coming up)\b/i.test(text)) askRadar(/\btoday\b/i.test(text) ? 0 : /\btomorrow\b/i.test(text) ? 1 : /\bweek\b/i.test(text) ? 7 : 14);
+        if (/\b(due|deadline|homework|assignment|coming up)\b/i.test(text)) askRadar(askedDays(text) ?? 14);
         else startBrief(spoken);
         return;
       case "watch":
