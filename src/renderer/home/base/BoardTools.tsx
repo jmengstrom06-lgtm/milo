@@ -33,7 +33,7 @@ const SHAPES: [ToolKind, string][] = [["rect", "Box"], ["oval", "Circle"], ["arr
 export type Use = "teach" | "quiz" | "problem" | "cards" | "guide" | "any" | "show" | "duet" | "look" | "stuck" | "explain" | "wrap" | "chats" | "library" | "picture" | "timer" | "keep" | "copy" | { start: Start };
 type Item = { use: Use; name: string; what: string; /** only makes sense with a friend */ two?: true; /** the words when nobody else is here */ alone?: [string, string] };
 const ALL: { group: string; items: Item[] }[] = [
-  { group: "Milo on the screen", items: [
+  { group: "Milo on the board", items: [
     { use: "show", name: "Teach it to us", what: "Milo shows it, step by step", alone: ["Teach it to me", "Milo shows it, step by step"] },
     { use: "duet", name: "Both Milos teach it", what: "They take turns, then it's your turn", alone: ["Two Milos teach it", "One shows, one asks what you'd ask"] },
     { use: "look", name: "Look at our work", what: "What's right, and one spot to fix", alone: ["Look at my work", "What's right, and one spot to fix"] },
@@ -64,7 +64,7 @@ const ALL: { group: string; items: Item[] }[] = [
 
 /** The six a student reaches for, first. Everything else is under More, or a word away in the search. */
 export const FIRST: { alone: Use[]; two: Use[] } = { alone: ["show", "look", "quiz", "cards", "picture", "library"], two: ["duet", "look", "quiz", "teach", "picture", "library"] };
-const ALONE: Record<string, string> = { "Study together": "Study", "The room": "This screen" };
+const ALONE: Record<string, string> = { "Study together": "Study", "The room": "This room" };
 export function ToolBar({ pick, setPick, onUse, onUndo, onRedo, canUndo, canRedo, off, alone }: { alone: boolean; pick: Picked; setPick: (p: Picked) => void; onUse: (u: Use) => void; onUndo: () => void; onRedo: () => void; canUndo: boolean; canRedo: boolean; /** what can't be used right now, and why */ off: (u: Use) => string }) {
   const [open, setOpen] = useState<"" | "draw" | "shape" | "all">("");
   const [q, setQ] = useState(""), [more, setMore] = useState(false);

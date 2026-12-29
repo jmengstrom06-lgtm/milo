@@ -1,6 +1,8 @@
-// My week in Aevos: seven days with what is due on each, and the grades beside them. Every row starts something.
+// My week in Aevos: what to do first, seven days on one line with the time it is now, and the grades. Every row starts something.
 import { useState, type ReactNode } from "react";
 import { onlyTeach } from "./data";
+import { whenDue } from "./ClassTop";
+import { Icon } from "./Shell";
 
 type Due = { title: string; course: string; due: string; due_iso?: string; kind?: string };
 const DAY = 86400e3;
@@ -11,50 +13,100 @@ export function daysOf(due: Due[], now: number): { days: { at: number; items: Du
   const at = (d: Due) => Date.parse(d.due_iso!);
   return { days: Array.from({ length: 7 }, (_, i) => ({ at: day(i), items: l.filter((d) => (i === 0 || at(d) >= day(i)) && at(d) < day(i + 1)) })), later: l.filter((d) => at(d) >= day(7) && at(d) < now + 21 * DAY) };
 }
-export default function WeekDays({ due, trouble, pending, now, classes, choice, onReady, onClass, onPlan }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; /** a test: he gets them ready */ onReady: (d: Due) => void; onClass: (id: string) => void; /** none while he is paused */ onPlan?: () => void }) {
-  const [pick, setPick] = useState<string | null>(null);
+/** Where a moment is on the line of seven days, 0 to 100. (pure) */
+export function spot(t: number, now: number): number {
+  const start = new Date(new Date(now).toDateString()), n = Math.max(0, Math.min(6, Math.round((new Date(new Date(t).toDateString()).getTime() - start.getTime()) / DAY)));
+  const d = new Date(t), at = t < start.getTime() ? 0 : (d.getHours() + d.getMinutes() / 60) / 24;
+  return ((n + at) / 7) * 100;
+}
+/** "December 28 to January 3". (pure) */
+export function weekSpan(now: number): string {
+  const f = (d: Date) => d.toLocaleDateString("en-US", { month: "long", day: "numeric" }), a = new Date(now), b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 6);
+  return `${f(a)} to ${f(b)}`;
+}
+const time = (t: number) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+export default function WeekDays({ due, trouble, pending, now, classes, choice, onReady, onClass, ahead, first, children }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; /** a test: he gets them ready */ onReady: (d: Due) => void; onClass: (id: string) => void; /** a week with nothing in it: what they could do instead */ ahead: { label: string; hint: string; go: () => void }[]; /** the one to do first */ first: Due | null; /** between the week and the grades */ children?: ReactNode }) {
+  const [pick, setPick] = useState<string | null>(null), [more, setMore] = useState(false);
   const { days, later } = daysOf(due ?? [], now), all = [...days.flatMap((d) => d.items), ...later], key = (d: Due) => `${d.course}|${d.title}|${d.due_iso}|${all.indexOf(d)}`, on = all.find((d) => key(d) === pick);
+  const lead = first && all.find((d) => d.title === first.title && d.course === first.course && d.due_iso === first.due_iso);
   const graded = classes.flatMap((c) => (c.grade == null ? [] : [c.grade]));
-  const n = days.reduce((k, d) => k + d.items.length, 0);
-  const item = (d: Due) => (
-    <button key={key(d)} aria-pressed={pick === key(d)} onClick={() => (onlyTeach(d) ? onReady(d) : setPick(pick === key(d) ? null : key(d)))}>
-      <b>{d.title}</b>
-      <small>{d.course}</small>
-      <small>{Date.parse(d.due_iso!) < now ? "Past due" : new Date(d.due_iso!).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</small>
-    </button>
-  );
+  const n = days.reduce((k, d) => k + d.items.length, 0), known = !!due && pending === 0 && !trouble;
+  const press = (d: Due) => (onlyTeach(d) ? onReady(d) : setPick(pick === key(d) ? null : key(d)));
+  const here = spot(now, now);
   return (
-    <>
-      <section className="bw" aria-label="The next seven days">
-        <header>
-          <h2>{trouble && !n ? "I can't see your due dates" : !due ? "Checking what's due" : pending > 0 ? "What I've found so far" : n ? `${n} thing${n === 1 ? "" : "s"} due` : "Nothing due in the next 7 days"}</h2>
-          {onPlan && <button className="bx-quiet" onClick={onPlan}>Find me time for it</button>}
-        </header>
+    <div className="bw">
+      {lead ? (
+        <section className="bw-lead" aria-label="Do this first">
+          <div>
+            <small>Do this first</small>
+            <h2>{lead.title}</h2>
+            <p>{lead.course}. {Date.parse(lead.due_iso!) < now ? "Past due" : `Due ${dueWords(lead.due_iso!, now)}`}.</p>
+          </div>
+          <button className="bx-go" aria-expanded={onlyTeach(lead) ? undefined : pick === key(lead)} onClick={() => press(lead)}>{onlyTeach(lead) ? "Get ready" : "Start"}<Icon k="next" size={15} w={2.2} /></button>
+        </section>
+      ) : known && !n ? (
+        <section className="bw-lead" aria-label="Nothing due">
+          <div>
+            <h2>You're clear for the next 7 days</h2>
+            <p>Nothing is due in any class.</p>
+          </div>
+          <button className="bx-quiet" aria-expanded={more} onClick={() => setMore(!more)}>Help me get ahead</button>
+        </section>
+      ) : null}
+      {more && !n && <div className="bw-ahead">{ahead.map((a) => <button key={a.label} onClick={a.go}><span>{a.label}</span><em>{a.hint}</em></button>)}</div>}
+      {on && <div className="bw-pick"><b>{on.title}</b>{choice(on, () => setPick(null))}</div>}
+      <section aria-label="The next seven days">
+        <h2>{trouble && !n ? "I can't see your due dates" : !due ? "Checking what's due" : pending > 0 ? "What I've found so far" : n ? `${n} thing${n === 1 ? "" : "s"} due` : "Nothing due"}</h2>
         {trouble && <p className="bx-sub">{n ? `This may be out of date. ${trouble}` : trouble}</p>}
-        <div className="bw-days" hidden={!!trouble && !n}>
-          {days.map((d, i) => (
-            <div key={d.at} data-none={d.items.length ? undefined : ""}>
-              <h3>{i ? new Date(d.at).toLocaleDateString("en-US", { weekday: "short", day: "numeric" }) : "Today"}</h3>
-              {d.items.map(item)}
+        {!(trouble && !n) && (
+          <>
+            <div className="bw-line" aria-hidden="true">
+              <i className="past" style={{ width: `${here}%` }} />
+              {Array.from({ length: 8 }, (_, i) => <i key={i} className="tick" style={{ left: `${(i / 7) * 100}%` }} />)}
+              {days.flatMap((d) => d.items).map((d) => <i key={key(d)} className="mark" style={{ left: `${spot(Date.parse(d.due_iso!), now)}%` }} />)}
+              <span className="now" style={{ left: `${here}%` }}><i /><b data-edge={here < 5 ? "" : undefined}>Now, {time(now)}</b></span>
             </div>
-          ))}
-        </div>
-        {on && <div className="bw-pick"><b>{on.title}</b>{choice(on, () => setPick(null))}</div>}
+            <div className="bw-days" data-few={n ? undefined : ""}>
+              {days.map((d, i) => (
+                <div key={d.at} data-none={d.items.length ? undefined : ""} data-today={i ? undefined : ""}>
+                  <h3>{i ? new Date(d.at).toLocaleDateString("en-US", { weekday: "short" }) : "Today"} <span>{new Date(d.at).getDate()}</span></h3>
+                  {d.items.map((x) => (
+                    <button key={key(x)} data-first={x === lead ? "" : undefined} aria-pressed={pick === key(x)} onClick={() => press(x)}>
+                      <b>{x.title}</b>
+                      <small>{x.course}</small>
+                      <span>{Date.parse(x.due_iso!) < now ? "Past due" : time(Date.parse(x.due_iso!))}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </section>
-      <div className="bw-two">
-        {classes.length > 0 && (
-          <section aria-label="Grades">
-            <h2>Grades{graded.length > 1 ? `, ${(graded.reduce((a, b) => a + b, 0) / graded.length).toFixed(1)}% on average` : ""}</h2>
-            {classes.map((c) => <button key={c.id} onClick={() => onClass(c.id)}><span>{c.name}</span><b>{c.grade == null ? "No grade yet" : `${c.grade.toFixed(1)}%`}</b></button>)}
-          </section>
-        )}
-        {later.length > 0 && (
-          <section aria-label="After that">
-            <h2>After that</h2>
-            {later.map((d) => <button key={key(d)} aria-pressed={pick === key(d)} onClick={() => (onlyTeach(d) ? onReady(d) : setPick(pick === key(d) ? null : key(d)))}><span>{d.title}</span><b>{new Date(d.due_iso!).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b></button>)}
-          </section>
-        )}
-      </div>
-    </>
+      {classes.length > 0 && (
+        <section className="bw-grades" aria-label="Grades">
+          <h2>Grades{graded.length > 1 && <em>{(graded.reduce((a, b) => a + b, 0) / graded.length).toFixed(1)}% on average</em>}</h2>
+          {classes.map((c) => (
+            <button key={c.id} onClick={() => onClass(c.id)}>
+              <span>{c.name}</span>
+              <i aria-hidden="true"><u style={{ width: `${Math.max(0, Math.min(100, c.grade ?? 0))}%` }} /></i>
+              <b data-no={c.grade == null ? "" : undefined}>{c.grade == null ? "No grade yet" : `${c.grade.toFixed(1)}%`}</b>
+            </button>
+          ))}
+        </section>
+      )}
+      {children && <section>{children}</section>}
+      {later.length > 0 && (
+        <section className="bw-later" aria-label="After that">
+          <h2>After that</h2>
+          {later.map((d) => <button key={key(d)} aria-pressed={pick === key(d)} onClick={() => press(d)}><span>{d.title}</span><small>{d.course}</small><b>{new Date(d.due_iso!).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b></button>)}
+        </section>
+      )}
+    </div>
   );
+}
+/** "tomorrow at 11:59 PM", "Thursday at 9:00 AM", "Jan 9". (pure) */
+export function dueWords(iso: string, now: number): string {
+  const [d, t] = whenDue(iso, now).split(", ");
+  return t ? `${/^To/.test(d) ? d.toLowerCase() : d} at ${t}` : d;
 }

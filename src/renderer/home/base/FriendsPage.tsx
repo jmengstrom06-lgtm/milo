@@ -1,23 +1,30 @@
-// The open screens: my own (kept on this Mac), and the rooms I share with a friend by a code. Room.tsx is the screen itself,
-// the same for both. This is the way in, and the way from one to the other.
+// Study Rooms: my own (kept on this Mac), and the ones I share with a friend by a code. Room.tsx is the board itself, the same
+// for both. This is the way in, and the way from one to the other.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { RoomRow } from "../../../main/friends";
 import type { Shape } from "../../../main/roomBoard";
 import type { PastChat } from "./chats";
 import { newId } from "./boardSync";
+import MiniBoard from "./MiniBoard";
+import { day, Tile } from "./Shelf";
 import { forget, type Job, type JobDone, Room, RoomGuard, WHAT_THEY_SEE } from "./Room";
 export { left, projectText } from "./Room";
 
 type Milo = Window["milo"];
-const when = (at: string) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const OTHER = "\u0000";
 export type Screen = { id: string; className: string; topic: string; at: string; things: number };
-export default function FriendsPage({ M, classes, name, paused, onKnock, wide, chats, onRecording, open, onOpened, job, onJob, onHere }: { /** what the screen that opens is told to do */ job: Job | null; onJob: (d: JobDone) => void; onHere: (r: { id: string; className: string; own: boolean } | null) => void; /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string; own?: boolean } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
+export default function FriendsPage({ M, classes, name, paused, onKnock, wide, chats, onRecording, open, onOpened, job, onJob, onHere, slot }: { /** the right end of the top line: joining a friend goes there */ slot: HTMLElement | null; /** what the screen that opens is told to do */ job: Job | null; onJob: (d: JobDone) => void; onHere: (r: { id: string; className: string; own: boolean } | null) => void; /** a screen to go straight to: one that is there, or a new one for a class */ open: { id: string; own?: boolean } | { className: string; topic?: string } | null; onOpened: () => void; chats: PastChat[]; onRecording: (on: boolean) => void; M: Milo; classes: { id: string; name: string }[]; name: string; paused: boolean; /** what the sidebar should say */ onKnock: (on: boolean) => void; /** a room is open: it uses the whole width */ wide: (on: boolean) => void }) {
   const [rooms, setRooms] = useState<RoomRow[] | null>(null);
   const [off, setOff] = useState(false);
   const [practice, setPractice] = useState(false);
   const [at, setAt] = useState<string | null>(null);
-  const [mode, setMode] = useState<"" | "start" | "code" | "alone">("");
-  const [cls, setCls] = useState("");
+  const [mode, setMode] = useState<"" | "start" | "code">("");
+  const [cls, setCls] = useState(classes[0]?.name ?? ""), [typed, setTyped] = useState(!classes.length); // (typed: a class that isn't in the list)
+  const listed = classes[0]?.name ?? "";
+  useEffect(() => {
+    if (listed) setCls((c) => c || (setTyped(false), listed)); // (the list came after the page did)
+  }, [listed]);
   const [topic, setTopic] = useState("");
   const [who, setWho] = useState(name === "You" ? "" : name);
   const [code, setCode] = useState("");
@@ -51,7 +58,7 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
     if (!open) return;
     opened.current();
     if ("id" in open) return enter(open.id, open.own ? "own" : undefined);
-    void M.friends<{ id: string }>({ do: "screen", className: open.className, topic: open.topic ?? "" }).then((x) => (x.ok ? enter(x.id, "own") : setNote(x.text)), () => setNote("I couldn't open a screen. Try again."));
+    void M.friends<{ id: string }>({ do: "screen", className: open.className, topic: open.topic ?? "" }).then((x) => (x.ok ? enter(x.id, "own") : setNote(x.text)), () => setNote("I couldn't open a room. Try again."));
   }, [open, M]);
   /** From my own screen to one with a friend: a new room, with what I chose to bring. "" when it worked. */
   const bringFriend = async (r: { className: string; topic: string; myName: string }, shapes: Shape[]): Promise<string> => {
@@ -69,7 +76,7 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
     }
     await go();
     enter(x.id, "invite");
-    if (lost) window.setTimeout(() => window.alert(`${lost} things didn't come along. They are still on your own screen.`), 300);
+    if (lost) window.setTimeout(() => window.alert(`${lost} things didn't come along. They are still in your own room.`), 300);
     return "";
   };
 
@@ -98,141 +105,131 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
       <input id="bx-who" value={who} maxLength={40} autoComplete="off" onChange={(e) => setWho(e.target.value)} />
     </>
   );
+  const solo = screens.filter((x) => x.className.toLowerCase() === cls.trim().toLowerCase()).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+  /** The room they have for this class, or a new one. Something typed to work on is always one of its own. */
+  const openMine = (fresh = false) => {
+    const same = topic.trim() ? screens.find((x) => x.className.toLowerCase() === cls.trim().toLowerCase() && x.topic.toLowerCase() === topic.trim().toLowerCase()) : solo;
+    if (same && !fresh) return enter(same.id, "own");
+    void run<{ id: string }>({ do: "screen", className: cls, topic }).then((r) => r && enter(r.id, "own"));
+  };
+  const look = () => run<{ className: string; topic: string; friend: string }>({ do: "preview", code }).then((r) => r && (setSeen({ className: r.className, topic: r.topic, friend: r.friend }), setMode("code")));
+  const all = [
+    ...screens.map((x) => ({ id: x.id, own: true, title: x.topic || `${x.className} room`, who: "Solo", className: x.className, at: Date.parse(x.at) || 0, hot: false })),
+    ...(rooms ?? []).map((r) => ({ id: r.id, own: false, title: r.topic || `${r.className} room`, who: r.knock ? `${r.knock} wants to come in` : r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Nobody has joined yet", className: r.className, at: Date.parse(r.at) || 0, hot: !!r.knock })),
+  ].sort((a, b) => Number(b.hot) - Number(a.hot) || b.at - a.at);
   return (
-    <div className="bx-page bx-friends">
-      <h1>Screens</h1>
-      <p className="bx-sub">One big screen to draw, write and drop files on, with Milo on it. Use it alone, or with a friend.</p>
+    <div className="bx-page bf">
+      {slot && !off && mode === "" && createPortal(
+        <form className="bf-join" aria-label="Join a friend" onSubmit={(e) => (e.preventDefault(), code.trim() && !busy && void look())}>
+          <label htmlFor="bx-codein">Join a friend</label>
+          <input id="bx-codein" value={code} maxLength={16} placeholder="Their code" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+          <button disabled={busy}>Join</button>
+        </form>,
+        slot,
+      )}
+      {practice && (
+        <p className="bx-pretend">
+          Practice: Sam is pretend. To try the other way in, join with the code SAM-222. <button className="bx-link" onClick={() => pretend(false)}>End practice</button>
+        </p>
+      )}
       {mode === "" && (
-        <div className="bx-ways">
-          <button onClick={() => (setMode("alone"), setNote(""))}>
-            <b>Just me</b>
-            <small>A screen of your own. Bring a friend in any time</small>
-          </button>
-          {!off && (
-            <button onClick={() => (setMode("start"), setNote(""))}>
-              <b>With a friend</b>
-              <small>Get a code to send</small>
-            </button>
-          )}
-          {!off && (
-            <button onClick={() => (setMode("code"), setNote(""))}>
-              <b>Enter a code</b>
-              <small>A friend sent you one</small>
-            </button>
-          )}
-        </div>
-      )}
-      {mode === "alone" && (
-        <form
-          className="bx-work bx-form"
-          aria-label="A screen of my own"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run<{ id: string }>({ do: "screen", className: cls, topic }).then((r) => r && (setMode(""), enter(r.id, "own")));
-          }}
-        >
-          <label htmlFor="bx-cls">Which class?</label>
-          <input id="bx-cls" value={cls} maxLength={120} list="bx-clslist" placeholder="Pick one or type it" autoComplete="off" autoFocus onChange={(e) => setCls(e.target.value)} />
-          <datalist id="bx-clslist">{classes.map((c) => <option key={c.id} value={c.name} />)}</datalist>
-          <label htmlFor="bx-topic">What are you working on? (you can skip this)</label>
-          <input id="bx-topic" value={topic} maxLength={200} placeholder="Exam 2, or chapter 4" autoComplete="off" onChange={(e) => setTopic(e.target.value)} />
-          <footer>
-            <button className="bx-go" disabled={busy || !cls.trim()}>Open it</button>
-            <button type="button" className="bx-link" onClick={() => setMode("")}>Cancel</button>
-          </footer>
-        </form>
-      )}
-      {!!screens.length && mode === "" && (
-        <section className="bx-list" aria-label="Your screens">
-          <h2>Just you</h2>
-          {screens.map((x) => (
-            <button key={x.id} onClick={() => enter(x.id)}>
-              <b>{x.className}</b>
-              <span>{x.topic || "No topic yet"}</span>
-              <em>{when(x.at)}</em>
-            </button>
-          ))}
-        </section>
-      )}
-      {off && mode === "alone" ? null : off ? (
-        <section className="bx-work">
-          <h2>Studying with a friend</h2>
-          <p className="bx-sub">It isn't switched on yet. You can try it now with a pretend friend named Sam. It all stays on this Mac, except what Milo is asked.</p>
-          <footer><button className="bx-go" disabled={busy} onClick={() => pretend(true)}>Try it with Sam</button></footer>
-        </section>
-      ) : (
         <>
-          {practice && (
-            <p className="bx-pretend">
-              Practice: Sam is pretend. To try the other way in, enter the code SAM-222. <button className="bx-link" onClick={() => pretend(false)}>End practice</button>
-            </p>
-          )}
-          {mode === "start" && (
-            <form
-              className="bx-work bx-form"
-              aria-label="Start a room"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run<{ id: string }>({ do: "create", className: cls, topic, name: who }).then((r) => r && (setMode(""), enter(r.id, "invite")));
-              }}
-            >
-              <label htmlFor="bx-cls">Which class?</label>
-              <input id="bx-cls" value={cls} maxLength={120} list="bx-clslist" placeholder="Pick one or type it" autoComplete="off" onChange={(e) => setCls(e.target.value)} />
-              <datalist id="bx-clslist">{classes.map((c) => <option key={c.id} value={c.name} />)}</datalist>
-              <label htmlFor="bx-topic">What are you working on? (you can skip this)</label>
-              <input id="bx-topic" value={topic} maxLength={200} placeholder="Exam 2, or our group project" autoComplete="off" onChange={(e) => setTopic(e.target.value)} />
-              {nameBox}
-              <p className="bx-sub">{WHAT_THEY_SEE}</p>
-              <footer>
-                <button className="bx-go" disabled={busy || !cls.trim() || !who.trim()}>Open the room</button>
-                <button type="button" className="bx-link" onClick={() => setMode("")}>Cancel</button>
-              </footer>
-            </form>
-          )}
-          {mode === "code" && (
-            <form
-              className="bx-work bx-form"
-              aria-label="Enter a code"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!seen) void run<{ className: string; topic: string; friend: string }>({ do: "preview", code }).then((r) => r && setSeen({ className: r.className, topic: r.topic, friend: r.friend }));
-                else void run<{ id: string }>({ do: "join", code, name: who, seen }).then((r) => r && (setMode(""), setSeen(null), setCode(""), enter(r.id)));
-              }}
-            >
-              {!seen ? (
-                <>
-                  <label htmlFor="bx-codein">The code your friend sent</label>
-                  <input id="bx-codein" className="bx-codein" autoFocus value={code} maxLength={16} placeholder="ABC-DEF" autoComplete="off" spellCheck={false} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-                </>
-              ) : (
-                <>
-                  <h2>{seen.friend} invited you</h2>
-                  <p className="bx-sub">{[seen.className, seen.topic].filter(Boolean).join(" · ")}</p>
-                  {nameBox}
-                  <p className="bx-sub">{WHAT_THEY_SEE}</p>
-                </>
-              )}
-              <footer>
-                <button className="bx-go" disabled={busy || (seen ? !who.trim() : !code.trim())}>{seen ? "Join" : "Next"}</button>
-                <button type="button" className="bx-link" onClick={() => (setMode(""), setSeen(null))}>Cancel</button>
-              </footer>
-            </form>
-          )}
-          {!!rooms?.length && mode === "" && (
-            <section className="bx-list" aria-label="Your rooms">
-              <h2>With a friend</h2>
-              {rooms.map((r) => (
-                <button key={r.id} onClick={() => enter(r.id)}>
-                  <b>{r.className}</b>
-                  <span>{r.topic || "No topic yet"}</span>
-                  <em>{r.knock ? `${r.knock} wants to come in` : r.waiting ? "Waiting to be let in" : r.friend ? `With ${r.friend}` : "Just you"}</em>
+          <p className="bf-say">Work through anything on one big board. Draw it, write it, drop in your notes and files, and Milo teaches, quizzes and helps right on it. Go solo, or bring a friend onto the same board live.</p>
+          <div className="bf-for">
+            <label htmlFor="bx-cls">Studying for</label>
+            {typed ? (
+              <input id="bx-cls" value={cls} maxLength={120} placeholder="Which class?" autoComplete="off" onChange={(e) => setCls(e.target.value)} />
+            ) : (
+              <select id="bx-cls" value={cls} onChange={(e) => (e.target.value === OTHER ? (setTyped(true), setCls("")) : setCls(e.target.value))}>
+                {classes.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                <option value={OTHER}>Something else</option>
+              </select>
+            )}
+            {typed && classes.length > 0 && <button className="bx-link" onClick={() => (setTyped(false), setCls(classes[0].name))}>Pick a class</button>}
+            <label htmlFor="bx-topic">Working on</label>
+            <input id="bx-topic" value={topic} maxLength={200} placeholder="Anything, you can skip this" autoComplete="off" onChange={(e) => setTopic(e.target.value)} />
+          </div>
+          {note && <p className="bx-problem" role="alert">{note}</p>}
+          <div className="bf-two">
+            <article>
+              <MiniBoard />
+              <div>
+                <h2>Study solo</h2>
+                <p>A private board. Just you and Milo.{solo && !topic.trim() && <> <button className="bx-link" disabled={busy} onClick={() => openMine(true)}>Start a new one</button></>}</p>
+                <button className="bx-go" disabled={busy || !cls.trim()} onClick={() => openMine()}>Open my room</button>
+              </div>
+            </article>
+            <article>
+              <MiniBoard two />
+              <div>
+                <h2>Study with a friend</h2>
+                {off ? <p>It isn't switched on yet. Try it now with a pretend friend named Sam. It all stays on this Mac, except what Milo is asked.</p> : <p>The same board, live. You get a code to send.</p>}
+                {off ? <button className="bx-go" disabled={busy} onClick={() => pretend(true)}>Try it with Sam</button> : <button className="bx-go" disabled={busy || !cls.trim()} onClick={() => (setMode("start"), setNote(""))}>Start and get a code</button>}
+              </div>
+            </article>
+          </div>
+          {all.length > 0 && (
+            <section className="bs" aria-label="Your rooms">
+              <h2>Your rooms</h2>
+              {all.map((x) => (
+                <button key={`${x.own} ${x.id}`} className="bs-row" data-class="" data-hot={x.hot ? "" : undefined} onClick={() => enter(x.id, x.own ? "own" : undefined)}>
+                  <Tile k={x.own ? "solo" : "duo"} />
+                  <b>{x.title}</b>
+                  <span>{x.who}</span>
+                  <i>{x.className}</i>
+                  <em>{x.at ? day(x.at) : ""}</em>
                 </button>
               ))}
             </section>
           )}
         </>
       )}
-      {note && <p className="bx-problem" role="alert">{note}</p>}
+      {mode === "start" && (
+        <form
+          className="bx-work bx-form"
+          aria-label="Start a room"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run<{ id: string }>({ do: "create", className: cls, topic, name: who }).then((r) => r && (setMode(""), enter(r.id, "invite")));
+          }}
+        >
+          <h2>{typed ? "A room for the two of you" : `A room for ${cls}`}</h2>
+          {typed && (
+            <>
+              <label htmlFor="bx-cls">Which class?</label>
+              <input id="bx-cls" value={cls} maxLength={120} autoComplete="off" onChange={(e) => setCls(e.target.value)} />
+            </>
+          )}
+          <label htmlFor="bx-topic">What are you working on? (you can skip this)</label>
+          <input id="bx-topic" value={topic} maxLength={200} placeholder="Exam 2, or our group project" autoComplete="off" onChange={(e) => setTopic(e.target.value)} />
+          {nameBox}
+          <p className="bx-sub">{WHAT_THEY_SEE}</p>
+          <footer>
+            <button className="bx-go" disabled={busy || !cls.trim() || !who.trim()}>Open the room</button>
+            <button type="button" className="bx-link" onClick={() => setMode("")}>Cancel</button>
+          </footer>
+        </form>
+      )}
+      {mode === "code" && seen && (
+        <form
+          className="bx-work bx-form"
+          aria-label="Join a friend"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run<{ id: string }>({ do: "join", code, name: who, seen }).then((r) => r && (setMode(""), setSeen(null), setCode(""), enter(r.id)));
+          }}
+        >
+          <h2>{seen.friend} invited you</h2>
+          <p className="bx-sub">{[seen.className, seen.topic].filter(Boolean).join(" · ")}</p>
+          {nameBox}
+          <p className="bx-sub">{WHAT_THEY_SEE}</p>
+          <footer>
+            <button className="bx-go" disabled={busy || !who.trim()}>Join</button>
+            <button type="button" className="bx-link" onClick={() => (setMode(""), setSeen(null))}>Cancel</button>
+          </footer>
+        </form>
+      )}
+      {note && mode !== "" && <p className="bx-problem" role="alert">{note}</p>}
     </div>
   );
 }

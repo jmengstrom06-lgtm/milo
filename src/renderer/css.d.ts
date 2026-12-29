@@ -5,3 +5,9 @@ declare module "*.webp" {
   const url: string;
   export default url;
 }
+
+declare module "*.webp?inline" {
+  /** the picture itself, as a data: address */
+  const src: string;
+  export default src;
+}

@@ -274,7 +274,6 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
   };
   return (
     <div className="bx-page bx-voice">
-      <h1>Write Like Me</h1>
       <p className="bx-sub">{v.samples.length ? "Milo uses this when he writes papers, posts and edits for you." : "Show Milo how you sound. He'll write that way."}</p>
 
       {talk ? (

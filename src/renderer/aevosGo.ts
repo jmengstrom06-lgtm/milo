@@ -68,7 +68,8 @@ const HOME = new RegExp(`^(?:(?:the|my|your) )?${AEVOS}(?: (?:app|window|page|sc
 const IN_AEVOS = new RegExp(`\\s+(?:in|on|inside|from|of) (?:the |my |your )?${AEVOS}$`);
 const WAIT = /^(?:(?:just )?(?:wait|stay|stop|stand by|hang(?: on| out)?|hold(?: on)?|chill)(?: right)?(?: (?:there|here|for me|for me there|until i(?:'m| am) (?:ready|back|there)|till i(?:'m| am) (?:ready|back|there)|(?:for|on) me))*|be ready(?: for me)?|(?:i'?ll|i will) (?:type|take it from there|write it|do the rest|be right (?:there|back))|that'?s (?:it|all)|(?:the |my )?project|(?:the |my )?class)$/;
 const PAGES: [RegExp, AevosPlace][] = [
-  [/^(?:(?:the|my|your) )?(?:friends(?: page| tab)?|open screens?(?: page)?|(?:study )?screens(?: page| tab)?|study rooms?)$/, "friends"],
+  [/^(?:(?:the|my|your) )?(?:friends(?: page| tab)?|open screens?(?: page)?|(?:study )?screens(?: page| tab)?|study rooms?(?: page| tab)?|rooms (?:page|tab))$/, "friends"],
+  [/^my rooms$/, "friends"],
   [/^(?:(?:the|my|your) )?library(?: page| tab)?$|^(?:all )?my (?:past |old )?chats$/, "library"],
   [/^(?:the |my |your )?(?:week|weekly plan|week plan|week page)$/, "week"],
   [/^(?:the |my |your )?(?:all (?:the |my |your |of the )?tools|tools page|all tools page)$/, "tools"],
@@ -80,7 +81,7 @@ const CHAT = "(?:chats?|conversations?)";
 const ALONE = "(?:just me|by myself|on my own|alone|for (?:just )?me|for myself)";
 const NEW_CHAT = new RegExp(`^(?:(?:a|an|the|my) )?(?:(?:brand )?new|fresh|blank|empty|another) ${CHAT}$|^(?:a |an )?${CHAT}$`);
 const LAST_CHAT = new RegExp(`^(?:(?:the|my|our) )?(?:very )?(?:last|latest|most recent|newest|previous) ${CHAT}$`);
-const SCREEN = new RegExp(`^(?:(?:the|my|a|an) )?(?:(?:new|own|open|blank|study|solo|private) )*(?:screen|white ?board|board)(?: ${ALONE})?$`);
+const SCREEN = new RegExp(`^(?:(?:the|my|a|an) )?(?:(?:new|own|open|blank|study|solo|private) )*(?:screen|white ?board|board|room)(?: ${ALONE})?$`);
 const ABOUT = new RegExp(`\\b((?:(?:the|my|that|our) )?(?:(?:last|old|past) )?${CHAT}) (?:about|on|called|named|titled|where we (?:talked|did|went) (?:about|over|through)?|with) (.{2,80})$`);
 const IN = /^(.+?) (?:in|for|under|inside|within|on) (?:the |my |our )?(.{2,80})$/;
 /** Another request inside what is meant to be a name: not ours to read here. */
@@ -124,14 +125,14 @@ function step(raw: string, classes: GoClass[], names: Map<string, string>, o: { 
   const alone = x.replace(new RegExp(` ${ALONE}$`), "");
   const m = alone.match(IN);
   if (m) {
-    const w = what(m[1]) ?? (SCREEN.test(m[1]) || (alone !== x && /screen|board/.test(m[1])) ? { place: "screen" as const } : /^(?:the |my )?chats?$/.test(m[1]) ? { place: "chat" as const } : null);
+    const w = what(m[1]) ?? (SCREEN.test(m[1]) || (alone !== x && /screen|board|room/.test(m[1])) ? { place: "screen" as const } : /^(?:the |my )?chats?$/.test(m[1]) ? { place: "chat" as const } : null);
     const c = w && cls(m[2]);
     if (w && c) return { ...w, cls: c };
   }
   // "the criminal justice chat", "my last criminal justice chat", "my criminal justice screen"
-  const of = x.match(new RegExp(`^(?:(?:the|my|our|a|an) )?((?:new|fresh|last|latest|most recent) )?(.+?) (${CHAT}|(?:open )?screen)$`));
+  const of = x.match(new RegExp(`^(?:(?:the|my|our|a|an) )?((?:new|fresh|last|latest|most recent) )?(.+?) (${CHAT}|(?:open )?screen|study room)$`));
   const ofCls = of && cls(of[2]);
-  if (of && ofCls) return /screen/.test(of[3]) ? { place: "screen", cls: ofCls } : /new|fresh/.test(of[1] ?? "") ? { place: "new_chat", cls: ofCls } : { place: "chat", cls: ofCls, ...(of[1] ? { chat: "last" } : {}) };
+  if (of && ofCls) return /screen|room/.test(of[3]) ? { place: "screen", cls: ofCls } : /new|fresh/.test(of[1] ?? "") ? { place: "new_chat", cls: ofCls } : { place: "chat", cls: ofCls, ...(of[1] ? { chat: "last" } : {}) };
   // the class itself
   if (OPENS_ONLY.test(verb)) return null;
   const c = cls(x);
@@ -215,7 +216,7 @@ const short = (s: string, n = 44) => (s.length <= n ? s : `${s.slice(0, n).repla
 const listed = (l: string[]) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} or ${l[l.length - 1]}`);
 const PAGE_SAYS: Partial<Record<AevosPlace, string>> = {
   home: "Aevos is open.",
-  friends: "Here are your screens.",
+  friends: "Here are your study rooms.",
   library: "Here's your Library.",
   week: "Here's your week.",
   tools: "Here are all the tools.",
@@ -240,7 +241,7 @@ export function resolveGo(go: AevosGo, d: { classes: GoClass[]; chats: PastChat[
   const at = cls ? { classId: cls.id } : {};
   if (go.place === "class") return cls ? { ok: true, to: { place: "class", ...at }, say: `Here's ${cls.name}.` } : { ok: false, ask: d.classes.length ? "Which class?" : "You don't have any classes in Aevos yet.", options: d.classes.slice(0, 3).map((c) => ({ label: short(c.name, 40), go: { place: "class", cls: c.name } })) };
   if (go.place === "new_chat") return { ok: true, to: { place: "new_chat", ...at }, say: cls ? `New chat in ${cls.name}. Go ahead.` : "New chat. Go ahead." };
-  if (go.place === "screen") return cls ? { ok: true, to: { place: "screen", ...at }, say: `Your ${cls.name} screen is up.` } : { ok: false, ask: d.classes.length ? "A screen for which class?" : "You don't have any classes in Aevos yet.", options: d.classes.slice(0, 3).map((c) => ({ label: short(c.name, 40), go: { place: "screen", cls: c.name } })) };
+  if (go.place === "screen") return cls ? { ok: true, to: { place: "screen", ...at }, say: `Your ${cls.name} study room is up.` } : { ok: false, ask: d.classes.length ? "A study room for which class?" : "You don't have any classes in Aevos yet.", options: d.classes.slice(0, 3).map((c) => ({ label: short(c.name, 40), go: { place: "screen", cls: c.name } })) };
   // a past chat
   const all = newest(cls ? d.chats.filter((c) => classOfChat(c, d.classes) === cls!.id) : d.chats).filter((c) => c.messages.length);
   const open = (c: PastChat): Resolved => ({ ok: true, to: { place: "chat", chatId: c.id }, say: "Here's that chat." });

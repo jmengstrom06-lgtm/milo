@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { classNamed, findRows, keepPapers, noteParts, noteWords, picLine, readMade, rowsOf, textOf, whatOf, type Shelf } from "../src/renderer/home/base/madeList";
 import { ownWords, whole } from "../src/renderer/home/base/chats";
-import { inOrder, whenDue } from "../src/renderer/home/base/ClassHome";
+import { inOrder, whenDue } from "../src/renderer/home/base/ClassTop";
 import { daysOf } from "../src/renderer/home/base/WeekDays";
 import { FIRST } from "../src/renderer/home/base/BoardTools";
 
@@ -36,7 +36,7 @@ describe("rowsOf", () => {
   });
   it("names them in plain words", () => {
     const what = Object.fromEntries(rows.map((r) => [r.key, r.what]));
-    expect(what).toMatchObject({ "item i1": "Graph", "note n1": "Study guide", "item i2": "1 card", "screen r2": "Screen with Ana", "paper a1": "Google Doc" });
+    expect(what).toMatchObject({ "item i1": "Graph", "note n1": "Study guide", "item i2": "1 card", "screen r2": "Study room with Ana", "paper a1": "Google Doc" });
     expect(rows.find((r) => r.id === "i2")!.title).toBe("Cells");
   });
   it("finds by name, class, words inside and chat hits, the name first", () => {

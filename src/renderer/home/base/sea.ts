@@ -1,12 +1,15 @@
 // Draws the Horizon (seaShader.ts) and the words in its water. One canvas behind everything on Home base.
 import type { SeaWord } from "./data";
 import { SEA_FRAG, SEA_VERT } from "./seaShader";
+// (inside the page, not beside it: a picture from a file can't be drawn on by the graphics card in the packaged app)
+import haze from "../../assets/sky/haze.webp?inline";
+import nebula from "../../assets/sky/nebula.webp?inline";
 
 const TW = 4096;
 const ROWS = 64;
 const RH = 32;
 const FONT = '500 18px "Instrument Sans", system-ui, sans-serif';
-export type SeaFrame = { t: number; horizon: number; x: number; glow: number; dim: number; ripple: number; mouse: { x: number; y: number }; dt: number };
+export type SeaFrame = { /** how much sky: 1 on Home and in a class, less behind a page of words */ sky: number; /** the nebula: 0 = Home's, 1 = a class's, null = none here */ nebula: 0 | 1 | null; t: number; horizon: number; x: number; glow: number; dim: number; ripple: number; mouse: { x: number; y: number }; dt: number };
 export type Sea = { resize(w: number, h: number): void; words(list: SeaWord[]): void; light(k: string | null): void; draw(f: SeaFrame): void; busy(): boolean; dispose(): void };
 
 /** null = no WebGL2 here: the page keeps its plain dark background */
@@ -89,6 +92,29 @@ export function createSea(canvas: HTMLCanvasElement): Sea | null {
       }
     }
   };
+  // the sky's two pictures: they fade in once they are read
+  const sky = [gl.createTexture()!, gl.createTexture()!];
+  let ready = 0, shown = 0, which: 0 | 1 = 0, gone = false;
+  [nebula, haze].forEach((src, i) => {
+    gl.activeTexture(gl.TEXTURE2 + i);
+    gl.bindTexture(gl.TEXTURE_2D, sky[i]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0]));
+    const im = new Image();
+    im.onload = () => {
+      if (gone) return;
+      gl.activeTexture(gl.TEXTURE2 + i);
+      gl.bindTexture(gl.TEXTURE_2D, sky[i]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      ready++;
+    };
+    im.src = src;
+  });
+  gl.uniform1i(u("N"), 2);
+  gl.uniform1i(u("Z"), 3);
   gl.uniform1i(u("A"), 0);
   gl.uniform1i(u("B"), 1);
   seed = 11;
@@ -124,14 +150,23 @@ export function createSea(canvas: HTMLCanvasElement): Sea | null {
       mix = Math.min(1, mix + f.dt * 2.2);
       gl.uniform2f(u("uR"), canvas.width, canvas.height);
       gl.uniform2f(u("uM"), f.mouse.x, f.mouse.y);
-      const set: [string, number][] = [["uD", canvas.width / W], ["uT", f.t], ["uH", f.horizon], ["uX", f.x], ["uG", f.glow], ["uDim", f.dim], ["uV", f.ripple], ["uMix", cur ? mix : 1 - mix]];
+      // the nebula: one at a time, so it fades where it was before it comes up somewhere else
+      const want = ready >= 2 && f.nebula !== null && f.nebula === which ? 1 : 0;
+      shown += (want - shown) * Math.min(1, f.dt * 3.2);
+      if (Math.abs(want - shown) < 0.004) shown = want;
+      if (!shown && f.nebula !== null) which = f.nebula;
+      const wide = Math.max(300, Math.min(720, W * 0.43, f.horizon * 1.6));
+      gl.uniform4f(u("uN"), which ? Math.max(wide * (W < 1000 ? 0.24 : 0.4), W * (W < 1000 ? 0.13 : 0.18)) : Math.min(W - wide * 0.4, W * 0.815), f.horizon * (which ? 0.46 : 0.37), wide, wide * 0.72);
+      gl.uniform2f(u("uK"), shown, which);
+      const set: [string, number][] = [["uS", f.sky], ["uD", canvas.width / W], ["uT", f.t], ["uH", f.horizon], ["uX", f.x], ["uG", f.glow], ["uDim", f.dim], ["uV", f.ripple], ["uMix", cur ? mix : 1 - mix]];
       for (const [k, v] of set) gl.uniform1f(u(k), v);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    busy: () => mix < 1,
+    busy: () => mix < 1 || (shown > 0 && shown < 1),
     dispose() {
       window.clearTimeout(lightIn);
-      tex.forEach((t) => gl.deleteTexture(t));
+      gone = true;
+      [...tex, ...sky].forEach((t) => gl.deleteTexture(t));
       gl.deleteProgram(prog);
     },
   };

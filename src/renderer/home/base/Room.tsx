@@ -71,9 +71,9 @@ export class RoomGuard extends Component<{ children: ReactNode; /** my own scree
     if (!this.state.broke) return this.props.children;
     return (
       <div className="bx-page bx-friends">
-        <p className="bx-problem" role="alert">Something on this screen can't be shown.</p>
+        <p className="bx-problem" role="alert">Something on this board can't be shown.</p>
         <footer className="bx-foot">
-          <button className="bx-go" onClick={this.props.onList}>Back to my screens</button>
+          <button className="bx-go" onClick={this.props.onList}>Back to my rooms</button>
           {!this.props.alone && <button className="bx-link" onClick={() => window.confirm("Leave this room for good?") && this.props.onLeave()}>Leave this room</button>}
         </footer>
       </div>
@@ -102,7 +102,7 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
   const time = c && left(c.until, now), shown = c && `${c.code.slice(0, 3)}-${c.code.slice(3)}`;
   return (
     <section className="bx-work bx-code" aria-label="Your code">
-      <p className="bx-sub">Send this to {friend || "your friend"}. They press Screens, then Enter a code.</p>
+      <p className="bx-sub">Send this to {friend || "your friend"}. They open Study Rooms and put it in Join a friend.</p>
       {time ? (
         <>
           <strong aria-label={`Code ${c!.code.split("").join(" ")}`}>{shown}</strong>
@@ -594,7 +594,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
   useEffect(() => {
     if (!up || !job || TAKEN.has(job.id)) return;
     TAKEN.add(job.id);
-    if (!seenR.current!.alone || Date.now() - job.id > 60_000) return onJob?.({ id: job.id, ok: false, say: "I couldn't put that on your screen. Ask me once more." }); // (only ever on their own, and never one from a while ago)
+    if (!seenR.current!.alone || Date.now() - job.id > 60_000) return onJob?.({ id: job.id, ok: false, say: "I couldn't put that in your room. Ask me once more." }); // (only ever on their own, and never one from a while ago)
     void runJob.current(job);
   }, [up, job?.id]);
   const ends = r ? timerEnd(r.things, clock) : null, ran = useRef(0);
@@ -766,14 +766,14 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     const stopped = () => j.id <= jobStop.at;
     const over = (ok: boolean, say: string, saved = false) => {
       if (stopped() && !saved) return;
-      if (!live.current && !saved) (ok = false), (say = `You left your screen before I was done. Go back to it to see what came up.${j.keep ? " If it isn't in your notes, say “save it to my notes” there." : ""}`);
+      if (!live.current && !saved) (ok = false), (say = `You left your room before I was done. Go back to it to see what came up.${j.keep ? " If it isn't in your notes, say “save it to my notes” there." : ""}`);
       if (ok && j.keep) flash(say);
       else if (!ok) setNote(say);
       if (j.friend && ok) setPanel(alone ? { k: "invite" } : null);
       onJob?.({ id: j.id, ok, say });
     };
     const cls = r.className;
-    if (j.k === "words") return bring(j.title, j.text), over(true, "It's on your screen.");
+    if (j.k === "words") return bring(j.title, j.text), over(true, "It's in your study room.");
     if (j.k === "put") {
       const m = j.made;
       if (m.app === "note") {
@@ -783,15 +783,15 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
         let missing = 0, up = noteWords(n.body) ? 1 : 0;
         for (const p of noteParts(n.body)) if ("pic" in p) (await putPicture(p.pic)) ? up++ : missing++;
         if (!up) return over(false, "I couldn't put that one up. Its picture isn't in your Library any more.");
-        return over(true, missing ? "The words are on your screen. A picture in it couldn't be found." : "It's on your screen.");
+        return over(true, missing ? "The words are in your study room. A picture in it couldn't be found." : "It's in your study room.");
       }
-      if (m.app === "sketch") return (await putPicture(m.id)) ? over(true, "It's on your screen.") : over(false, "I couldn't put that picture up.");
+      if (m.app === "sketch") return (await putPicture(m.id)) ? over(true, "It's in your study room.") : over(false, "I couldn't put that picture up.");
       const it = (await M.lib.list({ classId: "all", app: m.app }).catch(() => [])).find((x) => x.id === m.id);
       if (!it) return over(false, "I couldn't find that one.");
-      if (m.app === "study" && (await act("add", { do: "share", id: `s:${m.id}` }))) return over(true, "It's on your screen.");
+      if (m.app === "study" && (await act("add", { do: "share", id: `s:${m.id}` }))) return over(true, "It's in your study room.");
       setNote("");
       bring(it.title, wordsOf(m.app, it.data));
-      return over(true, "It's on your screen.");
+      return over(true, "It's in your study room.");
     }
     /** What came up, into the notes: the words, and a picture of it. */
     const toNotes = async (l: Thing[], said: string, fallback: string) => {
@@ -806,8 +806,8 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     if (j.how === "keep") {
       // what he showed last, or all of it when he showed nothing
       const l = syncRef.current.list, last = l.filter((t) => t.who === "milo" && t.m).at(-1)?.m?.batch, some = last ? l.filter((t) => t.m?.batch === last) : l.filter((t) => t.data.t !== "card");
-      if (!some.length) return over(false, "There's nothing on the screen to save yet.");
-      const n = await toNotes(some, last ? seenR.current!.lines.filter((x) => x.who === "milo").at(-1)?.body ?? "" : "", r.topic || `${cls} screen`);
+      if (!some.length) return over(false, "There's nothing on the board to save yet.");
+      const n = await toNotes(some, last ? seenR.current!.lines.filter((x) => x.who === "milo").at(-1)?.body ?? "" : "", r.topic || `${cls} board`);
       return over(!!n, n ? (n.bare ? `I saved the words to ${notes}, but not the picture.` : `Saved to ${notes}.`) : "I couldn't save it. Try again.", !!n);
     }
     if (paused) return over(false, "I'm paused right now.");
@@ -815,25 +815,25 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     if (j.how === "ask" || j.how === "teach") {
       // (one answer at a time: the last one may still be coming up)
       for (let i = 0; i < 40 && doing.current.has("milo"); i++) await new Promise((go) => setTimeout(go, 500));
-      if (!(await act("say", { do: "say", text: `Milo, ${j.text}` }))) return over(false, "I couldn't do that on the screen. Try again.");
+      if (!(await act("say", { do: "say", text: `Milo, ${j.text}` }))) return over(false, "I couldn't do that on the board. Try again.");
       const lines = seenR.current!.lines.length;
       await milo(j.how);
       const said = seenR.current!.lines.slice(lines).filter((l) => l.who === "milo").at(-1)?.body ?? "";
       const l = await newOnes(had);
-      if (!said && !l.length) return over(false, "I couldn't do that on the screen. Try again.");
-      if (!j.keep) return over(true, l.length ? "It's on your screen." : said);
+      if (!said && !l.length) return over(false, "I couldn't do that on the board. Try again.");
+      if (!j.keep) return over(true, l.length ? "It's in your study room." : said);
       const n = await toNotes(l, said, j.text);
-      return over(true, n ? (n.bare ? `It's on your screen. I saved the words in ${notes}, but not the picture.` : `It's on your screen, and saved in ${notes}.`) : "It's on your screen, but I couldn't save it to your notes. Try again.", !!n);
+      return over(true, n ? (n.bare ? `It's in your study room. I saved the words in ${notes}, but not the picture.` : `It's in your study room, and saved in ${notes}.`) : "It's in your study room, but I couldn't save it to your notes. Try again.", !!n);
     }
     const kind = j.how, ok = await act("make", { do: "make", kind: kind === "any" ? "guide" : kind, text: j.text, from: wordsHere().slice(0, 40_000), alone, className: cls, topic: r.topic });
     const t = seenR.current!.things.find((x) => !things.has(x.id));
     if (!ok || !t) return over(false, "I couldn't make that just now. Try again.");
-    if (!j.keep) return over(true, `${t.title} is on your screen.`);
+    if (!j.keep) return over(true, `${t.title} is in your study room.`);
     const cards = (Array.isArray(t.data.cards) ? t.data.cards : []) as { front?: string; back?: string }[], qs = (Array.isArray(t.data.questions) ? t.data.questions : []) as { q?: string; options?: string[] }[];
     const text = String(t.data.text ?? "") || cards.map((c) => `- ${c.front}: ${c.back}`).join("\n") || qs.map((x, i) => `${i + 1}. ${x.q}\n${(x.options ?? []).map((o) => `- ${o}`).join("\n")}`).join("\n\n");
     if (stopped() || !live.current) return over(true, "");
     const n = await keepAsNote(M, { title: t.title, className: classId ? cls : "", text });
-    over(true, n ? `It's on your screen, and saved in ${notes}.` : "It's on your screen, but I couldn't save it to your notes. Try again.", !!n);
+    over(true, n ? `It's in your study room, and saved in ${notes}.` : "It's in your study room, but I couldn't save it to your notes. Try again.", !!n);
   };
   const putPicture = async (libId: string): Promise<boolean> => {
     const it = (await M.lib.list({ classId: "all", app: "sketch" }).catch(() => [])).find((x) => x.id === libId), p = it && (await pictureFrom(it.data as Sketch));
@@ -860,11 +860,11 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
     if (u === "timer") return void act("add", { do: "mark", mark: "timer", minutes: 25 });
     if (u === "keep") {
       const text = wordsHere();
-      return void (text ? act("keep", { do: "keep", title: `${r.topic || r.className}: our screen`, className: r.className, text }).then((ok) => ok && flash("Saved to your Library")) : setNote("There are no words on the screen yet."));
+      return void (text ? act("keep", { do: "keep", title: `${r.topic || r.className}: our board`, className: r.className, text }).then((ok) => ok && flash("Saved to your Library")) : setNote("There are no words on the board yet."));
     }
     if (u === "copy") {
       const l = sync.list, b = l.map((t) => boundsOf(t.data));
-      if (!l.length) return setNote("There's nothing on the screen yet.");
+      if (!l.length) return setNote("There's nothing on the board yet.");
       const x = Math.min(...b.map((q) => q.x)) - 30, y = Math.min(...b.map((q) => q.y)) - 30, a = { x, y, w: Math.max(...b.map((q) => q.x + q.w)) + 30 - x, h: Math.max(...b.map((q) => q.y + q.h)) + 30 - y };
       return void pictureOf(l, a, 2000, "image/png").then((src) => blobOf(src!)).then((blob) => navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])).then(() => flash("Copied. Paste it anywhere"), () => setNote("I couldn't copy it."));
     }
@@ -890,7 +890,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
             <h2>{isTeach(t) ? topicOf(t) : t.title}</h2>
             <p className="bx-sub">{isTeach(t) ? "Teaching each other" : t.data.memory === true ? `From ${new Date(t.at).toLocaleDateString("en-US", { month: "long", day: "numeric" })}` : alone ? KINDS[t.kind] ?? "" : `${KINDS[t.kind] ?? "Something"} from ${t.mine ? "you" : t.by}`}</p>
           </div>
-          {t.mine && <button className="bx-ic" aria-label="Take it off the screen" title="Take it off" disabled={now.has("take")} onClick={() => takeOff(t.id)}><Icon k="x" size={16} /></button>}
+          {t.mine && <button className="bx-ic" aria-label="Take it off the board" title="Take it off" disabled={now.has("take")} onClick={() => takeOff(t.id)}><Icon k="x" size={16} /></button>}
         </header>
         {isTeach(t) ? (
           <Teach key={`${t.id}${teaching(t, r.things).step}`} desk={desk} left={left2} t={t} r={r} now={now} paused={paused} act={act} onCheck={() => void milo("check", t.id)} onNext={() => setPanel({ k: "teach" })} />
@@ -916,7 +916,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
   const takeOff = (item: string) => {
     const t = r.things.find((x) => x.id === item), c = cardOf(item);
     if (t && !t.mine) return setNote(`Only ${t.by} can take that off.`);
-    if (!window.confirm(alone ? "Take this off your screen?" : "Take this off the screen for both of you?")) return;
+    if (!window.confirm(alone ? "Take this off your board?" : "Take this off the board for both of you?")) return;
     void act("take", { do: "take", item }).then((ok) => ok && c && syncRef.current.drop(c.id));
   };
   const bring = (title: string, all: string) => {
@@ -971,12 +971,12 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       return (
         <div className="bx-form">
           <h2>Study this with a friend</h2>
-          <p className="bx-sub">You get a code to send. This screen stays yours: the two of you get your own.</p>
+          <p className="bx-sub">You get a code to send. This room stays yours: the two of you get your own.</p>
           <footer>
             <button className="bx-go" disabled={bringing} onClick={() => void invite(true)}>Bring what's on it</button>
             <button className="bx-quiet" disabled={bringing} onClick={() => void invite(false)}>Start clean</button>
           </footer>
-          <p className="bx-sub">If you bring it, your friend sees everything that's on this screen now.</p>
+          <p className="bx-sub">If you bring it, your friend sees everything that's on this board now.</p>
         </div>
       );
     if (panel.k === "topic") {
@@ -1001,7 +1001,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
         <div className="bx-form">
           {both && !alone && milos}
           <h2>{both ? (alone ? "Two Milos teach it" : "Both Milos teach it") : "Milo teaches it"}</h2>
-          <p className="bx-sub">{both ? "They take turns on the screen: one shows, the other asks what you'd ask. Then it's your turn." : "Step by step, on the screen. You can stop and ask any time."}</p>
+          <p className="bx-sub">{both ? "They take turns on the board: one shows, the other asks what you'd ask. Then it's your turn." : "Step by step, on the board. You can stop and ask any time."}</p>
           <label htmlFor="bx-topicq">What should it be about?</label>
           <input id="bx-topicq" autoFocus maxLength={200} value={about} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && void go()} />
           <footer><button className="bx-go" disabled={!about.trim() || thinking || paused} onClick={() => void go()}>{alone ? "Teach me" : "Teach us"}</button></footer>
@@ -1015,7 +1015,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
         <h2>{m.title}</h2>
         <p className="bx-sub">{m.hint}</p>
         <label htmlFor="bx-about">{m.ask}</label>
-        {big ? <textarea id="bx-about" autoFocus rows={6} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={panel.kind === "any" ? "" : wordsHere() ? "Leave it empty to use what's on the screen" : r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !stop && void makeIt(panel.kind)} />}
+        {big ? <textarea id="bx-about" autoFocus rows={6} maxLength={8000} value={about} onChange={(e) => setAbout(e.target.value)} /> : <input id="bx-about" autoFocus maxLength={300} value={about} placeholder={panel.kind === "any" ? "" : wordsHere() ? "Leave it empty to use what's on the board" : r.topic || "Chapter 4, supply and demand"} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !stop && void makeIt(panel.kind)} />}
         <footer><button className="bx-go" disabled={stop} onClick={() => void makeIt(panel.kind)}>{big && adding ? "Putting it up" : !big && making ? "Milo is making it" : m.go}</button></footer>
       </div>
     );
@@ -1049,10 +1049,10 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
                 <button
                   onClick={() => {
                     setMenu(false);
-                    if (window.confirm(alone ? "Delete this screen and everything on it? This can't be undone." : friend ? `Leave this room? ${friend} keeps it, and you can't come back in.` : "Leave this room? Everything in it is deleted.")) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
+                    if (window.confirm(alone ? "Delete this room and everything in it? This can't be undone." : friend ? `Leave this room? ${friend} keeps it, and you can't come back in.` : "Leave this room? Everything in it is deleted.")) void act("leave", { do: "leave" }).then((ok) => ok && gone.current(""));
                   }}
                 >
-                  {alone ? "Delete this screen" : "Leave the room"}
+                  {alone ? "Delete this room" : "Leave the room"}
                 </button>
                 {r.creator && friend && <button onClick={() => (setMenu(false), window.confirm(`Delete this room for you and ${friend}? This can't be undone.`) && void act("leave", { do: "close" }).then((ok) => ok && gone.current("")))}>Delete it for both</button>}
               </span>
@@ -1105,7 +1105,7 @@ export function Room({ M, id, paused, job, onJob, onHere, chats, classes, start,
       )}
       {sync.ready && !sync.list.length && !panel && pick.kind === "move" && (
         <div className="br-empty">
-          <h2>{memory ? "Welcome back" : friend ? `This screen is yours and ${friend}'s` : left2 ? "Your friend left. The screen is still yours." : "Your screen"}</h2>
+          <h2>{memory ? "Welcome back" : friend ? `This board is yours and ${friend}'s` : left2 ? "Your friend left. The board is still yours." : "Your board"}</h2>
           <p>Draw, write, drop in a file, or ask Milo to show you something.</p>
           <div>
             <button onClick={() => use("picture")}>Add a file</button>

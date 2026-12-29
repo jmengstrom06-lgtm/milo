@@ -531,7 +531,8 @@ async function main() {
     });
     let home = await newHome();
     await home.locator(".bx-side").getByText(CLASS).first().click({ timeout: 15000 });
-    await home.locator(".bx-tools button").first().click();
+    await home.getByRole("button", { name: "Tools", exact: true }).click(); // (in a class the tools are in the message box)
+    await home.locator(".bt-all2 nav button", { hasText: "Solve" }).click();
     await home.getByText("Snap and Solve").first().click({ timeout: 5000 });
     // home steps aside, the box is drawn over the screen
     const go = o.getByRole("button", { name: "Look here" }).first();
@@ -577,9 +578,15 @@ async function main() {
     await h.locator("#bx-ask").fill("what is this about?");
     await h.locator("#bx-ask").press("Enter");
     await h.locator(".bx-files [data-kept]").waitFor({ timeout: 20000 });
+    // Search looks inside it
+    await h.keyboard.press("Meta+k");
+    await h.locator("#bq-q").fill("elasticity");
+    await h.locator(".bq-row", { hasText: "Chapter 4" }).filter({ hasText: "Page 1" }).first().waitFor({ timeout: 10000 });
+    await h.keyboard.press("Escape");
     // then on a screen of my own
     await h.locator(".bx-side").getByText(CLASS).first().click();
-    await h.getByRole("button", { name: "Open my screen" }).click();
+    await h.locator(".bc-all > .bp-b").click();
+    await h.getByRole("button", { name: "Open a study room" }).click();
     await h.locator(".br-bar input[type=file]").waitFor({ state: "attached", timeout: 10000 });
     await h.locator(".br-bar input[type=file]").setInputFiles(file);
     await h.locator(".bf-pages img").first().waitFor({ timeout: 20000 });
@@ -590,8 +597,8 @@ async function main() {
     if (wide < 600) throw new Error(`the page came out ${wide} wide`);
     await shot("own-screen");
     await h.getByRole("button", { name: "Back", exact: true }).click();
-    await h.locator(".bx-side").getByText("Screens").click();
-    await h.locator('section[aria-label="Your screens"] button').first().click({ timeout: 8000 });
+    await h.locator(".bx-side").getByText("Study Rooms").click();
+    await h.locator('section[aria-label="Your rooms"] button').first().click({ timeout: 8000 });
     await h.locator(".bb-img").waitFor({ timeout: 10000 });
     await h.getByRole("button", { name: "Back", exact: true }).click();
     await h.close();
@@ -607,7 +614,7 @@ async function main() {
     await sleep(500);
     const hits = stub.hits.length;
     const tell = (t: string) => o.evaluate((x) => (window as unknown as { milo: { home: { route: (t: string) => void } } }).milo.home.route(x), t);
-    const at = (place: string, title?: string) => h.locator(`.hb--base[data-place="${place}"]`, title ? { has: h.locator(".bx-crumb", { hasText: title }) } : undefined).waitFor({ timeout: 15000 });
+    const at = (place: string, title?: string) => h.locator(`.hb--base[data-place="${place}"]`, title ? { has: h.locator(".bx-side .bx-n[aria-current]", { hasText: title }) } : undefined).waitFor({ timeout: 15000 });
     /** The message box has the cursor. (Asked of the page itself: ":focus" is also false when another window is in front.) */
     const ready = async () => {
       let now = { box: "", front: false };
@@ -726,14 +733,23 @@ async function main() {
     await until("the note from the chat", async () => (await notes()).length === start + 2);
     await shot("make-in-chat");
     if (app!.windows().length !== windows) throw new Error("another window opened over it");
-    // all of it is on the class page, and opens there
+    // all of it is in the class's list, and opens there
     await h.locator(".bx-side").getByText(CLASS).first().click();
+    await h.locator(".bc-all > .bp-b").click();
     const row = h.locator(".bs button", { hasText: "Smoke cell" });
     await row.first().waitFor({ timeout: 10000 });
     if ((await row.count()) < 2) throw new Error("the class page is missing the picture or its note");
     await shot("class-list");
     await row.first().click();
     await h.locator("svg circle").first().waitFor({ timeout: 10000 });
+    // and Search finds it, by the keys alone
+    await h.keyboard.press("Meta+k");
+    await h.locator("#bq-q").fill("smoke cell");
+    await h.locator(".bq-row", { hasText: "Smoke cell" }).first().waitFor({ timeout: 8000 });
+    await shot("search");
+    await h.keyboard.press("Enter");
+    await h.locator(".bq").waitFor({ state: "detached", timeout: 5000 });
+    await h.locator('.hb--base[data-place="library"] .bx-note').waitFor({ timeout: 8000 });
     await h.close();
     return "made on my screen and in the chat, both in my notes for the class, both listed and opened there";
   });
@@ -744,10 +760,11 @@ async function main() {
     h.on("dialog", (d) => void d.accept().catch(() => {}));
     await h.keyboard.press("Escape");
     await h.locator(".bx-side").getByText(CLASS).first().click();
-    await h.locator(".bx-side").getByText("Screens").click();
+    await h.locator(".bx-side").getByText("Study Rooms").click();
+    await h.locator("#bx-cls").selectOption(CLASS);
     await h.getByRole("button", { name: "Try it with Sam" }).click({ timeout: 15000 });
     await h.locator(".bx-pretend").first().waitFor({ timeout: 8000 });
-    await h.locator("#bx-cls").fill(CLASS); // (the form opens by itself)
+    // (the form opens by itself, for that class)
     if (!(await h.locator("#bx-who").inputValue())) await h.locator("#bx-who").fill("Smokey");
     await h.getByRole("button", { name: "Open the room" }).click();
     await h.locator(".br-code").waitFor({ timeout: 10000 }); // (the code is there by itself)

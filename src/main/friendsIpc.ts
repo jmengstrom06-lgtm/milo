@@ -18,6 +18,9 @@ import { makePracticeRoom } from "./practiceRoom";
 import { work } from "./work";
 import { roomPrompt, type RoomHow, type RoomSeen } from "./roomMilo";
 import { chatFiles, filesPrompt } from "./chatFiles";
+import { loadClasses } from "./classes";
+import { classFilesOn, loadIndex } from "./classFiles";
+import { findFiles, whereOf } from "./fileFind";
 import { fileWords } from "./fileWords";
 import { ownScreens } from "./ownScreens";
 import { lastAnswers, recordAnswer } from "./studyStore";
@@ -107,6 +110,16 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
   const practice = makePracticeRoom({ milo });
   const own = () => (screens ??= ownScreens({ dir: () => path.join(app.getPath("userData"), "screens"), milo }));
   const files = chatFiles(() => path.join(app.getPath("userData"), "chat-files"));
+  /** What Search looks through: every file's words, read from the disk at most every 20 seconds, not at every letter. */
+  let looked: { at: number; key: string; l: Parameters<typeof findFiles>[0] } = { at: 0, key: "", l: [] };
+  const searchable = (ids: string[]) => {
+    const on = loadClasses().classes.filter((c) => classFilesOn(c.id)).map((c) => c.id), key = [...on, "|", ...ids].join(" ");
+    if (looked.key === key && Date.now() - looked.at < 20_000) return looked.l;
+    const added = ids.flatMap((id) => files.get(id) ?? []).map((f) => ({ key: `chat ${f.id}`, title: f.title, classId: null, chatFile: f.id, parts: f.parts.map((p) => ({ where: p.label, text: p.text })) }));
+    const ofClass = on.flatMap((c) => (loadIndex(c)?.files ?? []).filter((f) => f.source !== "note").map((f) => ({ key: `${c} ${f.key}`, title: f.title, classId: c, ...(/^https?:/.test(f.url) ? { url: f.url } : {}), parts: f.pieces.map((p) => ({ where: whereOf(p.where), text: p.text })) })));
+    looked = { at: Date.now(), key, l: [...ofClass, ...added] };
+    return looked.l;
+  };
   let pretend = false;
   const doorFile = () => path.join(app.getPath("userData"), "account-friends-test.json");
   const door = friendsOnTest(process.env, app.isPackaged, builtFor()) ? guestDoor(FRIENDS_TEST, { read: () => (fs.existsSync(doorFile()) ? fs.readFileSync(doorFile(), "utf8") : null), write: (s) => fs.writeFileSync(doorFile(), s, { mode: 0o600 }) }) : null;
@@ -121,6 +134,12 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       if (empty) return { ok: true, id: empty.id }; // the empty one from before, not one more
     }
     if (a.do === "screen") return mine.create(text(a.className, 120) || "My screen", text(a.topic, 200), text(need.name(), 40) || "You");
+    if (a.do === "file_find") {
+      const q = text(a.text, 200);
+      if (q.length < 2) return { ok: true, files: [] };
+      const ids = (Array.isArray(a.ids) ? a.ids : []).filter((x): x is string => typeof x === "string").slice(0, 200);
+      return { ok: true, files: findFiles(searchable(ids), q) };
+    }
     if (a.do === "file_drop") return files.drop(a.ids), { ok: true };
     if (a.do === "file_put") {
       const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics });
@@ -149,7 +168,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     if (a.do === "practice") return (pretend = a.on === true), { ok: true };
     if (/^(screens?$|file_)/.test(a.do)) {
       const r = (await alone(a).catch(() => no("failed"))) as { ok?: boolean };
-      if (a.do !== "screens") bb("friends", a.do, { ok: r?.ok !== false });
+      if (a.do !== "screens" && a.do !== "file_find") bb("friends", a.do, { ok: r?.ok !== false });
       return r;
     }
     const isOwn = typeof a.room === "string" && own().has(a.room);

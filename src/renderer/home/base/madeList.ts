@@ -18,7 +18,7 @@ export function readMade(v: unknown): Made | null {
 }
 
 export type Kind = "chat" | "note" | "cards" | "homework" | "picture" | "table" | "paper" | "screen";
-export const KINDS: [Kind, string][] = [["chat", "Chats"], ["note", "Notes"], ["cards", "Cards"], ["homework", "Homework"], ["paper", "Papers"], ["picture", "Pictures"], ["table", "Tables and plans"], ["screen", "Screens"]];
+export const KINDS: [Kind, string][] = [["chat", "Chats"], ["note", "Notes"], ["cards", "Cards"], ["homework", "Homework"], ["paper", "Papers"], ["picture", "Pictures"], ["table", "Tables and plans"], ["screen", "Rooms"]];
 export type Row = { key: string; kind: Kind; id: string; title: string; what: string; classId: string | null; at: number; /** a screen a friend is on */ friend?: string; link?: string; /** the class it was filed under by name, when that class isn't in the list any more */ course?: string; /** what a search looks through */ words: string };
 type Cls = { id: string; name: string };
 type Act = { id: string; at: number; kind: string; title: string; detail?: string; link?: string; undone?: number };
@@ -55,12 +55,12 @@ export function rowsOf(s: Shelf): Row[] {
   const out: Row[] = [];
   for (const c of s.chats) if (c.messages.length) out.push({ key: `chat ${c.id}`, kind: "chat", id: c.id, title: c.title, what: "Chat", classId: classOfChat(c, s.classes), at: c.at, words: "" });
   for (const w of s.work) out.push({ key: `work ${w.id}`, kind: "homework", id: w.id, title: w.title, what: workLine(w), classId: w.classId ?? classNamed(w.course, s.classes), course: w.course, at: w.updated, words: w.lines.map((l) => `${l.label} ${l.answer}`).join(" ") });
-  for (const x of s.notes) out.push({ key: `note ${x.id}`, kind: "note", id: x.id, title: x.title, what: x.kind === "guide" ? "Study guide" : "Note", classId: classNamed(x.course, s.classes), course: x.course === "General" ? "" : x.course, at: x.updated, words: x.body });
+  for (const x of s.notes) out.push({ key: `note ${x.id}`, kind: "note", id: x.id, title: x.title, what: x.kind === "guide" ? "Study guide" : "Note", classId: classNamed(x.course, s.classes), course: x.course === "General" ? "" : x.course, at: x.updated, words: noteWords(x.body) });
   for (const i of s.items) {
     const kind: Kind = i.app === "study" ? "cards" : i.app === "sketch" ? "picture" : "table";
     out.push({ key: `item ${i.id}`, kind, id: i.id, title: i.title.replace(/^Lesson: /, ""), what: whatOf(i.app, i.data), classId: i.classId, at: i.updated, words: textOf(i.app, i.data) });
   }
-  for (const x of s.screens) out.push({ key: `screen ${x.id}`, kind: "screen", id: x.id, title: x.topic || `${x.className} screen`, what: x.friend ? `Screen with ${x.friend}` : "Screen", classId: classNamed(x.className, s.classes), at: Date.parse(x.at) || 0, words: x.className, ...(x.friend ? { friend: x.friend } : {}) });
+  for (const x of s.screens) out.push({ key: `screen ${x.id}`, kind: "screen", id: x.id, title: x.topic || `${x.className} room`, what: x.friend ? `Study room with ${x.friend}` : "Study room", classId: classNamed(x.className, s.classes), at: Date.parse(x.at) || 0, words: `${x.className} screen`, ...(x.friend ? { friend: x.friend } : {}) });
   const seen = new Set(s.notes.flatMap((x) => (x.doc ? [x.doc] : []))); // (a study guide's Doc is that note)
   for (const a of s.acts) {
     const name = a.kind === "doc" && !a.undone && a.link && /^https:\/\/docs\.google\.com\//.test(a.link) ? a.title.match(DOC)?.[1] : null;

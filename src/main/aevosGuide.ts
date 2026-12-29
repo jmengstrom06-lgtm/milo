@@ -121,11 +121,11 @@ export const GUIDE: readonly GuideEntry[] = [
     kinds: ["reading"],
   },
   {
-    id: "screen", name: "Screens, alone or with a friend",
-    what: "One big screen to draw, write and drop files on, with me on it. Use it alone or with one friend (two people, no more). What I make for you can go on it.",
-    how: "Click Screens, then Just me, With a friend (you get a code to send) or Enter a code. A class page has Open my screen. Or say “open my screens”. If it says studying with a friend isn't switched on yet, you can try it with a pretend friend, Sam.",
-    clicks: ["Screens", "Just me", "With a friend", "Enter a code", "Open my screen"], names: ["(?:open |my )?screens", "open screen", "(?:study|work) with (?:a |my )?friends?", "friends? (?:code|room|page|tool)", "invite (?:a |my )?friends?"], words: ["white ?boards?", "study rooms?", "friends?", "shared screen"],
-    tools: ["My screen"], place: "friends",
+    id: "screen", name: "Study Rooms, solo or with a friend",
+    what: "One big board to draw, write and drop notes and files on, with me on it. Go solo or with one friend, live (two people, no more). What I make for you can go on it.",
+    how: "Click Study Rooms, then Open my room, or Start and get a code to send a friend. If a friend sent you one, put it in Join a friend at the top. In a class, click In this class, then Open a study room. Or say “open my study rooms”. If it says studying with a friend isn't switched on yet, you can try it with a pretend friend, Sam.",
+    clicks: ["Study Rooms", "Open my room", "Start and get a code", "Join a friend", "In this class", "Open a study room"], names: ["my study rooms?", "study rooms? (?:work|page|tab|tool|in (?:aevos|milo|here|this app))", "(?:open |my )?screens", "open screen", "(?:study|work) with (?:a |my )?friends?", "friends? (?:code|room|page|tool)", "invite (?:a |my )?friends?"], words: ["white ?boards?", "study rooms?", "friends?", "shared screen"],
+    tools: ["Study room"], place: "friends",
   },
   {
     id: "week", name: "My week",
@@ -163,8 +163,8 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "library", name: "Library",
-    what: "Everything we made, in one list with a search bar: chats, notes, cards, homework, papers, pictures, tables and screens.",
-    how: "Click Library in the sidebar, or say “open my library”. After I make something, say “save it to my notes” or “put it on my screen”.",
+    what: "Everything we made, in one list with a search bar: chats, notes, cards, homework, papers, pictures, tables and study rooms.",
+    how: "Click Library in the sidebar, or say “open my library”. After I make something, say “save it to my notes” or “put it in my study room”.",
     clicks: ["Library"], names: ["(?:past|old) chats", "saved (?:work|notes|homework)", "my library"], words: ["library", "notes"],
     kinds: ["aevos"], place: "library",
   },

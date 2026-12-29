@@ -37,7 +37,7 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
     { name: "Teach me", what: "Step by step", fill: "Teach me ", inClass: "For {c}, teach me " },
     { name: "Summarize this page", what: "The page you have open", say: "Summarize this page" },
     { name: "Quiz me", what: "On the page you have open", say: "Quiz me on this page" },
-    { name: "My screen", what: "Draw and learn with Milo", page: "friends" },
+    { name: "Study room", what: "Draw and learn with Milo", page: "friends" },
     { name: "Listen to my lecture", what: "Notes after class", say: "Listen to my lecture" },
   ],
   Research: [
@@ -53,6 +53,8 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
     { name: "Make a small tool", what: "Like a GPA calculator", fill: "Build me a " },
   ],
 };
+/** Every tool, counted. */
+export const TOOL_COUNT = Object.values(TOOLS).reduce((n, l) => n + l.length, 0);
 /** How many open as cards under the message box. The rest of the room is on one line below them. */
 export const IN_ROOM = 4;
 /** What a tool does when it's clicked: words sent now, or words to finish. In a class, it already knows the class. */

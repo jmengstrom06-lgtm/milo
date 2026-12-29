@@ -10,7 +10,9 @@ import ShelfList from "./Shelf";
 import { Speaking, useDictation, joined } from "./Dictate";
 import { classOfChat, findChats, newest, type PastChat } from "./chats";
 import { type Attached, type ChatFile, Tags } from "./Attach";
-import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, workLine, workText, type Tool, type ToolGroup } from "./data";
+import Deploy from "./Deploy";
+import { useDrop } from "./Drop";
+import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, TOOL_COUNT, workLine, workText, type Tool, type ToolGroup } from "./data";
 
 export type Kind = "together" | "do" | "teach";
 type Item = { title: string; course: string; due: string; due_iso?: string; kind?: string };
@@ -20,12 +22,21 @@ const P: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
   find: (<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" /></>),
   home: <path d="M4 11.500 12 5l8 6.500M6 10v9h12v-9" />,
-  week: (<><rect x="4" y="5.500" width="16" height="14" rx="2.500" /><path d="M4 10h16M8.500 3.500v4M15.500 3.500v4" /></>),
+  week: <path d="M4 6h16v13.500H4zM4 10.500h16M8.5 3.500V7M15.5 3.500V7" />,
+  room: <path d="M3.5 4.500h17V15h-17zM8 19.5 9.6 15M16 19.5 14.4 15M7.5 11.500l2.6-3 2.2 2L16 7" />,
+  solo: (<><circle cx="12" cy="8.5" r="3.5" /><path d="M5 19.500c.8-4 3.3-6 7-6s6.2 2 7 6" /></>),
+  tools: <path d="M4.5 4.500h6v6h-6zM13.5 4.500h6v6h-6zM4.5 13.500h6v6h-6zM16.5 13.500v6M13.5 16.500h6" />,
+  box: <path d="M4 8.500l8-4 8 4v7.500l-8 4-8-4zM4 8.500l8 4 8-4M12 12.500V20" />,
+  down: <path d="M7 10l5 5 5-5" />,
+  pen: <path d="M5 19l1-4L16.5 4.500l3 3L9 18z" />,
+  solve: <path d="M5 7h6M8 4v6M14 7h5.500M5.5 14.500l5 5M10.5 14.500l-5 5M14 15.500h5.500M14 18.500h5.5" />,
+  study: <path d="M12 6.500C10 5 7.5 4.5 4 4.500v13c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2v-13c-3.5 0-6 .5-8 2zM12 6.500v13" />,
+  globe: (<><circle cx="12" cy="12" r="8" /><path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></>),
   lib: <path d="M5 4.500v15M10 4.500v15M14 5l4.600 14.200" />,
   did: (<><circle cx="12" cy="12" r="8" /><path d="M12 7.500V12l3 2" /></>),
   gear: (<><circle cx="12" cy="12" r="2.800" /><path d="M12 3.500v2.500M12 18v2.500M3.500 12H6M18 12h2.500M6 6l1.800 1.800M16.200 16.200 18 18M6 18l1.800-1.800M16.200 7.800 18 6" /></>),
   menu: <path d="M4 8h16M4 16h16" />,
-  screen: (<><rect x="3.500" y="5" width="17" height="11.500" rx="2" /><path d="M9 20h6" /></>),
+  screen: <path d="M3.5 5h17v11.500h-17zM9 20h6M12 16.500V20" />,
   mic: (<><rect x="9" y="3.500" width="6" height="10.500" rx="3" /><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v2.500" /></>),
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   back: <path d="M15 5l-7 7 7 7" />,
@@ -35,24 +46,24 @@ const P: Record<string, ReactNode> = {
   file: <path d="M19 11.500l-7.300 7.300a4.600 4.600 0 0 1-6.500-6.500l8-8a3.100 3.100 0 0 1 4.400 4.400l-8 8a1.500 1.500 0 0 1-2.200-2.200l7.300-7.300" />,
   dots: (<><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></>),
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
-  talk: <path d="M4.500 6h15v10H10l-4.500 3.500V16h-1z" />,
+  talk: <path d="M4.5 5.500h15v11H10l-3.5 3.300v-3.300h-2z" />,
   page: <path d="M7 4h7l4 4v12H7zM14 4v4h4M10 12h5M10 15.500h5" />,
   cards: <path d="M4.500 8h11v11h-11zM8 8V5h11v11h-3.500" />,
-  done: (<><rect x="5" y="4.500" width="14" height="15" rx="2" /><path d="M9 12l2.200 2.200L15.500 10" /></>),
-  image: (<><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M4 16l4.500-4.500 4 4 2.500-2.500 5 4.500" /></>),
+  done: <path d="M5 4.500h14v15H5zM9 12l2.2 2.200L15.5 10" />,
+  image: <path d="M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 4.5" />,
   grid: <path d="M4.500 5.500h15v13h-15zM4.500 10h15M10 5.500v13" />,
   duo: (<><circle cx="8.500" cy="9" r="3" /><circle cx="16.500" cy="10" r="2.400" /><path d="M3.500 19c.5-3.500 2.300-5 5-5s4.500 1.500 5 5M15.500 14.600c2.700-.4 4.500 1 5 4.400" /></>),
 };
-export const Icon = ({ k, size = 18 }: { k: keyof typeof P; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+export const Icon = ({ k, size = 18, w = 1.7 }: { k: keyof typeof P; size?: number; w?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
     {P[k]}
   </svg>
 );
 const Mark = () => (
   <svg width="27" height="27" viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M7 4H18Q19 4 19 5V11.500H26Q27 11.500 27 12.500V25Q27 28 24 28H8Q5 28 5 25V6Q5 4 7 4Z" fill="#8f6bff" />
+    <path d="M5 4H19V11.500H27V28H5Z" fill="#8f6bff" />
     <path d="M10 14.500L13.400 15V21H10ZM18.300 16.800L21.700 16.300V21H18.300Z" fill="#0b0910" />
-    <path d="M21.500 4.500V9H26" fill="none" stroke="#e4d9ff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M21.500 4.500V9H26" fill="none" stroke="#e4d9ff" strokeWidth="2.2" />
   </svg>
 );
 
@@ -167,11 +178,11 @@ export function Side(p: {
         Aevos
       </button>
       <nav aria-label="Main">
-        {row("plus", "New chat", false, p.onNew, <kbd>⌘N</kbd>)}
+        {row("plus", "New chat", false, p.onNew)}
         {row("find", "Search", false, p.onFind, <kbd>⌘K</kbd>)}
         {row("home", "Home", p.place === "home" || p.place === "tools", () => p.onGo("home"))}
         {row("week", "My week", p.place === "today", () => p.onGo("today"), p.dueCount ? <i>{p.dueCount} due</i> : null)}
-        {row("screen", "Screens", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
+        {row("room", "Study Rooms", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
         {row("lib", "Library", p.place === "library" || p.place === "did", () => p.onGo("library"))}
       </nav>
       <h2>Classes</h2>
@@ -220,7 +231,7 @@ export function Side(p: {
         <span aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
         <div>
           {p.name}
-          <small>{p.under}</small>
+          <small data-ok={p.under === "School connected" ? "" : undefined}>{p.under}</small>
         </div>
         <Icon k="gear" />
       </button>
@@ -261,7 +272,7 @@ export function NextDue({ items, onStart }: { items: (Item & { when: string })[]
         <button key={k} onClick={() => onStart(i)}>
           <b>{i.title}</b>
           <small>{i.course}</small>
-          <span><i>{i.when}</i><em>{onlyTeach(i) ? "Get ready" : "Start"}</em></span>
+          <span><i>{i.when}</i><em>{onlyTeach(i) ? "Get ready" : "Start"}<Icon k="next" size={13} w={2.2} /></em></span>
         </button>
       ))}
     </div>
@@ -359,6 +370,11 @@ export function AskBox(p: {
   onStop: () => void;
   /** the paper he is writing, to watch it grow */
   doc: (() => void) | null;
+  /** how far along he is, 0 to 1, or null when nobody can say; and where to watch him */
+  done: number | null;
+  onWatch: () => void;
+  /** the tools, in the box itself: in a class and in a chat. On Home they are the words under it */
+  tools: { onUse: (t: Tool) => void; onAll: () => void; onLight: (g: ToolGroup | null) => void } | null;
 }) {
   const [item, setItem] = useState<Item | null>(p.picked);
   const [how, setHow] = useState<Kind>("together");
@@ -378,7 +394,7 @@ export function AskBox(p: {
     const el = p.inputRef.current;
     if (!el) return;
     el.style.height = "0px";
-    el.style.height = `${Math.max(p.deploy ? 30 : 50, Math.min(180, el.scrollHeight))}px`;
+    el.style.height = `${Math.max(30, Math.min(180, el.scrollHeight))}px`;
   }, [p.draft, p.deploy, p.inputRef]);
   const { deploy, setDeploy } = p;
   const close = useRef(setDeploy);
@@ -407,7 +423,7 @@ export function AskBox(p: {
     return (
       <section className="bx-box bx-talkbox" ref={(el) => void (p.boxRef.current = el)} aria-label="Talking with Milo">
         <p className={last?.who === "milo" ? "milo" : ""} role="status">{last ? (last.who === "you" ? `“${last.text}”` : last.text) : "Milo is listening. Just talk."}</p>
-        <div className="bx-row">
+        <div className="bx-row bx-talkrow">
           <span className="bx-out">{last?.who === "milo" ? "Milo" : "Listening"}</span>
           <span className="bx-flex" />
           <button className="bx-quiet" onClick={p.talking.again}>Talk again</button>
@@ -417,6 +433,7 @@ export function AskBox(p: {
     );
   return (
     <section className="bx-box" ref={(el) => void (p.boxRef.current = el)} aria-label={p.deploy ? "Send Milo to do something" : "Message Milo"}>
+      <div className="bx-in">
       {!p.deploy && <Tags a={p.files} using={p.using} onDrop={p.onUnuse} />}
       {p.files.input}
       <label htmlFor="bx-ask" className="hb-sr">
@@ -463,7 +480,8 @@ export function AskBox(p: {
         </div>
       )}
       {d.note && !p.deploy && <p className="bx-micnote" role="alert">{d.note}</p>}
-      {!p.deploy && (d.on || d.busy) && <Speaking d={d} />}
+      </div>
+      {!p.deploy && (d.on || d.busy) && <div className="bx-row"><Speaking d={d} /></div>}
       {!p.deploy && !d.on && !d.busy && (
         <div className="bx-row">
           <button className="bx-ic" onClick={p.files.pick} aria-label="Add files" title="Add files from your Mac, or drop them here">
@@ -472,6 +490,7 @@ export function AskBox(p: {
           <button className="bx-ic" onClick={p.onScreen} aria-label="Look at my screen" title="Look at my screen">
             <Icon k="screen" size={20} />
           </button>
+          {p.tools && <ToolsDrop {...p.tools} />}
           {p.out ? <span className="bx-out">{p.out}</span> : <span className="bx-flex" />}
           {p.out && p.doc && (
             <button className="bx-link" onClick={p.doc}>
@@ -486,25 +505,63 @@ export function AskBox(p: {
           <button className="bx-ic" onClick={d.start} aria-label="Speak into the box" title="Speak, and your words show up here">
             <Icon k="mic" size={20} />
           </button>
-          {!can && !p.out && (
-            <button className="bx-withmilo" onClick={p.onVoice} title="Talk with Milo out loud">
-              <Icon k="voice" size={18} /> Talk to Milo
-            </button>
+          {!p.out && (
+            <>
+              <span className="bx-cut" aria-hidden="true" />
+              <button className="bx-withmilo" onClick={p.onVoice} title="Talk with Milo out loud">
+                <Icon k="voice" size={20} /> <span>Talk to Milo</span>
+              </button>
+            </>
           )}
           {can ? (
-            <button className="bx-ic bx-send" onClick={() => p.onSend(p.draft)} disabled={p.files.reading > 0} aria-label="Send">
-              <Icon k="up" size={19} />
-            </button>
+            <Deploy mood="type" done={null} label="Deploy: send this to Milo" title="Send this to Milo" onClick={() => p.onSend(p.draft)} disabled={p.files.reading > 0} />
+          ) : p.out ? (
+            <Deploy mood="work" done={p.done} label="Working. Watch him" title="Watch him work" onClick={p.onWatch} />
           ) : (
-            !p.out && (
-              <button className="bx-go" onClick={() => p.setDeploy(true)}>
-                Deploy
-              </button>
-            )
+            <Deploy mood="rest" done={null} label="Deploy" title="Send Milo to do something" onClick={() => p.setDeploy(true)} />
           )}
         </div>
       )}
     </section>
+  );
+}
+
+const TOOL_ICON: Record<ToolGroup, keyof typeof P> = { Solve: "solve", Write: "pen", Study: "study", Research: "globe", Plan: "week" };
+/** Every tool from the message box: the five kinds on the left, the tools of one on the right. */
+function ToolsDrop({ onUse, onAll, onLight }: { onUse: (t: Tool) => void; onAll: () => void; onLight: (g: ToolGroup | null) => void }) {
+  const { open, setOpen, box } = useDrop();
+  const [at, setAt] = useState<ToolGroup>("Study");
+  const light = useRef(onLight);
+  light.current = onLight;
+  useEffect(() => {
+    light.current(open ? at : null);
+  }, [open, at]);
+  return (
+    <div className="bp bt-in" ref={box}>
+      <button className="bx-withmilo bt-open" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon k="tools" size={19} /> <span>Tools</span> <Icon k="down" size={15} w={2} />
+      </button>
+      {open && (
+        <section className="bt-all2" aria-label="Tools">
+          <nav aria-label="Kinds of tools">
+            {GROUPS.map((g) => (
+              <button key={g} aria-pressed={at === g} onMouseEnter={() => setAt(g)} onClick={() => setAt(g)}>
+                <Icon k={TOOL_ICON[g]} size={19} /> {g} <i>{TOOLS[g].length}</i>
+              </button>
+            ))}
+            <button className="all" onClick={() => (setOpen(false), onAll())}>See all {TOOL_COUNT}</button>
+          </nav>
+          <div role="group" aria-label={at}>
+            {TOOLS[at].map((t) => (
+              <button key={t.name} onClick={() => (setOpen(false), onUse(t))}>
+                <b>{t.name}</b>
+                <small>{t.what}</small>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -517,11 +574,14 @@ export function ToolsPage({ first, onUse, onLight, onBack, pick }: { pick?: Reac
   }, [q, first]);
   return (
     <div className="bx-page bx-toolpage">
+      <div className="bx-libfind">
+      <Icon k="find" size={19} />
       <label htmlFor="bx-find" className="hb-sr">
         Find a tool
       </label>
       <input id="bx-find" autoFocus value={q} placeholder="What do you need?" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? onBack() : e.key === "Enter" && found[0] && q ? onUse(found[0][1][0]) : undefined)} />
-      {pick && <div className="bx-pickfor">{pick}</div>}
+      {pick}
+      </div>
       <div className="bx-cols" onMouseLeave={() => onLight(null)}>
         {found.map(([g, tools]) => (
           <section key={g} className={first === g && !q ? "first" : ""} onMouseEnter={() => onLight(g)}>
@@ -545,8 +605,9 @@ const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sho
 /** What is open in the Library. */
 export type Opened = { kind: "homework" | "note" | "item"; id: string };
 /** Everything in one list, and each thing opened the same way: itself, then what can be done with it. */
-export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onDid, onLink, waysFor, workWays }: { M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onDid: () => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
+export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, waysFor, workWays, first }: { /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
   const [q, setQ] = useState("");
+  const [only, setOnly] = useState<string | null>(first);
   const top = useRef<HTMLDivElement>(null);
   const { classes, chats, work, notes, items } = shelf;
   const nameOf = (id: string | null, fallback = "") => classes.find((c) => c.id === id)?.name ?? fallback;
@@ -579,22 +640,27 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
         )}
       </div>
     );
-  const found = findRows(rows, q, new Set(hits.keys()), (id) => nameOf(id));
+  const found = findRows(only ? rows.filter((r) => r.classId === only) : rows, q, new Set(hits.keys()), (id) => nameOf(id));
   return (
     <div className="bx-page" ref={top}>
-      <header className="bx-libhead">
-        <h1>Library</h1>
-        <button className="bx-link" onClick={onDid}>What Milo did</button>
-      </header>
       {rows.length > 0 && (
         <div className="bx-libfind">
           <Icon k="find" size={18} />
           <label htmlFor="bx-libq" className="hb-sr">Search everything</label>
-          <input id="bx-libq" type="search" value={q} placeholder="Search everything you've made, in every class" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? setQ("") : e.key === "Enter" && q.trim() && found[0] && openRow(found[0]))} />
+          <input id="bx-libq" type="search" value={q} placeholder="Search everything you've made" autoComplete="off" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => (e.key === "Escape" ? setQ("") : e.key === "Enter" && q.trim() && found[0] && openRow(found[0]))} />
           {q && <button className="bx-ic" aria-label="Clear" onClick={() => setQ("")}><Icon k="x" size={16} /></button>}
+          {classes.length > 0 && (
+            <label className="bx-pickone">
+              <span className="hb-sr">Which class</span>
+              <select value={only ?? ""} onChange={(e) => setOnly(e.target.value || null)}>
+                <option value="">All classes</option>
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
         </div>
       )}
-      <ShelfList key={q ? "found" : "all"} rows={found} nameOf={(id) => nameOf(id)} hits={hits} first={q ? 40 : 14} onOpen={openRow} empty={q ? `Nothing with “${q.trim()}” in it.` : "What you and Milo make lands here by itself: chats, homework, notes, cards, papers, pictures and screens."} />
+      <ShelfList key={`${q ? "found" : "all"} ${only ?? ""}`} byDay={!q.trim()} rows={found} nameOf={(id) => nameOf(id)} hits={hits} first={q ? 40 : 24} onOpen={openRow} empty={q ? `Nothing with “${q.trim()}” in it${only ? " in this class" : ""}.` : only ? "Nothing in this class yet. What you and Milo make lands here by itself." : "What you and Milo make lands here by itself: chats, homework, notes, cards, papers, pictures and study rooms."} />
     </div>
   );
   function openRow(r: Row) {

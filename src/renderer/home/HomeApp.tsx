@@ -19,15 +19,16 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { classIn, classOfChat, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { classIn, classOfChat, findChats, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
 import { endedWords, onlyTeach } from "./base/data";
 import FriendsPage, { type Screen } from "./base/FriendsPage";
 import type { Job, JobDone } from "./base/Room";
-import WeekDays from "./base/WeekDays";
-import ClassHome, { inOrder, whenDue } from "./base/ClassHome";
+import WeekDays, { weekSpan } from "./base/WeekDays";
+import ClassTop, { inOrder, whenDue } from "./base/ClassTop";
+import Finder from "./base/Finder";
 import { isLesson, keepAsNote, MadeCard, madeToNote, Ways, type Way } from "./base/Made";
 import { classNamed, jobStop, keepPapers, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
 import { useAttach } from "./base/Attach";
@@ -35,6 +36,7 @@ import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { useBase } from "./base/useBase";
 import "./base/base.css";
+import "./base/look.css";
 
 // Home base talks to the Mac through M. In demo mode, reads come from a labeled sample student instead.
 const DEMO = demoOn();
@@ -953,7 +955,6 @@ export default function HomeApp() {
     return l;
   }, [acts]);
   const shelf: Shelf = useMemo(() => ({ chats, work: workItems, notes: libNotes, items: libItems, screens: allScreens, acts: papers, classes }), [chats, workItems, libNotes, libItems, allScreens, papers, classes]);
-  const classRows = useMemo(() => (base && view === "class" ? rowsOf(shelf).filter((x) => x.classId === classId) : []), [base, view, shelf, classId]);
   useEffect(() => {
     setSideOpen(false);
     setDeploy(false);
@@ -982,6 +983,7 @@ export default function HomeApp() {
   const reads = (view === "chat" && !!chat) || overlay === "voice";
   /** the class they are in, wherever that is: its page, a chat of it, or its screen */
   const atClass = view === "class" ? classId : view === "chat" && chat ? classOfChat(chat, classes) : view === "friends" && here ? classNamed(here.className, classes) : null;
+  const classRows = useMemo(() => (base && atClass ? rowsOf(shelf).filter((x) => x.classId === atClass) : []), [base, shelf, atClass]);
   const [asked, setAsked] = useState(0);
   const [recording, setRecording] = useState(false); // Write Like Me has the mic
   useEffect(() => {
@@ -999,7 +1001,7 @@ export default function HomeApp() {
   const [screens, setScreens] = useState<(Screen & { friend?: string })[]>([]);
   const [review, setReview] = useState<{ name: string; n: number } | null>(null);
   useEffect(() => {
-    if (!base || !["home", "class", "chat", "library"].includes(view)) return;
+    if (!base || !(["home", "class", "chat", "library"].includes(view) || overlay === "cmdk")) return;
     let over = false;
     void Promise.all([M.friends<{ screens: Screen[] }>({ do: "screens" }).catch(() => null), M.friends<{ rooms: { id: string; className: string; topic: string; friend: string; waiting: boolean; at: string }[] }>({ do: "list" }).catch(() => null)]).then(([own, shared]) => {
       if (over) return;
@@ -1011,8 +1013,10 @@ export default function HomeApp() {
       void M.classAbout(k.id).then((m) => !over && setReview(m?.review ? { name: k.name, n: m.review } : null), () => {});
     });
     return () => void (over = true);
-  }, [base, view, classId, classes]);
+  }, [base, view, classId, classes, overlay]);
   const toScreen = (to: { id: string; own?: boolean } | { className: string; topic?: string }) => (setOpenScreen(to), setView("friends"));
+  const [topSlot, setTopSlot] = useState<HTMLElement | null>(null); // the right end of the top line, for the page that is open
+  const [libClass, setLibClass] = useState<string | null>(null); // the class the Library opens on
   const [room, setRoom] = useState<ToolGroup | null>(null); // the room that is open under the message box
   const [toolCourse, setToolCourse] = useState<string | null>(null);
   useEffect(() => {
@@ -1071,6 +1075,8 @@ export default function HomeApp() {
     const empty = view === "chat" && !chat?.messages.length && !steps.length;
     const place: Place = empty ? "home" : view;
     const hasBox = place === "home" || place === "chat" || place === "class";
+    const inClass = place === "class" && !!cls; // (an empty class page: Milo on the line, the box in the middle, like Home)
+    const k = place === "chat" || place === "class" ? classes.find((c) => c.id === atClass) ?? null : null; // the class they are in
     const last = chat?.messages[chat.messages.length - 1];
     const waiting = place === "chat" && last?.role === "user" && now - last.at < 60e3;
     const lastVoice = voiceLines[voiceLines.length - 1];
@@ -1144,6 +1150,8 @@ export default function HomeApp() {
       const w = whenShort(d.due_iso);
       return w === "TODAY" ? "Today" : new Date(d.due_iso).toLocaleDateString("en-US", { weekday: "short" });
     };
+    const progress = sweep ? (sweep.of ? sweep.done / sweep.of : 0) : running[0] ? Math.min(1, running[0].pct / 100) : 0;
+    const allTools = (g: ToolGroup | null) => (setRoom(null), place !== "home" && setToolCourse(classes.find((c) => c.id === atClass)?.name ?? null), setToolGroup(g), setView("tools"));
     const box = (
       <AskBox
         boxRef={askRef}
@@ -1172,13 +1180,22 @@ export default function HomeApp() {
           if (sweep) M.home.route("stop"); // the homework runs in the overlay: the same word the student would say
         }}
         doc={paper?.url ? () => M.openUrl(paper.url!) : null}
+        done={progress || null}
+        onWatch={() => (place === "chat" ? endRef.current?.scrollIntoView({ block: "end" }) : go("chat"))}
+        tools={place === "home" ? null : { onUse: use, onLight: setLitTool, onAll: () => allTools(null) }}
       />
     );
     const forWhich = <ForClass classes={classes} at={toolCourse} onPick={setToolCourse} />;
-    const rooms = <Rooms open={room} onOpen={setRoom} onUse={use} onLight={setLitTool} pick={place === "home" ? forWhich : null} onAll={(g) => (setRoom(null), place !== "home" && setToolCourse(classes.find((c) => c.id === atClass)?.name ?? null), setToolGroup(g), setView("tools"))} />;
+    const rooms = <Rooms open={room} onOpen={setRoom} onUse={use} onLight={setLitTool} pick={place === "home" ? forWhich : null} onAll={allTools} />;
+    // what he has for this class, said only when it is there
+    const has = [["note", "notes"], ["cards", "cards"], ["homework", "homework"], ["chat", "chats"]].flatMap(([kind, w]) => (classRows.some((r) => r.kind === kind) ? [w] : []));
+    const parts = [...has, ...((due ?? []).some((d) => classOf(d.course)?.id === cls?.id) ? ["due dates"] : [])];
+    const classLine: HomeLine = paused?.on || !online || isOut ? line : { head: "What are we working on?", text: parts.length ? `I have your ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]} for this class.` : "Ask anything, add a file, or pick a tool." };
+    const wrong = school === "School signed out" || school === "School not connected"; // (said on the top line only then; the sidebar always says it)
+    const title = ({ today: "My week", did: "What Milo did", tools: "All tools", voice: "Write Like Me", friends: "Study Rooms", library: "Library", settings: "Settings", milo: "Milo" } as Record<string, string>)[place] ?? "";
     const name = localStorage.getItem("milo.name") || "You";
     return (
-      <div className="hb hb--base" data-place={place} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && place === "home" ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
+      <div className="hb hb--base" data-place={place} data-open={inClass ? "" : undefined} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && (place === "home" || inClass) ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
         <Side
           open={sideOpen}
           place={place}
@@ -1197,9 +1214,9 @@ export default function HomeApp() {
           under={school}
           onNew={newChat}
           onFind={() => setOverlay("cmdk")}
-          onGo={(v) => (v === "home" ? newChat() : (setOpened(null), setOpenedFrom(null), go(v)))}
-          onClass={(id) => (setClassId(id), setView("class"))}
-          onChat={(id) => (setChatId(id), setView("chat"))}
+          onGo={(v) => (setSideOpen(false), v === "home" ? newChat() : (setOpened(null), setOpenedFrom(null), setLibClass(null), go(v)))}
+          onClass={(id) => (setSideOpen(false), setClassId(id), setView("class"))}
+          onChat={(id) => (setSideOpen(false), setChatId(id), setView("chat"))}
         />
         <div className="bx-shade" onClick={() => setSideOpen(false)} />
         <main
@@ -1219,9 +1236,10 @@ export default function HomeApp() {
             hop={hopRef}
             onGone={setGone}
             state={{
-              mode: place === "home" ? "home" : hasBox ? "perch" : "corner",
+              mode: place === "home" || inClass ? "home" : hasBox ? "perch" : "corner",
+              inClass,
               moment,
-              progress: sweep ? (sweep.of ? sweep.done / sweep.of : 0) : running[0] ? Math.min(1, running[0].pct / 100) : 0,
+              progress,
               away: isOut || screenOut,
               carry: justBack,
               words,
@@ -1233,36 +1251,44 @@ export default function HomeApp() {
             <button className="bx-menu" aria-label="Open the menu" aria-expanded={sideOpen} onClick={() => setSideOpen((o) => !o)}>
               <BaseIcon k="menu" />
             </button>
-            <div className="bx-crumb">{place === "chat" ? (() => {
-              const k = chat && classes.find((c) => c.id === classOfChat(chat, classes));
-              return <>{k && <><button className="bx-link" onClick={() => (setClassId(k.id), setView("class"))}>{k.name}</button> / </>}<b>{chat?.title ?? "New chat"}</b></>;
-            })() : place === "today" ? <b>My week</b> : place === "did" ? <b>What Milo did</b> : <b>{{ tools: "All tools", voice: "Write Like Me", friends: "Screens", library: "Library", settings: "Settings", class: cls?.name ?? "" }[place as string] ?? ""}</b>}</div>
+            {k ? (
+              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={dueErr ? sub : ""} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, { view: place === "class" ? "class" : "chat", name: k.name })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+            ) : (
+              <>
+                <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
+                {place === "today" && <span className="bx-topsay">{weekSpan(now)}</span>}
+                <span className="bx-flex" />
+                {place === "today" && !paused?.on && !dueErr && thisWeek.length > 0 && <button className="bx-quiet" onClick={() => (setWeek(false), window.setTimeout(() => setWeek(true), 0))}>Find me time for it</button>}
+                {place === "library" && !opened && <button className="bx-quiet" onClick={() => setView("did")}><BaseIcon k="did" size={16} /> What Milo did</button>}
+                <div className="bx-slot" ref={setTopSlot} />
+              </>
+            )}
             {mic && (
               <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
                 <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>
               </button>
             )}
-            {school === "School signed out" || school === "School not connected" ? <button className="bx-state bx-link" onClick={connect} title={school === "School signed out" ? "Sign back in" : "Connect your school"}>{school}. {school === "School signed out" ? "Sign in" : "Connect"}</button> : <span className={`bx-state ${school === "School connected" ? "ok" : ""}`}>{school}</span>}
+            {wrong && !k && <button className="bx-state" onClick={connect} title={school === "School signed out" ? "Sign back in" : "Connect your school"}>{school}. <b>{school === "School signed out" ? "Sign in" : "Connect"}</b></button>}
           </header>
-          {place === "home" ? (
-            <div className="bx-home">
+          {place === "home" || inClass ? (
+            <div className="bx-home" key={inClass ? `class ${cls!.id}` : "home"}>
               {DEMO && <p className="bx-demo">Demo: a sample student. Nothing real is read or changed.</p>}
               <Greeting
-                line={line}
+                line={inClass ? classLine : line}
                 onMilo={() => {
                   hopRef.current?.();
                   if (!isOut && !paused?.on) setDeploy(true);
                 }}
               />
               {box}
-              {!deploying && rooms}
-              {!deploying && !room && !paused?.on && <NextDue items={nextUp.map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind, when: whenDue(d.due_iso, now, d.due) }))} onStart={(d) => (setDeployPick({ title: d.title, course: d.course, due: d.due, kind: d.kind }), setDeploy(true))} />}
-              {!deploying && !room && screens.length > 0 && (
+              {inClass ? null : !deploying && rooms}
+              {!inClass && !deploying && !room && !paused?.on && <NextDue items={nextUp.map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind, when: whenDue(d.due_iso, now, d.due) }))} onStart={(d) => (setDeployPick({ title: d.title, course: d.course, due: d.due, kind: d.kind }), setDeploy(true))} />}
+              {!inClass && !deploying && !room && screens.length > 0 && (
                 <div className="bx-resume" role="group" aria-label="Pick up where you left off">
                   <span>Pick up</span>
-                  {screens.slice(0, 2).map((x) => (
+                  {screens.slice(0, review ? 1 : 2).map((x) => (
                     <button key={x.id} onClick={() => toScreen({ id: x.id, own: !x.friend })}>
-                      <b>{x.friend ? `You and ${x.friend}` : "Your screen"}</b> {[x.className, x.topic].filter(Boolean).join(", ")}
+                      <b>{x.friend ? `You and ${x.friend}` : "Your room"}</b> {[x.className, x.topic].filter(Boolean).join(", ")}
                     </button>
                   ))}
                   {review && <button onClick={() => (setToolCourse(review.name), send(`Quiz me on what I'm shaky on in ${review.name}`))}><b>{review.n} to review</b> {review.name}</button>}
@@ -1271,13 +1297,11 @@ export default function HomeApp() {
             </div>
           ) : (
             <>
-              <div className="hb-scroll" key={place === "class" ? `class ${classId}` : place}>
-                {place === "class" && cls ? (
-                  <ClassHome key={cls.id} M={M} cls={cls} code={cls.code} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} trouble={dueErr ? sub : ""} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} now={now} rows={classRows} rules={<RulesCard cls={cls} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (done(), startItem(k, i))} />} onRow={(x) => openRow(x, { view: "class", name: cls.name })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(cls.id)} onAsk={send} />
-                ) : pages}
+              <div className="hb-scroll" key={place}>
+                {pages}
                 {place === "tools" && <ToolsPage pick={forWhich} first={toolGroup} onUse={use} onLight={setLitTool} onBack={newChat} />}
                 {place === "voice" && <VoicePage M={M} onRecording={setRecording} paused={!!paused?.on} />}
-                {place === "friends" && <FriendsPage M={M} classes={classes} name={name} job={screenJob} onJob={jobDone} onHere={onHere} open={openScreen} onOpened={() => setOpenScreen(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
+                {place === "friends" && <FriendsPage slot={topSlot} M={M} classes={classes} name={name} job={screenJob} onJob={jobDone} onHere={onHere} open={openScreen} onOpened={() => setOpenScreen(null)} paused={!!paused?.on} onKnock={setKnock} wide={setInRoom} chats={chats} onRecording={setRecording} />}
                 {place === "library" && (
                   <LibraryPage
                     M={M}
@@ -1288,18 +1312,48 @@ export default function HomeApp() {
                     onRow={(x) => openRow(x)}
                     onBack={() => (openedFrom ? setView(openedFrom.view) : setOpened(null))}
                     onRemove={(o) => void (o.kind === "homework" ? M.work.remove(o.id) : o.kind === "note" ? M.kit.deleteNote(o.id) : M.lib.remove(o.id)).then(() => setMadeN((n) => n + 1), () => {})}
-                    onDid={() => setView("did")}
+                    first={libClass}
                     onLink={(u) => M.openUrl(u)}
                     waysFor={waysFor}
                     workWays={(w) => wordWays(w.title, w.lines.map((l) => `${l.label}\n${l.answer}`).join("\n\n"), w.classId ?? classNamed(w.course, classes))}
                   />
                 )}
               </div>
-              {hasBox && <div className="bx-ask">{box}{!deploying && rooms}</div>}
+              {hasBox && <div className="bx-ask">{box}</div>}
             </>
           )}
         </main>
         {layers}
+        {overlay === "cmdk" && (
+          <Finder
+            M={M}
+            shelf={shelf}
+            classes={classes.map((c) => ({ id: c.id, name: c.name, hint: pct(gradeOf(c.name)) }))}
+            spots={[
+              { label: "My week", icon: "week", go: () => go("today"), also: "due dates grades calendar" },
+              { label: "Study Rooms", icon: "room", go: () => go("friends"), also: "screens board friends code" },
+              { label: "Library", icon: "lib", go: () => (setLibClass(null), go("library")), also: "notes everything" },
+              { label: "All tools", icon: "tools", go: () => allTools(null) },
+              { label: "Settings", icon: "gear", go: () => go("settings") },
+            ]}
+            acts={[
+              ...(next ? [{ label: `Start ${next.title}`, icon: "next", go: () => startNext("together") }] : []),
+              { label: "Talk to Milo", icon: "voice", go: openVoice },
+              { label: "New chat", icon: "plus", go: newChat },
+              { label: "What Milo did", icon: "did", go: () => go("did") },
+              { label: "Write Like Me", icon: "pen", go: () => go("voice") },
+            ]}
+            onRow={(x) => openRow(x)}
+            onClass={(id) => (setClassId(id), setView("class"))}
+            onTool={use}
+            onAsk={send}
+            onChatFile={(id) => {
+              const c = chats.find((x) => x.files?.some((f) => f.id === id));
+              if (c) (setChatId(c.id), (chatIdRef.current = c.id), setView("chat"));
+            }}
+            onClose={() => setOverlay(null)}
+          />
+        )}
       </div>
     );
   }
@@ -1310,14 +1364,14 @@ export default function HomeApp() {
   const inClassWords = (say: (c: string) => string, id: string | null) => say(nameOfClass(id) ? ` for ${nameOfClass(id)}` : "");
   /** Words he wrote (an answer, homework he worked out): onto a screen, into the notes, into practice. */
   const wordWays = (title: string, text: string, id: string | null): Way[] => [
-    { label: "Put on my screen", go: () => putOnScreen.current(id, { id: jobId(), k: "words", title, text }) },
+    { label: "Put in a study room", go: () => putOnScreen.current(id, { id: jobId(), k: "words", title, text }) },
     { label: "Save to notes", go: () => keepAsNote(M, { title, className: nameOfClass(id), text }).then((x) => (setMadeN((n) => n + 1), x ? `Saved to your ${nameOfClass(id) || "General"} notes.` : "I couldn't save it. Try again.")) },
   ];
   const waysFor = (m: Made): Way[] => {
     const item = libItems.find((x) => x.id === m.id), title = m.title.replace(/^Lesson: /, "");
     const ways: Way[] = [];
     if (m.app === "study") ways.push({ label: item && isLesson(item) ? "Go on with it" : "Practice it", go: () => M.home.action({ kind: "open_item", id: m.id }) });
-    ways.push({ label: "Put on my screen", go: () => putOnScreen.current(m.classId, { id: jobId(), k: "put", made: m }) });
+    ways.push({ label: "Put in a study room", go: () => putOnScreen.current(m.classId, { id: jobId(), k: "put", made: m }) });
     if (m.app === "note") ways.push({ label: "Quiz me", go: () => send(`Quiz me on my notes: ${title}`) }, { label: "Make cards", go: () => send(inClassWords((c) => `Make me flashcards${c} on ${title}`, m.classId)) });
     else if (m.app !== "study") ways.push({ label: "Practice problems", go: () => send(inClassWords((c) => `Make me five practice problems${c} on ${title}`, m.classId)) });
     if (m.app !== "note" && m.app !== "study")
@@ -1470,7 +1524,7 @@ export default function HomeApp() {
             </section>
           )}
 
-          <div className="hb-hello" data-week="">
+          {!base && <div className="hb-hello" data-week="">
             <div className="hb-hellome">
               <button className="hb-frogbtn" aria-label="Open Milo's room" onClick={() => setView("milo")}>
                 <MiloFrog size={108} mood={heroMood} outfit={outfit} live={!base} />
@@ -1500,16 +1554,16 @@ export default function HomeApp() {
                 <span>DONE FOR YOU TODAY</span>
               </div>
             </div>
-          </div>
+          </div>}
 
-          {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
+          {!base && !paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
 
-          {online && (welcomed || base) && !dueErr && due && duePending === 0 && !thisWeek.length && (
+          {!base && online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
             <section className="hb-clear" aria-label="Nothing due this week">
               <MiloFrog size={96} mood="happy" outfit={outfit} />
               <div className="hb-cleartext">
                 <h2>You're clear for the next 7 days.</h2>
-                <p>{growth.streak && !base ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
+                <p>{growth.streak ? `Want to get ahead while it's quiet? A 10-minute lock-in keeps your ${growth.streak}-day streak alive.` : "Want to get ahead while it's quiet?"}</p>
                 <div className="hb-clearlist">
                   {laterDue.map((d) => (
                     <button key={d.title + d.due} onClick={() => send(`Start ${d.title} for ${d.course}`)}>
@@ -1523,7 +1577,7 @@ export default function HomeApp() {
                   </button>
                   <button onClick={() => send("Lock in for 25 minutes")}>
                     <span>Lock in for 25 minutes</span>
-                    <em>{base ? "Quiet, no pings" : `+${XP.focusDay} XP`}</em>
+                    <em>{`+${XP.focusDay} XP`}</em>
                   </button>
                 </div>
               </div>
@@ -1597,8 +1651,15 @@ export default function HomeApp() {
               choice={(d, over) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />}
               onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })}
               onClass={(id) => (setClassId(id), setView("class"))}
-              onPlan={paused?.on ? undefined : () => (setWeek(false), window.setTimeout(() => setWeek(true), 0))}
-            />
+              first={next && next.due_iso ? next : null}
+              ahead={[
+                ...laterDue.map((d) => ({ label: `Get ahead on ${d.title}`, hint: new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), go: () => (onlyTeach(d) ? startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind }) : send(`Start ${d.title} for ${d.course}`)) })),
+                { label: "Quiz me on my last lecture", hint: "6 questions", go: () => send("Quiz me on my last lecture") },
+                { label: "Lock in for 25 minutes", hint: "Quiet, no pings", go: () => send("Lock in for 25 minutes") },
+              ]}
+            >
+              {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: "#8f6bff" }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => M.home.action({ kind: "study_lesson", id, over })} />}
+            </WeekDays>
           ) : (
             <>
           <section className="hb-card" aria-label="The week">
@@ -1772,7 +1833,7 @@ export default function HomeApp() {
               <div className="hb-steps" aria-live="polite">
                 {steps.map((s, i) => (
                   <div key={i} className={`hb-step ${s.state}`}>
-                    {s.state === "done" ? <Ico d={I.check} size={13} w={2.6} /> : <span className="hb-spin" aria-hidden="true" />}
+                    {s.state === "done" || (base && answered && !isOut) ? <Ico d={I.check} size={13} w={2.6} /> : <span className="hb-spin" aria-hidden="true" />}
                     <span>{s.text}</span>
                   </div>
                 ))}
@@ -1944,7 +2005,7 @@ export default function HomeApp() {
       {/* ================= SETTINGS ================= */}
       {view === "settings" && (
         <div className="hb-page hb-rise hb-settings">
-          <h1 className="hb-h1">Settings</h1>
+          {!base && <h1 className="hb-h1">Settings</h1>}
 
           {/* checkup first: "Fix it" lands here, and the Pause switch below must never be the first thing under your finger */}
           <Checkup all items={check} busy={checking} onFix={(i) => void fixCheck(i)} onRun={() => void runCheckup()} />
@@ -2481,7 +2542,7 @@ export default function HomeApp() {
       )}
 
       {/* ================= ⌘K ================= */}
-      {overlay === "cmdk" && (
+      {overlay === "cmdk" && !base && (
         <CommandBar
           onClose={() => setOverlay(null)}
           items={[

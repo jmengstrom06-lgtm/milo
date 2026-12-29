@@ -12,6 +12,8 @@ import { createSea, type Sea } from "./sea";
 export type SceneState = {
   /** home: big, on his line above the box. perch: small, on the box's top edge (chat, a class). corner: no box on this page. */
   mode: "home" | "perch" | "corner";
+  /** an empty class page: Home's place for him, under another part of the sky */
+  inClass?: boolean;
   moment: Moment;
   progress: number;
   /** he is out on the student's screen, working */
@@ -102,6 +104,7 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
     let glow = 1;
     let dim = 0;
     let ripple = 0;
+    let skyNow = s.current.mode === "home" ? 1 : 0.26;
     let mode = s.current.mode;
     let leap: { t: number; ms: number; from: Spot; dir: number; hi: number } | null = null;
     let raf = 0;
@@ -171,7 +174,8 @@ export default function Scene({ state, box, hop, onGone }: { state: SceneState; 
       glow += ((gone ? 0.35 : 0.8 + b.glow * 0.55) - glow) * ease;
       dim += ((mode === "home" ? 0 : 1) - dim) * ease;
       ripple += ((p.moment === "resonance" || p.moment === "listen" ? 0.7 : 0) - ripple) * ease;
-      sea.current?.draw({ t: still.matches ? 20 : (now - t0) / 1000 + 20, horizon: line, x: Math.min(me.x, W + 100), glow, dim, ripple, mouse, dt });
+      skyNow += ((mode === "home" ? 1 : 0.26) - skyNow) * ease;
+      sea.current?.draw({ sky: skyNow, nebula: mode !== "home" ? null : p.inClass ? 1 : 0, t: still.matches ? 20 : (now - t0) / 1000 + 20, horizon: line, x: Math.min(me.x, W + 100), glow, dim, ripple, mouse, dt });
       el.dataset.moment = p.moment;
       el.dataset.away = gone ? "1" : "0";
     };

@@ -91,7 +91,7 @@ export default function FilePanel({ M, file, classId, className, them, more, onP
   return (
     <div className="bx-form bf">
       <h2>{file.title}</h2>
-      <p className="bx-sub">{as === "pages" ? "Pick the pages to put up." : count > 1 ? "Pick the parts to put up." : "This goes on the screen."}{them && ` ${them} sees only what you put up.`}</p>
+      <p className="bx-sub">{as === "pages" ? "Pick the pages to put up." : count > 1 ? "Pick the parts to put up." : "This goes on the board."}{them && ` ${them} sees only what you put up.`}</p>
       {file.kind === "pdf" && file.parts.length > 0 && (
         <div className="br-tabs" role="group" aria-label="Show it as">
           <button aria-pressed={as === "pages"} onClick={() => choose("pages")}>Pages</button>
