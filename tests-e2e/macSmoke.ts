@@ -499,6 +499,42 @@ async function main() {
     return "home, then the screen again when home closed";
   });
 
+  // 7d2. His panel on the desktop (new Home base): opens beside him, fully on screen, takes the keys, closes on Escape, and
+  // a typed ask reaches the brain.
+  await flow("milo-panel", 60000, async () => {
+    const o = overlay!;
+    const setPrefs = (p: object) => o.evaluate((x) => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set(x), p);
+    await setPrefs({ newMilo: true, miloBody: "block", newHome: true });
+    await o.locator(".milo-wrap .blockmilo").waitFor({ state: "attached", timeout: 5000 });
+    const card = o.locator(".mcard");
+    const open = async () => {
+      for (let i = 0; i < 4 && !(await card.isVisible()); i++) {
+        await o.locator(".milo-wrap").click({ timeout: 5000 }).catch(() => {});
+        await card.waitFor({ timeout: 2000 }).catch(() => sleep(1200)); // he may be mid-sentence: the click hushes him, try again
+      }
+      if (!(await card.isVisible())) throw new Error("clicking Milo never opened his panel");
+      await sleep(700); // (opened all the way)
+    };
+    await open();
+    const seen = await o.evaluate(() => {
+      const c = document.querySelector(".mcard")!.getBoundingClientRect(), m = document.querySelector(".milo-wrap")!.getBoundingClientRect(), i = document.querySelector(".mcard__in")!;
+      return { fits: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight, over: c.left < m.right && m.left < c.right && c.top < m.bottom && m.top < c.bottom, cut: i.scrollWidth > i.clientWidth + 1, typing: document.activeElement?.getAttribute("aria-label") ?? "", tools: [...document.querySelectorAll(".mcard__doors b")].map((b) => b.textContent).join(" ") };
+    });
+    await shot("milo-panel");
+    if (!seen.fits || seen.over || seen.cut || seen.typing !== "Ask Milo" || seen.tools !== "Snap Look Talk Home") throw new Error(`the panel is off: ${JSON.stringify(seen)}`);
+    await o.keyboard.press("Escape");
+    await card.waitFor({ state: "detached", timeout: 3000 });
+    await open();
+    const before = stub.hits.filter((h) => h.path.endsWith("/claude")).length;
+    await o.keyboard.type("Hi Milo, how is your day going?");
+    await o.keyboard.press("Enter");
+    await card.waitFor({ state: "detached", timeout: 3000 });
+    for (let i = 0; i < 60 && stub.hits.filter((h) => h.path.endsWith("/claude")).length === before; i++) await sleep(250);
+    if (stub.hits.filter((h) => h.path.endsWith("/claude")).length === before) throw new Error("the typed ask never reached the brain");
+    await setPrefs({ newMilo: false, miloBody: "light", newHome: false });
+    return "opens beside him, on screen, Escape closes it, a typed ask is sent";
+  });
+
   // 7e. Snap and Solve from a class page, then "Save to <class>" (new Home base). The screen can't be read in smoke mode, so the
   // solve itself is a stand-in; the box, the card, the save, the disk and both windows are the real ones.
   const newHome = async () => {

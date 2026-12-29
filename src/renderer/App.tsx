@@ -41,10 +41,10 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, closingQuiz, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
-import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
+import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
@@ -617,8 +617,10 @@ export default function App() {
   const [sweep, setSweep] = useState<SweepState | null>(null);
   const [tagsUp, setTagsUp] = useState<Map<string, MiloBox>>(new Map()); // the answer tags that are beside their question right now, and where
   const [cardAt, setCardAt] = useState<MiloBox | null>(null); // where the card with the answers is
+  const [panelAt, setPanelAt] = useState<MiloBox | null>(null); // where his own panel is, while it is open: a file can be dropped on it
+  const watchAt = panelAt ?? cardAt;
   // (main watches the mouse over it as over the frog: the page behind him tells the window of the mouse only now and then)
-  useEffect(() => window.milo.frogRect({ x: posRef.current.x, y: posRef.current.y, width: MILO_W, height: MILO_H }, cardAt), [cardAt]);
+  useEffect(() => window.milo.frogRect({ x: posRef.current.x, y: posRef.current.y, width: MILO_W, height: MILO_H }, watchAt), [watchAt]);
   const tagView = useRef<TagView | null>(null); // where the questions of the tags are on the screen; null = not known
   const [sounds, setSoundsState] = useState(soundsOn());
   const [tool, setTool] = useState<{ request: string; id: number; existing?: SavedTool | null } | null>(null);
@@ -996,7 +998,7 @@ export default function App() {
   const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   showing.current = !!(lesson || busy || working || researchQ || kitApp || cardUp || sweep);
   useEffect(() => {
-    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
+    if (menu || chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -3670,6 +3672,8 @@ export default function App() {
     }
     if (r.route === "quiz") {
       setWork(null);
+      // (D2L says it is a quiz, whatever it is called: theirs alone, unless it is only practice)
+      if (!/\b(practice|sample|mock|review)\b/i.test(`${item.title} ${r.name}`)) return void readyFor(item);
       setMood("happy");
       await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
       return setBubble(null);
@@ -4103,7 +4107,9 @@ export default function App() {
     setRadarView(null);
     if (!item) return askRadar(Infinity);
     bb("radar_start", { title: item.title, course: item.course });
-    chooseHow({ title: item.title, course: item.course, due: item.due });
+    const it = { title: item.title, course: item.course, due: item.due };
+    if (onlyTeach(item) || closingQuiz(item)) return void readyFor(it); // (a test is theirs alone)
+    chooseHow(it);
   };
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
   useEffect(() => {
@@ -6898,9 +6904,9 @@ export default function App() {
   }, [newBase]);
   const drawn = drawnOnScreen(homeNow);
   useEffect(() => {
-    if (newBase) window.milo.frogRect(spotFor(homeNow, { x: pos.x, y: pos.y, width: MILO_W, height: MILO_H }), cardAt); // (after the two effects above that send his place)
+    if (newBase) window.milo.frogRect(spotFor(homeNow, { x: pos.x, y: pos.y, width: MILO_W, height: MILO_H }), watchAt); // (after the two effects above that send his place)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newBase, drawn, pos.x, pos.y, cardAt]);
+  }, [newBase, drawn, pos.x, pos.y, watchAt]);
   useEffect(() => {
     if (!drawn) hover(false); // he left from under the mouse: the screen must not keep catching it
   }, [drawn, hover]);
@@ -9056,6 +9062,9 @@ export default function App() {
   }, [portal]);
 
   const bStyle = bubblePos();
+  // what his panel offers to start: the next thing due this week
+  const cardDue = menu && newBase ? upcoming(radar, Date.now(), 7).find((x) => x.dueAt != null && !feedOnly(radar, x)) ?? null : null;
+  const cardTest = !!cardDue && (onlyTeach(cardDue) || closingQuiz(cardDue));
 
   return (
     <>
@@ -9482,9 +9491,23 @@ export default function App() {
       )}
       {menu && !pending && newBase && (
         <MiloCard
-          style={bubble ? bubblePos("…") : bStyle}
+          place={placeCard(W, H, { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H })}
           note={bubble ? short(bubble) : null}
           listening={earState !== "off" && ears.current?.mode === "once"}
+          level={earState !== "off" && ears.current?.mode === "once" ? level : 0}
+          onPlace={setPanelAt}
+          due={cardDue && { title: cardDue.title, course: cardDue.course, when: `${cardDue.kind === CLOSES ? "closes " : cardTest ? "" : "due "}${whenText(cardDue.dueAt, Date.now(), cardDue.due)}`, test: cardTest }}
+          onDue={() => {
+            setMenu(false);
+            hover(false);
+            if (!cardDue) return;
+            typedAsk.current = true; // a click: he never opens the mic for it
+            const item = { title: cardDue.title, course: cardDue.course, due: cardDue.due };
+            if (cardTest) void readyFor(item);
+            else chooseHow(item);
+          }}
+          onDrop={(e) => (setMenu(false), hover(false), onDropToMilo(e))}
+          onGaze={(at) => setNewMiloLive({ attend: at })}
           draft={cardDraft}
           hover={hover}
           onClose={() => (setMenu(false), hover(false))}

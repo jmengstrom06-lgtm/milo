@@ -99,7 +99,7 @@ export default function BlockMilo({ scale = 1, boxW = 120, boxH = 140, override,
       const el = s.dive && !p.moment ? (now - s.dive.t0) / 1000 : Infinity;
       const moving = !!s.dive && el >= 0 && el < totalTime(s.dive.plan);
       const reduced = !!reducedQ?.matches;
-      if (!moving && now - last < CALM_MS && (reduced || (isCalm(m) && now - changedAt > SETTLE_MS))) return;
+      if (!moving && now - last < CALM_MS && (reduced || (isCalm(m) && !s.attend && now - changedAt > SETTLE_MS))) return;
       const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
       last = now;
       pose = motion.update(dt, {
@@ -109,6 +109,8 @@ export default function BlockMilo({ scale = 1, boxW = 120, boxH = 140, override,
         progress: s.stepsTotal ? s.stepsDone / s.stepsTotal : 0,
         leap: moving ? leapFor(s.dive!.plan, el) : null,
         reduced,
+        look: m === "rest" ? s.attend : null,
+        attend: !!s.attend,
       });
       r.draw(pose, VIEW);
       if (root.current && root.current.dataset.moment !== m) root.current.dataset.moment = m;

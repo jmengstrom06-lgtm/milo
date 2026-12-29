@@ -1,0 +1,17 @@
+/* The Deploy button that is Milo, wherever it is drawn: Home (look.css sets its place there) and his panel on the desktop. */
+.bd text { font-family: "Instrument Sans", -apple-system, sans-serif; }
+.bd-hot { opacity: 0; transition: opacity 0.25s; }
+.bd:hover .bd-hot, .bd[data-mood="type"] .bd-hot { opacity: 1; }
+.bd-look { transition: transform 0.28s cubic-bezier(0.3, 1.5, 0.5, 1); transform-origin: 21px 23px; }
+.bd:hover .bd-look { transform: translateY(-2px); }
+.bd[data-mood="type"] .bd-look { transform: translateY(-5px) scaleY(1.16); }
+.bd[data-mood="work"] .bd-look { transform: translateY(3px) scaleY(0.42); animation: bdWork 2.4s ease-in-out infinite; }
+.bd-eyes { transform-origin: 21px 23px; }
+.bd[data-mood="rest"] .bd-eyes { animation: bdBlink 6.5s infinite; }
+.bd[data-mood="rest"] .bd-stars { animation: bdStars 5s ease-in-out infinite alternate; }
+.bd-run { animation: bdRun 1.6s ease-in-out infinite alternate; }
+@keyframes bdBlink { 0%, 95.5%, 98.5%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.08); } }
+@keyframes bdStars { from { opacity: 0.55; } to { opacity: 1; } }
+@keyframes bdRun { from { transform: translateX(0); } to { transform: translateX(64px); } }
+@keyframes bdWork { 0%, 100% { transform: translate(-3px, 3px) scaleY(0.42); } 50% { transform: translate(3px, 3px) scaleY(0.42); } }
+@media (prefers-reduced-motion: reduce) { .bd * { animation: none !important; transition: none !important; } }

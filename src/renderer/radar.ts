@@ -304,7 +304,7 @@ const d2lFed = (r: Radar) => !!r.covered?.d2l;
  *  counted, warned about, nudged, "couldn't check", past due or started. (pure) */
 const calendarOnly = (r: Radar, x: RadarItem) => d2lFed(r) && !isEvent(x) && x.sources?.d2l == null && (!!x.noTurnIn || x.kind === CLOSES);
 /** Work only the calendar feed lists while D2L feeds the radar: its turn-in status was never read. (pure) */
-const feedOnly = (r: Radar, x: RadarItem) => d2lFed(r) && !isEvent(x) && x.sources?.d2l == null && !calendarOnly(r, x);
+export const feedOnly = (r: Radar, x: RadarItem) => d2lFed(r) && !isEvent(x) && x.sources?.d2l == null && !calendarOnly(r, x);
 /** With a portal: a calendar copy that names its class by a code or not at all ("", "ACCT 20353"), never matched to one
  *  class, while D2L lists (or said is turned in) the same title at the same minute in a class it may be: D2L's own
  *  copy speaks for it. Never listed, counted, "couldn't check" or warned about on its own (no duplicate of a turned-in
@@ -440,7 +440,8 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
     // work) has never listed it (a radar saved before events had a kind, or before the work words)
     if (s.kind && s.kind !== old.kind) {
       if (!isEvent(s)) {
-        if (isEvent(old)) old.kind = s.kind;
+        // (and a quiz or an exam always says so: the calendar only knew it as an assignment, and a test is theirs alone)
+        if (isEvent(old) || ((s.kind === "quiz" || s.kind === "exam") && old.kind !== CLOSES)) old.kind = s.kind;
       } else if (isEvent(old) || old.sources?.d2l == null) old.kind = s.kind;
     }
     // the newest source's spelling of the class, but never a code or nothing over its full name
@@ -590,6 +591,9 @@ function ahead(r: Radar, now: number, range = Infinity): RadarItem[] {
     .filter((x) => sure(x) && !doneNow(x, now) && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
+
+/** A quiz D2L only gives a close time for ("closes"): as much a test as one with a due date. (pure) */
+export const closingQuiz = (x: Pick<RadarItem, "kind" | "sources">) => x.kind === CLOSES && x.sources?.d2l != null;
 
 /** "today at 11:59 PM", "tonight at midnight", "tomorrow at 9:00 AM", "Friday", "Nov 28": the class store's words
  *  (lms/when.ts dueText) for today, tomorrow and anything due at midnight; the weekday or date further out. */

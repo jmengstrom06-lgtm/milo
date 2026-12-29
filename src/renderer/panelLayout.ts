@@ -163,3 +163,40 @@ export function chatTuckedLine(wouldTuck: boolean, paperUp: boolean): string | n
   if (!wouldTuck) return null;
   return paperUp ? "Chat's back when you close the review." : "Chat's back when you close this panel.";
 }
+
+export type CardPlace = {
+  style: React.CSSProperties;
+  /** where the card is, seen from Milo: he looks that way, and it opens out of him from there */
+  side: "above" | "below" | "left" | "right";
+  /** the point on the card nearest to him, from its left edge (above, below) or from its anchored edge (beside) */
+  at: number;
+};
+/** The card when you click Milo: above him if it fits, else below him, else beside him, and never on him unless the screen
+ *  has no other place for it. It hangs from the edge next to him, so it can grow (a long ask, his answer) without
+ *  moving, and it scrolls inside rather than leaving the screen. `want` is about how tall it is. (pure) */
+export function placeCard(W: number, H: number, milo: Rect, want = 380, wide = 392, margin = 16): CardPlace {
+  const GAP = 8;
+  const w = Math.min(wide, W - 2 * margin);
+  const mid = milo.x + milo.w / 2;
+  const left = clamp(mid - w / 2, margin, W - w - margin);
+  const at = clamp(mid - left, 24, w - 24);
+  const UNDER = 26; // his mic and "Watching" signs hang there
+  const above = milo.y - GAP - margin;
+  const below = H - (milo.y + milo.h + UNDER) - margin;
+  const up = (): CardPlace => ({ style: { left, bottom: H - milo.y + GAP, width: w, maxHeight: above }, side: "above", at });
+  const down = (): CardPlace => ({ style: { left, top: milo.y + milo.h + UNDER, width: w, maxHeight: below }, side: "below", at });
+  if (above >= want) return up();
+  if (below >= want) return down();
+  const roomL = milo.x - GAP - margin;
+  const roomR = W - (milo.x + milo.w + GAP) - margin;
+  const beside = (x: number, side: "left" | "right"): CardPlace => {
+    // hung from the edge of the screen he is nearer to, level with him, with as much height as that leaves
+    const low = milo.y + milo.h / 2 > H / 2;
+    const edge = clamp(low ? H - milo.y - milo.h : milo.y, margin, Math.max(margin, H - margin - want));
+    return { style: { left: x, [low ? "bottom" : "top"]: edge, width: w, maxHeight: H - margin - edge }, side, at: clamp((low ? H - edge - milo.y : milo.y - edge) - milo.h / 2, 24, want - 24) };
+  };
+  if (roomL >= w && roomL >= roomR) return beside(milo.x - GAP - w, "left");
+  if (roomR >= w) return beside(milo.x + milo.w + GAP, "right");
+  if (Math.max(above, below) >= 180) return above >= below ? up() : down();
+  return beside(clamp(roomL >= roomR ? milo.x - GAP - w : milo.x + milo.w + GAP, margin, W - w - margin), roomL >= roomR ? "left" : "right");
+}

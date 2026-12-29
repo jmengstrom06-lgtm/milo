@@ -1,5 +1,7 @@
 // The Deploy button is Milo: his face block, the lit step beside it, and the word. He is calm while he waits, looks up at your
 // words when there are some, and looks down and works while he is out. The drawing only; AskBox (Shell.tsx) says what a press does.
+import "./Deploy.css";
+
 export type DeployMood = "rest" | "type" | "work";
 const BODY = "M42 8H140L142 10V44L140 46H42Z";
 const STARS: [number, number, number, number][] = [[56, 17, 0.5, 0.6], [64, 39, 0.45, 0.5], [90, 14.5, 0.55, 0.7], [110, 40, 0.5, 0.5], [127, 17, 0.7, 0.9], [134, 33, 0.45, 0.6], [82, 41, 0.4, 0.5], [118, 13, 0.4, 0.6]];
