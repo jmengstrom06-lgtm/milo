@@ -39,7 +39,7 @@ import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
-import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { keepsChanges, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
@@ -53,6 +53,7 @@ import { readThrough } from "../main/readThrough";
 import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
 import { onlyTeach, theirTest } from "./home/base/data";
+import { asksToTake, THEIR_TEST } from "../main/theirTest";
 import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
@@ -920,6 +921,27 @@ export default function App() {
     lastHover.current = { on, at: now };
     window.milo.setClickable(on);
   }, []);
+  // A card that closes under the mouse never says the mouse left it, and the see-through window went on catching every
+  // click on the whole screen until he was passed over (Dec 29). So: with nothing of his under the mouse, clicks go through.
+  // (Not while a button is held: a box being dragged or drawn may run off its edge.)
+  const mouseAt = useRef<{ x: number; y: number; held: boolean } | null>(null);
+  const letGo = useCallback(() => {
+    const m = mouseAt.current;
+    if (!m || m.held || !lastHover.current.on) return;
+    const el = document.elementFromPoint(m.x, m.y);
+    if (!el || el === document.documentElement || el === document.body || el.id === "root") hover(false);
+  }, [hover]);
+  useEffect(() => {
+    const on = (e: MouseEvent) => {
+      mouseAt.current = { x: e.clientX, y: e.clientY, held: e.type === "mousedown" || (e.type === "mousemove" && e.buttons > 0) };
+      if (e.type !== "mousedown") letGo();
+    };
+    for (const k of ["mousemove", "mousedown", "mouseup"] as const) window.addEventListener(k, on);
+    return () => {
+      for (const k of ["mousemove", "mousedown", "mouseup"] as const) window.removeEventListener(k, on);
+    };
+  }, [letGo]);
+  useEffect(() => letGo()); // (whatever just closed may have been under a mouse that does not move)
 
   // ---- movement ---------------------------------------------------------------
   // The new look moves by the Dive (src/renderer/newmilo/dive.ts): the box follows the plan the renderer draws.
@@ -1133,6 +1155,7 @@ export default function App() {
     setPartIdx(-1);
     followReset();
     problemQ.current = null;
+    setBusy(false); // (a look or an explanation still on its way is dropped, and never clears it)
     hush();
     setLesson(null);
     setBox(null);
@@ -1145,6 +1168,7 @@ export default function App() {
     moveTo(home(), "jump").then(() => setMood("sitting"));
   }, [hover, moveTo]);
 
+  const theirsAloneRef = useRef<(line?: string) => void>(() => {}); // (set below)
   const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean }) => Promise<void>>(async () => {});
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
   useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
@@ -1204,6 +1228,7 @@ export default function App() {
       if (opts.preset && opts.preset.ok && opts.preset.box) void window.milo.regionSet?.(opts.preset.box, opts.preset.label ?? "", request);
       setBusy(false);
       if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
+      if (!r.ok && r.theirs) return void ((problemQ.current = null), theirsAloneRef.current(r.text));
 
       if (!r.ok) {
         setMood("idle");
@@ -1829,6 +1854,7 @@ export default function App() {
     if (run !== studyRun.current || myRun !== runId.current) return; // stopped, or they asked for something else meanwhile
     if (!r.ok) {
       if (r.why === "stopped") return setBubble(null);
+      if (r.why === "theirs") return theirsAlone();
       setMood("idle");
       bb("study_fail", { why: r.why, want });
       const seen = r.headings.filter((h) => h.trim()).slice(0, 12);
@@ -2091,6 +2117,7 @@ export default function App() {
       }
       endSweepRun();
       runId.current++;
+      setBusy(false); // (a look still on its way is dropped, and never clears it)
       hush();
       setChatOpen(false);
       hover(false);
@@ -2116,6 +2143,7 @@ export default function App() {
         setBubble(null);
         return false;
       }
+      if (r.theirs) return theirsAloneRef.current(r.text), false; // (a test: theirs alone)
       if (r.status === "blocked") {
         // a sign-in, 2-step code or "are you human" check: his job is to wait, not to fail
         blockedTask.current = { task, at: Date.now() };
@@ -2338,6 +2366,7 @@ export default function App() {
       if (ans === "no") {
         endAnswer("no");
         pendingGoogle.current = null;
+        if (/^(?:stop|cancel)\b/.test(t)) stopLoading(); // (it may be about what he is doing now, too)
         say(pg.kind === "send" ? "Okay, I won't send it. It's still in your drafts." : "Okay, I won't add it.").then(() => setBubble(null));
         return true;
       }
@@ -2452,7 +2481,7 @@ export default function App() {
     const j = jobRef.current;
     // after "sign in for me": "ok I'm in" picks the task back up
     const bt = blockedTask.current;
-    if (bt && Date.now() - bt.at < 15 * 60e3 && !(j && ["needs_you", "stuck"].includes(j.status)) && /^(keep going|continue|i'?m in|i'?m signed in|signed in|done|ok(ay)?|go( ahead)?|all set|got it|go on|try (it )?again)\b/.test(t)) {
+    if (bt && Date.now() - bt.at < 15 * 60e3 && !(j && ["needs_you", "stuck"].includes(j.status)) && /^(?:(?:keep going|continue|i'?m in(?: now)?|i'?m signed in|signed in|i'?m done|done|ok(?:ay)?|go(?: ahead)?|all set|got it|go on|try (?:it )?again|now|please|milo)(?: |$))+$/.test(t)) {
       blockedTask.current = null;
       setBubble("Picking it back up…");
       void runTask(bt.task, true);
@@ -2468,12 +2497,12 @@ export default function App() {
       say("That one's yours to click. It's open and ready: look it over, then hit Submit. I never turn in graded work.").then(() => setBubble(null));
       return true;
     }
-    if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t)) {
+    if (j?.status === "needs_you" && (parseAnswer(text) === "yes" || /^(?:(?:yes|please) )?(?:submit(?: it)?|turn (?:it|this) in|hand it in|approved?)(?: now| please)?$/.test(t))) {
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
     }
-    if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
+    if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)(?: (?:now|please|milo))*$/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
       setBubble("Picking up where I left off…");
       void window.milo.jobResume(false);
       return true;
@@ -2494,6 +2523,16 @@ export default function App() {
   const gpRef = useRef<SavedPlan | null>(null);
   gpRef.current = gp;
   const hwRun = useRef(0);
+  const loadRun = useRef(0); // bumped by "stop": a quiz, an answer from D2L or a reading still on its way opens nothing
+  const stopLoadingRef = useRef(() => {});
+  /** A quiz or an exam is theirs alone (src/main/theirTest.ts): one kind line, and a button to get ready for it. */
+  const theirsAlone = (line = THEIR_TEST) => {
+    progress.current.answered();
+    setMood("happy");
+    const cls = nameOf(classHere(lastAsk.current) ?? null);
+    setOffer({ seen: "", options: [{ label: "Get me ready", say: "", run: () => openKitVia("study", `get me ready for my ${cls ? `${cls} ` : ""}test: teach me what it covers, then quiz me`, { via: "button", sure: true, spoken: false }) }] });
+    void say(line).then(() => setBubble(null));
+  };
   const planSync = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showPlan = (sp: SavedPlan) => {
     savePlan(sp);
@@ -2899,8 +2938,10 @@ export default function App() {
       writingOn.current = true;
       setWritingBusy(true);
     }
+    const load = loadRun.current;
     const r = await window.milo.discussionDraft({ portal, ask: text, change, previous, name: name || undefined }).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
     writingEnd();
+    if (load !== loadRun.current) return; // stopped
     if (!r.ok) {
       setMood("idle");
       await say(r.text);
@@ -2941,7 +2982,9 @@ export default function App() {
     closeWriting();
     setMood("looking");
     setBubble("Checking D2L…");
+    const load = loadRun.current;
     const r = await window.milo.classesAsk({ ask: text, portal }).catch(() => ({ ok: false as const, text: "I couldn't reach D2L just now." }));
+    if (load !== loadRun.current) return; // stopped
     if (!r.ok) {
       setMood("idle");
       await say(r.text);
@@ -2973,7 +3016,9 @@ export default function App() {
     hover(false);
     setMood("thinking");
     setBubble(`Finding what ${quiz || "your quiz"} covers…`);
+    const load = loadRun.current;
     const r = await window.milo.quizPrep({ portal, course, quiz }).catch(() => ({ ok: false as const, text: "I couldn't reach D2L just now." }));
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok || !r.questions.length) {
       setMood("idle");
@@ -2989,8 +3034,10 @@ export default function App() {
   };
   const startReading = async (text: string, path?: string) => {
     writingStart(path ? "Reading it…" : "Getting the reading…");
+    const load = loadRun.current;
     const r = await window.milo.readThis({ path, ask: text, portal: portal || undefined }).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
     writingEnd();
+    if (load !== loadRun.current) return; // stopped (what he had made is in their notes)
     if (!r.ok) {
       setMood("idle");
       await say(r.text);
@@ -3127,16 +3174,18 @@ export default function App() {
     say("Let me look.").then(() => undefined);
     // Find the problem WHILE he works out what's on screen (not after the student answers "teach it"): the box goes
     // up with his question, and the lesson starts from a problem already found. Not homework: thrown away.
-    const run0 = runId.current;
+    const run0 = runId.current, load = loadRun.current;
     // (not for a dropped file or a link: those are never a problem on screen)
     const prepP = said && !/\bfile\b\s*:|https?:\/\//i.test(said) && window.milo.lookPrepare ? window.milo.lookPrepare(said).catch(() => ({ ok: false as const })) : null;
-    const r = await window.milo.suggest(said || "handle this");
+    const r = await window.milo.suggest(said || "handle this").catch(() => ({ ok: false as const, text: "" }));
+    if (load !== loadRun.current) return void window.milo.lookPrepareDrop?.(); // stopped
     setMood("idle");
     if (prepP && !(r.ok && helpOpening(r).kind === "homework")) {
       window.milo.lookPrepareDrop?.();
       bb("cost_extra_call", { why: "locate_unused" });
     }
     if (!r.ok && (r as { asked?: boolean }).asked) return; // "Which one?" buttons are up
+    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone();
     // couldn't see the screen (permission, paused): say so. Anything else (the AI stumbled): still offer the basics.
     if (!r.ok && /screen|paused|permission|privacy/i.test(r.text || "")) {
       say(r.text).then(() => setBubble(null));
@@ -3559,7 +3608,15 @@ export default function App() {
   const finishPaper = async () => {
     const p = await window.milo.assignmentPending().catch(() => null);
     if (!p) {
-      await say("I don't have a paper in progress.");
+      const next = upcoming(radarRef.current, Date.now(), 14).find((x) => !theirTest(x) && /\b(?:essay|paper|draft|report|reflection|writ\w+|journal|response|analysis)\b/i.test(x.title));
+      setOffer({
+        seen: "",
+        options: [
+          { label: "The one I have open", say: "", run: () => void startEdit("finish my paper") },
+          ...(next ? [{ label: next.title.slice(0, 40), say: "", run: () => chooseHow({ title: next.title, course: next.course, due: next.due }) }] : []),
+        ],
+      });
+      await say(`I'm not partway through a paper. Want me to work on the one you have open${next ? `, or start ${next.title}` : ""}?`);
       return setBubble(null);
     }
     const run = ++hwRun.current;
@@ -4206,7 +4263,9 @@ export default function App() {
     const what =
       last.kind === "sweep" ? "do the whole thing" : last.kind === "quiz" ? "quiz you on it" : last.kind === "look" ? "work through it" : "take a look";
     setBubble(null);
+    const load = loadRun.current;
     await say(`Got it. First I'll find it, then I'll ${what}.`);
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
@@ -4214,6 +4273,7 @@ export default function App() {
         const ok = await runTask(st.task, spoken, true);
         if (!ok) return; // stopped, failed, or waiting on a yes/no: don't charge ahead
         await sleep(1200); // let the page finish drawing before Milo reads it
+        if (load !== loadRun.current) return; // stopped
         continue;
       }
       if (st.kind === "sweep") return runSweep();
@@ -4275,6 +4335,7 @@ export default function App() {
   const runSweep = async (fillOverride?: boolean, fromTop = false, orElse?: () => void) => {
     if (await heldBack("fill", "")) return;
     const began = ++runId.current;
+    setBusy(false); // (as in runTask)
     problemQ.current = null; // a worksheet run ends any set of problems in progress
     hush();
     setChatOpen(false);
@@ -4476,6 +4537,7 @@ export default function App() {
     ).catch((err: Error): SweepOutcome => ({ results, missed: [], ...(stopped() ? { stopped: true } : { error: err.message }) }));
     if (mine !== sweepRun.current) return; // closed, or another run took over
     if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
+    if (out.error === THEIR_TEST) return over(), setBox(null), setSweep(null), theirsAlone();
     if (out.error) {
       over();
       setMood("idle");
@@ -4590,6 +4652,7 @@ export default function App() {
   const closeOthers = () => {
     kitRef.current?.close();
     runId.current++;
+    setBusy(false); // (as in runTask)
     hush();
     setChatOpen(false);
     setLesson(null);
@@ -4689,7 +4752,9 @@ export default function App() {
     setPreflight(null);
     setMood("looking");
     setBubble("Checking your work against the requirements…");
-    const r = await window.milo.preflight();
+    const load = loadRun.current;
+    const r = await window.milo.preflight().catch(() => ({ ok: false as const, text: "I couldn't check right now." }));
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
     if (!r.ok) return say(r.text || "I couldn't check right now.").then(() => setBubble(null));
@@ -4714,7 +4779,9 @@ export default function App() {
     if ((await window.milo.prefs.get().catch(() => null))?.preflight) return runPreflight();
     setMood("looking");
     setBubble("Checking your work…");
-    const r = await checkOnce(true);
+    const load = loadRun.current;
+    const r = await checkOnce(true).catch(() => null);
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r || !r.ok) return say(r && !r.ok ? r.text : "I couldn't check right now.").then(() => setBubble(null));
     if (r.mistake && r.box) return showMistake(r.box, r.hint || "Take another look at this part.");
@@ -4978,7 +5045,9 @@ export default function App() {
       .slice(0, 8)
       .map((x) => `${x.title} (${x.kind}, due ${x.due})`)
       .join("; ");
-    const r = await window.milo.exam({ course: cls, kind, extra: soon });
+    const load = loadRun.current;
+    const r = await window.milo.exam({ course: cls, kind, extra: soon }).catch(() => ({ ok: false as const, text: "I couldn't write that one. Try again in a moment." }));
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok || !r.questions.length) {
       setMood("idle");
@@ -5001,9 +5070,12 @@ export default function App() {
     hover(false);
     setMood("looking");
     setBubble("Writing your quiz…");
-    const r = await window.milo.quiz(focus);
+    const load = loadRun.current;
+    const r = await window.milo.quiz(focus).catch(() => ({ ok: false as const, text: "I couldn't write that quiz. Try again in a moment." }));
+    if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
+    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone();
     if (!r.ok || !r.questions.length) {
       setMood("idle");
       await say(r.ok ? "I couldn't find enough material on screen to quiz you on." : r.text);
@@ -5071,6 +5143,7 @@ export default function App() {
       progress.current.answered();
       hush();
       runId.current++;
+      setBusy(false); // (as in runTask)
       setChatOpen(false);
       setMood("looking");
       setBubble(null);
@@ -5103,6 +5176,7 @@ export default function App() {
     } else setResearchTurns([...researchThread.current]);
     researchTop.current = null;
     runId.current++;
+    setBusy(false); // (as in runTask)
     hush();
     setChatOpen(false);
     setLesson(null);
@@ -5381,6 +5455,7 @@ export default function App() {
   };
   /** "Explain it differently" / "I don't get it" / "simpler": the same problem and part, a NEW approach. The old
    *  explanation goes to the model with "don't reuse this". The third ask on a part offers a worked example. */
+  const partWait = useRef(0); // the newest explanation being written: only that one clears "Thinking" when it is dropped
   const reexplain = async (spoken: boolean, worked = false) => {
     const L = lessonRef.current;
     const whole = wholeBox.current;
@@ -5426,11 +5501,13 @@ export default function App() {
     partCtl.current?.cancel();
     hush();
     setOffer(null);
+    const run = runId.current; // (a new look or a task has its own "Thinking")
+    partWait.current = tok;
     setBusy(true);
     setMood("thinking");
     void say(worked ? "Okay, a full worked example." : "Okay, let me try it a different way.");
     const r = await window.milo.look(m, req, whole, { previous, part: label || undefined, tries, worked }).catch(() => ({ ok: false as const, text: "error" }));
-    if (tok !== partRun.current) return; // they moved on meanwhile
+    if (tok !== partRun.current) return void (partWait.current === tok && run === runId.current && setBusy(false)); // they moved on meanwhile
     setBusy(false);
     if (!r.ok || !r.lesson.found || !r.lesson.steps.length) {
       setMood("idle");
@@ -5577,12 +5654,13 @@ export default function App() {
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
-      if (/^(?:yes|yeah|yep|sure|ok(?:ay)?|accept|keep (?:it|them|all|those)|apply|do it|looks good|go ahead|perfect|great|save (?:it|that)|put (?:it|them) in|that'?s good)\b/.test(a) && a.split(/\s+/).length <= 8) {
+      if (keepsChanges(a)) {
         bb("route_instant", { text, kind: "paper_accept" });
         return void paperAccept();
       }
-      if (/^(?:no|nope|cancel|never ?mind|close(?: it| that| this)?|don'?t|forget it|stop)\b/.test(a) && a.split(/\s+/).length <= 6) {
+      if ((/^(?:no|nope|cancel|never ?mind|close(?: it| that| this)?|don'?t|forget it|stop)\b/.test(a) && a.split(/\s+/).length <= 6) || parseAnswer(a) === "no") {
         bb("route_instant", { text, kind: "paper_cancel" });
+        paperRun.current++; // (another read of it on its way opens nothing)
         setPaper(null);
         return void say("Okay, I left your paper as it was.").then(() => setBubble(null));
       }
@@ -5597,6 +5675,8 @@ export default function App() {
       void runSweep(true, true);
       return;
     }
+    // "Do this quiz", "take my exam for me": never, by any road (theirTest.ts; main holds the same line on the page itself)
+    if (asksToTake(text)) return bb("route_instant", { kind: "their_test" }), theirsAlone();
     // Aevos itself: "go to criminal justice and start a new chat". He goes there, in one step, on this Mac. (Before
     // anything that would read it as a computer task: Dec 28, it went to D2L in Chrome.)
     {
@@ -5965,7 +6045,8 @@ export default function App() {
       return;
     }
     const nm = text.match(/^(?:call me|my name is|my name's|i'?m called)\s+([a-z][a-z' -]{0,30})$/i);
-    if (nm) {
+    // ("call me when it's done", "call me later": not a name)
+    if (nm && nm[1].trim().split(/\s+/).length <= 3 && !/\b(?:when|if|once|after|before|later|back|at|in|on|tomorrow|tonight|today|now|an?|the|it|this|that|please|maybe|crazy|not)\b/i.test(nm[1])) {
       const n = nm[1].trim().replace(/\b\w/g, (c) => c.toUpperCase());
       setNameState(n);
       say(`Got it, ${n}.`).then(() => setBubble(null));
@@ -6079,6 +6160,7 @@ export default function App() {
     switch (intent.kind) {
       case "hush":
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
+        stopLoading();
         cutRef.current = null; // (stopped: nothing to pick back up by itself)
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
         // line he was on and he went straight on to the next one)
@@ -6319,6 +6401,30 @@ export default function App() {
     await say(line, { noBarge: true, aside: true });
     setBubble(null);
   };
+  /** "Stop", Escape and Pause, for what is still on its way: a look, a quiz, a plan, a read of an assignment or a paper. It
+   *  may still come back, and then nothing opens and he says nothing. (Dec 29: "Okay, I stopped", and the lesson began.)
+   *  What is already up stays: a lesson keeps its place, and a paper he is writing ends by its own stop, with what he has. */
+  const stopLoading = () => {
+    progress.current.answered(); // (no "Reading problem 4" after it)
+    stopRun.current++;
+    loadRun.current++;
+    studyRun.current++;
+    if (busy && lessonRef.current) partRun.current++; // (another explanation of this part)
+    if (!lessonRef.current) {
+      runId.current++;
+      if (!sweep) setBox(null); // (the frame of a problem he had only just found)
+    }
+    if (writingOn.current) paperRun.current++;
+    if (paperRef.current?.phase === "reading") setPaper(null);
+    if (assign?.phase !== "writing") {
+      hwRun.current++;
+      if (assign?.phase === "reading") setWork(null);
+    }
+    setBusy(false);
+    setMood((m) => (m === "looking" || m === "thinking" || m === "writing" ? "idle" : m));
+  };
+  stopLoadingRef.current = stopLoading;
+  theirsAloneRef.current = theirsAlone;
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
     cutRef.current = null; // (stopped: "slow down" later never restarts him)
@@ -6326,6 +6432,7 @@ export default function App() {
     resumeRef.current = null; // (a place left by being talked over: the stop sets its own, the line he was on)
     if (partCtl.current) partCtl.current.pause();
     else partRun.current++;
+    stopLoading();
     hush();
     setBubble(null);
     setMood("idle");
@@ -8051,6 +8158,7 @@ export default function App() {
               window.milo.stopTask();
             }
             runId.current++; // cancels a lesson/look that was starting
+            setBusy(false);
             hush();
             setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
             return;
@@ -8433,6 +8541,7 @@ export default function App() {
           setHandsFree(false);
           if (recRef.current) void stopLecture();
           window.milo.stopTask();
+          stopLoadingRef.current();
           setBubble(null);
         } else {
           let wanted = false;
@@ -8707,6 +8816,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (picking) return; // (the box they are drawing takes it. A change here first would take its listener away mid-key)
       if (closeTalk("escape")) {
         if (pendingRef.current) cancelPending();
         if (!speaking && !lesson) return setBubble(null); // (still talking: Esc hushes him too, below)
@@ -8744,11 +8854,12 @@ export default function App() {
         else stopSweep();
       } else if (researchQ) closeResearch();
       else if (lesson) closeLesson();
+      else (stopLoadingRef.current(), setBubble(null)); // (nothing is open: what is on its way is dropped)
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lesson, closeLesson, researchQ, sweep, tool, quiz, brief, signIn, speaking]);
+  }, [lesson, closeLesson, researchQ, sweep, tool, quiz, brief, signIn, speaking, kitApp, ringOpen, picking]);
 
   const send = async () => {
     const text = input.trim();
@@ -9662,7 +9773,7 @@ export default function App() {
       {working && (
         <button
           className="stop-pill"
-          style={panelAt ? { left: panelAt.x + panelAt.width / 2 - 50, top: panelAt.y >= 44 ? panelAt.y - 38 : panelAt.y + panelAt.height + 8 } : { left: pos.x + MILO_W / 2 - 50, top: pos.y + MILO_H + 4 }}
+          style={panelAt ? { left: panelAt.x + panelAt.width / 2 - 50, top: panelAt.y >= 44 ? panelAt.y - 38 : panelAt.y + panelAt.height + 8 } : pos.y + MILO_H + 34 <= H ? { left: pos.x + MILO_W / 2 - 50, top: pos.y + MILO_H + 4 } : { left: pos.x >= 112 ? pos.x - 104 : pos.x + MILO_W + 4, top: H - 40 }}
           onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
           onMouseLeave={() => hover(false)}
           onClick={() => window.milo.stopTask()}
