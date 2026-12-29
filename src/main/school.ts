@@ -10,7 +10,7 @@
 export type LmsKind = "d2l" | "canvas" | "blackboard" | "moodle" | "classroom" | "other";
 /** `code`: D2L's own course code ("ACCT20353-030"), when D2L itself listed it. `noTurnIn`: an instructor's calendar
  *  entry that names work ("Exam 2 (in class)"): nothing to turn in, and D2L's due list never lists it. */
-export type Assignment = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string; source?: "feed" | "page"; done?: boolean; checked?: boolean; code?: string; noTurnIn?: boolean };
+export type Assignment = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string; source?: "feed" | "page"; done?: boolean; checked?: boolean; code?: string; noTurnIn?: boolean; /** D2L itself says it is a quiz */ quiz?: boolean };
 
 export const LMS: Record<LmsKind, { name: string; feedHelp: string; grades: string }> = {
   d2l: {

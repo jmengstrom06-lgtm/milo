@@ -41,7 +41,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, closingQuiz, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -52,7 +52,7 @@ import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main
 import { readThrough } from "../main/readThrough";
 import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { followsUpDraft } from "../main/classResolve";
-import { onlyTeach } from "./home/base/data";
+import { onlyTeach, theirTest } from "./home/base/data";
 import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
@@ -998,7 +998,7 @@ export default function App() {
   const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   showing.current = !!(lesson || busy || working || researchQ || kitApp || cardUp || sweep);
   useEffect(() => {
-    if (menu || chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
+    if ((menu && newBaseRef.current) || chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -1009,7 +1009,7 @@ export default function App() {
       } else if (r < 0.65) setMood("sitting");
     }, 7000);
     return () => window.clearInterval(t);
-  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp, !!sweep]);
+  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp, !!sweep, menu]);
 
   // ---- voice ------------------------------------------------------------------
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
@@ -3673,7 +3673,7 @@ export default function App() {
     if (r.route === "quiz") {
       setWork(null);
       // (D2L says it is a quiz, whatever it is called: theirs alone, unless it is only practice)
-      if (!/\b(practice|sample|mock|review)\b/i.test(`${item.title} ${r.name}`)) return void readyFor(item);
+      if (theirTest({ title: r.name || item.title, quiz: true })) return void readyFor(item);
       setMood("happy");
       await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
       return setBubble(null);
@@ -4108,7 +4108,7 @@ export default function App() {
     if (!item) return askRadar(Infinity);
     bb("radar_start", { title: item.title, course: item.course });
     const it = { title: item.title, course: item.course, due: item.due };
-    if (onlyTeach(item) || closingQuiz(item)) return void readyFor(it); // (a test is theirs alone)
+    if (theirTest(item)) return void readyFor(it); // (a test is theirs alone)
     chooseHow(it);
   };
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
@@ -9064,7 +9064,7 @@ export default function App() {
   const bStyle = bubblePos();
   // what his panel offers to start: the next thing due this week
   const cardDue = menu && newBase ? upcoming(radar, Date.now(), 7).find((x) => x.dueAt != null && !feedOnly(radar, x)) ?? null : null;
-  const cardTest = !!cardDue && (onlyTeach(cardDue) || closingQuiz(cardDue));
+  const cardTest = !!cardDue && theirTest(cardDue);
 
   return (
     <>

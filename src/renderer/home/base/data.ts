@@ -91,6 +91,9 @@ export function onlyTeach(i: { title: string; kind?: string }): boolean {
   if (/\b(tests?|assessments?)\b/.test(t) && !/\b(homework|hw|problem sets?|worksheets?|exercises|reflections?|essays?|papers?|reports?|readings?|hypothesis|significance|self)\b|\b[tzf][- ]tests?\b|chi[- ]square/.test(t)) return true;
   return /\bfinals?\b/.test(t) && !/\b(papers?|projects?|drafts?|essays?|presentations?|reports?|portfolios?|reflections?|versions?)\b/.test(t);
 }
+/** The same for work on the radar: by its name, or because D2L itself says it is a quiz (not one that is only practice). Its
+ *  `kind` is not asked: there it is often a guess ("T-test worksheet"). (pure) */
+export const theirTest = (i: { title: string; quiz?: boolean }): boolean => onlyTeach({ title: i.title }) || (!!i.quiz && !/\b(practice|sample|mock)\b/i.test(i.title));
 /** How a job ended, in words a student reads. */
 export const endedWords = (status: string): string => ({ needs_you: "He needs you for the next part.", stuck: "He got stuck. Tell him what to try next.", stopped: "Stopped.", failed: "That didn't work. Try again, or say it another way." })[status] ?? "Finished.";
 

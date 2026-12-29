@@ -6,8 +6,8 @@ import MiloCard, { ASKS, step } from "../src/renderer/MiloCard";
 import { BlockMotion } from "../src/renderer/blockmilo/pose";
 import { rectOf } from "../src/renderer/bubbleFit";
 import { parse } from "../src/renderer/commands";
-import { onlyTeach } from "../src/renderer/home/base/data";
-import { closingQuiz, emptyRadar, feedOnly, mergeScan } from "../src/renderer/radar";
+import { theirTest } from "../src/renderer/home/base/data";
+import { emptyRadar, feedOnly, mergeScan } from "../src/renderer/radar";
 import { intersects, onScreen, placeCard } from "../src/renderer/panelLayout";
 
 describe("where Milo's panel opens", () => {
@@ -78,22 +78,22 @@ describe("Milo while his panel is open", () => {
 
 describe("a test on the panel is a test, whatever it is called", () => {
   const now = Date.parse("2027-02-01T12:00:00"), iso = "2027-02-03T23:59";
-  const item = (kind: string) => ({ title: "Chapter 5 Check", course: "Biology", due: "Wed", due_iso: iso, kind }) as Parameters<typeof mergeScan>[1][number];
-  it("the calendar called it an assignment, then D2L said quiz: it is a quiz, and stays one", () => {
-    let r = mergeScan(emptyRadar(), [item("assignment")], now, { via: "feed" });
-    r = mergeScan(r, [item("quiz")], now + 1000, { via: "d2l" });
-    expect(r.items.map((x) => x.kind)).toEqual(["quiz"]);
-    r = mergeScan(r, [item("assignment")], now + 2000, { via: "feed" });
-    expect(r.items.map((x) => x.kind)).toEqual(["quiz"]);
-    expect(onlyTeach(r.items[0])).toBe(true);
+  const item = (title: string, o: object = {}) => ({ title, course: "Biology", due: "Wed", due_iso: iso, kind: "assignment", ...o }) as Parameters<typeof mergeScan>[1][number];
+  it("D2L says it is a quiz: it is one, and stays one when the calendar calls it something else", () => {
+    let r = mergeScan(emptyRadar(), [item("Chapter 5 Check")], now, { via: "feed" });
+    expect(theirTest(r.items[0])).toBe(false);
+    r = mergeScan(r, [item("Chapter 5 Check", { quiz: true })], now + 1000, { via: "d2l" });
+    r = mergeScan(r, [item("Chapter 5 Check")], now + 2000, { via: "feed" });
+    expect(r.items.map((x) => theirTest(x))).toEqual([true]);
   });
-  it("a D2L quiz with only a close time counts as one", () => {
-    const r = mergeScan(emptyRadar(), [item("closes")], now, { via: "d2l" });
-    expect(closingQuiz(r.items[0])).toBe(true);
+  it("homework keeps its help: a guessed kind, or only a close time, makes nothing a test", () => {
+    const r = mergeScan(emptyRadar(), [item("T-test worksheet", { kind: "exam" }), item("Week 3 discussion", { kind: "closes" }), item("Practice Quiz 4", { quiz: true })], now, { via: "d2l" });
+    expect(r.items.map((x) => theirTest(x))).toEqual([false, false, false]);
   });
+  it("by name alone too", () => expect(["Exam 2", "Quiz 3", "Midterm"].map((title) => theirTest({ title }))).toEqual([true, true, true]));
   it("only the calendar lists it while D2L is connected: not stated as due", () => {
-    let r = mergeScan(emptyRadar(), [{ ...item("assignment"), title: "Other work" }], now, { via: "d2l", covers: { from: now - 1e9, to: now + 1e10 } });
-    r = mergeScan(r, [item("assignment")], now + 1000, { via: "feed" });
+    let r = mergeScan(emptyRadar(), [item("Other work")], now, { via: "d2l", covers: { from: now - 1e9, to: now + 1e10 } });
+    r = mergeScan(r, [item("Chapter 5 Check")], now + 1000, { via: "feed" });
     expect(r.items.filter((x) => feedOnly(r, x)).map((x) => x.title)).toEqual(["Chapter 5 Check"]);
   });
 });

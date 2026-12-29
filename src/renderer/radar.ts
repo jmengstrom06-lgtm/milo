@@ -8,7 +8,7 @@ import { deptCodesOf } from "../main/classResolve";
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
 /** `checked`: this scan read the class's turn-in status just now; then `done` is what D2L said (missing = D2L
  *  didn't say). Without `checked`, nothing is known about turn-in from this scan. */
-export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean; code?: string; noTurnIn?: boolean; url?: string };
+export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean; code?: string; noTurnIn?: boolean; quiz?: boolean; url?: string };
 /** A remembered turn-in status is trusted this long after D2L confirmed it; after that it's unknown again. */
 export const DONE_TRUSTED_MS = 30 * 60e3;
 export type RadarItem = {
@@ -52,6 +52,8 @@ export type RadarItem = {
    *  D2L's due list never lists it. With a portal: on the card and in its own "Also on your calendar" line, never
    *  counted, warned about, nudged, "couldn't check", past due or started. */
   noTurnIn?: true;
+  /** D2L itself says it is a quiz, whatever its name (the kind is often only read from the title) */
+  quiz?: true;
 };
 /** `turnedIn`: what D2L said is turned in (posted in, taken), by keyOf, with its due time and when D2L last said so.
  *  Saved with the radar, so after a restart a scan that couldn't read turn-in status never brings one back as due or
@@ -409,6 +411,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
         ...(s.code ? { code: s.code } : {}),
         ...(ouOf(s.url) ? { ou: ouOf(s.url) } : {}),
         ...(s.noTurnIn ? { noTurnIn: true as const } : {}),
+        ...(s.quiz ? { quiz: true as const } : {}),
         ...(s.checked && s.done !== undefined ? { done: s.done, doneAt: now } : {}),
         ...(via ? { sources: { [via]: now } } : {}),
         firstSeen: now,
@@ -430,6 +433,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
       old.doneAt = now;
     }
     old.title = s.title;
+    if (s.quiz) old.quiz = true;
     if (s.code) old.code = s.code;
     if (ouOf(s.url)) old.ou = ouOf(s.url);
     // an instructor's calendar entry (noTurnIn) only while no source lists it with a turn-in (D2L's due list)
@@ -440,8 +444,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
     // work) has never listed it (a radar saved before events had a kind, or before the work words)
     if (s.kind && s.kind !== old.kind) {
       if (!isEvent(s)) {
-        // (and a quiz or an exam always says so: the calendar only knew it as an assignment, and a test is theirs alone)
-        if (isEvent(old) || ((s.kind === "quiz" || s.kind === "exam") && old.kind !== CLOSES)) old.kind = s.kind;
+        if (isEvent(old)) old.kind = s.kind;
       } else if (isEvent(old) || old.sources?.d2l == null) old.kind = s.kind;
     }
     // the newest source's spelling of the class, but never a code or nothing over its full name
@@ -591,9 +594,6 @@ function ahead(r: Radar, now: number, range = Infinity): RadarItem[] {
     .filter((x) => sure(x) && !doneNow(x, now) && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
-
-/** A quiz D2L only gives a close time for ("closes"): as much a test as one with a due date. (pure) */
-export const closingQuiz = (x: Pick<RadarItem, "kind" | "sources">) => x.kind === CLOSES && x.sources?.d2l != null;
 
 /** "today at 11:59 PM", "tonight at midnight", "tomorrow at 9:00 AM", "Friday", "Nov 28": the class store's words
  *  (lms/when.ts dueText) for today, tomorrow and anything due at midnight; the weekday or date further out. */

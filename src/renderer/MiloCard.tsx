@@ -157,7 +157,7 @@ export default function MiloCard({ place, note, listening, level = 0, due, draft
       onMouseLeave={() => hover(false)}
       onKeyDown={arrows}
       onDragOver={(e) => (e.preventDefault(), hover(true), setOver(true))}
-      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && (setOver(false), hover(false))}
       onDrop={(e) => (e.preventDefault(), setOver(false), onDrop?.(e))}
     >
       <div className="mcard__sky" aria-hidden="true"><i /><i /></div>

@@ -681,6 +681,7 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
         const url = urlAt.get(`${r.courseId}|${r.w.title}|${r.t}`) ?? urlOf.get(`${r.courseId}|${r.w.title}`);
         const code = codeOf.get(r.courseId);
         const a = calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.closes ? "closes" : r.w.kind, url, ...(code ? { code } : {}) }, s ? s.done : null, !!s);
+        if (r.ent?.type === "quiz") a.quiz = true;
         const mark = { title: a.title, course: a.course, due_iso: a.due_iso, ...(code ? { code } : {}) };
         if (done === true) {
           turnedIn.push(mark);
