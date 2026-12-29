@@ -4,7 +4,7 @@
 
 import { ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
-import { account, onAccountChange, rest, userId } from "./account";
+import { account, mine, onAccountChange, rest, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
@@ -17,7 +17,7 @@ const q = (id: string) => `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 /** Push what's newer here, pull what's newer there. Returns what came down (or null if offline / signed out). */
 export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] | null> {
   const uid = userId();
-  if (!uid) return null;
+  if (!uid || !mine()) return null; // (another student's things never go to this account)
   const remote = (await rest(`sync_items?select=item_id,updated,deleted&kind=eq.${kind}&limit=5000`)) as Remote[] | null;
   if (!Array.isArray(remote)) return null;
   const there = new Map(remote.map((r) => [r.item_id, Number(r.updated)]));
@@ -62,7 +62,7 @@ let again = false;
 
 /** Library + classes here in the main process; game plans live in the window, so it's told to sync its own. */
 export async function syncNow(reason: string) {
-  if (!account().signedIn) return;
+  if (!account().signedIn || !mine()) return;
   if (running) {
     again = true;
     return;

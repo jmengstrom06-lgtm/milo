@@ -13,6 +13,7 @@ vi.mock("../src/main/classes", () => ({ loadClasses: () => ({ classes: [], activ
 vi.mock("../src/main/account", () => ({
   account: () => ({ signedIn: true, email: "" }),
   onAccountChange: () => {},
+  mine: () => true,
   userId: () => "u1",
   rest: async (p: string, init: { method?: string; body?: Row[] } = {}) => {
     const u = new URL("http://x/" + p);
