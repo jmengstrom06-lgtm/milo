@@ -93,7 +93,9 @@ async function flow(name: string, limitMs: number, fn: () => Promise<string | vo
     console.log(`SMOKE PASS ${name} ${secs(ms)}${detail ? ` (${detail})` : ""}`);
   } catch (e) {
     const ms = Date.now() - start;
-    let detail = String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
+    // (what it was waiting for, and what was in the way: the first line alone says neither)
+    const all = String((e as Error)?.message ?? e).split("\n"), why = all.filter((l) => /waiting for (?!element|scroll)|intercepts|not (?:visible|enabled|stable)|outside of/.test(l)).map((l) => l.replace(/\u001b\[\d+m/g, "").trim());
+    let detail = `${all[0].slice(0, 300)}${why.length ? ` | ${[...new Set(why)].slice(0, 4).join(" | ").slice(0, 700)}` : ""}`;
     if (exit && !quitting) detail = `Milo exited (code ${exit.code}, signal ${exit.signal}): ${detail}`;
     results.push({ name, ok: false, ms, detail });
     console.log(`SMOKE FAIL ${name} ${secs(ms)}: ${detail}`);
