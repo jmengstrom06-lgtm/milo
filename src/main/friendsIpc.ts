@@ -12,7 +12,7 @@ import { doorStep, FRIENDS_TEST, friendsOnTest, guestDoor } from "./friendsDoor"
 import { realRooms, roomsThrough } from "./friendsNet";
 import { models } from "./gateway";
 import { addNote, allNotes } from "./kitipc";
-import { listItems, saveItem } from "./library";
+import { afterDelete, listItems, saveItem } from "./library";
 import { isPaused } from "./pause";
 import { makePracticeRoom } from "./practiceRoom";
 import { work } from "./work";
@@ -20,8 +20,8 @@ import { roomPrompt, type RoomHow, type RoomSeen } from "./roomMilo";
 import { chatFiles, filesPrompt } from "./chatFiles";
 import { deckWords, docFromWords, docWords, readDeck, readDoc, undoOnce } from "./docShape";
 import { docxBlocks } from "./docxPatch";
-import { keepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
-import { changeThing, docFromFile, makeThing, type MadeThing, type MakeCtx, type MakeKind } from "./maker";
+import { keepRaw, sweepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
+import { changeThing, docFromFile, fileMeant, makeThing, notesFor, type MadeThing, type MakeCtx, type MakeKind, type SheetData } from "./maker";
 import { loadClasses } from "./classes";
 import { classFilesOn, loadIndex } from "./classFiles";
 import { findFiles, whereOf } from "./fileFind";
@@ -131,6 +131,9 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     looked = { at: Date.now(), key, l: [...ofClass, ...added] };
     return looked.l;
   };
+  // the copies of their own Word files go when the last thing made from them does, and when a crash left one behind
+  afterDelete(() => sweepRaw());
+  setTimeout(() => { try { sweepRaw(); } catch { /* next time */ } }, 30_000).unref?.();
   let pretend = false;
   const doorFile = () => path.join(app.getPath("userData"), "account-friends-test.json");
   const door = friendsOnTest(process.env, app.isPackaged, builtFor()) ? guestDoor(FRIENDS_TEST, { read: () => (fs.existsSync(doorFile()) ? fs.readFileSync(doorFile(), "utf8") : null), write: (s) => fs.writeFileSync(doorFile(), s, { mode: 0o600 }) }) : null;
@@ -156,8 +159,9 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     if (a.do === "file_open") return openSaved(a.id, a.show === true);
     if (a.do === "file_google") return toGoogle(text(a.id, 80), text(a.kind, 20));
     if (a.do === "file_undo") {
-      const it = listItems({}).find((x) => x.id === a.id), d = it?.app === "doc" ? readDoc(it.data) : it?.app === "slides" ? readDeck(it.data) : null, was = d && undoOnce(d);
+      const it = listItems({}).find((x) => x.id === a.id), d = it?.app === "doc" ? readDoc(it.data) : it?.app === "slides" ? readDeck(it.data) : it?.app === "sheet" ? (it.data as SheetData) : null, was = d && undoOnce<{ title: string; was?: unknown }>(d);
       const kept = it && was ? saveItem({ id: it.id, app: it.app, title: it.title.startsWith("Resume: ") ? it.title : was.title, data: was }) : null;
+      if (kept && (d as { hand?: true }).hand) return { ok: true, hand: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } };
       return kept ? { ok: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("There is nothing to undo on that one.");
     }
     if (a.do === "file_words") {
@@ -172,7 +176,18 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), from = a.from ? listItems({}).find((x) => x.id === a.from) ?? null : null, note = a.from && !from ? allNotes().find((n) => n.id === a.from) ?? null : null;
       const who = need.self(), label = change ? "Changing it" : what === "slides" ? "Making slides" : what === "sheet" ? "Building a spreadsheet" : what === "code" ? "Writing code" : "Writing it";
       const talk = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
-      const c: MakeCtx = { name: who.name || text(a.name, 80), school: who.school, facts: who.facts, course: text(a.className, 120), files: got, talk, signal: ctl.signal, step: (t) => need.step(label, t), ...(!change && (from || note) ? { from: { title: (from ?? note)!.title, words: from ? wordsOfItem(from) : note!.body } } : {}) };
+      const c: MakeCtx = { name: who.name || text(a.name, 80), school: who.school, facts: who.facts, course: text(a.className, 120), files: got, talk, signal: ctl.signal, step: (t) => need.step(label, t), ...(!change && (from || note) ? { from: { title: (from ?? note)!.title, words: from ? wordsOfItem(from) : note!.body } } : !change && text(a.said, 40_000) ? { from: { title: "What Milo just said in the chat", words: text(a.said, 40_000) } } : {}) };
+      // "my notes" are the ones in their Library, and nothing is made up in their place
+      if (!change && !from && !note && !got.length && /\bmy (?:[\w&'-]+ ){0,4}notes\b/i.test(ask)) {
+        const n = notesFor(ask, c.course, allNotes(), need.classes().map((x) => x.name));
+        if ("ask" in n) return say(n.ask);
+        const words = n.notes.map((x) => `# ${x.title}\n\n${x.body.trim()}`).join("\n\n");
+        if ((what as string) === "doc" && !text(a.kind, 40)) {
+          const d = docFromWords(n.notes.length === 1 ? n.notes[0].title : `${n.notes[0].course} notes`, n.notes.length === 1 ? n.notes[0].body : words);
+          return d ? keepMade({ app: "doc", data: d }, d.title, `Your ${n.notes.length === 1 ? "note" : `${n.notes.length} notes`}, word for word, as a document.`, text(a.classId, 80) || null) : say("Those notes are empty.");
+        }
+        c.from = { title: n.notes.map((x) => x.title).join(", ").slice(0, 200), words };
+      }
       making.add(ctl);
       try {
         if (!change) {
@@ -180,7 +195,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
           return r.ok ? keepMade(r.made, r.title, r.say, text(a.classId, 80) || null) : say(r.text);
         }
         // something he made is changed where it is; a file they added stays as it is, and a new copy is made
-        const f = from ? null : got.at(-1) ?? null, raw = f ? files.raw(f.id) : null, own = f ? docFromFile(f, raw && docxBlocks(raw)) : null;
+        const f = from ? null : fileMeant(got, ask), raw = f ? files.raw(f.id) : null, own = f ? docFromFile(f, raw && docxBlocks(raw)) : null;
         if (!from && !own) return say(f ? "I can only read pictures of that one, so I can't change its words. Tell me what to make from it instead." : "I can't find that one any more.");
         if (from && !["doc", "slides", "sheet"].includes(from.app)) return say("I can't change that one from here.");
         const r = await changeThing(from ? (from.app as "doc") : "doc", from ? from.data : own, ask, { ...c, files: f ? got.filter((x) => x !== f) : got });
@@ -190,7 +205,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
         return keepMade(r.made, from?.title.startsWith("Resume: ") ? from.title : r.title, f ? `${r.say} This is a new copy. Your own file hasn't changed.` : r.say, from ? undefined : text(a.classId, 80) || null, from?.id);
       } finally {
         making.delete(ctl);
-        need.step("", "", true);
+        if (!making.size) need.step("", "", true);
       }
     }
     if (a.do === "file_put") {

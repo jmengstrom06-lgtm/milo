@@ -1,10 +1,18 @@
 // Slides as a real PowerPoint, from the same shapes the chat draws (deckLayout.ts): text that can be typed in, tables that are
 // tables, charts that are charts (click one and change its numbers), and what to say in the notes. (tests/pptxFile.test.ts)
+import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 import { BODY, layoutSlide, mix, deckPages, sizeOf, THEME, type Para, type Shape } from "./deckLayout";
 import { picSize } from "./docxFile";
 import { runs, type Deck, type Run } from "./docShape";
 
+/** What the library leaves behind that a strict reader could trip over: parts listed but not there, two shapes with one number. */
+async function tidyZip(b: Buffer): Promise<Buffer> {
+  const z = await JSZip.loadAsync(b), types = z.file("[Content_Types].xml");
+  if (types) z.file("[Content_Types].xml", (await types.async("string")).replace(/<Override PartName="\/([^"]+)"[^>]*\/>/g, (all, part: string) => (z.file(part) ? all : "")));
+  for (const f of Object.keys(z.files).filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x))) { let n = 0; z.file(f, (await z.file(f)!.async("string")).replace(/(<p:cNvPr id=")\d+(")/g, (_a, x: string, y: string) => `${x}${++n}${y}`)); }
+  return z.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
 type Props = PptxGenJS.TextProps[];
 export async function pptxFile(d: Deck): Promise<Buffer> {
   const Pptx = ((PptxGenJS as unknown as { default?: typeof PptxGenJS }).default ?? PptxGenJS) as typeof PptxGenJS;
@@ -12,7 +20,7 @@ export async function pptxFile(d: Deck): Promise<Buffer> {
   p.defineLayout({ name: "aevos", width: size.w, height: size.h });
   p.layout = "aevos";
   p.title = d.title;
-  p.author = /^\[/.test(d.by) ? "" : d.by.split("  ·  ")[0];
+  p.author = /^\[/.test(d.by) ? "" : d.by.split(" · ")[0].trim();
   p.company = "";
   p.theme = { headFontFace: t.head, bodyFontFace: BODY };
   // the title is a real title: PowerPoint and Google Slides list the slides by it, and a screen reader finds it
@@ -68,5 +76,5 @@ export async function pptxFile(d: Deck): Promise<Buffer> {
     }
     if (l.notes) sl.addNotes(l.notes);
   }
-  return (await p.write({ outputType: "nodebuffer" })) as Buffer;
+  return tidyZip((await p.write({ outputType: "nodebuffer" })) as Buffer);
 }

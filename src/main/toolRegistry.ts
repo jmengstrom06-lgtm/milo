@@ -284,6 +284,7 @@ export const NOT_TOOL_INTENTS: Readonly<Record<string, "later" | "milo">> = deep
  *  conversation or control step. ("lesson" is a step inside a homework lesson that is already open: Milo's own.) */
 export const NOT_TOOL_ROUTES: Readonly<Record<string, "later" | "milo">> = deepFreeze({
   lecture: "later",
+  make: "milo", // a document, slides, a spreadsheet or code, made and kept in the chat (src/main/maker.ts)
   aevos: "milo", // he goes somewhere in his own window (src/renderer/aevosGo.ts)
   look: "later",
   task: "later",

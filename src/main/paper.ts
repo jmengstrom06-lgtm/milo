@@ -41,7 +41,7 @@ const SOURCES_TOOL = {
         type: "array",
         items: {
           type: "object",
-          properties: { title: { type: "string" }, author: { type: "string", description: "Person or organization; empty if none." }, site: { type: "string" }, date: { type: "string", description: "Publication date as shown, e.g. 2023-05-14; empty if none." }, url: { type: "string" }, notes: { type: "string", description: "Key facts from it you can cite." } },
+          properties: { title: { type: "string" }, author: { type: "string", description: "People as Last, First M., with ; between two of them. An organization as it writes its own name. Empty if none." }, site: { type: "string" }, date: { type: "string", description: "Publication date as shown, e.g. 2023-05-14; empty if none." }, url: { type: "string" }, notes: { type: "string", description: "Key facts from it you can cite." } },
           required: ["title", "url", "notes"],
         },
       },

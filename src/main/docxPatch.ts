@@ -2,7 +2,7 @@
 // fonts, margins, headers, footnotes, pictures, comments and links stay exactly as they were. A file is never rebuilt from
 // scratch, and theirs is never written over: this gives a new one. Pure apart from the zip (tests/docxPatch.test.ts).
 import JSZip from "jszip";
-import { bare, type Block } from "./docShape";
+import { bare, readBlock, type Block } from "./docShape";
 import { unxml, zipEntries } from "./officeText";
 
 type Part = { k: "p" | "tbl" | "other"; xml: string };
@@ -35,7 +35,7 @@ const WORDS = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:t(?:\s[^>]*)?\/>|<w:tab\/>|
 type Piece = { at: number; end: number; text: string; kind: "t" | "mark" };
 function pieces(p: string): Piece[] {
   // (a text box inside a paragraph has paragraphs of its own: those words aren't this paragraph's)
-  const skip = [...p.matchAll(/<(w:txbxContent|mc:Fallback|w:pPr|w:rPr)\b[\s\S]*?<\/\1>/g)].map((m) => [m.index!, m.index! + m[0].length]);
+  const skip = [...p.matchAll(/<(w:txbxContent|mc:Fallback|w:pPr|w:rPr)(?:\s[^>]*[^\/>])?>[\s\S]*?<\/\1>/g)].map((m) => [m.index!, m.index! + m[0].length]);
   return [...p.matchAll(WORDS)].flatMap((m) => {
     if (skip.some(([a, b]) => m.index! >= a && m.index! < b) || (/^<w:br/.test(m[0]) && /w:type="(?:page|column)"/.test(m[0]))) return [];
     const mark = !/^<w:t[\s>/]/.test(m[0]);
@@ -79,7 +79,7 @@ export function patchPara(p: string, text: string): string {
   if (was === text) return p;
   if (!l.length) {
     // no words yet: they go in as a run of their own, before the paragraph closes
-    const mark = p.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] ?? "", run = `<w:r>${mark}${T(text)}</w:r>`;
+    const mark = p.match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "", run = `<w:r>${mark}${T(text)}</w:r>`;
     return /\/>$/.test(p) && !/<\/w:p>$/.test(p) ? p.replace(/\/>$/, `>${run}</w:p>`) : p.replace(/<\/w:p>$/, `${run}</w:p>`);
   }
   const next = l.map((x) => ({ ...x, now: x.text })), starts: number[] = [];
@@ -107,7 +107,7 @@ function typeOf(p: string, text: string): Block["t"] {
   if (/^title$/i.test(st)) return "center";
   if (h) return h === "1" ? "h1" : h === "2" ? "h2" : "h3";
   if (/<w:numPr>/.test(p) || /^list/i.test(st)) return "li";
-  const runs = [...p.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].map((m) => m[0]).filter((r) => /<w:t[\s>]/.test(r));
+  const runs = [...p.replace(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].map((m) => m[0]).filter((r) => /<w:t[\s>]/.test(r));
   if (text.length < 90 && runs.length && runs.every((r) => /<w:b\/>|<w:b w:val="(?:1|true|on)"\/>/.test(r)) && !/[.!?]$/.test(text)) return /<w:jc w:val="center"/.test(p) ? "center" : "h2";
   return /<w:jc w:val="center"/.test(p) ? "center" : /<w:jc w:val="(?:right|end)"/.test(p) ? "right" : "p";
 }
@@ -137,7 +137,7 @@ function inflate(e: Zipped): string | null {
 export async function patchDocx(buf: Buffer, blocks: Block[]): Promise<Buffer | null> {
   const e = zipEntries(buf).get(DOC), xml = e && inflate(e), b = xml ? bodyParts(xml) : null;
   if (!b) return null;
-  const orig = new Map((docxBlocks(buf) ?? []).map((x) => [x.at!, x])), used = new Set(blocks.flatMap((x) => (x.at === undefined ? [] : [x.at])));
+  const orig = new Map((docxBlocks(buf) ?? []).flatMap((x) => readBlock(x) ?? []).map((x) => [x.at!, x])), used = new Set(blocks.flatMap((x) => (x.at === undefined ? [] : [x.at])));
   // what has no words of its own (an empty line, a contents list, the page setup) stays behind what it stood behind
   const after = new Map<number, string>();
   let lead = "", last = -1, end = "";
@@ -151,24 +151,27 @@ export async function patchDocx(buf: Buffer, blocks: Block[]): Promise<Buffer | 
   const like = (t: Block["t"], near: number): string => {
     const same = [...orig.values()].filter((o) => o.t === t && b.parts[o.at!].k === "p").sort((p, q) => Math.abs(p.at! - near) - Math.abs(q.at! - near))[0], any = same ?? [...orig.values()].filter((o) => o.t === "p").sort((p, q) => Math.abs(p.at! - near) - Math.abs(q.at! - near))[0];
     if (!any) return "<w:p></w:p>";
-    const from = b.parts[any.at!].xml, ppr = (from.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/)?.[0] ?? "").replace(/<w:pageBreakBefore\b[^>]*\/>|<w:sectPr\b[\s\S]*?<\/w:sectPr>/g, "");
-    const run = [...from.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => /<w:t[\s>]/.test(r));
-    let rpr = run?.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
-    if (!same && /^h\d$/.test(t)) rpr = rpr ? rpr.replace(/<w:rPr\b[^>]*>/, (m) => `${m}<w:b/>`).replace(/(<w:b\/>)([\s\S]*?)<w:b\/>/, "$1$2") : "<w:rPr><w:b/></w:rPr>";
+    const from = b.parts[any.at!].xml, ppr = (from.match(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/)?.[0] ?? "").replace(/<w:pageBreakBefore\b[^>]*\/>|<w:sectPr\b[\s\S]*?<\/w:sectPr>/g, "");
+    const run = [...from.replace(/<w:pPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:pPr>/, "").matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => /<w:t[\s>]/.test(r));
+    let rpr = run?.match(/<w:rPr(?:\s[^>]*[^/>])?>[\s\S]*?<\/w:rPr>/)?.[0] ?? "";
+    if (!same && /^h\d$/.test(t)) rpr = rpr ? (/<w:b\/>/.test(rpr) ? rpr : rpr.replace(/<w:rPr(?:\s[^>]*)?>(?:<w:rStyle\b[^>]*\/>)?(?:<w:rFonts\b[^>]*\/>)?/, (m) => `${m}<w:b/>`)) : "<w:rPr><w:b/></w:rPr>";
     if (!same && t !== "p" && t !== "li") return `<w:p>${ppr.replace(/<w:ind\b[^>]*\/>/, "")}<w:r>${rpr}<w:t></w:t></w:r></w:p>`;
     return `<w:p>${ppr}<w:r>${rpr}<w:t></w:t></w:r></w:p>`;
   };
   const tableXml = (rows: string[][]) => `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join("")}</w:tblBorders></w:tblPr><w:tblGrid>${rows[0].map(() => `<w:gridCol w:w="${Math.floor(9360 / rows[0].length)}"/>`).join("")}</w:tblGrid>${rows.map((r) => `<w:tr>${r.map((c) => `<w:tc><w:p><w:r>${T(bare(c))}</w:r></w:p></w:tc>`).join("")}</w:tr>`).join("")}</w:tbl><w:p/>`;
   let out = lead, near = 0;
   const dropped = [...orig.keys()].filter((k) => !used.has(k));
-  const tails = (upTo: number) => { let s = ""; for (const k of dropped.filter((k) => k < upTo && after.has(k))) (s += (after.get(k) ?? "").replace(/<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*)?>(?:<w:pPr\b[\s\S]*?<\/w:pPr>)?<\/w:p>/g, "")), after.delete(k); return s; };
+  // a paragraph that goes may hold the end of a section, or one end of a field: that stays, with no words in it
+  const must = new Map(dropped.flatMap((k) => { const p = b.parts[k].xml, n = (t: string) => p.split(`w:fldCharType="${t}"`).length; return b.parts[k].k === "p" && (/<w:sectPr\b/.test(p) || n("begin") !== n("end")) ? [[k, patchPara(p, "")] as const] : []; }));
+  const tails = (upTo: number) => { let s = ""; for (const k of dropped.filter((k) => k < upTo)) { s += (must.get(k) ?? "") + (after.has(k) ? strip(after.get(k)!) : ""); must.delete(k), after.delete(k); } return s; };
+  const strip = (x: string) => x.replace(/<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*[^/>])?>(?:<w:pPr(?:\s[^>]*[^/>])?>(?:(?!<w:sectPr\b)[\s\S])*?<\/w:pPr>)?<\/w:p>/g, "");
   for (const x of blocks) {
     if (x.at !== undefined && orig.has(x.at)) {
       const from = b.parts[x.at], o = orig.get(x.at)!;
       near = x.at;
       out += tails(x.at);
       if (from.k === "p") {
-        const now = bare(x.text), raw = paraText(from.xml);
+        const now = x.text === o.text ? o.text : bare(x.text), raw = paraText(from.xml);
         out += now === bare(o.text) || now === o.text ? from.xml : patchPara(from.xml, raw.replace(o.text, () => now));
       } else if (JSON.stringify(x.rows) === JSON.stringify(o.rows)) out += from.xml;
       else if (x.rows && o.rows && x.rows.length === o.rows.length && x.rows[0].length === o.rows[0].length) {
@@ -178,6 +181,7 @@ export async function patchDocx(buf: Buffer, blocks: Block[]): Promise<Buffer | 
       out += after.get(x.at) ?? "";
       after.delete(x.at);
     } else if (x.t === "table" && x.rows) out += tableXml(x.rows);
+    else if (x.t === "break") out += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     else if (x.text) out += patchPara(like(x.t, near), bare(x.text));
   }
   out += tails(Infinity) + [...after.values()].join("") + end;

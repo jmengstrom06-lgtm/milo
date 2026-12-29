@@ -70,8 +70,15 @@ function persist() {
 /** Add a new item, or update it if `id` is given and exists. */
 export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown }): LibItem | null {
   if (!APPS.includes(input.app)) return null;
-  const size = JSON.stringify(input.data ?? null).length;
-  if (size > (input.app === "doc" || input.app === "slides" ? MAX_BYTES_DOC : MAX_BYTES)) {
+  let size = JSON.stringify(input.data ?? null).length;
+  const most = input.app === "doc" || input.app === "slides" ? MAX_BYTES_DOC : MAX_BYTES;
+  // how it was before the last change is let go before the change itself is
+  if (size > most && ["doc", "slides", "sheet"].includes(input.app) && (input.data as { was?: unknown } | null)?.was) {
+    const { was: _was, ...rest } = input.data as { was?: unknown };
+    input = { ...input, data: rest };
+    size = JSON.stringify(rest).length;
+  }
+  if (size > most) {
     bb("library", "too_big", { app: input.app, size });
     return null;
   }
@@ -125,6 +132,9 @@ export function moveItem(id: string, classId: string | null): LibItem | null {
   return it;
 }
 
+let deleted = () => {};
+/** What else goes when something is deleted. */
+export const afterDelete = (f: () => void) => { deleted = f; };
 export function deleteItem(id: string): boolean {
   const items = all();
   const i = items.findIndex((x) => x.id === id);
@@ -212,6 +222,6 @@ export function registerLibrary() {
   });
   ipcMain.handle("lib:list", (_e, f) => listItems(f ?? {}));
   ipcMain.handle("lib:move", (_e, id: string, classId: string | null) => moveItem(String(id), classId ? String(classId) : null));
-  ipcMain.handle("lib:delete", (_e, id: string) => deleteItem(String(id)));
+  ipcMain.handle("lib:delete", (_e, id: string) => { const gone = deleteItem(String(id)); try { deleted(); } catch { /* the next launch does it */ } return gone; });
   ipcMain.handle("lib:counts", () => counts());
 }

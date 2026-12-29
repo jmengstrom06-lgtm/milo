@@ -59,5 +59,16 @@ describe("Works Cited", () => {
   it("MLA", () => expect(citeEntry(s, "MLA", acc)).toBe('Centers for Disease Control and Prevention. "Sleep and Health." CDC, 15 May 2024, www.cdc.gov/sleep/about/index.html.'));
   it("MLA, no date = accessed", () => expect(citeEntry({ title: "Sleep", url: "https://sleep.org/x" }, "MLA", acc)).toBe('"Sleep." sleep.org, sleep.org/x. Accessed 22 Nov. 2026.'));
   it("APA", () => expect(citeEntry(s, "APA", acc)).toBe("Centers for Disease Control and Prevention. (2024, May 15). Sleep and Health. CDC. https://www.cdc.gov/sleep/about/index.html"));
+  it("a title that ends itself, one with quotes in it, one with a year in it", () => {
+    expect(citeEntry({ ...s, title: "Is Sleep Good?" }, "MLA", acc)).toContain('"Is Sleep Good?" CDC');
+    expect(citeEntry({ ...s, title: "Is Sleep Good?" }, "APA", acc)).toContain("Is Sleep Good? CDC.");
+    expect(citeEntry({ ...s, title: 'On "Rest" (2020)' }, "MLA", acc)).toContain(`"On 'Rest' (2020)."`);
+  });
+  it("people, the way each style writes them", () => {
+    const by = (author: string) => (st: "MLA" | "APA" | "Chicago") => citeEntry({ ...s, author }, st, acc);
+    expect(by("Smith, John A.")("MLA")).toMatch(/^Smith, John A\. "/); expect(by("Smith, John A.")("APA")).toMatch(/^Smith, J\. A\. \(2024/);
+    expect(by("Smith, John; Lee, Ann")("MLA")).toMatch(/^Smith, John, and Ann Lee\. "/); expect(by("Smith, John; Lee, Ann")("APA")).toMatch(/^Smith, J\., & Lee, A\. \(/);
+    expect(by("Smith, John; Lee, Ann; Poe, Al")("MLA")).toMatch(/^Smith, John, et al\. "/); expect(by("Smith, John; Lee, Ann; Poe, Al")("Chicago")).toMatch(/^Smith, John, Ann Lee, and Al Poe\. 2024\. "Sleep and Health\." CDC\. May 15, 2024\./);
+  });
   it("sorted, no duplicates", () => expect(citeList([s, { title: "Alpha", url: "https://a.org" }, s], "MLA", acc).map((x) => x.slice(0, 7))).toEqual(['"Alpha.', "Centers"]));
 });

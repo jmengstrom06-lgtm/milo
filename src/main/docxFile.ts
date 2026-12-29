@@ -63,13 +63,14 @@ export async function docxFile(d: Doc, draw: Draw = async () => null): Promise<B
       );
     }
   }
-  const number = (before: string) => new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ font: s.font, size: 24, children: [before, PageNumber.CURRENT] })] });
+  const number = (before: string) => new Paragraph({ alignment: AlignmentType.RIGHT, children: [...runsOf(before).flatMap((r) => run(r, { size: 12 })), new TextRun({ font: s.font, size: 24, children: [PageNumber.CURRENT] })] });
   const foot = new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ font: s.font, size: 18, color: "777777", children: [PageNumber.CURRENT] })] });
   // headings keep the look they were given here, not Word's blue
   const plain = { run: { font: s.font, color: "000000" }, paragraph: {} };
   const doc = new Document({
     title: d.title,
-    creator: /^\[/.test(d.head[0] ?? "[") || d.look === "letter" ? "" : d.head[0],
+    lastModifiedBy: /^\[/.test(d.head[0] ?? "[") || d.look === "letter" ? "" : d.head[0].split(" · ")[0],
+    creator: /^\[/.test(d.head[0] ?? "[") || d.look === "letter" ? "" : d.head[0].split(" · ")[0],
     styles: { default: { document: { run: { font: s.font, size: 24 } }, heading1: plain, heading2: plain, heading3: plain } },
     sections: [
       {

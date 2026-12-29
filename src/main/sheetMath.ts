@@ -48,16 +48,34 @@ export function numberIn(v: Val | undefined): number | null {
 }
 /** Is this a formula we can stand behind? */
 export function formulaOk(src: string): boolean {
-  const t = tokens(src);
-  return !!t && src.length < 400 && t.every((x, i) => x.k !== "id" || (t[i + 1]?.v === "(" ? x.v in FN || x.v === "IF" : /^[A-Z]{1,2}\d{1,4}$/.test(x.v)));
+  if (!src.trim() || src.length >= 400) return false;
+  try {
+    work(src, () => 1); // (read to the end, with a 1 in every cell)
+    return true;
+  } catch (e) {
+    return !(e instanceof Bad);
+  }
+}
+/** Not a formula at all (and not just one with no answer, like 1/0). */
+class Bad extends Error {}
+/** How many things each one takes. */
+const TAKES: Record<string, [number, number]> = { IF: [2, 3], ROUND: [1, 2], ABS: [1, 1], SQRT: [1, 1] };
+/** The cells a formula looks at. */
+function cellsOf(src: string): [number, number][] {
+  const out: [number, number][] = [], at = (s: string): [number, number] => { const m = s.replace(/\$/g, "").toUpperCase().match(/^([A-Z]+)(\d+)$/)!; return [Number(m[2]) - 2, colOf(m[1])]; };
+  for (const m of src.replace(/"(?:[^"]|"")*"/g, "").matchAll(/(\$?[A-Za-z]{1,2}\$?\d{1,4})(?::(\$?[A-Za-z]{1,2}\$?\d{1,4}))?/g)) {
+    const [r1, c1] = at(m[1]), [r2, c2] = m[2] ? at(m[2]) : [r1, c1];
+    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2) && out.length < 20_000; r++) for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) out.push([r, c]);
+  }
+  return out;
 }
 function work(src: string, cell: (r: number, c: number) => Val): Val {
   const t = tokens(src);
-  if (!t) throw new Error("bad");
+  if (!t) throw new Bad();
   let i = 0;
-  const is = (v: string) => t[i]?.k === "op" && t[i].v === v, eat = (v: string) => { if (!is(v)) throw new Error("bad"); i++; };
+  const is = (v: string) => t[i]?.k === "op" && t[i].v === v, eat = (v: string) => { if (!is(v)) throw new Bad(); i++; };
   const num = (v: Val): number => { const n = v === "" ? 0 : typeof v === "boolean" ? Number(v) : numberIn(v); if (n === null) throw new Error("words"); return n; };
-  const ref = (s: string): [number, number] => { const m = s.match(/^([A-Z]{1,2})(\d{1,4})$/); if (!m) throw new Error("bad"); return [Number(m[2]) - 1, colOf(m[1])]; };
+  const ref = (s: string): [number, number] => { const m = s.match(/^([A-Z]{1,2})([1-9]\d{0,3})$/); if (!m) throw new Bad(); return [Number(m[2]) - 1, colOf(m[1])]; };
   const args = (): Val[][] => {
     const out: Val[][] = [];
     eat("(");
@@ -70,28 +88,29 @@ function work(src: string, cell: (r: number, c: number) => Val): Val {
         out.push(l);
       } else out.push([test()]);
       if (is(",")) i++;
-      else if (!is(")")) throw new Error("bad");
+      else if (!is(")")) throw new Bad();
     }
     eat(")");
     return out;
   };
   const atom = (): Val => {
     const x = t[i++];
-    if (!x) throw new Error("bad");
+    if (!x) throw new Bad();
     if (x.k === "n") return Number(x.v);
     if (x.k === "s") return x.v;
     if (x.k === "op" && x.v === "(") { const v = test(); eat(")"); return v; }
     if (x.k === "id" && is("(")) {
-      const a = args();
+      const a = args(), [least, most] = TAKES[x.v] ?? [1, 30];
+      if (a.length < least || a.length > most) throw new Bad();
       if (x.v === "IF") return (a[0]?.[0] ? a[1]?.[0] : a[2]?.[0]) ?? "";
       const f = FN[x.v];
-      if (!f) throw new Error("no such");
-      const all = a.flat(), nums = a.flatMap((g) => (g.length > 1 ? g.flatMap((v) => (typeof v === "boolean" ? [] : v === "" ? [] : numberIn(v) ?? [])) : g[0] === "" ? [] : [num(g[0])])), v = f(nums, all);
+      if (!f) throw new Bad();
+      const all = a.flat(), nums = a.flatMap((g) => (g.length > 1 ? g.flatMap((v) => (typeof v === "boolean" ? [] : v === "" ? [] : numberIn(v) ?? [])) : g[0] === "" ? (x.v in TAKES ? [0] : []) : [num(g[0])])), v = f(nums, all);
       if (!Number.isFinite(v)) throw new Error("none");
       return v;
     }
     if (x.k === "id") return cell(...ref(x.v));
-    throw new Error("bad");
+    throw new Bad();
   };
   const post = (): Val => { let v = atom(); while (is("%")) (i++, (v = num(v) / 100)); return v; };
   const unary = (): Val => { if (is("-")) return i++, -num(unary()); if (is("+")) return i++, unary(); return post(); };
@@ -106,10 +125,20 @@ function work(src: string, cell: (r: number, c: number) => Val): Val {
     return o === "=" ? l === 0 : o === "<>" ? l !== 0 : o === "<" ? l < 0 : o === ">" ? l > 0 : o === "<=" ? l <= 0 : l >= 0;
   };
   const v = test();
-  if (i !== t.length) throw new Error("bad");
+  if (i !== t.length) throw new Bad();
   return v;
 }
 /** Every formula worked out, in place of what the cell showed. One that can't be shows a dash, never a made-up number. */
+/** Does this cell's formula count itself, on its own or by way of others? */
+export function loops(g: Grid, r: number, c: number): boolean {
+  const me = `${r},${c}`, seen = new Set<string>(), next = (k: string): boolean => {
+    if (seen.has(k)) return false;
+    seen.add(k);
+    const f = g.f?.[k];
+    return f !== undefined && cellsOf(f).some(([a, b]) => `${a},${b}` === me || next(`${a},${b}`));
+  };
+  return next(me);
+}
 export function calc<T extends Grid>(g: T): T {
   if (!g.f || !Object.keys(g.f).length) return g;
   const rows = g.rows.map((r) => [...r]), done = new Map<string, Val>(), busy = new Set<string>();
@@ -165,5 +194,14 @@ export function readGrid(v: unknown): Grid | null {
   const fmt = columns.map((_, j) => { const x = (Array.isArray(o.fmt) ? o.fmt : [])[j] as Fmt; return FMTS.includes(x) ? x : "text"; });
   // "$1,200" and "85%" in a money or percent column are numbers, so the sums count them
   for (const r of rows) for (let j = 0; j < columns.length; j++) if (fmt[j] !== "text" && fmt[j] !== "date" && typeof r[j] === "string") { const n = numberIn(r[j]); if (n !== null) r[j] = n; }
+  // a number written as words that a formula counts is a number, here and in Excel
+  for (const [r, c] of Object.values(f).flatMap(cellsOf)) {
+    const v = rows[r]?.[c];
+    if (typeof v !== "string" || f[`${r},${c}`] !== undefined || fmt[c] === "date") continue;
+    const n = numberIn(v);
+    if (n === null) continue;
+    rows[r][c] = n;
+    if (fmt[c] === "text") fmt[c] = v.includes("$") ? "money" : v.includes("%") ? "percent" : "text";
+  }
   return calc({ columns, rows, ...(Object.keys(f).length ? { f } : {}), fmt });
 }

@@ -2,13 +2,14 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { contrast, layoutSlide, sizeOf, THEME } from "../src/main/deckLayout";
-import { before, changeDeck, changeDoc, docCount, docFromWords, noDash, plainMath, readChart, readDeck, readDoc, readSlide, runs, spotsIn, THEMES, tidy, typeOver, undoOnce, type Deck, type Doc } from "../src/main/docShape";
-import { chartSvg, docHtml, docPage, lastName, sheetOf, slideHtml } from "../src/main/docHtml";
+import { before, changeDeck, changeDoc, docCount, docFromWords, noDash, plainMath, readChart, readDeck, readDoc, gone, lastName, readSlide, runs, settle, spotsIn, THEMES, tidy, typeOver, undoOnce, type Deck, type Doc } from "../src/main/docShape";
+import { chartSvg, docHtml, docPage, sheetOf, slideHtml, spotName } from "../src/main/docHtml";
 import { docxBlocks, hunks, patchDocx, patchPara, paraText } from "../src/main/docxPatch";
 import { docxFile } from "../src/main/docxFile";
 import { pptxFile } from "../src/main/pptxFile";
-import { calc, formulaOk, numberIn, readGrid, shown } from "../src/main/sheetMath";
+import { calc, formulaOk, loops, numberIn, readGrid, shown } from "../src/main/sheetMath";
 import { csvFile, sheetName, xlsxFile } from "../src/main/xlsxFile";
+import { fileMeant, notesFor } from "../src/main/maker";
 import { docxText } from "../src/main/syllabus";
 import { pptxText } from "../src/main/officeText";
 
@@ -47,17 +48,38 @@ describe("changing", () => {
   });
   it("typed over by hand: a word, two paragraphs, none, and never anything but words", () => {
     expect(typeOver(paper, "blocks.2.text", "Mine.")!.blocks[2].text).toBe("Mine.");
-    expect(typeOver(paper, "blocks.2.text", "a\nb")!.blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Part", "a", "b"]);
-    expect(typeOver(paper, "blocks.1.text", "")!.blocks).toHaveLength(2);
+    // nothing moves while they type; stepping out makes two of one, and none of an empty one
+    const two = typeOver(paper, "blocks.2.text", "a\nb")!, none = typeOver(paper, "blocks.1.text", "")!;
+    expect(two.blocks).toHaveLength(3); expect(settle(two, new Set([2])).blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Part", "a", "b"]);
+    expect(none.blocks).toHaveLength(3); expect(settle(typeOver(none, "blocks.2.text", "Right one.")!).blocks.map((b) => b.text)).toEqual([paper.blocks[0].text, "Right one."]);
+    expect(settle(typeOver(paper, "head.0", "")!).head).toEqual(paper.head.slice(1));
     for (const p of ["__proto__.x", "was.title", "blocks.0.at", "blocks.9.text", "look", "blocks.constructor.name"]) expect(typeOver(paper, p, "x"), p).toBeNull();
     expect((typeOver(deck, "slides.1.items.0.text", "ONE") as Deck).slides[1].items![0].text).toBe("ONE");
+  });
+  it("typed over: a bullet emptied never moves the next one, a slide never goes with its title", () => {
+    const d = typeOver(typeOver(deck, "slides.1.items.0.text", "")!, "slides.1.items.1.text", "SHIFT")!;
+    expect(settle(d).slides[1].items!.map((x) => x.text)).toEqual(["SHIFT"]);
+    const only = readDeck({ slides: [{ kind: "section", title: "S" }, { kind: "section", title: "T" }] })!;
+    expect(settle(typeOver(only, "slides.0.title", "")!).slides).toHaveLength(2);
+    expect(settle(typeOver(readDoc({ blocks: [{ t: "p", text: "x" }] })!, "blocks.0.text", "")!).blocks).toHaveLength(1);
+  });
+  it("typed by hand is remembered, until the next change of his", () => {
+    const d = typeOver(paper, "blocks.2.text", "Mine.")!;
+    expect(d.hand).toBe(true); expect(readDoc(d)!.hand).toBe(true); expect(changeDoc(d, [{ op: "set", n: 1, text: "x" }])!.hand).toBeUndefined();
+  });
+  it("shows what was taken out, in its place, and a new title or cell", () => {
+    const d = changeDoc(paper, [{ op: "remove", n: 2 }, { op: "title", text: "B Title" }])!, h = docHtml(d, { was: paper });
+    expect(gone(paper, d).get(1)!.map((b) => b.text)).toEqual(["Part"]);
+    expect(h).toMatch(/<del>Part<\/del>[\s\S]*Second one\./); expect(h).toMatch(/<del>A ?<\/del><ins>B ?<\/ins>/);
+    const t = readDoc({ blocks: [{ t: "table", text: "", rows: [["Item", "Cost"], ["Rent", "2"]] }] })!;
+    expect(docHtml(changeDoc(t, [{ op: "set", n: 1, block: { t: "table", text: "", rows: [["Item", "Cost"], ["Rent", "3"]] } }])!, { was: t })).toMatch(/<del>2<\/del><ins>3<\/ins>/);
   });
   it("shows what changed", () => {
     const d = changeDoc(paper, [{ op: "set", n: 3, text: "Second two." }, { op: "add", after: 3, blocks: [{ t: "p", text: "Brand new line entirely." }] }])!;
     expect(before(paper, d).map((b) => b?.text)).toEqual([paper.blocks[0].text, "Part", "Second one.", undefined]);
     expect(docHtml(d, { was: paper })).toMatch(/<del>one\.<\/del><ins>two\.<\/ins>/);
   });
-  it("counts the words a professor counts, and the spots left", () => { expect(docCount(paper)).toBe(9); expect(spotsIn(paper)).toEqual(["[YOUR PROFESSOR'S NAME]"]); });
+  it("counts the words a professor counts, and the spots left", () => { expect(docCount(paper)).toBe(9); expect(spotsIn(paper)).toEqual(["[YOUR PROFESSOR'S NAME]"]); expect(spotsIn({ ...paper, head: ["Sam"] })).toContain("[YOUR LAST NAME]"); });
 });
 describe("the page", () => {
   it("nothing in a document can act as code", () => {
@@ -66,6 +88,11 @@ describe("the page", () => {
     for (const h of [docPage(d), slideHtml(s, 0, { edit: true }), slideHtml(s, 1)]) expect(h).not.toMatch(/<img src=x|<[a-z]+[^>]*\sonerror=/i);
   });
   it("MLA: the last name on every page, only when it is known", () => { expect(sheetOf(paper).top).toBe("Lee "); expect(lastName(["Sam"])).toBe("[YOUR LAST NAME]"); expect(lastName(["Ann Mary Lee Jr."])).toBe("Lee"); expect(docHtml(paper)).toContain("Work Cited"); });
+  it("every yellow spot of a resume can be typed in, and every spot has a name", () => {
+    const h = docHtml(readDoc({ look: "resume", title: "Sam", head: ["[YOUR EMAIL]", "[YOUR PHONE]"], blocks: [{ t: "p", text: "x" }] })!, { edit: true });
+    expect(h).toContain('data-p="head.0"'); expect(h).toContain('data-p="head.1"'); expect(h).toContain('aria-label="Name line 2"');
+    expect(spotName("slides.1.items.2.head")).toBe("Slide 2, point 3, heading"); expect(spotName("blocks.4.rows.1.2")).toBe("Paragraph 5".replace("Paragraph 5", "Table, row 2, column 3"));
+  });
   it("APA: a title page, the title again, References", () => { const l = sheetOf({ ...paper, look: "APA" }).lines; expect(l.filter((x) => x.runs[0]?.text === "A Title")).toHaveLength(2); expect(l.some((x) => x.runs[0]?.text === "References" && x.breakBefore)).toBe(true); });
 });
 describe("slides", () => {
@@ -80,6 +107,13 @@ describe("slides", () => {
       }
     }
   });
+  it("what doesn't fit is in the notes, never lost, and can't be typed over half hidden", () => {
+    const d = readDeck({ slides: [{ kind: "points", title: "T", items: Array.from({ length: 8 }, (_, i) => `ENDMARK${i} ${long} LAST${i}`) }, { kind: "points", title: "Short", items: ["a"] }] })!, l = layoutSlide(d, 0);
+    expect(l.cut).toBe(true); for (let i = 0; i < 8; i++) expect(l.notes).toContain(`LAST${i}`);
+    for (const s of l.shapes) if (s.k === "text") for (const p of s.paras) if (/…$/.test(p.runs.map((r) => r.text).join(""))) expect(p.path).toBeUndefined();
+    expect(layoutSlide(d, 1).cut).toBeUndefined();
+  });
+  it("a point with a bold head: both parts can be typed in", () => { for (const kind of ["points", "steps", "timeline"]) { const h = slideHtml(readDeck({ slides: [{ kind, title: "T", items: [{ head: "H1", text: "one" }, { head: "H2", text: "two" }, { head: "H3", text: "three" }] }] })!, 0, { edit: true }); for (const p of ["items.1.head", "items.1.text"]) expect(h, kind + p).toContain(`data-p="slides.0.${p}"`); } });
   it("can be read: every theme", () => { for (const t of THEMES) { const c = THEME[t]; for (const [a, b] of [[c.ink, c.bg], [c.soft, c.bg], [c.accent, c.bg], [c.accent, c.panel], [c.ink, c.panel], [c.second, c.panel], [c.onDark, c.dark], [c.softDark, c.dark]]) expect(contrast(a, b), `${t} ${a} on ${b}`).toBeGreaterThanOrEqual(4.5); } });
   it("a chart with nothing odd in it", () => { for (const v of [[0, 0], [-5, 3], [1e9, 2e9], [0.001, 0.002]]) for (const type of ["bar", "line"] as const) expect(chartSvg({ type, labels: ["a", "b"], series: [{ name: "n", values: v }] }, { w: 6, h: 3, size: 10 })).not.toMatch(/NaN|Infinity/); });
 });
@@ -103,8 +137,14 @@ describe("the files", () => {
     const g = readGrid({ columns: ["Item", "Cost"], fmt: ["text", "money"], rows: [["Rent & more", 700], ["Food", "$300"], ["Total", "=SUM(B2:B3)"]] })!, s = await xml(await xlsxFile("a/b:c", g), "xl/worksheets/sheet1.xml");
     expect(s).toMatch(/<f>SUM\(B2:B3\)<\/f><v>1000<\/v>/); expect(s).toContain("Rent &amp; more");
     expect(sheetName("a/b:c?")).toBe("a b c");
-    expect(csvFile(readGrid({ columns: ["a"], rows: [["=HYPERLINK(1)"], ["+cmd"], ["-5"]] })!).toString()).toContain("'+cmd");
+    const csv = csvFile(readGrid({ columns: ["a"], rows: [["=HYPERLINK(1)"], ["+cmd"], ["-5"], ["-2+3+cmd|x"]] })!).toString(); expect(csv).toContain("'+cmd"); expect(csv).toContain("'-2+3"); expect(csv).not.toContain("'-5");
   });
+});
+describe("the sums, as Excel does them", () => {
+  it.each(["SUM(B2:B6", ")", "====", "5 5", "IF(B2)", "A0+1", "", "FOO(1)", "B2+", "HYPERLINK(1)", "ROUND(1,2,3)"])("not a formula: %s", (f) => expect(formulaOk(f)).toBe(false));
+  it.each(["SUM(B2:B6)", "1/0", "IF(B2>1,\"a\",\"b\")", "ROUND(AVERAGE(B2:B3),1)", "-B2^2", "$B$2*10%", "SQRT(B2)"])("a formula: %s", (f) => expect(formulaOk(f)).toBe(true));
+  it("a number written as words counts, and stays money", () => { const g = readGrid({ columns: ["a", "b"], rows: [["x", "$1,200"], ["y", "300"], ["Total", "=SUM(B2:B3)"]] })!; expect(g.rows.map((r) => r[1])).toEqual([1200, 300, 1500]); expect(g.fmt![1]).toBe("money"); });
+  it("a formula that counts itself is caught", () => { const g = readGrid({ columns: ["a", "b"], rows: [[1, "=B3"], [2, "=B2"], [3, "=A2"]] })!; expect(loops(g, 0, 1)).toBe(true); expect(loops(g, 2, 1)).toBe(false); });
 });
 describe("the sums", () => {
   const g = (rows: unknown[][], f?: Record<string, string>) => calc({ columns: ["a", "b", "c"], rows: rows as never, f });
@@ -140,4 +180,47 @@ describe("their own Word file", () => {
     expect(await xml(out, "word/media/pic.png")).toBe("PIC");
   });
   it("something that isn't a Word file is no Word file", () => { expect(docxBlocks(Buffer.from("PK nope"))).toBeNull(); });
+});
+describe("their own Word file", () => {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const file = async (body: string) => { const z = new JSZip(); z.file("word/document.xml", `<?xml version="1.0"?><w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>`); return z.generateAsync({ type: "nodebuffer" }); };
+  const p = (t: string, ppr = "") => `<w:p>${ppr}<w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`;
+  const cell = (t: string) => `<w:tc>${p(t)}</w:tc>`;
+  const body = `${p("Two  spaces  here")}<w:p><w:r><w:t>Tab</w:t><w:tab/><w:t>stop</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr><w:tr>${cell("a")}${cell("b")}</w:tr><w:tr>${cell("")}${cell("")}</w:tr></w:tbl>${p("Last  one")}`;
+  const own = async (buf: Buffer) => readDoc({ look: "own", title: "T", blocks: docxBlocks(buf)! })!;
+  it("one word changed, everything else to the letter", async () => {
+    const buf = await file(body), d = await own(buf), next = changeDoc(d, [{ op: "set", n: d.blocks.length, text: "New one" }])!;
+    const out = await xml(await patchDocx(buf, next.blocks) as Buffer, "word/document.xml"), was = await xml(buf, "word/document.xml");
+    expect(out.slice(0, out.indexOf("Two  spaces  here"))).toBe(was.slice(0, was.indexOf("Two  spaces  here")));
+    expect(out).toContain(body.slice(0, body.indexOf("</w:tbl>") + 8));
+    expect(out).toContain("New one");
+  });
+  it("a long file loses nothing", async () => {
+    const buf = await file(Array.from({ length: 2000 }, (_, i) => p(`Line ${i} ${i === 5 ? "x".repeat(15_000) : ""}`)).join("")), d = await own(buf), out = await xml(await patchDocx(buf, changeDoc(d, [{ op: "set", n: 1, text: "First" }])!.blocks) as Buffer, "word/document.xml");
+    expect(out).toContain("Line 1999"); expect(out).toContain("x".repeat(15_000)); expect(out).not.toContain("Line 0 ");
+  });
+  it("the end of a section and half a field stay when their paragraph goes", async () => {
+    const buf = await file(`${p("One")}${p("Two", "<w:pPr><w:sectPr><w:cols w:num=\"2\"/></w:sectPr></w:pPr>")}<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:t>Three</w:t></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>Four</w:t></w:r></w:p>`), d = await own(buf);
+    const out = await xml(await patchDocx(buf, changeDoc(d, [{ op: "remove", n: 2, to: 3 }])!.blocks) as Buffer, "word/document.xml");
+    expect(out).toContain('w:num="2"'); expect(out).toContain('"begin"'); expect(out).not.toMatch(/Two|Three/); expect(out).toContain("Four");
+  });
+  it("a chart or a picture can't be put in it", async () => { const d = await own(await file(p("One"))); expect(changeDoc(d, [{ op: "add", after: 1, blocks: [{ t: "chart", text: "c", chart: { type: "bar", labels: ["a", "b"], series: [{ name: "n", values: [1, 2] }] } }] }])).toBeNull(); });
+});
+describe("which one they mean", () => {
+  const f = (title: string, kind = "word") => ({ title, kind });
+  it("the file: named, else their writing and not the rubric", () => {
+    expect(fileMeant([f("Essay draft.docx"), f("Rubric.pdf", "pdf")], "fix the grammar")!.title).toBe("Essay draft.docx");
+    expect(fileMeant([f("Rome.docx"), f("Greece.docx")], "shorten the rome one")!.title).toBe("Rome.docx");
+    expect(fileMeant([f("assignment_sheet.docx"), f("paper.pdf", "pdf")], "make it better")!.title).toBe("paper.pdf");
+    expect(fileMeant([], "x")).toBeNull();
+  });
+  const n = (title: string, course: string, created: number) => ({ title, course, body: "words", created }), now = new Date(2026, 11, 29, 12), today = now.getTime() - 3600e3, l = [n("Cells", "Biology", today), n("Mitosis", "Biology", 5), n("Rome", "World History", 9)];
+  it("my notes: the class they name, the class they're in, today's, or he asks", () => {
+    expect(notesFor("turn my biology notes into slides", "", l, [], now)).toMatchObject({ notes: [{ title: "Cells" }, { title: "Mitosis" }] });
+    expect(notesFor("make slides from my notes", "World History", l, [], now)).toMatchObject({ notes: [{ title: "Rome" }] });
+    expect(notesFor("make slides from my notes from today", "Biology", l, [], now)).toMatchObject({ notes: [{ title: "Cells" }] });
+    expect(notesFor("make slides from my rome notes", "", l, [], now)).toMatchObject({ notes: [{ title: "Rome" }] });
+    for (const [t, c] of [["make slides from my notes", ""], ["make slides from my chemistry notes", ""]]) expect(notesFor(t, c, l, ["Chemistry 101"], now), t).toHaveProperty("ask");
+    expect(notesFor("my notes", "", [], [], now)).toHaveProperty("ask");
+  });
 });

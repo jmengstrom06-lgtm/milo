@@ -44,7 +44,7 @@ async function docPdf(d: Doc): Promise<Buffer> {
   const plain = (t: string) => { try { font.widthOfTextAtSize(t, 12); return t; } catch { return t.normalize("NFD").replace(/[^\x20-\x7e]/g, ""); } };
   pages.forEach((p, i) => {
     if (s.skipFirst && i === 0) return;
-    if (s.top !== null) { const t = plain(`${s.top}${i + 1}`); p.drawText(t, { x: p.getWidth() - 72 - font.widthOfTextAtSize(t, 12), y: p.getHeight() - 36 - 9, size: 12, font }); }
+    if (s.top !== null) { const t = plain(`${s.top}${i + 1}`); const w = font.widthOfTextAtSize(t, 12), x = p.getWidth() - 72 - w; if (t[0] === "[") p.drawRectangle({ x, y: p.getHeight() - 48, width: font.widthOfTextAtSize(s.top.trim(), 12), height: 14, color: rgb(1, 0.9, 0.2) }); p.drawText(t, { x, y: p.getHeight() - 36 - 9, size: 12, font }); }
     else { const t = String(i + 1); p.drawText(t, { x: (p.getWidth() - font.widthOfTextAtSize(t, 9)) / 2, y: 36, size: 9, font, color: rgb(0.45, 0.45, 0.45) }); }
   });
   pdf.setTitle(d.title);
@@ -61,12 +61,15 @@ async function drawChart(c: Chart): Promise<{ png: Buffer; w: number; h: number 
 // ---------- the student's own Word files, kept beside what was made from them ----------
 const rawDir = () => path.join(app.getPath("userData"), "made-from");
 const ID = /^[0-9a-f-]{36}$/;
-/** The file itself is kept as long as something in the Library is made from it. */
+/** The file itself is kept as long as something in the Library is made from it, and goes with the last one. */
+export function sweepRaw() {
+  if (!fs.existsSync(rawDir())) return;
+  const used = new Set(listItems({ app: "doc" }).flatMap((i) => { const d = i.data as Partial<Doc> | null; return [d?.from?.id, d?.was?.from?.id]; }));
+  for (const f of fs.readdirSync(rawDir())) if (!used.has(f.replace(/\.docx$/, "")) && Date.now() - fs.statSync(path.join(rawDir(), f)).mtimeMs > 60e3) fs.rmSync(path.join(rawDir(), f), { force: true });
+}
 export function keepRaw(id: string, raw: Buffer) {
   if (!ID.test(id)) return;
   fs.mkdirSync(rawDir(), { recursive: true });
-  const used = new Set(listItems({ app: "doc" }).flatMap((i) => { const d = i.data as Partial<Doc> | null; return [d?.from?.id, d?.was?.from?.id]; }));
-  for (const f of fs.readdirSync(rawDir())) if (!used.has(f.replace(/\.docx$/, "")) && Date.now() - fs.statSync(path.join(rawDir(), f)).mtimeMs > 86400e3) fs.rmSync(path.join(rawDir(), f), { force: true });
   fs.writeFileSync(path.join(rawDir(), `${id}.docx`), raw, { mode: 0o600 });
 }
 const rawOf = (id?: string): Buffer | null => { try { return id && ID.test(id) ? fs.readFileSync(path.join(rawDir(), `${id}.docx`)) : null; } catch { return null; } };
@@ -151,8 +154,8 @@ export async function saveMade(id: string, kind: string, as: unknown, png?: Buff
     }
     return { ok: false, text: "There are too many files with that name in your Downloads." };
   } catch (e) {
-    bb("make", "save_failed", { as: String(as), error: (e as Error).message.slice(0, 160) });
     const code = (e as NodeJS.ErrnoException).code;
+    bb("make", "save_failed", { as: String(as), error: code ?? (e as Error).name }); // (its message can hold the title)
     return { ok: false, text: code === "ENOSPC" ? "This Mac is full, so I couldn't save it." : code === "EPERM" || code === "EACCES" ? "This Mac won't let me save to Downloads. Allow it in System Settings, Privacy and Security, Files and Folders." : "I couldn't make that file. Try again." };
   }
 }
@@ -179,7 +182,7 @@ export async function toGoogle(id: string, kind: string): Promise<{ ok: true; ur
     return { ok: true, url: r.url, text: `It's in ${what}. I opened it for you.` };
   } catch (e) {
     if (e instanceof GoogleNotConnected) return { ok: false, connect: true, text: "Google signed you out. Connect it again in Settings." };
-    bb("make", "google_failed", { error: (e as Error).message.slice(0, 160) });
+    bb("make", "google_failed", { error: (e as Error).message.match(/^Google said \d+/)?.[0] ?? (e as Error).name });
     return { ok: false, text: "Google wouldn't take it. Try again in a moment, or save the file instead." };
   }
 }

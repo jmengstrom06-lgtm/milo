@@ -7,14 +7,14 @@ import { stripFiller } from "./decide";
 import { namesElsewhere } from "./aevosGo";
 
 /** Where the student is in Aevos. screen: their own open screen (never one a friend is on: nothing crosses by itself). */
-export type At = { place: string; classId: string | null; className: string; screen: { id: string; className: string } | null };
+export type At = { place: string; classId: string | null; className: string; screen: { id: string; className: string } | null; /** the chat that is open */ chat?: string };
 const word = (v: unknown, n = 160) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
 /** From Home's own message, or null when it says nothing usable. */
 export function readAt(v: unknown): At | null {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
   if (!o || !word(o.place)) return null;
   const s = o.screen && typeof o.screen === "object" ? (o.screen as Record<string, unknown>) : null;
-  return { place: word(o.place, 20), classId: word(o.classId, 80) || null, className: word(o.className), screen: s && word(s.id, 60) ? { id: word(s.id, 60), className: word(s.className) } : null };
+  return { place: word(o.place, 20), classId: word(o.classId, 80) || null, className: word(o.className), screen: s && word(s.id, 60) ? { id: word(s.id, 60), className: word(s.className) } : null, ...(word(o.chat, 60) ? { chat: word(o.chat, 60) } : {}) };
 }
 
 export type Landing = {

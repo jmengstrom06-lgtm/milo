@@ -5,6 +5,7 @@ import { callTool } from "./brain";
 import { log as bb } from "./blackbox";
 import { partsFor, type KeptFile } from "./chatFiles";
 import { changeDeck, changeDoc, docCount, docFromWords, noDash, readDeck, readDoc, spotsIn, THEMES, tidy, type Block, type Deck, type DeckOp, type Doc, type DocOp, type Slide } from "./docShape";
+import { cutSlides } from "./deckLayout";
 import { models } from "./gateway";
 import { ownVoice } from "./ownVoice";
 import { findSources, writePaper, type PaperProgress, type Source } from "./paper";
@@ -14,7 +15,7 @@ import { streamTool } from "./toolStream";
 
 export type MakeKind = "doc" | "slides" | "sheet" | "code";
 export type MadeThing = { app: "doc"; data: Doc } | { app: "slides"; data: Deck } | { app: "sheet"; data: SheetData };
-export type SheetData = Grid & { title: string; say: string; chart?: { kind: "bar" | "line" | "pie"; x: string; y: string } | null };
+export type SheetData = Grid & { title: string; say: string; chart?: { kind: "bar" | "line" | "pie"; x: string; y: string } | null; /** how it was before the last change */ was?: Omit<SheetData, "was"> };
 export type MakeCtx = {
   /** their name as they gave it, or "" */
   name: string;
@@ -129,6 +130,7 @@ const SHEET_TOOL = {
       formats: { type: "array", items: { type: "string", enum: ["text", "number", "money", "percent", "date"] }, description: "One for each column. percent: write 0.85, it shows as 85%." },
       rows: { type: "array", items: { type: "array", items: { type: ["string", "number"] } }, description: "From row 2 on. Anything that can be worked out is a formula, written as text that starts with =, like \"=B2-C2\" or \"=SUM(B2:B9)\". Only SUM, AVERAGE, MIN, MAX, COUNT, MEDIAN, STDEV, ROUND, SQRT, ABS, PRODUCT, IF and + - * / ^." },
       chart: { type: ["object", "null"], description: "Only if they asked for a chart, or one plainly helps. x = the column of names, y = a column of numbers.", properties: { kind: { type: "string", enum: ["bar", "line", "pie"] }, x: { type: "string" }, y: { type: "string" } }, required: ["kind", "x", "y"] },
+      answer: { type: "string", description: "Only when a spreadsheet is there already, and they ask something about it and want nothing changed: the answer, short, with rows left empty. Otherwise empty." },
       say: { type: "string", description: "One short plain sentence: what it works out, and what they should put in." },
     },
     required: ["title", "columns", "formats", "rows", "say"],
@@ -230,7 +232,7 @@ async function makeDeck(a: MakeAsk, c: MakeCtx): Promise<Out> {
   for (const s of d.slides) if ((s.notes?.length ?? 0) < 3) delete s.notes;
   if (kind === "slides" && d.slides[0].kind !== "title") d.slides.unshift({ kind: "title", title: d.title });
   if (sources.length) d.slides.push({ kind: "sources", title: "Sources", items: citeList(sources, styleFrom(a.text)).map((text) => ({ text })) } as Slide);
-  const say = `“${d.title}”: ${kind === "slides" ? `${d.slides.length} slides with what to say on each one` : `a ${kind}, ready to print`}${sources.length ? `, and ${sources.length} real source${sources.length === 1 ? "" : "s"}` : ""}.${spotLine(d)}`;
+  const say = `“${d.title}”: ${kind === "slides" ? `${d.slides.length} slides with what to say on each one` : `a ${kind}, ready to print`}${sources.length ? `, and ${sources.length} real source${sources.length === 1 ? "" : "s"}` : ""}.${spotLine(d)}${cutLine(d)}`;
   return { ok: true, made: { app: "slides", data: { ...d, say } }, title: d.title, say };
 }
 const byLine = (c: MakeCtx) => [c.name || "[YOUR NAME]", c.course, dateLine("", c.now)].filter(Boolean).join("  ·  ");
@@ -272,10 +274,10 @@ function toSheet(v: Record<string, unknown>): SheetData | null {
   const chart = ch && ["bar", "line", "pie"].includes(String(ch.kind)) && col(ch.x) && col(ch.y) ? { kind: ch.kind as "bar", x: col(ch.x)!, y: col(ch.y)! } : null;
   return { ...g, title: String(v.title ?? "").trim().slice(0, 160) || "Spreadsheet", say: String(v.say ?? "").trim().slice(0, 400), chart };
 }
-async function makeSheet(a: MakeAsk, c: MakeCtx, now?: SheetData): Promise<Out> {
+async function makeSheet(a: MakeAsk, c: MakeCtx, now?: SheetData): Promise<Changed> {
   const m = material(c, a.text);
   c.step(now ? "Changing the spreadsheet" : "Building the spreadsheet");
-  const shownNow = now ? `\n\nThe spreadsheet as it is (row 1 is the header):\n${JSON.stringify({ title: now.title, columns: now.columns, formats: now.fmt, rows: now.rows.map((r, i) => r.map((v, j) => (now.f?.[`${i},${j}`] !== undefined ? `=${now.f[`${i},${j}`]}` : v))), chart: now.chart ?? null }).slice(0, 60_000)}\nGive back the whole spreadsheet with only what they asked changed.` : "";
+  const shownNow = now ? `\n\n<material name="the spreadsheet as it is, row 1 is the header">\n${fence(JSON.stringify({ title: now.title, columns: now.columns, formats: now.fmt, rows: now.rows.map((r, i) => r.map((v, j) => (now.f?.[`${i},${j}`] !== undefined ? `=${now.f[`${i},${j}`]}` : v))), chart: now.chart ?? null })).slice(0, 60_000)}\n</material>\nGive back the whole spreadsheet with only what they asked changed.` : "";
   const r = await write<Record<string, unknown>>(
     {
       model: models.smart(), max_tokens: 12_000,
@@ -287,8 +289,10 @@ async function makeSheet(a: MakeAsk, c: MakeCtx, now?: SheetData): Promise<Out> 
   );
   if (c.signal.aborted) return { ok: false, text: STOPPED };
   if (!r.ok) return { ok: false, text: sorry(r.text) };
+  if (now && String(r.data.answer ?? "").trim() && !(Array.isArray(r.data.rows) && r.data.rows.length)) return { ok: true, answer: noDash(String(r.data.answer).trim()) };
   const d = toSheet({ ...tidy(r.data), rows: r.data.rows });
   if (!d || !d.rows.length) return { ok: false, text: "The spreadsheet came back empty. Ask me again." };
+  if (now) d.was = { ...now, was: undefined } as SheetData;
   return { ok: true, made: { app: "sheet", data: d }, title: d.title, say: d.say || "Here's your spreadsheet." };
 }
 async function makeCode(a: MakeAsk, c: MakeCtx): Promise<Out> {
@@ -306,13 +310,13 @@ async function makeCode(a: MakeAsk, c: MakeCtx): Promise<Out> {
 export async function makeThing(a: MakeAsk, c: MakeCtx): Promise<Out> {
   try {
     if (a.what === "slides") return await makeDeck(a, c);
-    if (a.what === "sheet") return await makeSheet(a, c);
+    if (a.what === "sheet") return (await makeSheet(a, c)) as Out;
     if (a.what === "code") return await makeCode(a, c);
     const p = asPaper(a);
     return p ? await makePaper(a, p, c) : await makeDocument(a, c);
   } catch (e) {
     if (c.signal.aborted) return { ok: false, text: STOPPED };
-    bb("make", "failed", { what: a.what, error: (e as Error).message.slice(0, 160) });
+    bb("make", "failed", { what: a.what, error: (e as Error).name });
     return { ok: false, text: sorry((e as Error).message) };
   }
 }
@@ -367,7 +371,7 @@ export async function changeThing(app: "doc" | "slides" | "sheet", data: unknown
     if (!doc && !deck) return { ok: false, text: "I couldn't open that one." };
     c.step(doc ? "Going through it" : "Going through the slides");
     const tool = doc ? CHANGE_DOC : CHANGE_DECK;
-    const it = doc ? `Title: ${doc.title}\nLook: ${doc.look}\nName lines: ${JSON.stringify(doc.head)}\nWords: ${docCount(doc)}\n${doc.look === "own" ? "This is the student's own Word file. Its formatting is kept: give plain words, no ** or *.\n" : ""}${doc.cites?.length ? `Its source list (made for you, never write one):\n${citeList(doc.cites, doc.look === "APA" ? "APA" : doc.look === "Chicago" ? "Chicago" : "MLA").join("\n")}\n` : ""}\n${numbered(doc)}` : `Title: ${deck!.title}\nTheme: ${deck!.theme}\nBy: ${deck!.by}\n\n${deck!.slides.map((s, i) => `${i + 1} ${JSON.stringify({ ...s, src: s.src ? "(a picture, stays unless you set another)" : undefined })}`).join("\n")}`;
+    const it = doc ? `Title: ${doc.title}\nLook: ${doc.look}\nName lines: ${JSON.stringify(doc.head)}\nWords: ${docCount(doc)}\n${doc.look === "own" ? "This is the student's own Word file. Its formatting is kept: give plain words, no ** or *. Pictures, charts and code cannot be put into it: if that is all they want, say so in cant and offer a new document with it.\n" : ""}${doc.cites?.length ? `Its source list (made for you, never write one):\n${citeList(doc.cites, doc.look === "APA" ? "APA" : doc.look === "Chicago" ? "Chicago" : "MLA").join("\n")}\n` : ""}\n${numbered(doc)}` : `Title: ${deck!.title}\nTheme: ${deck!.theme}\nBy: ${deck!.by}\n\n${deck!.slides.map((s, i) => `${i + 1} ${JSON.stringify({ ...s, src: s.src ? "(a picture, stays unless you set another)" : undefined })}`).join("\n")}`;
     const r = await write<Change>(
       { model: models.smart(), max_tokens: 15_000, system: `You are Milo. You change a ${doc ? doc.kind : deck!.kind === "slides" ? "set of slides" : deck!.kind} for a college student, exactly as they ask.\n${KEEP}${doc ? ownVoice() : ""}`, tools: [tool], messages: [{ role: "user", content: content(`${about(c)}\n\n${m.text}\n\n<material name="the ${doc ? "document" : "slides"}">\n${fence(it.slice(0, 160_000))}\n</material>\n\nWhat the student asked for: ${ask}`, m.pics) }] },
       tool.name, c, (j) => { const n = (j.match(/"op"\s*:/g) ?? []).length; if (n) c.step(n === 1 ? "Making the change" : `Making ${n} changes`); }
@@ -382,12 +386,38 @@ export async function changeThing(app: "doc" | "slides" | "sheet", data: unknown
       return next ? { ok: true, made: { app: "doc", data: { ...next, say } }, title: next.title, say } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
     }
     const next = changeDeck(deck!, ops as DeckOp[], m.pics);
-    return next ? { ok: true, made: { app: "slides", data: { ...next, say } }, title: next.title, say } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
+    return next ? { ok: true, made: { app: "slides", data: { ...next, say: say + cutLine(next) } }, title: next.title, say: say + cutLine(next) } : { ok: false, text: "That didn't change anything. Tell me what should be different." };
   } catch (e) {
     if (c.signal.aborted) return { ok: false, text: STOPPED };
-    bb("make", "change_failed", { app, error: (e as Error).message.slice(0, 160) });
+    bb("make", "change_failed", { app, error: (e as Error).name });
     return { ok: false, text: sorry((e as Error).message) };
   }
+}
+/** More on a slide than fits is never dropped without a word. */
+const cutLine = (d: Deck): string => { const l = cutSlides(d); return !l.length ? "" : d.kind === "slides" ? ` Slide${l.length > 1 ? "s" : ""} ${l.join(", ")} had more than fits, so the rest is in what to say. Ask me to split ${l.length > 1 ? "them" : "it"} if you want.` : " There was more than fits on one page. Ask me to make it shorter."; };
+/** Which of the files they added is the one to change: the one they name, else their own writing and not the assignment sheet. (pure) */
+export function fileMeant<T extends { title: string; kind: string }>(l: T[], ask: string): T | null {
+  const words = (s: string) => new Set(s.toLowerCase().replace(/\.\w{2,5}$/, "").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !/^(?:the|and|for|this|that|file|doc|docx|pdf|final|copy|new|with|fix|make|grammar)$/.test(w)));
+  const said = words(ask), named = l.map((f) => [...words(f.title)].filter((w) => said.has(w)).length), top = Math.max(0, ...named);
+  if (top && named.filter((n) => n === top).length === 1) return l[named.indexOf(top)];
+  const own = l.filter((f) => !/\b(?:rubric|assignment|prompt|instructions?|syllabus|guidelines?|requirements|example|sample|template|reading|slides|lecture)\b/i.test(f.title.replace(/[_-]+/g, " "))), from = own.length ? own : l;
+  return from.filter((f) => f.kind === "word").at(-1) ?? from.at(-1) ?? null;
+}
+type NoteLike = { title: string; course: string; body: string; updated?: number; created?: number };
+/** "My biology notes from today": which ones, or what he has to ask. (pure) */
+export function notesFor<N extends NoteLike>(ask: string, course: string, all: N[], classes: string[] = [], now = new Date()): { notes: N[] } | { ask: string } {
+  const low = ask.toLowerCase(), when = (n: N) => n.created ?? n.updated ?? 0, full = all.filter((n) => n.body.trim()).sort((a, b) => when(b) - when(a)), has = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).some((w) => w.length > 3 && new RegExp(`\\b${w}`).test(low));
+  if (!full.length) return { ask: "I don't see any notes of yours yet. Add them with the + in the box, or tell me the topic." };
+  const titled = full.filter((n) => n.title.length > 3 && low.includes(n.title.toLowerCase()));
+  if (titled.length) return { notes: titled.slice(0, 6) };
+  const courses = [...new Set(full.map((n) => n.course))], said = courses.filter(has), named = classes.filter(has);
+  if (!said.length && named.length) return { ask: `I don't see any ${named[0]} notes of yours. Add them with the + in the box, or tell me the topic.` };
+  let l = said.length ? full.filter((n) => said.includes(n.course)) : course ? full.filter((n) => n.course.toLowerCase() === course.toLowerCase()) : full;
+  if (!l.length) return { ask: `I don't see any ${course} notes of yours. Add them with the + in the box, or tell me which class they're in.` };
+  if (/\b(?:today|today's|this morning)\b/.test(low)) { l = l.filter((n) => new Date(when(n)).toDateString() === now.toDateString()); if (!l.length) return { ask: "I don't see any notes from today. Which ones do you mean?" }; }
+  const kinds = [...new Set(l.map((n) => n.course))];
+  if (kinds.length > 1) return { ask: `Which notes? You have some for ${kinds.slice(0, 4).join(", ")}. Say it with the class, like "my ${kinds[0]} notes".` };
+  return { notes: l.slice(0, 6) };
 }
 /** A file the student added, as something to change: their Word file keeps its places, anything else is its words. (pure) */
 export function docFromFile(f: KeptFile, blocks: Block[] | null): Doc | null {

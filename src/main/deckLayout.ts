@@ -18,7 +18,9 @@ export const THEME: Record<ThemeName, Theme> = {
 export const BODY = "Arial";
 
 type Box = { x: number; y: number; w: number; h: number };
-export type Para = { runs: Run[]; bullet?: boolean | number; color?: string; bold?: boolean; size?: number; gap?: number; /** where these words live in the deck, so they can be typed over */ path?: string };
+/** some words, and where they live when that isn't the whole line */
+export type Bit = Run & { path?: string };
+export type Para = { runs: Bit[]; bullet?: boolean | number; color?: string; bold?: boolean; size?: number; gap?: number; /** where these words live in the deck, so they can be typed over */ path?: string };
 export type Shape =
   | ({ k: "rect"; fill: string; round?: number } & Box)
   | ({ k: "oval"; fill: string; round?: number } & Box)
@@ -27,7 +29,7 @@ export type Shape =
   | ({ k: "table"; rows: string[][]; size: number; widths: number[]; path: string; /** over and under the words in a row, in inches */ pad: number } & Box)
   | ({ k: "chart"; chart: Chart; size: number } & Box)
   | ({ k: "pic"; src: string; pad: true } & Box);
-export type Laid = { bg: string; dark: boolean; shapes: Shape[]; notes: string };
+export type Laid = { bg: string; dark: boolean; shapes: Shape[]; notes: string; /** more is written on it than fits: all of it is in the notes */ cut?: true };
 export type Size = { w: number; h: number };
 export const sizeOf = (d: Pick<Deck, "kind">): Size => (d.kind === "poster" ? { w: 48, h: 36 } : d.kind === "flyer" ? { w: 8.5, h: 11 } : { w: 13.333, h: 7.5 });
 
@@ -68,19 +70,24 @@ export function fit(paras: Para[], box: Box, max: number, min: number, font = BO
   for (let s = max; s > min; s -= s > 60 ? 4 : 1) if (heightOf(paras, box.w * 0.97, s, font, bold) <= box.h) return s;
   return min;
 }
+/** "**Head** text", each part still its own spot. */
+const HT = (x: { head?: string; text: string }, at: string, o: Omit<Para, "runs"> = {}, colon = ""): Para => (x.head ? { runs: [...runs(x.head).map((r) => ({ ...r, b: true as const, path: `${at}.head` })), { text: `${colon} ` }, ...runs(x.text).map((r) => ({ ...r, path: `${at}.text` }))], ...o } : P(x.text, { ...o, path: `${at}.text` }));
 const P = (text: string, o: Omit<Para, "runs"> = {}): Para => ({ runs: runs(text), ...o });
 
 /** Words cut at a word, when even the smallest letters don't fit. What is cut is in the notes. */
+let lost = false; // (something was cut on the slide being laid out)
 function clip(paras: Para[], box: Box, size: number, font: string, bold = false): Para[] {
+  if (heightOf(paras, box.w * 0.97, size, font, bold) <= box.h) return paras;
   const l = paras.map((p) => ({ ...p }));
+  lost = true;
   while (l.length > 1 && heightOf(l, box.w * 0.97, size, font, bold) > box.h) {
     const last = l.at(-1)!, words = last.runs.map((r) => r.text).join("").split(" ");
-    if (words.length > 6) last.runs = [{ text: `${words.slice(0, Math.floor(words.length * 0.7)).join(" ").replace(/[,;:.…]+$/, "")}…` }];
+    if (words.length > 6) (delete last.path), last.runs = [{ text: `${words.slice(0, Math.floor(words.length * 0.7)).join(" ").replace(/[,;:.…]+$/, "")}…` }];
     else l.pop();
   }
   if (l.length === 1) {
     let words = l[0].runs.map((r) => r.text).join("").split(" ");
-    while (words.length > 3 && heightOf(l, box.w * 0.97, size, font, bold) > box.h) (words = words.slice(0, Math.floor(words.length * 0.85))), (l[0].runs = [{ text: `${words.join(" ").replace(/[,;:.…]+$/, "")}…` }]);
+    while (words.length > 3 && heightOf(l, box.w * 0.97, size, font, bold) > box.h) (words = words.slice(0, Math.floor(words.length * 0.85))), (delete l[0].path), (l[0].runs = [{ text: `${words.join(" ").replace(/[,;:.…]+$/, "")}…` }]);
   }
   return l;
 }
@@ -154,12 +161,21 @@ function tableShape(rows: string[][], box: Box, path: string, max = 16, min = 9,
   const tall = (s: number) => rows.reduce((h, r, i) => h + Math.max(...r.map((c, k) => linesOf(bare(c), widths[k] - 0.24, s, BODY, i === 0))) * ((s * LEAD) / 72) + pad, 0);
   while (size > min && tall(size) > box.h) size--;
   let l = rows;
-  while (l.length > 2 && tall(size) > box.h) (l = l.slice(0, -1)), (rows = l);
+  while (l.length > 2 && tall(size) > box.h) (l = l.slice(0, -1)), (lost = true);
   return cols ? [{ k: "table", x: box.x, y: box.y, w: box.w, h: Math.min(box.h, tall(size)), rows: l, size, widths, path, pad: pad / 2 }] : [];
 }
 
-/** One slide, laid out. */
+/** One slide, laid out. Never a word lost: what doesn't fit is in the notes, and it says so. */
 export function layoutSlide(d: Deck, index: number): Laid {
+  lost = false;
+  const l = lay(d, index);
+  if (!lost) return l;
+  const all = (onePage(d) ? d.slides : [d.slides[index]]).map((s) => [s.title, s.sub, ...(s.items ?? []).map((i) => `- ${i.head ? `${i.head}: ` : ""}${i.text}`), ...(s.cols ?? []).flatMap((c) => [c.head, ...c.points.map((p) => `- ${p}`)]), ...(s.rows ?? []).map((r) => r.join(" | ")), s.take, s.by].filter(Boolean).map((x) => bare(x!)).join("\n")).join("\n\n");
+  return { ...l, notes: `${l.notes}${l.notes ? "\n\n" : ""}Everything written for this slide:\n${all}`, cut: true };
+}
+/** Which slides have more on them than fits, from 1. */
+export const cutSlides = (d: Deck): number[] => (onePage(d) ? [0] : d.slides.map((_, i) => i)).filter((i) => layoutSlide(d, i).cut).map((i) => i + 1);
+function lay(d: Deck, index: number): Laid {
   const s = d.slides[index], t = THEME[d.theme], at = `slides.${index}`;
   if (d.kind !== "slides") return poster(d, t);
   const W = 13.333, H = 7.5, notes = s.notes ?? "";
@@ -203,7 +219,7 @@ export function layoutSlide(d: Deck, index: number): Laid {
         if (x.head) shapes.push({ k: "text", x: left, y: y + d0 + 0.3, w: w - 0.3, h: hh, paras: clip([P(x.head, { path: `${at}.items.${i}.head` })], { x: 0, y: 0, w: w - 0.3, h: 0.95 }, hs, t.head, true), size: hs, color: t.ink, font: t.head, bold: true, valign: "top" });
         if (x.text) shapes.push({ k: "text", x: left, y: y + d0 + 0.3 + hh, w: w - 0.35, h: sh, paras: clip([P(x.text, { path: `${at}.items.${i}.text` })], { x: 0, y: 0, w: w - 0.35, h: sh }, ss, BODY), size: ss, color: x.head ? t.soft : t.ink, font: BODY, valign: "top" });
       });
-    } else shapes.push(text(items.map((x, i) => P(`${x.head ? `**${x.head}** ` : ""}${x.text}`, { bullet: i + 1, path: x.head ? undefined : `${at}.items.${i}.text` })), area, { max: 22, min: 12, color: t.ink, valign: "top" }));
+    } else shapes.push(text(items.map((x, i) => HT(x, `${at}.items.${i}`, { bullet: i + 1 })), area, { max: 22, min: 12, color: t.ink, valign: "top" }));
   } else if (s.kind === "timeline") {
     const n = items.length, down = n > 5, gap = 0.2;
     if (!down) {
@@ -242,7 +258,7 @@ export function layoutSlide(d: Deck, index: number): Laid {
     const side = items.length > 0, w = side ? area.w * 0.62 : area.w, h = area.h - (s.take ? 0.75 : 0.1);
     const pie = s.chart.type === "pie", cw = pie ? Math.min(w, h * 1.75) : w;
     shapes.push({ k: "chart", x: area.x + (side ? 0 : (w - cw) / 2), y: area.y, w: cw, h, chart: s.chart, size: pie ? 17 : 14 });
-    if (side) shapes.push(text(items.map((x, i) => P(x.head ? `**${x.head}:** ${x.text}` : x.text, { bullet: true, path: x.head ? undefined : `${at}.items.${i}.text` })), { x: area.x + w + 0.45, y: area.y + 0.1, w: area.w - w - 0.45, h: h - 0.2 }, { max: 22, min: 12, color: t.ink, valign: "middle" }));
+    if (side) shapes.push(text(items.map((x, i) => HT(x, `${at}.items.${i}`, { bullet: true }, ":")), { x: area.x + w + 0.45, y: area.y + 0.1, w: area.w - w - 0.45, h: h - 0.2 }, { max: 22, min: 12, color: t.ink, valign: "middle" }));
     shapes.push(...takeaway(s, t, at, { x: area.x, y: area.y + h + 0.12, w: area.w, h: 0.6 }));
   } else if (s.kind === "table" && s.rows) {
     const tb = tableShape(s.rows, { ...area, h: area.h - (s.take ? 0.9 : 0) }, `${at}.rows`, 20), low = tb[0] ? tb[0].y + tb[0].h : area.y;
@@ -250,9 +266,9 @@ export function layoutSlide(d: Deck, index: number): Laid {
   } else if (s.kind === "picture" && s.src) {
     const side = items.length > 0 || (s.sub ?? "").length > 90, w = side ? area.w * 0.55 : area.w, h = area.h - (!side && (s.take || s.sub) ? 0.75 : 0);
     shapes.push({ k: "pic", x: area.x, y: area.y, w, h, src: s.src, pad: true });
-    if (side) shapes.push(...points({ ...s, items: items.length ? items.map((x) => ({ text: x.head ? `**${x.head}:** ${x.text}` : x.text })) : [{ text: s.sub! }] }, t, items.length ? at : `${at}.x`, { x: area.x + w + 0.5, y: area.y, w: area.w - w - 0.5, h: area.h }));
+    if (side) shapes.push(text(items.length ? items.map((x, i) => HT(x, `${at}.items.${i}`, { bullet: items.length > 1 }, ":")) : [P(s.sub!, { path: `${at}.sub` })], { x: area.x + w + 0.5, y: area.y, w: area.w - w - 0.5, h: area.h }, { max: 26, min: 12, color: t.ink, valign: "middle" }));
     else if (s.take || s.sub) shapes.push(text([P(s.take ?? s.sub!, { path: `${at}.${s.take ? "take" : "sub"}` })], { x: area.x, y: area.y + h + 0.1, w: area.w, h: 0.6 }, { max: 18, min: 12, color: t.soft, valign: "middle" }));
-  } else if (s.kind === "sources") shapes.push(text(items.map((x, i) => P(x.head ? `${x.head} ${x.text}` : x.text, { path: x.head ? undefined : `${at}.items.${i}.text`, gap: 0.6 })), area, { max: 18, min: 9, color: t.soft, valign: "top" }));
+  } else if (s.kind === "sources") shapes.push(text(items.map((x, i) => HT(x, `${at}.items.${i}`, { gap: 0.6 })), area, { max: 18, min: 9, color: t.soft, valign: "top" }));
   else shapes.push(...points(s, t, at, area, d.slides.slice(0, index).filter((x) => x.kind === "points" && x.items?.some((i) => i.head)).length % 2 === 1));
   shapes.push(page());
   return { bg: t.bg, dark: false, shapes, notes };
@@ -318,7 +334,7 @@ function poster(d: Deck, t: Theme): Laid {
 const parasOf = (s: Slide, at: string, t: Theme): Para[] => [
   ...(s.number ? [P(s.number, { path: `${at}.number`, bold: true, size: 2.2, color: t.accent })] : []),
   ...(s.sub ? [P(s.sub, { path: `${at}.sub` })] : []),
-  ...(s.items ?? []).map((x, i) => P(x.head ? `**${x.head}**${x.text ? ` ${x.text}` : ""}` : x.text, { ...(s.items!.length > 1 ? { bullet: s.kind === "steps" ? i + 1 : true } : {}), path: x.head ? undefined : `${at}.items.${i}.text` })),
+  ...(s.items ?? []).map((x, i) => HT(x, `${at}.items.${i}`, s.items!.length > 1 ? { bullet: s.kind === "steps" ? i + 1 : true } : {})),
   ...(s.cols ?? []).flatMap((c, i) => [...(c.head ? [P(c.head, { bold: true, path: `${at}.cols.${i}.head` })] : []), ...c.points.map((p, k) => P(p, { bullet: true, path: `${at}.cols.${i}.points.${k}` }))]),
   ...(s.take ? [P(s.take, { path: `${at}.take` })] : []),
   ...(s.by ? [P(s.by, { path: `${at}.by`, color: t.soft })] : []),

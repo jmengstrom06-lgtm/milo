@@ -36,6 +36,6 @@ export async function xlsxFile(title: string, g: Grid): Promise<Buffer> {
 }
 /** As CSV. A cell that would act as a formula when it is opened is kept as words. */
 export function csvFile(g: Grid): Buffer {
-  const c = (v: string | number) => { const s = typeof v === "number" ? String(v) : /^[=+@\t]|^-(?![\d.])/.test(v) ? `'${v}` : v; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const c = (v: string | number) => { const s = typeof v === "number" ? String(v) : /^[=+@\t]/.test(v) || (v[0] === "-" && !/^-[\d.,]+%?$/.test(v)) ? `'${v}` : v; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return Buffer.from(`\ufeff${[g.columns, ...g.rows].map((r) => r.map(c).join(",")).join("\r\n")}\r\n`, "utf8");
 }

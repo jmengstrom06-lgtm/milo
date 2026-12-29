@@ -1,11 +1,11 @@
 // A document, a set of slides or a spreadsheet Milo made, as it will look when it is handed in: in the chat, and on a page of its
 // own where the student types over anything, asks for a change, sees what changed, takes it back, and saves it as a real file.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { deckPages, onePage } from "../../../main/deckLayout";
+import { cutSlides, deckPages, onePage } from "../../../main/deckLayout";
 import { docHtml, LOOK_CSS, chartSvg, sheetOf, slideHtml } from "../../../main/docHtml";
-import { readDeck, readDoc, spotsIn, typeOver, type Chart, type Deck, type Doc } from "../../../main/docShape";
-import { formulaOk, readGrid, shown, type Grid } from "../../../main/sheetMath";
+import { bare, readDeck, readDoc, settle, spotsIn, typeOver, type Chart, type Deck, type Doc } from "../../../main/docShape";
+import { formulaOk, loops, readGrid, shown, type Grid } from "../../../main/sheetMath";
 import type { LibApp, LibItem, Table } from "../../kit/types";
 import { Icon } from "./Shell";
 
@@ -27,39 +27,72 @@ export function marksOf(n: Node, bold = false, lean = false): string {
   });
   return out;
 }
-/** The page itself. While they type, what is on it is theirs: it is drawn again only when they step out of it. */
-function Typed({ html, onType, className, style }: { html: string; onType?: (path: string, text: string) => boolean; className?: string; style?: React.CSSProperties }) {
-  const box = useRef<HTMLDivElement>(null), here = useRef(false), was = useRef(""), [on, setOn] = useState(html);
-  useEffect(() => { if (!here.current) setOn(html); }, [html]);
-  const spot = (t: EventTarget | null) => (t instanceof HTMLElement ? t.closest<HTMLElement>("[data-p]") : null);
-  const leave = (to: EventTarget | null) => {
-    if (to instanceof Node && box.current?.contains(to)) return;
-    here.current = false;
-    setOn(latest.current);
+/** What is being typed right now, for whoever has to take the page away under it. */
+export type Live = { path: string; was: string; now: () => string; /** the page is going: nothing more is kept from it */ drop: () => void };
+type Hands = {
+  onType?: (path: string, text: string) => void;
+  /** they stepped out of the page: paragraphs that became two are two now */
+  onLeave?: () => void;
+  live?: MutableRefObject<Live | null>;
+};
+const SAVE_AFTER = 900;
+/** The page itself. While they type, what is on it is theirs: it is kept every second or so, and drawn again only when they step
+ *  out of it. Until then no spot changes its number, so what they type can't land in another one. */
+function Typed({ html, onType, onLeave, live, className, style }: { html: string; className?: string; style?: React.CSSProperties } & Hands) {
+  const box = useRef<HTMLDivElement>(null), here = useRef(false), [draw, setDraw] = useState(0), page = useRef(html), waits = useRef<{ el: HTMLElement; t: number } | null>(null), call = useRef<Hands>({});
+  if (!here.current) page.current = html;
+  call.current = { onType, onLeave };
+  const spot = (t: EventTarget | null) => (t instanceof Node ? (t instanceof HTMLElement ? t : t.parentElement)?.closest<HTMLElement>("[data-p]") ?? null : null);
+  const keep = () => {
+    const w = waits.current;
+    if (!w) return;
+    window.clearTimeout(w.t);
+    waits.current = null;
+    call.current.onType?.(w.el.dataset.p!, marksOf(w.el));
   };
-  const latest = useRef(html);
-  latest.current = html;
+  const leave = () => {
+    if (!here.current) return;
+    keep();
+    here.current = false;
+    if (live) live.current = null;
+    call.current.onLeave?.();
+  };
+  useLayoutEffect(() => {
+    window.addEventListener("pagehide", keep);
+    return () => (window.removeEventListener("pagehide", keep), leave());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // (even when the words are the same: what the browser left behind while typing goes)
+  useLayoutEffect(() => { if (draw && box.current && !here.current) box.current.innerHTML = page.current; }, [draw]);
+  const shown = page.current;
   return (
     <div
       ref={box}
       className={className}
       style={style}
-      dangerouslySetInnerHTML={useMemo(() => ({ __html: on }), [on])}
-      onFocus={(e) => { const s = onType && spot(e.target); if (s) ((here.current = true), (was.current = s.innerHTML)); }}
-      onBlur={(e) => {
+      dangerouslySetInnerHTML={useMemo(() => ({ __html: shown }), [shown])}
+      onFocus={(e) => {
         const s = onType && spot(e.target);
         if (!s) return;
-        // (a paragraph that became two, or none, moves every number after it: then the page is drawn again at once)
-        const moved = s.innerHTML !== was.current && onType(s.dataset.p!, marksOf(s));
-        if (moved) (here.current = false), window.setTimeout(() => setOn(latest.current), 0);
-        else window.setTimeout(() => leave(document.activeElement), 0);
+        here.current = true;
+        if (live) live.current = { path: s.dataset.p!, was: marksOf(s), now: () => marksOf(s), drop: () => (waits.current && window.clearTimeout(waits.current.t), (waits.current = null), (here.current = false)) };
+      }}
+      onInput={(e) => {
+        const s = onType && spot(e.target);
+        if (!s) return;
+        if (waits.current && waits.current.el !== s) keep();
+        if (waits.current) window.clearTimeout(waits.current.t);
+        waits.current = { el: s, t: window.setTimeout(keep, SAVE_AFTER) };
+      }}
+      onBlur={() => {
+        keep();
+        window.setTimeout(() => { if (!box.current?.contains(document.activeElement) && here.current) (leave(), setDraw((x) => x + 1)); }, 0);
       }}
       onPaste={(e) => { if (!spot(e.target)) return; e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); }}
       onDrop={(e) => spot(e.target) && e.preventDefault()}
       onKeyDown={(e) => {
         const s = spot(e.target);
         if (!s) return;
-        e.stopPropagation();
+        if (!(e.metaKey || e.ctrlKey) || /^[biuzxcva]$/i.test(e.key)) e.stopPropagation();
         if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !/^blocks\.\d+\.text$/.test(s.dataset.p!))) (e.preventDefault(), s.blur());
       }}
     />
@@ -73,7 +106,7 @@ function useZoom(wide: number, most: number) {
   useLayoutEffect(() => {
     const at = el.current;
     if (!at) return;
-    const look = () => at.clientWidth && setZ(Math.min(most, at.clientWidth / wide));
+    const look = () => { const p = getComputedStyle(at), room = at.clientWidth - (parseFloat(p.paddingLeft) || 0) - (parseFloat(p.paddingRight) || 0); if (room > 0) setZ(Math.min(most, room / wide)); };
     look();
     const o = new ResizeObserver(look);
     o.observe(at);
@@ -81,7 +114,8 @@ function useZoom(wide: number, most: number) {
   }, [wide, most]);
   return [el, z] as const;
 }
-export function DocView({ doc, big, was, onType }: { doc: Doc; big?: boolean; was?: Pick<Doc, "blocks">; onType?: (path: string, text: string) => boolean }) {
+export function DocView({ doc, big, was, ...hands }: { doc: Doc; big?: boolean; was?: Pick<Doc, "blocks"> & Partial<Pick<Doc, "title" | "head">> } & Hands) {
+  const { onType } = hands;
   const [el, z] = useZoom(816, big ? 1.05 : 0.86), s = useMemo(() => sheetOf(doc), [doc]), html = useMemo(() => docHtml(doc, { edit: !!onType && !was, was }), [doc, !!onType, was]);
   if (doc.look === "code") return <pre className="mk-codefile" tabIndex={0}>{doc.blocks[0].text}</pre>;
   return (
@@ -92,7 +126,7 @@ export function DocView({ doc, big, was, onType }: { doc: Doc; big?: boolean; wa
       {z > 0 && (
         <div className="mk-paper" style={{ zoom: z, padding: `${s.margin}in` }}>
           {s.top !== null && !s.skipFirst && <span className="mk-top" style={{ right: `${s.margin}in` }}>{s.top}1</span>}
-          <Typed html={html} onType={was ? undefined : onType} />
+          <Typed html={html} {...(was ? {} : hands)} />
         </div>
       )}
     </div>
@@ -101,15 +135,17 @@ export function DocView({ doc, big, was, onType }: { doc: Doc; big?: boolean; wa
 }
 
 // ---------- slides ----------
-export function DeckView({ deck, big, onType, onNotes }: { deck: Deck; big?: boolean; onType?: (path: string, text: string) => boolean; onNotes?: (slide: number, text: string) => void }) {
+export function DeckView({ deck, big, onNotes, turn = 0, ...hands }: { deck: Deck; big?: boolean; /** goes up when the slide under their hands was changed by someone else */ turn?: number; onNotes?: (slide: number, text: string) => void } & Hands) {
+  const { onType } = hands;
   const n = deckPages(deck), [want, setAt] = useState(0), at = Math.min(want, n - 1), [stage, setStage] = useState(false), one = onePage(deck), notes = deck.slides[at]?.notes ?? "";
   const html = useMemo(() => slideHtml(deck, at, { edit: !!onType }), [deck, at, !!onType]), small = useMemo(() => (one ? [] : deck.slides.map((_, i) => slideHtml(deck, i))), [deck, one]);
+  const cut = useMemo(() => (onType ? cutSlides(deck) : []), [deck, !!onType]);
   const strip = useRef<HTMLDivElement>(null), go = (i: number) => setAt(Math.max(0, Math.min(n - 1, i)));
   useEffect(() => { const c = strip.current?.children[at] as HTMLElement | undefined; if (c && strip.current) strip.current.scrollLeft = c.offsetLeft - strip.current.clientWidth / 2 + c.clientWidth / 2; }, [at]);
   return (
     <div className="mk-deck" data-one={one ? deck.kind : undefined} data-big={big ? "" : undefined}>
       <Style />
-      <Typed key={at} className="mk-stage" html={html} onType={onType} />
+      <Typed key={`${at} ${turn}`} className="mk-stage" html={html} {...hands} />
       {!one && (
         <div className="mk-nav">
           <button aria-label="Slide before" disabled={!at} onClick={() => go(at - 1)}><Icon k="back" size={17} /></button>
@@ -123,15 +159,24 @@ export function DeckView({ deck, big, onType, onNotes }: { deck: Deck; big?: boo
           {small.map((h, i) => <button key={i} aria-label={`Slide ${i + 1}: ${deck.slides[i].title}`} aria-current={i === at ? "true" : undefined} onClick={() => go(i)} dangerouslySetInnerHTML={{ __html: h }} />)}
         </div>
       )}
+      {onType && cut.includes(at + 1) && <p className="mk-hint">There is more on this one than fits. {one ? "Ask Milo to make it shorter." : "All of it is in the notes of the PowerPoint. Ask Milo to split it into two slides."}</p>}
       {!one && (big || notes) && (
         <div className="mk-notes">
           <h3>What to say</h3>
-          {onNotes ? <textarea key={`${at} ${notes}`} aria-label={`What to say on slide ${at + 1}`} defaultValue={notes} placeholder="Nothing written for this slide yet." onKeyDown={(e) => e.stopPropagation()} onBlur={(e) => e.target.value.trim() !== notes && onNotes(at, e.target.value)} /> : <p>{notes}</p>}
+          {onNotes ? <Notes key={`${at} ${turn}`} at={at} notes={notes} onNotes={onNotes} /> : <p>{notes}</p>}
         </div>
       )}
       {stage && <Practice deck={deck} from={at} onEnd={(i) => (setStage(false), go(i))} />}
     </div>
   );
+}
+/** What to say on a slide. Kept as they type. */
+function Notes({ at, notes, onNotes }: { at: number; notes: string; onNotes: (slide: number, text: string) => void }) {
+  const waits = useRef<{ text: string; t: number } | null>(null), call = useRef(onNotes);
+  call.current = onNotes;
+  const keep = () => { const w = waits.current; if (w) (window.clearTimeout(w.t), (waits.current = null), call.current(at, w.text)); };
+  useLayoutEffect(() => (window.addEventListener("pagehide", keep), () => (window.removeEventListener("pagehide", keep), keep())), []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <textarea aria-label={`What to say on slide ${at + 1}`} defaultValue={notes} placeholder="Nothing written for this slide yet." onKeyDown={(e) => !(e.metaKey || e.ctrlKey) && e.stopPropagation()} onChange={(e) => { if (waits.current) window.clearTimeout(waits.current.t); waits.current = { text: e.target.value, t: window.setTimeout(keep, SAVE_AFTER) }; }} onBlur={keep} />;
 }
 /** A run through, alone: the slide, what to say, and the time. */
 function Practice({ deck, from, onEnd }: { deck: Deck; from: number; onEnd: (at: number) => void }) {
@@ -139,7 +184,10 @@ function Practice({ deck, from, onEnd }: { deck: Deck; from: number; onEnd: (at:
   useEffect(() => { el.current?.focus(); const t = window.setInterval(() => setS((x) => x + 1), 1000); return () => window.clearInterval(t); }, []);
   const go = (d: number) => setAt((x) => Math.max(0, Math.min(n - 1, x + d)));
   return createPortal(
-    <div className="mk-run" ref={el} role="dialog" aria-modal="true" aria-label="Practice presenting" tabIndex={-1} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onEnd(at); else if (["ArrowRight", "PageDown", " "].includes(e.key) && (e.target as HTMLElement).tagName !== "BUTTON") (e.preventDefault(), go(1)); else if (["ArrowLeft", "PageUp"].includes(e.key)) go(-1); }}>
+    <div className="mk-run" ref={el} role="dialog" aria-modal="true" aria-label="Practice presenting" tabIndex={-1} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onEnd(at); else if (["ArrowRight", "PageDown"].includes(e.key) || (e.key === " " && (e.target as HTMLElement).tagName !== "BUTTON")) (e.preventDefault(), go(1)); else if (["ArrowLeft", "PageUp"].includes(e.key)) go(-1); else if (e.key === "Tab") {
+      const l = [...el.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")], i = l.indexOf(document.activeElement as HTMLElement), to = e.shiftKey ? (i < 0 ? l.length - 1 : i - 1) : i + 1;
+      (e.preventDefault(), l[(to + l.length) % l.length]?.focus());
+    } }} onClick={() => el.current?.focus()}>
       <div className="mk-runslide" dangerouslySetInnerHTML={useMemo(() => ({ __html: html }), [html])} />
       <p className="mk-say" hidden={!peek}>{deck.slides[at].notes || "Nothing written for this slide."}</p>
       <div className="mk-nav">
@@ -178,7 +226,7 @@ export function SheetView({ data, onCell }: { data: Table; onCell?: (r: number, 
               <tr key={i} data-sum={i === g.rows.length - 1 && /^(?:grand |sub)?totals?\b/i.test(String(r[0])) ? "" : undefined}>
                 {g.columns.map((_, j) => {
                   const f = g.f?.[`${i},${j}`], t = shown(r[j], g.fmt?.[j]);
-                  return <td key={`${j} ${t}`} data-n={right(j) ? "" : undefined} title={f ? `=${f}` : undefined} {...(onCell ? { contentEditable: true, suppressContentEditableWarning: true, onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => (e.stopPropagation(), (e.key === "Enter" || e.key === "Escape") && (e.preventDefault(), e.currentTarget.blur())), onBlur: (e: React.FocusEvent<HTMLElement>) => { const v = (e.currentTarget.textContent ?? "").trim(); if (v !== t) onCell(i, j, v); } } : {})}>{t}</td>;
+                  return <td key={`${j} ${t}`} data-n={right(j) ? "" : undefined} title={f ? `=${f}` : undefined} {...(onCell ? { contentEditable: true, suppressContentEditableWarning: true, onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => (e.stopPropagation(), (e.key === "Enter" || e.key === "Escape") && (e.preventDefault(), e.currentTarget.blur())), onBlur: (e: React.FocusEvent<HTMLElement>) => { const v = (e.currentTarget.textContent ?? "").trim(); e.currentTarget.textContent = t; if (v !== t) onCell(i, j, v); }, "aria-label": `${typeof r[0] === "string" && r[0] && j ? r[0] : `Row ${i + 1}`}, ${g.columns[j]}: ${t || "empty"}` } : {})}>{t}</td>;
                 })}
               </tr>
             ))}
@@ -242,29 +290,74 @@ export function FileBar({ M, id, app, data, png, children }: { M: Milo; id: stri
 // ---------- on a page of its own ----------
 /** Open, big: type over anything, ask for a change, see what changed, take it back. Kept as you go. */
 export function MadePage({ M, item, className, onChanged }: { M: Milo; item: LibItem; className: string; onChanged: () => void }) {
-  const [data, setData] = useState(item.data), now = useRef(item.data), mine = useRef(item.updated), [show, setShow] = useState(false), [ask, setAsk] = useState(""), [say, setSay] = useState(""), [busy, setBusy] = useState(""), alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
-  // changed somewhere else (in the chat, on another Mac): that is what is shown
-  useEffect(() => { if (item.updated > mine.current) ((mine.current = item.updated), (now.current = item.data), setData(item.data)); }, [item.updated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [data, setData] = useState(item.data), mine = useRef(item.updated), [show, setShow] = useState(false), [ask, setAsk] = useState(""), [say, setSay] = useState(""), [busy, setBusy] = useState(""), [turn, setTurn] = useState(0), [past, setPast] = useState<unknown[]>([]), alive = useRef(true), el = useRef<HTMLDivElement>(null);
+  const read = (d: unknown): unknown => (item.app === "doc" ? readDoc(d) : item.app === "slides" ? readDeck(d) : d) ?? d;
+  /** what is on the page now, with what is being typed; `typed`: the paragraphs they were in; `spot`: the one they are in */
+  const now = useRef<unknown>(undefined), typed = useRef(new Set<number>()), spot = useRef(""), live = useRef<Live | null>(null), back = useRef("");
+  if (now.current === undefined) now.current = read(item.data);
+  useEffect(() => ((alive.current = true), () => void (alive.current = false)), []);
+  const showNew = (d: unknown) => ((now.current = read(d)), typed.current.clear(), (spot.current = ""), setPast([]), setData(now.current));
+  // changed somewhere else (in the chat, on another Mac): that is what is shown, and what they were typing goes where its words are now
+  useEffect(() => {
+    if (item.updated <= mine.current) return;
+    const l = live.current, text = l?.now() ?? "";
+    l?.drop();
+    mine.current = item.updated;
+    showNew(item.data);
+    if (!l) return;
+    live.current = null;
+    const next = now.current, at = (p: string) => p.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], next), same = (x: unknown) => typeof x === "string" && bare(x) === bare(l.was);
+    const n = l.path.startsWith("blocks.") ? (next as Doc).blocks.findIndex((b) => same(b.text)) : -1, path = same(at(l.path)) ? l.path : n >= 0 ? `blocks.${n}.text` : "";
+    if (path) (type(path, text), (back.current = path), setData(now.current));
+    else if (text !== l.was) setSay(`This was changed somewhere else while you were typing. These words of yours aren't in it: ${bare(text)}`);
+    setTurn((x) => x + 1);
+  }, [item.updated]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!back.current) return;
+    const at = back.current;
+    back.current = "";
+    // (once the page is drawn again: the caret goes to the end of what they were typing)
+    const t = window.setTimeout(() => {
+      const s = el.current?.querySelector<HTMLElement>(`[data-p="${at}"][contenteditable]`);
+      if (!s) return;
+      s.focus();
+      const r = document.createRange();
+      (r.selectNodeContents(s), r.collapse(false));
+      (window.getSelection()?.removeAllRanges(), window.getSelection()?.addRange(r));
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [turn]);
   const put = (d: unknown) => {
-    now.current = d;
-    setData(d);
     const title = item.app !== "sheet" && !item.title.startsWith("Resume: ") ? String((d as { title?: string }).title ?? item.title) : item.title;
-    void M.lib.save({ id: item.id, app: item.app, title, data: d }).then((k) => (k ? ((mine.current = k.updated), onChanged()) : setSay("I couldn't save that change. It may be too big.")), () => setSay("I couldn't save that change."));
+    void M.lib.save({ id: item.id, app: item.app, title, data: d }).then((k) => (k ? ((mine.current = Math.max(mine.current, k.updated)), onChanged()) : setSay("I couldn't save that change. It may be too big.")), () => setSay("I couldn't save that change."));
   };
-  const type = (path: string, text: string): boolean => {
-    const was = item.app === "doc" ? readDoc(now.current) : readDeck(now.current), next = was && typeOver<Doc | Deck>(was, path, text);
-    if (!next) return false;
-    put(next);
-    return "blocks" in next && next.blocks.length !== (was as Doc).blocks.length;
+  /** Kept at once, drawn later: the page belongs to whoever is typing on it. */
+  const type = (path: string, text: string) => {
+    const was = now.current as Doc | Deck, next = typeOver(was, path, text);
+    if (!next) return;
+    if (spot.current !== path) (setPast((l) => [...l.slice(-49), was]), (spot.current = path), setSay(""));
+    const n = path.match(/^blocks\.(\d+)\.text$/);
+    if (n) typed.current.add(Number(n[1]));
+    now.current = next;
+    put(settle(next, typed.current));
   };
+  const leave = () => {
+    now.current = settle(now.current as Doc | Deck, typed.current);
+    typed.current.clear(), (spot.current = "");
+    setData(now.current);
+  };
+  const notes = (i: number, t: string) => (type(`slides.${i}.notes`, t), setData(now.current));
   const cell = (r: number, c: number, text: string) => {
-    const t = structuredClone(now.current) as Table & Grid, f = { ...(t.f ?? {}) };
+    const was = now.current, t = structuredClone(was) as Table & Grid, f = { ...(t.f ?? {}) };
     delete f[`${r},${c}`];
-    if (text[0] === "=" && !formulaOk(text.slice(1))) return setSay("I don't know that formula. Try one like =SUM(B2:B6)."), setData(structuredClone(now.current));
+    if (text[0] === "=" && !formulaOk(text.slice(1))) return setSay("That formula isn't finished, or I don't know it. Try one like =SUM(B2:B6). I left the cell as it was.");
     t.rows = t.rows.map((row, i) => (i === r ? row.map((v, j) => (j === c ? text : v)) : row));
     const g = readGrid({ ...t, f });
-    if (g) put({ ...t, ...g, f: g.f });
+    if (!g) return;
+    if (loops(g, r, c)) return setSay("That formula counts its own cell, so it never ends. I left the cell as it was.");
+    (setPast((l) => [...l.slice(-49), was]), setSay(""));
+    now.current = { ...t, ...g, f: g.f, hand: true };
+    (setData(now.current), put(now.current));
   };
   const change = async () => {
     const text = ask.trim();
@@ -280,28 +373,36 @@ export function MadePage({ M, item, className, onChanged }: { M: Milo; item: Lib
   };
   const fresh = async () => {
     const it = (await M.lib.list({ classId: "all", app: item.app }).catch(() => [])).find((x: LibItem) => x.id === item.id);
-    if (it) ((mine.current = it.updated), (now.current = it.data), setData(it.data));
+    if (it) ((mine.current = it.updated), showNew(it.data), setTurn((x) => x + 1));
     onChanged();
   };
+  /** What they typed goes back first, one spot at a time, then what Milo changed. */
   const undo = async () => {
-    const r = await M.friends({ do: "file_undo", id: item.id }).catch(() => null);
     setShow(false);
-    setSay(r?.ok ? "Put back how it was. Press it again to change your mind." : "There is nothing to undo.");
+    if (past.length) {
+      const was = past.at(-1);
+      ((now.current = was), typed.current.clear(), (spot.current = ""), setPast(past.slice(0, -1)), setData(was), setTurn((x) => x + 1), put(was));
+      return setSay("Took back the last thing you typed.");
+    }
+    const r = (await M.friends({ do: "file_undo", id: item.id }).catch(() => null)) as { ok: boolean; hand?: boolean } | null;
+    setSay(!r?.ok ? "There is nothing to undo." : r.hand ? "Put back how it was before Milo's change. What you typed after it went too. Press Undo again to bring it all back." : "Put back how it was. Press it again to change your mind.");
     if (r?.ok) await fresh();
   };
   const doc = item.app === "doc" ? readDoc(data) : null, deck = item.app === "slides" ? readDeck(data) : null, was = (data as { was?: Doc } | null)?.was, spots = new Set(doc || deck ? spotsIn((doc ?? deck)!) : []).size, code = doc?.look === "code";
+  const hands: Hands = busy ? {} : { onType: type, onLeave: leave, live };
   return (
-    <div className="mk-page">
-      {!code && <p className="mk-hint">{item.app === "sheet" ? "Click a cell to change it. The sums follow." : "Click any words to change them. It saves by itself."}{spots ? <b> {spots === 1 ? "One yellow spot is" : `${spots} yellow spots are`} yours to fill in.</b> : null}</p>}
+    <div className="mk-page" ref={el}>
+      {code ? <p className="mk-hint">Ask Milo for changes to the code, or save it and open it in your editor.</p> : <p className="mk-hint">{item.app === "sheet" ? "Click a cell to change it. The sums follow." : "Click any words to change them. It saves by itself."}{spots ? <b> {spots === 1 ? "One yellow spot is" : `${spots} yellow spots are`} yours to fill in.</b> : null}</p>}
+      <button type="button" className="hb-sr" onClick={() => el.current?.parentElement?.querySelector<HTMLElement>(".mk-bar button")?.focus()}>Skip to saving it as a file</button>
       <form className="mk-ask" onSubmit={(e) => (e.preventDefault(), void change())}>
         <label className="hb-sr" htmlFor="mk-ask">Ask Milo to change it</label>
-        <input id="mk-ask" value={ask} disabled={!!busy} autoComplete="off" placeholder={item.app === "slides" ? "Ask for a change: add a slide on the costs, make it 5 slides" : item.app === "sheet" ? "Ask for a change: add a column for tax" : "Ask for a change: make the intro stronger, cut it to 2 pages"} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+        <input id="mk-ask" value={ask} disabled={!!busy} autoComplete="off" placeholder={item.app === "slides" ? "Ask for a change: add a slide on the costs, make it 5 slides" : item.app === "sheet" ? "Ask for a change: add a column for tax" : code ? "Ask for a change: add comments, fix the error" : "Ask for a change: make the intro stronger, cut it to 2 pages"} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
         {busy ? <button type="button" onClick={() => void M.paperStop()}>Stop</button> : <button disabled={!ask.trim()}>Change it</button>}
-        {was && !busy && <button type="button" onClick={() => void undo()}>Undo</button>}
+        {(was || past.length > 0) && !busy && <button type="button" onClick={() => void undo()}>Undo</button>}
         {was && doc && !code && !busy && <button type="button" aria-pressed={show} onClick={() => setShow(!show)}>{show ? "Hide changes" : "Show changes"}</button>}
       </form>
       {(busy || say) && <p className="mk-said" role="status">{busy ? `${busy}…` : say}</p>}
-      {doc ? <DocView doc={doc} big was={show ? was : undefined} onType={busy ? undefined : type} /> : deck ? <DeckView deck={deck} big onType={busy ? undefined : type} onNotes={busy ? undefined : (i, t) => void type(`slides.${i}.notes`, t)} /> : <SheetView data={data as Table} onCell={busy ? undefined : cell} />}
+      {doc ? <DocView key={turn} doc={doc} big was={show ? was : undefined} {...hands} /> : deck ? <DeckView deck={deck} turn={turn} big {...hands} onNotes={busy ? undefined : notes} /> : <SheetView data={data as Table} onCell={busy ? undefined : cell} />}
     </div>
   );
 }

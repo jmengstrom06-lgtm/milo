@@ -46,7 +46,7 @@ function routeKinds(): string[] {
 }
 
 // ======================================================================================================================
-// P2. HARMLESS table (behavior): all 30 router kinds through the real changesSomething.
+// P2. HARMLESS table (behavior): all 31 router kinds through the real changesSomething.
 // ======================================================================================================================
 // "harmless" = the "Got it" card may run it after one short beat. Anything else waits the long pause (a chance to say
 // "cancel"). Written out from listenFlow.ts HARMLESS_KINDS today. Text with no change words, so only the kind decides.
@@ -60,6 +60,7 @@ const HARMLESS_TODAY: Record<string, boolean> = {
   close: false,
   open_result: true,
   screen_question: true,
+  make: false, // (it saves something in their Library)
   kit: false,
   in_app: false,
   kit_menu: true,
@@ -87,9 +88,9 @@ const HARMLESS_TODAY: Record<string, boolean> = {
 const TOOL_ROUTES_MAY_BE_HARMLESS = ["research", "brief", "checkwork"];
 
 describe("P2: which router answers may run without a long pause (real listenFlow logic)", () => {
-  it("the table covers exactly the router's 30 kinds, so a new kind must be added here on purpose", () => {
+  it("the table covers exactly the router's 31 kinds, so a new kind must be added here on purpose", () => {
     expect(Object.keys(HARMLESS_TODAY).sort()).toEqual([...routeKinds()].sort());
-    expect(routeKinds().length).toBe(30);
+    expect(routeKinds().length).toBe(31);
   });
 
   it("every kind answers as the table says (changesSomething on a neutral line)", () => {

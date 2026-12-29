@@ -376,7 +376,7 @@ const ON_PAGE = `\n\nThis one was TYPED in Aevos and is read on a page, not spok
 export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
   const long = page && (tier === "smart" || /\b(?:write|list|give me|make|summar|outline|ideas?|examples?|rewrite|translate|brainstorm)/i.test(history.at(-1)?.content ?? ""));
-  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : 900, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-20) }, onText, signal);
+  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : page ? 900 : 600, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-20) }, onText, signal);
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();

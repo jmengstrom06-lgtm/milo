@@ -35,6 +35,8 @@ export type Doc = {
   /** made from the student's own Word file: which one, so its formatting can be kept */
   from?: { id: string; name: string };
   say?: string;
+  /** typed in by the student since the last change */
+  hand?: true;
   /** how it was before the last change */
   was?: Omit<Doc, "was">;
 };
@@ -59,7 +61,7 @@ export type Slide = {
 };
 export const THEMES = ["ink", "purple", "forest", "clay", "ocean", "rose", "slate", "sun"] as const;
 export type ThemeName = (typeof THEMES)[number];
-export type Deck = { kind: "slides" | "poster" | "flyer"; title: string; theme: ThemeName; by: string; slides: Slide[]; say?: string; was?: Omit<Deck, "was"> };
+export type Deck = { kind: "slides" | "poster" | "flyer"; title: string; theme: ThemeName; by: string; slides: Slide[]; say?: string; hand?: true; was?: Omit<Deck, "was"> };
 
 // ---------- cleaning what comes in ----------
 /** A spot only the student can fill: always yellow, in every format. */
@@ -127,7 +129,8 @@ export function readBlock(v: unknown, pics: Record<string, string> = {}): Block 
   if (t === "break" || t === "line") return { t, text: "" };
   if (t === "code") return { t, text: str(b.text, 60_000).replace(/\s+$/, "") };
   if (t === "table") {
-    const rows = readRows(b.rows);
+    // (a table of the student's own file is kept to the letter: what is compared with the file later has to be the file's)
+    const rows = "at" in at ? (arr(b.rows).every((r) => Array.isArray(r) && r.every((c) => typeof c === "string")) && arr(b.rows).length ? (b.rows as string[][]) : undefined) : readRows(b.rows);
     return rows ? { t, text: line(b.text), rows, ...at } : null;
   }
   if (t === "chart") {
@@ -138,6 +141,7 @@ export function readBlock(v: unknown, pics: Record<string, string> = {}): Block 
     const src = typeof b.src === "string" ? pics[b.src] ?? (PIC.test(b.src) ? b.src : "") : "";
     return src ? { t, text: line(b.text), src } : null;
   }
+  if ("at" in at) { const own = str(b.text, 2_000_000).trim(); return own ? { t, text: own, ...at } : null; }
   const text = str(b.text, 12_000).replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
   if (!text) return null;
   if (t === "entry") return { t, text, ...(line(b.right, 80) ? { right: line(b.right, 80) } : {}), ...(line(b.sub) ? { sub: line(b.sub) } : {}) };
@@ -147,7 +151,7 @@ const readCites = (v: unknown): CiteSource[] => arr(v).slice(0, 60).flatMap((s) 
 /** A document from anywhere (the AI, the disk, another Mac), checked. null: there is nothing in it. */
 export function readDoc(v: unknown, pics: Record<string, string> = {}): Doc | null {
   const d = obj(v), look = LOOKS.includes(d.look as Look) ? (d.look as Look) : "plain";
-  const blocks = arr(d.blocks).slice(0, 1500).flatMap((b) => readBlock(b, pics) ?? []);
+  const blocks = arr(d.blocks).slice(0, look === "own" ? 50_000 : 1500).flatMap((b) => readBlock(b, pics) ?? []);
   if (!blocks.length) return null;
   const from = obj(d.from), cites = readCites(d.cites), was = d.was ? readDoc({ ...obj(d.was), was: undefined }, pics) : null, ext = str(d.ext, 8).toLowerCase().replace(/[^a-z0-9]/g, "");
   return {
@@ -160,6 +164,7 @@ export function readDoc(v: unknown, pics: Record<string, string> = {}): Doc | nu
     ...(look === "code" ? { ext: ext || "txt" } : {}),
     ...(typeof from.id === "string" && from.id ? { from: { id: from.id.slice(0, 80), name: line(from.name, 200) } } : {}),
     ...(line(d.say, 600) ? { say: line(d.say, 600) } : {}),
+    ...(d.hand === true ? { hand: true as const } : {}),
     ...(was ? { was } : {}),
   };
 }
@@ -200,6 +205,7 @@ export function readDeck(v: unknown, pics: Record<string, string> = {}): Deck | 
     by: line(d.by, 200),
     slides,
     ...(line(d.say, 600) ? { say: line(d.say, 600) } : {}),
+    ...(d.hand === true ? { hand: true as const } : {}),
     ...(was ? { was } : {}),
   };
 }
@@ -254,8 +260,13 @@ export const docWords = (d: Doc): string =>
   ].filter(Boolean).join("\n\n");
 /** The words a professor counts: the text itself, not the name block or the sources. */
 export const docCount = (d: Doc) => countWords(d.blocks.filter((b) => !["chart", "pic", "code"].includes(b.t)).map((b) => [b.text, b.right, b.sub, ...(b.rows ?? []).flat()].filter(Boolean).join(" ")).join(" "));
+/** The last name for the corner of an MLA page: only when it is known. */
+export function lastName(head: string[]): string {
+  const n = (head[0] ?? "").trim();
+  return !/\s/.test(n) || /^\[/.test(n) ? "[YOUR LAST NAME]" : n.replace(/,?\s+(?:Jr|Sr|II|III|IV)\.?$/i, "").split(/\s+/).at(-1)!;
+}
 /** How many spots are still theirs to fill. */
-export const spotsIn = (d: Doc | Deck): string[] => [...("blocks" in d ? [...d.head, ...d.blocks.flatMap((b) => [b.text, b.right ?? "", b.sub ?? "", ...(b.rows ?? []).flat()])].join("\n") : `${d.by}\n${deckWords(d)}`).matchAll(SPOT)].map((m) => m[0]);
+export const spotsIn = (d: Doc | Deck): string[] => [...("blocks" in d ? [...(d.look === "MLA" && /\S/.test(d.head[0] ?? "") && !/^\[/.test(d.head[0]) ? [lastName(d.head)] : []), ...d.head, ...d.blocks.flatMap((b) => [b.text, b.right ?? "", b.sub ?? "", ...(b.rows ?? []).flat()])].join("\n") : `${d.by}\n${deckWords(d)}`).matchAll(SPOT)].map((m) => m[0]);
 
 /** Words with simple marks (a note, an answer, a study guide) as a document. */
 export function docFromWords(title: string, words: string, o: Partial<Doc> = {}): Doc | null {
@@ -303,7 +314,7 @@ export function changeDoc(d: Doc, ops: DocOp[], pics: Record<string, string> = {
   type Row = { n: number; b: Block };
   let l: Row[] = d.blocks.map((b, i) => ({ n: i + 1, b })), title = d.title, look = d.look, head = d.head;
   const num = (v: unknown) => Math.floor(Number(v)), at = (n: number) => l.findIndex((r) => r.n === n);
-  const many = (v: unknown) => arr(v).slice(0, 400).flatMap((x) => readBlock(x, pics) ?? []).map((b) => ({ n: 0, b: omitAt(b) }));
+  const many = (v: unknown) => arr(v).slice(0, 400).flatMap((x) => readBlock(x, pics) ?? []).filter((b) => d.look !== "own" || !["chart", "pic", "code"].includes(b.t)).map((b) => ({ n: 0, b: omitAt(b) }));
   // several "after 5" in a row stay in the order they were asked for
   const last = new Map<number, Row>();
   for (const o of ops.slice(0, 400)) {
@@ -330,7 +341,7 @@ export function changeDoc(d: Doc, ops: DocOp[], pics: Record<string, string> = {
     else if (o.op === "look" && LOOKS.includes(o.look as Look) && o.look !== "code" && o.look !== "own") look = o.look as Look;
     else if (o.op === "head") head = arr(o.lines).slice(0, 8).map((x) => line(x, 160)).filter(Boolean);
   }
-  const next = readDoc({ ...d, title, look, head, blocks: l.map((r) => r.b), was: undefined });
+  const next = readDoc({ ...d, title, look, head, blocks: l.map((r) => r.b), was: undefined, hand: undefined });
   if (!next || JSON.stringify([next.title, next.look, next.head, next.blocks]) === JSON.stringify([d.title, d.look, d.head, d.blocks])) return null;
   return { ...next, was: omitWas(d) };
 }
@@ -363,20 +374,36 @@ export function changeDeck(d: Deck, ops: DeckOp[], pics: Record<string, string> 
     else if (o.op === "title" && line(o.text, 200)) title = line(o.text, 200);
     else if (o.op === "by") by = line(o.text, 200);
   }
-  const next = readDeck({ ...d, title, theme, by, slides: l.map((r) => r.s), was: undefined });
+  const next = readDeck({ ...d, title, theme, by, slides: l.map((r) => r.s), was: undefined, hand: undefined });
   if (!next || JSON.stringify([next.title, next.theme, next.by, next.slides]) === JSON.stringify([d.title, d.theme, d.by, d.slides])) return null;
   return { ...next, was: omitWas(d) };
 }
 /** One step back, and forward again the next time. */
-export const undoOnce = <T extends Doc | Deck>(d: T): T | null => (d.was ? ({ ...(d.was as T), was: omitWas(d) } as T) : null);
+export const undoOnce = <T extends { was?: unknown }>(d: T): T | null => (d.was ? ({ ...(d.was as T), was: omitWas(d) } as T) : null);
 
+/** What the last change took out, and before which paragraph it stood. */
+export function gone(was: Pick<Doc, "blocks">, now: Pick<Doc, "blocks">): Map<number, Block[]> {
+  const kept = before(was, now), out = new Map<number, Block[]>();
+  let next = now.blocks.length;
+  for (let i = was.blocks.length - 1; i >= 0; i--) {
+    const j = kept.indexOf(was.blocks[i]);
+    if (j >= 0) next = j;
+    else out.set(next, [was.blocks[i], ...(out.get(next) ?? [])]);
+  }
+  return out;
+}
 /** For each paragraph now, what it was before the last change. undefined: it is new. */
 export function before(was: Pick<Doc, "blocks">, now: Pick<Doc, "blocks">): (Block | undefined)[] {
+  // a very long file: by its places, or by its words when they are the same
+  if (was.blocks.length * now.blocks.length > 5e6) {
+    const key = (x: Block) => (x.at !== undefined ? `@${x.at}` : `${x.t} ${x.text} ${JSON.stringify(x.rows)}`), m = new Map(was.blocks.map((x) => [key(x), x]));
+    return now.blocks.map((x) => { const k = key(x), o = m.get(k); m.delete(k); return o; });
+  }
   const a = was.blocks, b = now.blocks, w = b.length + 1, same = (x: Block, y: Block) => (x.at !== undefined && x.at === y.at) || (x.t === y.t && x.text === y.text && JSON.stringify(x.rows) === JSON.stringify(y.rows)), L = new Uint16Array((a.length + 1) * w);
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i * w + j] = same(a[i], b[j]) ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
   const out: (Block | undefined)[] = Array(b.length).fill(undefined);
   let i = 0, j = 0, goneFrom = 0;
-  const gap = (toA: number, toB: number, fromB: number) => { for (let k = fromB, q = goneFrom; k < toB; k++) { while (q < toA && a[q].t !== b[k].t) q++; if (q < toA && near(a[q].text, b[k].text)) out[k] = a[q++]; } };
+  const gap = (toA: number, toB: number, fromB: number) => { for (let k = fromB, q = goneFrom; k < toB; k++) { while (q < toA && a[q].t !== b[k].t) q++; if (q < toA && near(wordsIn(a[q]), wordsIn(b[k]))) out[k] = a[q++]; } };
   let fromB = 0;
   while (i < a.length && j < b.length) {
     if (same(a[i], b[j])) (gap(i, j, fromB), (out[j] = a[i]), i++, j++, (goneFrom = i), (fromB = j));
@@ -386,13 +413,15 @@ export function before(was: Pick<Doc, "blocks">, now: Pick<Doc, "blocks">): (Blo
   gap(a.length, b.length, fromB);
   return out;
 }
+const wordsIn = (b: Block) => `${b.text} ${b.rows ? b.rows.map((r) => r.join(" ")).join(" ") : ""}`;
 /** Is it the same paragraph with other words, or another one? */
 const near = (a: string, b: string) => { const w = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []), x = w(a), y = w(b); return x.size && y.size ? [...x].filter((q) => y.has(q)).length / Math.min(x.size, y.size) > 0.35 : false; };
 
-/** One spot typed over by the student on the page: "title", "head.0", "blocks.3.text", "slides.2.items.0.text". */
+/** One spot typed over by the student on the page: "title", "head.0", "blocks.3.text", "slides.2.items.0.text". Nothing moves:
+ *  a spot emptied, or a paragraph that became two, keeps its number until they step away and `settle` is asked. */
 export function typeOver<T extends Doc | Deck>(d: T, path: string, text: string): T | null {
   const keys = path.split(".");
-  if (!keys.length || !/^(?:title|by|head|blocks|slides)$/.test(keys[0]) || keys.some((k) => !/^(?:\d{1,4}|title|by|head|blocks|slides|text|right|sub|rows|items|cols|points|number|take|notes)$/.test(k))) return null;
+  if (!keys.length || !/^(?:title|by|head|blocks|slides)$/.test(keys[0]) || keys.some((k) => !/^(?:\d{1,5}|title|by|head|blocks|slides|text|right|sub|rows|items|cols|points|number|take|notes)$/.test(k))) return null;
   const next = structuredClone(d) as unknown as Record<string, unknown>;
   let at: Record<string, unknown> = next;
   for (const k of keys.slice(0, -1)) {
@@ -400,18 +429,23 @@ export function typeOver<T extends Doc | Deck>(d: T, path: string, text: string)
     if (!at || typeof at !== "object") return null;
   }
   const k = keys.at(-1)!;
-  if (typeof at[k] !== "string") return null;
-  const said = str(text, 12_000).replace(/\u00a0/g, " ").trim();
-  if (at[k] === said) return null;
-  const flow = keys[0] === "blocks" && k === "text" && ["p", "li", "num", "quote"].includes(String((at as unknown as Block).t));
-  // Enter in a paragraph makes two of them
-  if (flow && said.includes("\n")) {
-    const { at: _place, ...b } = at as unknown as Block, l = said.split(/\n+/).map((x) => x.trim()).filter(Boolean);
-    (next.blocks as Block[]).splice(Number(keys[1]), 1, ...l.map((t, i) => (i ? { ...b, text: t } : { ...(at as unknown as Block), text: t })));
-  } else
-  // an emptied paragraph is gone, not a hole
-  if (!said && keys[0] === "blocks" && k === "text" && ["p", "li", "num", "h1", "h2", "h3", "quote", "center", "right"].includes(String((at as unknown as Block).t))) (next.blocks as unknown[]).splice(Number(keys[1]), 1);
-  else at[k] = said;
-  const out = ("blocks" in d ? readDoc(next) : readDeck(next)) as T | null;
-  return out ? ({ ...out, ...(d.was ? { was: d.was } : {}) } as T) : null;
+  if (typeof at[k] !== "string" && !(k === "notes" && keys[0] === "slides")) return null;
+  const said = str(text, "blocks" in d && d.look === "own" ? 2_000_000 : 12_000).replace(/\u00a0/g, " ").trim();
+  if ((at[k] ?? "") === said) return null;
+  at[k] = said;
+  next.hand = true;
+  return next as T;
+}
+/** After typing: Enter in a paragraph made two of them, an emptied one is gone. A slide never goes because its title was emptied. */
+export function settle<T extends Doc | Deck>(d: T, typed: ReadonlySet<number> = new Set()): T {
+  if (!("blocks" in d)) {
+    const slides = d.slides.map((s) => (readSlide(s) ? s : { ...s, kind: "section" as const, title: "Untitled slide" }));
+    return (readDeck({ ...d, slides }) as T | null) ?? d;
+  }
+  const blocks = d.blocks.flatMap((b, n): Block[] => {
+    if (!["p", "li", "num", "quote"].includes(b.t) || !b.text.includes("\n") || !typed.has(n)) return [b];
+    const { at: _at, ...rest } = b;
+    return b.text.split(/\n+/).map((x) => x.trim()).filter(Boolean).map((text, i) => (i ? { ...rest, text } : { ...b, text }));
+  });
+  return (readDoc({ ...d, blocks: blocks.some((b) => b.text || b.rows || b.src || b.chart) ? blocks : [{ t: "p", text: "[YOUR WORDS]" }] }) as T | null) ?? d;
 }

@@ -25,10 +25,20 @@ import type { More } from "../../main/classSet";
 import type { Look } from "../../main/studyToday";
 import type { MapTopic } from "../../main/examMap";
 import { cleanSet, isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
+import { readGrid, type Grid } from "../../main/sheetMath";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { inKit, KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
 
+/** A spreadsheet with sums, changed in the old window: a cell that wasn't touched keeps its formula, its money and its percents. */
+export function keepSums(was: unknown, t: Table): Table {
+  const w = was as (Table & Grid) | null;
+  if (!w?.f && !w?.fmt) return t;
+  const same = w.columns.length === t.columns.length && w.rows.length === t.rows.length; // (a row or a column more, and every place has moved)
+  const f = same ? Object.fromEntries(Object.entries(w.f ?? {}).filter(([k]) => { const [r, c] = k.split(",").map(Number); return t.rows[r]?.[c] === w.rows[r]?.[c]; })) : {};
+  const out = { ...t, f, fmt: t.columns.map((c, i) => w.fmt?.[w.columns.indexOf(c)] ?? (same ? w.fmt?.[i] : undefined) ?? "text") }, g = readGrid(out);
+  return g ? { ...t, ...g } : t;
+}
 export type KitHandle = {
   /** context: material to work from (the section of a study guide just taught), kept apart from the request */
   open: (app: KitApp, request?: string, context?: string) => void;
@@ -1121,7 +1131,7 @@ const KitHost = forwardRef<KitHandle, {
         onChange={(t: Table) => {
           if (!item || item.app !== "sheet") return;
           if (sheetSave.current) clearTimeout(sheetSave.current);
-          sheetSave.current = setTimeout(() => void window.milo.lib.save({ id: item.id, app: "sheet", title: t.title, data: t }), 800);
+          sheetSave.current = setTimeout(() => void window.milo.lib.save({ id: item.id, app: "sheet", title: t.title, data: keepSums(table, t) }), 800);
         }}
         say={(t) => p.say(t)}
         needRoom={() => {

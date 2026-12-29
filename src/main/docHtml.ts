@@ -2,8 +2,8 @@
 // lines, docxFile.ts), and both of them as HTML for the chat, for the big page and for the PDF. Every word is escaped here, so
 // nothing in a document can ever act as code. Pure (tests/docHtml.test.ts).
 import { citeList } from "./paperFormat";
-import { deckPages, layoutSlide, mix, sizeOf, THEME, type Shape } from "./deckLayout";
-import { bare, before, runs, withUnit, type Chart, type Deck, type Doc, type Run } from "./docShape";
+import { deckPages, layoutSlide, type Bit, mix, sizeOf, THEME, type Shape } from "./deckLayout";
+import { bare, before, gone, lastName, runs, withUnit, type Block, type Chart, type Deck, type Doc, type Run } from "./docShape";
 import { wordDiff } from "./paperDiff";
 
 // ---------- the lines of a document ----------
@@ -30,16 +30,13 @@ export type DocLine = {
   chart?: Chart;
   src?: string;
   path?: string;
+  /** several spots on one line (the contact line of a resume) */
+  parts?: string[];
   /** which block this is, or -1 for what is made from the rest (sources, titles) */
   block: number;
 };
 export type Sheet = { font: string; margin: number; /** what stands at the top right of every page, before the number. null: no number there */ top: string | null; /** the number at the bottom instead */ foot: boolean; /** not on the first page */ skipFirst: boolean; lines: DocLine[] };
 const ACADEMIC = new Set(["MLA", "APA", "Chicago"]);
-/** The last name for the corner of an MLA page. */
-export function lastName(head: string[]): string {
-  const n = (head[0] ?? "").trim();
-  return !/\s/.test(n) || /^\[/.test(n) ? "[YOUR LAST NAME]" : n.replace(/,?\s+(?:Jr|Sr|II|III|IV)\.?$/i, "").split(/\s+/).at(-1)!;
-}
 export function sheetOf(d: Doc): Sheet {
   const L: DocLine[] = [], paper = ACADEMIC.has(d.look), lead = paper ? 2 : d.look === "resume" ? 1.1 : d.look === "letter" ? 1.1 : 1.25;
   const size = paper || d.look === "letter" || d.look === "own" ? 12 : d.look === "resume" ? 10.5 : 11, font = paper || d.look === "letter" || d.look === "own" ? "Times New Roman" : "Arial";
@@ -53,7 +50,7 @@ export function sheetOf(d: Doc): Sheet {
     if (d.look === "APA") put(d.title, { align: "center", bold: true, breakBefore: true, keep: true, block: -1, path: "title" });
   } else if (d.look === "resume") {
     put(d.title, { align: "center", size: 20, bold: true, lead: 1.1, after: 3, block: -1, path: "title" });
-    if (d.head.length) put(d.head.join("  |  "), { align: "center", size: 10, after: 6, block: -1, ...(d.head.length === 1 ? { path: "head.0" } : {}) });
+    if (d.head.length) put(d.head.join("  |  "), { align: "center", size: 10, after: 6, block: -1, parts: d.head });
   } else if (d.look === "letter") d.head.forEach((h, i) => put(h, { after: i === d.head.length - 1 ? 14 : 0, block: -1, path: `head.${i}` }));
   else if (d.look === "plain") {
     put(d.title, { size: 20, bold: true, lead: 1.15, after: d.head.length ? 4 : 12, block: -1, path: "title", keep: true });
@@ -100,7 +97,7 @@ export function sheetOf(d: Doc): Sheet {
       const src = d.cites!.find((s) => c.includes(style === "APA" ? s.url : s.url.replace(/^https?:\/\//, ""))), name = (style === "APA" ? src?.title : src?.site)?.replace(/\s*\([^)]*\)/g, "").trim().replace(/[.,]$/, ""), from = style === "APA" ? 0 : c.indexOf('."') + 2, i = name ? c.indexOf(name, from) : -1;
       return i < 0 ? [{ text: c }] : [{ text: c.slice(0, i) }, { text: name!, i: true as const }, { text: c.slice(i + name!.length) }].filter((r) => r.text);
     };
-    put(style === "APA" ? "References" : style === "Chicago" ? "Bibliography" : l.length === 1 ? "Work Cited" : "Works Cited", { align: paper ? "center" : "left", bold: style === "APA" || !paper, breakBefore: paper, before: paper ? 0 : 12, after: paper ? 0 : 5, block: -1, keep: true });
+    put(style === "APA" ? "References" : style === "Chicago" ? "References" : l.length === 1 ? "Work Cited" : "Works Cited", { align: paper ? "center" : "left", bold: style === "APA" || !paper, breakBefore: paper, before: paper ? 0 : 12, after: paper ? 0 : 5, block: -1, keep: true });
     for (const c of l) L.push({ k: "text", runs: lean(c), size: paper ? size : 10, lead, left: 0.5, hang: 0.5, after: paper ? 0 : 5, block: -1 });
   }
   return { font, margin: d.look === "resume" ? 0.75 : 1, top: d.look === "MLA" ? `${lastName(d.head)} ` : d.look === "APA" || d.look === "Chicago" ? "" : null, foot: d.look === "plain", skipFirst: d.look === "Chicago" || d.look === "plain", lines: L };
@@ -112,30 +109,46 @@ const css = (o: Record<string, string | number | undefined>) => Object.entries(o
 const FONT: Record<string, string> = { "Times New Roman": "'Times New Roman',Times,'Liberation Serif',serif", Arial: "Arial,Helvetica,'Liberation Sans',sans-serif", Georgia: "Georgia,Gelasio,'Times New Roman',serif", "Trebuchet MS": "'Trebuchet MS',Arial,sans-serif" };
 export const runsHtml = (l: Run[]) => l.map((r) => { let t = esc(r.text).replace(/\n/g, "<br>"); if (r.spot) t = `<mark class="mk-spot">${t}</mark>`; if (r.i) t = `<i>${t}</i>`; if (r.b) t = `<b>${t}</b>`; return t; }).join("");
 const SAFE_PIC = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+/** What a spot is called, for someone who can't see the page. */
+const NAMES: Record<string, string> = { title: "title", by: "name line", head: "name line", text: "text", right: "dates", sub: "line under it", number: "number", take: "main point", points: "point" };
+export function spotName(path: string): string {
+  const k = path.split("."), n = (i: number) => Number(k[i]) + 1;
+  if (k[0] === "blocks") return k[2] === "rows" ? `Table, row ${n(3)}, column ${n(4)}` : `Paragraph ${n(1)}${k[2] === "text" ? "" : `, ${NAMES[k[2]] ?? k[2]}`}`;
+  if (k[0] === "slides") return `Slide ${n(1)}, ${k[2] === "items" ? `point ${n(3)}${k[4] === "head" ? ", heading" : ""}` : k[2] === "cols" ? `column ${n(3)}, ${k[4] === "head" ? "heading" : `point ${n(5)}`}` : k[2] === "rows" ? `row ${n(3)}, column ${n(4)}` : NAMES[k[2]] ?? k[2]}`;
+  return k[0] === "head" ? `Name line ${n(1)}` : (NAMES[k[0]] ?? k[0]).replace(/^./, (c) => c.toUpperCase());
+}
+const ownSpot = (path: string | undefined, edit: boolean) => (path ? ` data-p="${esc(path)}"${edit ? ` contenteditable="true" spellcheck="true" role="textbox" aria-label="${esc(spotName(path))}"` : ""}` : "");
 /** The page itself, without its edges. `edit`: words can be typed over (the page asks for that). */
-export function docHtml(d: Doc, o: { edit?: boolean; /** show what changed since then */ was?: Pick<Doc, "blocks"> } = {}): string {
-  const s = sheetOf(d), old = o.was ? before(o.was, d) : null;
+export function docHtml(d: Doc, o: { edit?: boolean; /** show what changed since then */ was?: Pick<Doc, "blocks"> & Partial<Pick<Doc, "title" | "head">> } = {}): string {
+  const s = sheetOf(d), old = o.was ? before(o.was, d) : null, out = o.was ? gone(o.was, d) : null, told = new Set<number>();
+  const cut = (l: Block[] = []) => l.map((b) => `<p class="mk-l" style="font-size:${s.font === "Arial" ? 11 : 12}pt;line-height:1.6"><del>${esc(b.rows ? b.rows.map((r) => r.join(" | ")).join("\n") : bare(b.text) || "(a chart or a picture)")}</del></p>`).join("");
+  const mark = (a: string, b: string) => wordDiff(a, b).map((x) => (x.op === "=" ? esc(x.t) : x.op === "+" ? `<ins>${esc(x.t)}</ins>` : `<del>${esc(x.t)}</del>`)).join("");
   const words_ = (l: DocLine): string => {
+    if (o.was && l.path && /^(?:title|head\.\d)$/.test(l.path)) { const a = l.path === "title" ? o.was.title : o.was.head?.[Number(l.path.slice(5))], b = l.runs.map((r) => r.text).join(""); return a !== undefined && bare(a) !== b ? mark(bare(a), b) : runsHtml(l.runs); }
     if (!old || l.block < 0 || l.path !== `blocks.${l.block}.text`) return runsHtml(l.runs);
     const w = old[l.block], now = l.runs.map((r) => r.text).join("");
     if (w && bare(w.text) === now) return runsHtml(l.runs);
-    return w ? wordDiff(bare(w.text), now).map((x) => (x.op === "=" ? esc(x.t) : x.op === "+" ? `<ins>${esc(x.t)}</ins>` : `<del>${esc(x.t)}</del>`)).join("") : `<ins>${runsHtml(l.runs)}</ins>`;
+    return w ? mark(bare(w.text), now) : `<ins>${runsHtml(l.runs)}</ins>`;
   };
-  const own = (path?: string) => (path ? ` data-p="${esc(path)}"${o.edit ? ' contenteditable="true" spellcheck="true"' : ""}` : "");
+  const own = (path?: string) => ownSpot(path, !!o.edit);
   const body = s.lines.map((l) => {
+    const first = l.block >= 0 && !told.has(l.block) && !!told.add(l.block);
+    return (first ? cut(out?.get(l.block)) : "") + one(l);
+  });
+  function one(l: DocLine): string {
     const st = { "font-size": `${l.size}pt`, "line-height": l.lead === 2 ? 2.3 : l.lead * 1.15, "margin-top": l.before ? `${l.before}pt` : undefined, "margin-bottom": l.after ? `${l.after}pt` : undefined, "text-align": l.align, "font-weight": l.bold ? 700 : undefined, "font-style": l.italic ? "italic" : undefined, "text-indent": l.first ? `${l.first}in` : l.hang ? `-${l.hang}in` : undefined, "padding-left": l.left ? `${l.left}in` : undefined, color: l.color ? `#${l.color}` : undefined, "border-bottom": l.under ? "0.75pt solid #222" : undefined };
     const cls = `class="mk-l${l.breakBefore ? " mk-break" : ""}${l.keep ? " mk-keep" : ""}"`;
     if (l.k === "rule") return `<hr class="mk-rule${l.breakBefore ? " mk-break" : ""}">`;
-    if (l.k === "table") return `<table class="mk-table" style="${css({ "font-size": `${l.size}pt`, "margin-bottom": `${l.after}pt` })}">${(l.rows ?? []).map((r, i) => `<tr>${r.map((c, j) => `<${i ? "td" : "th"}${own(`${l.path}.${i}.${j}`)}>${runsHtml(runs(c))}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</table>`;
+    if (l.k === "table") return `<table class="mk-table" style="${css({ "font-size": `${l.size}pt`, "margin-bottom": `${l.after}pt` })}">${(l.rows ?? []).map((r, i) => `<tr>${r.map((c, j) => `<${i ? "td" : "th"}${own(`${l.path}.${i}.${j}`)}>${old?.[l.block]?.rows && old[l.block]!.rows!.length === l.rows!.length && old[l.block]!.rows![i][j] !== undefined && old[l.block]!.rows![i][j] !== c ? mark(bare(old[l.block]!.rows![i][j]), bare(c)) : runsHtml(runs(c))}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</table>`;
     if (l.k === "chart" && l.chart) return `<div ${cls} style="${css({ "margin-top": "4pt", "margin-bottom": `${l.after}pt`, "text-align": "center" })}">${chartSvg(l.chart, { w: 6, h: 3.3, size: 10 })}</div>`;
     if (l.k === "pic") return `<div ${cls} style="${css({ "margin-bottom": `${l.after}pt`, "text-align": "center" })}">${SAFE_PIC.test(l.src ?? "") ? `<img class="mk-pic" alt="" src="${l.src}">` : ""}</div>`;
     if (l.k === "code") return `<pre class="mk-code${l.breakBefore ? " mk-break" : ""}"${own(l.path)} style="font-size:${l.size}pt">${esc(l.runs[0].text)}</pre>`;
     const words = `<span${own(l.path)}>${words_(l)}</span>`;
     if (l.bullet) return `<p ${cls} style="${css(st)}"><span class="mk-dot" style="width:${l.hang}in">${l.bullet}</span>${words}</p>`;
     if (l.right) return `<p class="mk-l mk-two mk-keep" style="${css(st)}">${words}<span class="mk-right"${own(`blocks.${l.block}.right`)}>${runsHtml(l.right)}</span></p>`;
-    return `<p ${cls} style="${css(st)}">${words}</p>`;
-  });
-  return `<div class="mk-doc" style="font-family:${FONT[s.font].replace(/"/g, "'")}">${body.join("")}</div>`;
+    return `<p ${cls} style="${css(st)}">${l.parts ? l.parts.map((t, i) => `<span${own(`head.${i}`)}>${runsHtml(runs(t))}</span>`).join("&nbsp; | &nbsp;") : words}</p>`;
+  }
+  return `<div class="mk-doc" style="font-family:${FONT[s.font].replace(/"/g, "'")}">${body.join("")}${cut(out?.get(d.blocks.length))}</div>`;
 }
 
 const nice = (max: number) => { const p = 10 ** Math.floor(Math.log10(max || 1)), f = (max || 1) / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
@@ -176,7 +189,9 @@ export function chartSvg(c: Chart, o: { w: number; h: number; size: number; colo
 /** One slide as HTML. Sizes are parts of its own width, so it is the same slide at any size. */
 export function slideHtml(d: Deck, index: number, o: { edit?: boolean } = {}): string {
   const { w: W, h: H } = sizeOf(d), l = layoutSlide(d, index), t = THEME[d.theme], x = (v: number) => `${((v / W) * 100).toFixed(3)}%`, y = (v: number) => `${((v / H) * 100).toFixed(3)}%`, pt = (v: number) => `${((v / 72 / W) * 100).toFixed(4)}cqw`;
-  const own = (path?: string) => (path ? ` data-p="${esc(path)}"${o.edit ? ' contenteditable="true" spellcheck="true"' : ""}` : "");
+  const own = (path?: string) => ownSpot(path, !!o.edit);
+  /** words of one line that live in two places (a bold name, then what it means) */
+  const bits = (l: Bit[]) => { const g: { path?: string; l: Bit[] }[] = []; for (const r of l) { const last = g.at(-1); if (last && last.path === r.path) last.l.push(r); else g.push({ path: r.path, l: [r] }); } return g.map((x) => `<span${own(x.path)}>${runsHtml(x.l)}</span>`).join(""); };
   const box = (s: Shape, more: Record<string, string | number | undefined> = {}) => css({ left: x(s.x), top: y(s.y), width: x(s.w), height: y(s.h), ...more });
   const one = (s: Shape): string => {
     if (s.k === "rect" || s.k === "oval") return `<i style="${box(s, { background: `#${s.fill}`, "border-radius": s.k === "oval" ? "50%" : s.round ? pt(s.round * 72) : undefined })}"></i>`;
@@ -186,7 +201,7 @@ export function slideHtml(d: Deck, index: number, o: { edit?: boolean } = {}): s
     if (s.k === "table") return `<table style="${box(s, { height: "auto", "font-size": pt(s.size), color: `#${t.ink}`, "font-family": FONT.Arial })}"><colgroup>${s.widths.map((w) => `<col style="width:${((w / s.w) * 100).toFixed(2)}%">`).join("")}</colgroup>${s.rows.map((r, i) => `<tr style="${css({ background: i ? (i % 2 ? undefined : `#${t.panel}`) : `#${t.dark}`, color: i ? undefined : `#${t.onDark}` })}">${r.map((c, j) => `<td${own(`${s.path}.${i}.${j}`)} style="border-color:#${mix(t.soft, t.bg, 0.7)};padding:${pt(s.pad * 72)} ${pt(0.12 * 72)}">${runsHtml(runs(c))}</td>`).join("")}</tr>`).join("")}</table>`;
     const paras = s.paras.map((p, i) => {
       const size = (p.size ?? 1) * s.size, hang = p.bullet !== undefined && p.bullet !== false;
-      return `<p style="${css({ "font-size": pt(size), "margin-top": i ? pt((p.gap ?? 0.5) * s.size) : undefined, color: p.color ? `#${p.color}` : undefined, "font-weight": p.bold ? 700 : undefined, "padding-left": hang ? "1.25em" : undefined, "text-indent": hang ? "-1.25em" : undefined })}">${hang ? `<em>${p.bullet === true ? "•" : `${p.bullet}.`}</em>` : ""}<span${own(p.path)}>${runsHtml(p.runs)}</span></p>`;
+      return `<p style="${css({ "font-size": pt(size), "margin-top": i ? pt((p.gap ?? 0.5) * s.size) : undefined, color: p.color ? `#${p.color}` : undefined, "font-weight": p.bold ? 700 : undefined, "padding-left": hang ? "1.25em" : undefined, "text-indent": hang ? "-1.25em" : undefined })}">${hang ? `<em>${p.bullet === true ? "•" : `${p.bullet}.`}</em>` : ""}${p.path ? `<span${own(p.path)}>${runsHtml(p.runs)}</span>` : bits(p.runs)}</p>`;
     });
     return `<div class="mk-t" style="${box(s, { color: `#${s.color}`, "font-family": FONT[s.font], "font-weight": s.bold ? 700 : undefined, "text-align": s.align, "justify-content": s.valign === "middle" ? "center" : s.valign === "bottom" ? "flex-end" : undefined })}">${paras.join("")}</div>`;
   };

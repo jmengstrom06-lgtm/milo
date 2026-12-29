@@ -94,21 +94,36 @@ function parts(date?: string): { y?: number; m?: number; d?: number } {
 }
 // "Stickgold, R. (Neuron review)" -> "Stickgold, R."; "cdc.gov (Preventing Chronic Disease)" -> "cdc.gov"
 const clean = (s?: string) => (s ?? "").replace(/\s*\([^)]*\)/g, "").replace(/\s+/g, " ").trim().replace(/[.,]$/, "");
+/** People given as "Last, First M.; Last, First" the way each style writes them. Anything else (an office, a newspaper) stays as it is. */
+export function namesIn(author: string, style: Style): string {
+  const l = author.split(/\s*;\s*/).filter(Boolean), one = l.map((a) => a.match(/^([\p{Lu}][\p{L}'’ -]+), ([\p{Lu}][\p{L}.'’ -]*)$/u));
+  if (!l.length || one.some((m) => !m)) return l.length > 1 ? l.join(", ") : author;
+  const last = (i: number) => one[i]![1], first = (i: number) => one[i]![2], turned = (i: number) => `${first(i)} ${last(i)}`;
+  if (style === "APA") { const a = one.map((_, i) => `${last(i)}, ${first(i).split(/[\s.]+/).filter(Boolean).map((x) => x.split("-").map((y) => `${y[0]}.`).join("-")).join(" ")}`); return a.length > 1 ? `${a.slice(0, -1).join(", ")}, & ${a.at(-1)}` : a[0]; }
+  if (l.length === 1) return l[0];
+  if (style === "MLA") return l.length === 2 ? `${l[0]}, and ${turned(1)}` : `${l[0]}, et al`;
+  return `${l[0]}, ${one.slice(1, -1).map((_, i) => `${turned(i + 1)}, `).join("")}and ${turned(l.length - 1)}`;
+}
 /** One Works Cited / References entry for a web source. Leaves out what's missing; never a placeholder. (pure) */
 export function citeEntry(s: CiteSource, style: Style, accessed = new Date()): string {
   const author = clean(s.author);
-  const title = clean(s.title);
+  const title = (s.title ?? "").replace(/\s+/g, " ").trim().replace(/[.,]$/, ""), dot = /[?!]$/.test(title) ? "" : ".";
   const site = clean(s.site) || (() => { try { return new URL(s.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   const p = parts(s.date);
   if (style === "APA") {
     const when = p.y ? `(${p.y}${p.m ? `, ${FULL[p.m - 1]}${p.d ? ` ${p.d}` : ""}` : ""})` : "(n.d.)";
-    const who = author || site;
-    return `${who}. ${when}. ${title}.${site && site !== who ? ` ${site}.` : ""} ${s.url}`.replace(/\.\./g, ".");
+    const who = namesIn(author, "APA") || site;
+    return `${who.replace(/\.$/, "")}. ${when}. ${title}${dot}${site && site !== who ? ` ${site}.` : ""} ${s.url}`.replace(/\.\./g, ".");
   }
-  // MLA 9 (Chicago bibliography is close enough for a draft)
+  const quoted = `"${title.replace(/[“”"]([^“”"]*)[“”"]/g, "'$1'")}${dot}"`, by = namesIn(author, style).replace(/\.$/, "");
+  if (style === "Chicago") {
+    // author and date, the way the paper cites it: (Author Year)
+    const day = p.m ? `${FULL[p.m - 1]}${p.d ? ` ${p.d}` : ""}, ${p.y}.` : p.y ? "" : `Accessed ${FULL[accessed.getMonth()]} ${accessed.getDate()}, ${accessed.getFullYear()}.`;
+    return [`${by || site}.`, `${p.y ?? "n.d."}${p.y ? "." : ""}`, quoted, site && site !== by && by ? `${site}.` : "", day, `${s.url}.`].filter(Boolean).join(" ");
+  }
   const when = p.y ? `${p.d ? `${p.d} ` : ""}${p.m ? `${MONTHS[p.m - 1]} ` : ""}${p.y}` : "";
   const acc = `${accessed.getDate()} ${MONTHS[accessed.getMonth()]} ${accessed.getFullYear()}`;
-  const bits = [author && author !== site ? `${author}.` : "", `"${title}."`, [site, when, s.url.replace(/^https?:\/\//, "")].filter(Boolean).join(", ") + ".", p.y ? "" : `Accessed ${acc}.`];
+  const bits = [by && author !== site ? `${by}.` : "", quoted, [site, when, s.url.replace(/^https?:\/\//, "")].filter(Boolean).join(", ") + ".", p.y ? "" : `Accessed ${acc}.`];
   return bits.filter(Boolean).join(" ").replace(/\.\./g, ".");
 }
 /** All entries, alphabetical, no duplicates. (pure) */

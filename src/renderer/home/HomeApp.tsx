@@ -12,7 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
-import { changesFile, fileAsk } from "../makeAsk";
+import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
@@ -354,7 +354,20 @@ export default function HomeApp() {
           setMadeN((n) => n + 1);
         } else if (e.kind === "making") {
           const run = Number((e.payload as { run?: number } | null)?.run) || 0;
+          if (run >= 1e6) filesOn.current.add(run);
           if (run) makingIn.current.set(run, Date.now() - askedAt.current < 20 * 60_000 ? askedIn.current : null);
+        } else if (e.kind === "files_stop") {
+          filesOn.current.clear();
+        } else if (e.kind === "file_say") {
+          // about a file: into the chat it was asked in, however long it took and wherever they are now
+          const p = e.payload as { text?: string; chat?: string | null; run?: number; how?: string; more?: boolean; made?: unknown } | null, made = readMade(p?.made), into = p?.chat || null;
+          if (p?.run) filesOn.current.delete(p.run);
+          if (p?.how && !p.more) finishSteps(p.how, into);
+          else if (!p?.run) setSteps((s) => s.filter((x) => !x.wait));
+          if (p?.text) appendToChat({ role: "milo", text: String(p.text), at: Date.now(), ...(made ? { made } : {}) }, into);
+          if (made) setMadeN((n) => n + 1);
+          if (made && !into && document.hasFocus() && onView.current !== "friends") setView("chat"); // (asked out loud, with no chat open: a new one holds it)
+          if (p?.text) setVoiceLines((v) => [...v.slice(-4), { who: "milo", text: String(p.text) }]);
         } else if (e.kind === "screen_stop") {
           const id = Number((e.payload as { id?: number } | null)?.id) || 0;
           jobStop.at = Date.now();
@@ -465,6 +478,7 @@ export default function HomeApp() {
   const askedIn = useRef<string | null>(null); // the chat the last request was typed in
   const askedAt = useRef(0);
   const makingIn = useRef(new Map<number, string | null>()), madeFor = useRef<string | null | undefined>(undefined), showMade = useRef(false); // the chat each thing he is making was asked in
+  const filesOn = useRef(new Set<number>()); // the files he is making right now
   const busyNow = useRef(false); // he is at work on something: it can take a while
   /** Typed or clicked in this chat, now. If nothing at all comes back, they are told, instead of looking at their own words. */
   const asking = (id: string | null, wait = 100_000) => {
@@ -522,7 +536,7 @@ export default function HomeApp() {
     const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
-    const makes = base && (!!fileAsk(text) || changesFile(text)); // (made or changed: App.tsx filesHere, with this chat's files)
+    const makes = base && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
     const using = !go && !makes && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
@@ -975,7 +989,7 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered));
-  busyNow.current = isOut || steps.length > 0;
+  busyNow.current = isOut || steps.length > 0 || filesOn.current.size > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
   const [screenOut, setScreenOut] = useState(false);
   const [gone, setGone] = useState(false);
@@ -998,8 +1012,8 @@ export default function HomeApp() {
   const [asked, setAsked] = useState(0);
   const [recording, setRecording] = useState(false); // Write Like Me has the mic
   useEffect(() => {
-    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording, open: win.seen, at: { place: view, classId: atClass, className: classes.find((c) => c.id === atClass)?.name ?? "", screen: view === "friends" && here?.own ? { id: here.id, className: here.className } : null } });
-  }, [base, win, gone, reads, screenOut, recording, asked, view, atClass, classes, here]);
+    if (base) M.home.action({ kind: "where", here: win.seen && !gone, front: win.seen && win.front, reads, out: screenOut, rec: recording, open: win.seen, at: { place: view, classId: atClass, className: classes.find((c) => c.id === atClass)?.name ?? "", screen: view === "friends" && here?.own ? { id: here.id, className: here.className } : null, ...(view === "chat" && chatId ? { chat: chatId } : {}) } });
+  }, [base, win, gone, reads, screenOut, recording, asked, view, atClass, classes, here, chatId]);
   // he is told they are there after he is told where "there" is (the line above), and a screen only once it is up
   useEffect(() => {
     const t = wentTo.current;
