@@ -274,6 +274,7 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
       if (bareCourse(twin.course) && !bareCourse(x.course)) twin.course = x.course; // the class's full name wins over its code
       if (!twin.code && x.code) twin.code = x.code;
       if (!twin.ou && x.ou) twin.ou = x.ou;
+      if (x.quiz) twin.quiz = true;
       if (twin.sources?.d2l != null) delete twin.noTurnIn; // D2L's due list lists it: it has a turn-in
     }
   }
