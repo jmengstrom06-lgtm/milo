@@ -82,6 +82,7 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
+import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
 import { keepAsNote, madeToNote } from "./home/base/Made";
@@ -194,7 +195,7 @@ type ChatStream = { id: string; first: Promise<string | null>; done: Promise<{ o
 let chatN = 0;
 const chatPieces = new Map<string, (piece: string) => void>();
 let chatHooked = false;
-function startChatStream(history: { role: "user" | "assistant"; content: string }[], remember: boolean): ChatStream {
+function startChatStream(history: { role: "user" | "assistant"; content: string }[], remember: boolean, page = false): ChatStream {
   if (!chatHooked && typeof window.milo?.onAskChunk === "function") {
     chatHooked = true;
     window.milo.onAskChunk((c) => chatPieces.get(c.id)?.(c.text));
@@ -214,7 +215,7 @@ function startChatStream(history: { role: "user" | "assistant"; content: string 
     }
   });
   const done = window.milo
-    .askStream(id, history, remember)
+    .askStream(id, history, remember, page)
     .catch(() => ({ ok: false, text: "" }))
     .then((r) => {
       chatPieces.delete(id);
@@ -590,6 +591,7 @@ export default function App() {
   const lastAnswerAt = useRef(0), screenSince = useRef(0), stoppedScreen = useRef(false);
   const screenJob = useRef<{ id: number; spoken: boolean; late: number } | null>(null);
   const makeRun = useRef(0);
+  const fileWait = useRef<Wait | null>(null); // "what are the slides about?" was his question
   const [lecture, setLecture] = useState<{ id: string; course: string; startedAt: number } | null>(null);
   const [lectureLevel, setLectureLevel] = useState(0);
   const [lectureWarn, setLectureWarn] = useState<string | null>(null);
@@ -2676,6 +2678,7 @@ export default function App() {
     return true;
   };
   const startPaper = async (text: string) => {
+    if (atAevos()) return void makeFile({ ...(fileAsk(text) ?? { what: "doc", kind: "paper", text, google: false, as: "", bare: false, open: false, from: false }) }, false);
     if (await heldBack("write", text)) return;
     paperTopic.current = null;
     hush();
@@ -2798,6 +2801,7 @@ export default function App() {
     setBubble(null);
   };
   const startEdit = async (text: string, docId?: string) => {
+    if (!docId && atAevos() && (await changePasted(text))) return;
     if (!docId && (await heldBack("write", text))) return;
     // a whole paper pasted in (Home base, or the chat): work on that text
     const pasted = splitPasted(text);
@@ -5184,7 +5188,7 @@ export default function App() {
       bb("chat_early_used", {});
     } else {
       if (e) dropEarlyChat(e, "other_words");
-      s = startChatStream(history, true);
+      s = startChatStream(history, true, newBaseRef.current && !spoken && Date.now() < homeQuietUntil.current);
     }
     const run = hushRun.current;
     const stop = stopRun.current;
@@ -5625,6 +5629,8 @@ export default function App() {
         return void say(line, { full: true }).then(() => setBubble(null));
       }
       if (mayOpen && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text.trim())) return void say("Okay.").then(() => setBubble(null));
+      // a paper, slides, a spreadsheet: made here, or the one that is here changed (makeAsk.ts)
+      if (filesHere(text, spoken, sureTurn, typedHome)) return;
       // where it should end up: on the screen they have open, in the chat, in their notes
       if (guideWaits(text, spoken) || landHere(text, spoken, sureTurn, typedHome)) return;
     }
@@ -6515,12 +6521,17 @@ export default function App() {
       }
       case "edit_paper":
         if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
+        if (changeHere(text, spoken)) return; // (the one in the chat, not a page in Chrome)
         return void startEdit(text);
       case "cite":
         if (findingOf(text)) return void work(text, spoken); // sources on a topic, not for a paper of theirs
         return void (/\b(this|that) (page|article|site|website)\b|^cite this\b/i.test(text) ? startCitePage(text) : startEdit(text));
       case "discussion":
         return void startDiscussion(text);
+      case "make": {
+        const a = fileAsk(text), what = (["slides", "sheet", "code"].includes(rt.app ?? "") ? rt.app : "doc") as FileAsk["what"];
+        return void makeFile(a ?? { what, kind: (rt.request ?? "").slice(0, 40), text, google: false, as: "", bare: false, open: false, from: false }, spoken);
+      }
       case "classes":
         return void askClasses(text, spoken);
       case "reading":
@@ -6645,6 +6656,8 @@ export default function App() {
         const req = rt.request?.trim() || text;
         if (kitApp && kitRef.current?.direct(req)) {
           /* the open app handles it */
+        } else if (!kitApp && changeHere(text, spoken)) {
+          /* the document or slides in the chat */
         } else if (!kitApp && changeMade(req, spoken)) {
           /* the drawing, table or plan he just made in the chat */
         } else if (kitApp || rt.app) openKitVia(((rt.app as KitApp) || kitApp) as KitApp, req, { via: "route", sure: sureLine, spoken });
@@ -7143,6 +7156,147 @@ export default function App() {
       void makeAtHome(app, changeAsk(ask, app, it.title, it.data), { spoken, over: m });
     });
     return true;
+  };
+  // ---------- real files, made and changed in the chat (src/main/maker.ts) ----------
+  /** They are in Aevos: typed there, or it is the window in front. */
+  const atAevos = () => newBaseRef.current && (homeFront.current || Date.now() < homeQuietUntil.current);
+  /** The chat in Aevos this belongs to: the one they typed it in, or the one they are looking at. */
+  const chatNow = (text: string): PastChat | null => {
+    const c = savedChats().sort((a, b) => b.at - a.at)[0], last = c?.messages.filter((m) => m.role === "user").at(-1);
+    return c && ((last && last.text.replace(/ \(for [^()]+\)$/, "").trim() === text.replace(/ \(for [^()]+\)$/, "").trim()) || homeAt.current?.place === "chat") ? c : null;
+  };
+  const FILES = ["doc", "slides", "sheet"];
+  /** The newest document, slides or sheet in this chat. (`any`: whatever he made last in it) */
+  const madeIn = (c: PastChat | null, any = false): Made | null => {
+    const l = c?.messages.filter((m) => m.made && (any || FILES.includes(m.made.app))).at(-1)?.made ?? null, m = lastMade.current;
+    return l ?? (!c && m && Date.now() - m.at < 30 * 60e3 && (any || FILES.includes(m.app)) ? m : null);
+  };
+  const talkOf = (c: PastChat | null, text: string) => (c ? c.messages.filter((m) => m.role !== "work").map((m) => ({ role: m.role as string, text: m.text })) : messages.map((m) => ({ role: m.role === "user" ? "user" : "milo", text: m.content }))).filter((m, i, l) => !(i === l.length - 1 && m.role === "user" && m.text === text)).slice(-14);
+  type FileRun = { ok: boolean; text?: string; say?: string; answer?: string; made?: Made };
+  /** One job, from the ask to the thing in the chat. Anything newer, or "stop", ends it. */
+  const runFile = async (text: string, spoken: boolean, job: Record<string, unknown> & { do: "file_make" | "file_change" }): Promise<Made | null> => {
+    const mine = ++makeRun.current, c = chatNow(text);
+    progress.current.answered();
+    setChatOpen(false);
+    setMood("writing");
+    lastFeature.current = "kit";
+    window.milo.home.echo("making", { run: mine });
+    const classId = (c?.classId && nameOf(c.classId) ? c.classId : classHere(text)) ?? null, own = localStorage.getItem("milo.name") || "";
+    if (spoken || !atAevos()) void say(job.do === "file_change" ? "On it." : "On it. It'll be in Aevos.");
+    const r = (await window.milo.friends({ text, classId, className: nameOf(classId), name: own, history: talkOf(c, text), ...job }).catch(() => null)) as FileRun | null;
+    if (mine !== makeRun.current) return null;
+    const fail = (l: string) => (endedAtHome("Couldn't finish"), setMood("idle"), done(l, spoken), null);
+    if (!r?.ok) return fail(r?.text ?? "Something broke on my side. Try that again.");
+    if (r.answer) {
+      endedAtHome("Read it");
+      setMessages((m) => [...m, { role: "assistant", content: r.answer!, at: Date.now() }]);
+      lastReply.current = r.answer;
+      return done(r.answer, spoken), null;
+    }
+    const made = r.made!;
+    endedAtHome("Finished");
+    lastMade.current = { ...made, at: Date.now() };
+    window.milo.convo.note({ type: "did", what: `${job.do === "file_change" ? "Changed" : "Made"} “${made.title}”` });
+    bb("made_file", { app: made.app, change: job.do === "file_change", filed: !!made.classId });
+    let line = r.say ?? "Here it is.";
+    if (job.google) {
+      const g = await window.milo.friends<{ text: string }>({ do: "file_google", id: made.id, kind: made.app as never }).catch(() => null);
+      if (mine !== makeRun.current) return null;
+      line += g?.ok ? " It's in your Google Drive too." : ` ${(g as { text?: string } | null)?.text ?? "Google didn't take it, so it's here."}`;
+    } else if (job.as === "pdf") line += " Press PDF under it to save it as one.";
+    window.milo.home.echo("made", { ...made, run: mine, show: true });
+    setMessages((m) => [...m, { role: "assistant", content: line, at: Date.now() }]);
+    if (!atAevos()) void window.milo.home.open();
+    setMood("happy");
+    done(line, spoken);
+    return made;
+  };
+  const makeFile = async (a: FileAsk, spoken: boolean) => {
+    fileWait.current = null;
+    if (a.bare) {
+      fileWait.current = { ask: a, at: Date.now() };
+      return done(whatFor(a), spoken);
+    }
+    // a class whose rules say no AI writing keeps its rule, wherever the writing is made
+    if (a.what === "doc" && !/resume|letter|bio$|agenda|contract|minutes/.test(a.kind) && (await heldBack("write", a.text))) return;
+    const c = chatNow(a.text), quoted = a.text.match(/“([^”]{2,200})”/)?.[1], shelf = quoted ? (await window.milo.lib.list({ classId: "all" }).catch(() => [])).find((x) => x.title === quoted) : undefined;
+    const from = shelf ? { id: shelf.id, app: shelf.app as Made["app"] } : a.from && !(c?.files?.length && (c.filesAt ?? 0) > (c.messages.filter((m) => m.made).at(-1)?.at ?? 0)) ? madeIn(c, true) : null;
+    // "save that as a PDF", "put it in Google Docs": the same thing in another file, with nothing written again
+    if (a.from && a.what === "doc" && !a.kind && (from || (!c?.files?.length && lastReply.current))) return void sameThing(a, from, spoken);
+    void runFile(a.text, spoken, { do: "file_make", what: a.what, kind: a.kind, ids: c?.files?.map((f) => f.id) ?? [], google: a.google, as: a.as, ...(from ? { from: from.id } : {}) });
+  };
+  const sameThing = async (a: FileAsk, from: { id: string; app: Made["app"] } | null, spoken: boolean) => {
+    progress.current.answered();
+    let m = from;
+    if (!m) {
+      const words = lastReply.current.trim(), r = (await window.milo.friends({ do: "file_words", title: words.split(/[.\n]/)[0].replace(/[#*]/g, "").trim().slice(0, 80), text: words, classId: classHere(a.text) ?? null }).catch(() => null)) as FileRun | null;
+      if (!r?.ok || !r.made) return done(r?.text ?? "I couldn't make that into a file.", spoken);
+      m = r.made;
+      lastMade.current = { ...r.made, at: Date.now() };
+      window.milo.home.echo("made", { ...r.made, show: true });
+      if (!a.as && !a.google) return done("Here it is as a document.", spoken);
+    }
+    const as = a.as || (m.app === "slides" ? "pptx" : m.app === "sheet" ? "xlsx" : "docx");
+    if (m.app === "sketch") return done("Press Picture under the drawing to save it as a file.", spoken);
+    const r = await window.milo.friends<{ name?: string; text: string }>(a.google ? { do: "file_google", id: m.id, kind: m.app as never } : { do: "file_save", id: m.id, kind: m.app as never, as }).catch(() => null);
+    done(r?.ok ? `${r.name ? `${r.name}: ` : ""}${r.text}` : (r as { text?: string } | null)?.text ?? "I couldn't save it. Try again.", spoken);
+  };
+  /** Is there something here this line changes? The newest one in the chat, or a file they added since. */
+  const targetFor = (text: string): { from?: string; ids?: string[] } | null => {
+    const c = chatNow(text), last = c?.messages.filter((m) => m.made && FILES.includes(m.made.app)).at(-1), files = c?.files ?? [], newer = files.length && (c!.filesAt ?? 0) > (last?.at ?? 0);
+    if (newer) return { ids: files.map((f) => f.id) };
+    const m = madeIn(c);
+    return m ? { from: m.id, ids: files.map((f) => f.id) } : files.length ? { ids: files.map((f) => f.id) } : null;
+  };
+  const changeHere = (text: string, spoken: boolean): boolean => {
+    const t = newBaseRef.current && atAevos() ? targetFor(text) : null;
+    if (!t) return false;
+    void runFile(text, spoken, { do: "file_change", ...t });
+    return true;
+  };
+  /** A whole paper pasted into the chat, with what to do to it: it becomes a document here, and that is changed. */
+  const changePasted = async (text: string): Promise<boolean> => {
+    const p = splitPasted(text);
+    if (!p) return changeHere(text, false);
+    const r = (await window.milo.friends({ do: "file_words", title: p.title, text: p.body, classId: classHere(p.ask) ?? null }).catch(() => null)) as FileRun | null;
+    if (!r?.ok || !r.made) return false;
+    void runFile(p.ask, false, { do: "file_change", from: r.made.id });
+    return true;
+  };
+  /** Everything about files in the chat, before the rest of the roads. True: taken. */
+  const filesHere = (text: string, spoken: boolean, sure: boolean, typed: boolean): boolean => {
+    const w = fileWait.current;
+    if (!typed && !sure) return false; // (room talk makes nothing)
+    fileWait.current = null;
+    if (w) {
+      const r = answerTo(w, text);
+      if (r && "drop" in r) return done("Okay.", spoken), true;
+      if (r && "again" in r) return (fileWait.current = { ...w, at: Date.now() }), done(r.again, spoken), true;
+      if (r) return bb("route_instant", { kind: "make_file", what: r.ask.what, waited: true }), void makeFile(r.ask, spoken), true;
+    }
+    if (lessonRef.current && spoken) return false;
+    const here = typed || homeFront.current;
+    if (here) {
+      const c = chatNow(text), last = madeIn(c);
+      if (last && ["doc", "slides"].includes(last.app) && undoesIt(text) && c?.messages.filter((m) => m.role === "milo").at(-1)?.made?.id === last.id) {
+        void window.milo.friends({ do: "file_undo", id: last.id }).then((r) => (r.ok && window.milo.home.echo("made", { ...last, show: true }), done(r.ok ? "Put back how it was." : "There is nothing to undo on that one.", spoken)), () => done("I couldn't undo that.", spoken));
+        return true;
+      }
+      const more = last && anotherOne(text);
+      if (more) {
+        const kind = last.app === "slides" ? "slides" : last.app === "sheet" ? "spreadsheet" : "document";
+        return void makeFile(fileAsk(`make a ${kind} ${/^(?:about|on|for|of)\b/i.test(more) ? more : `about ${more}`}`) ?? { what: last.app as "doc", kind: "", text, google: false, as: "", bare: false, open: false, from: false }, spoken), true;
+      }
+      if (last && !kitApp && (changesIt(text) || asksIt(text)) && !(splitPasted(text))) return bb("route_instant", { kind: "change_file", app: last.app }), changeHere(text, spoken);
+      if (c?.files?.length && changesFile(text)) return bb("route_instant", { kind: "change_file", app: "file" }), changeHere(text, spoken);
+    }
+    const a = fileAsk(text);
+    if (!a) return false;
+    bb("route_instant", { kind: "make_file", what: a.what, bare: a.bare, from: a.from });
+    if (here) return void makeFile(a, spoken), true;
+    // out loud over another window: a long paper is still written live in Google Docs when Google is there
+    if (a.what === "doc" && /paper|essay|article/.test(a.kind) && !a.bare) return void window.milo.google.status().then((g) => (g.connected ? startPaper(text) : makeFile(a, spoken)), () => makeFile(a, spoken)), true;
+    return void makeFile(a, spoken), true;
   };
   /** "Now save it to my notes", "put that on my screen": the last thing he made or said. */
   const landLast = async (l: Landing, spoken: boolean) => {

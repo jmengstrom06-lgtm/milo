@@ -12,6 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
+import { changesFile, fileAsk } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
 import TodayCard, { useToday } from "./TodayCard";
@@ -202,7 +203,7 @@ export default function HomeApp() {
   const [grades, setGrades] = useState<Grade[]>([]);
   const [acts, setActs] = useState<MiloActivity[]>([]);
   const [job, setJob] = useState<MiloJob | null>(null);
-  const [paper, setPaper] = useState<{ stage: string; text: string; url?: string; step?: number; of?: number } | null>(null);
+  const [paper, setPaper] = useState<{ stage: string; text: string; url?: string; step?: number; of?: number; what?: string } | null>(null);
   const [lecture, setLecture] = useState<{ course: string; startedAt: number } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
   /** he is answering homework on the student's screen right now (the overlay tells us) */
@@ -318,6 +319,7 @@ export default function HomeApp() {
       }),
       M.onPaperProgress((p) => {
         setPaper(p.stage === "done" || p.stage === "error" ? null : p);
+        if (p.quiet) return; // (a file in the chat: the chat says how it ended)
         if (p.stage === "done") finishSteps("Paper finished");
         else if (p.stage !== "error") addStep(p.text);
       }),
@@ -520,7 +522,8 @@ export default function HomeApp() {
     const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
-    const using = !go && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
+    const makes = base && (!!fileAsk(text) || changesFile(text)); // (made or changed: App.tsx filesHere, with this chat's files)
+    const using = !go && !makes && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
@@ -578,11 +581,18 @@ export default function HomeApp() {
     const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list].slice(-10);
     if (had.length + list.length > 10) void M.friends({ do: "file_drop", ids: [...had, ...list].slice(0, -10).map((f) => f.id) }).catch(() => {});
     const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();
-    const next: Chat[] = here ? l.map((c) => (c.id === id ? { ...c, files: all } : c)) : [{ id, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all }, ...l];
+    const next: Chat[] = here ? l.map((c) => (c.id === id ? { ...c, files: all, filesAt: at } : c)) : [{ id, filesAt: at, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all }, ...l];
     saveChats(next);
     setChats(next);
     chatIdRef.current = id;
     setChatId(id);
+    if (!paused?.on && (fileAsk(words) || changesFile(words))) {
+      // something to make from them, or to change in them
+      (setDraft(""), setView("chat"), setOverlay(null), setSteps([]));
+      appendToChat({ role: "user", text: words, at: Date.now() }, id);
+      asking(id, 150_000);
+      return void window.setTimeout(() => M.home.route(words), 60); // (once the chat is written down: that is where he looks for them)
+    }
     void askFiles(id, words, all);
   };
   const [dropping, setDropping] = useState(false);
@@ -821,7 +831,7 @@ export default function HomeApp() {
   ];
   const cls = classes.find((c) => c.id === classId) ?? null;
   const running = [
-    ...(paper ? [{ what: "Writing a paper", detail: paper.text, pct: paper.of ? ((paper.step ?? 0) / paper.of) * 100 : 20, live: true }] : []),
+    ...(paper ? [{ what: paper.what || "Writing a paper", detail: paper.text, pct: paper.of ? ((paper.step ?? 0) / paper.of) * 100 : 20, live: true }] : []),
     ...(job && ["planning", "running", "checking"].includes(job.status)
       ? [{ what: job.goal.replace(/^In Chrome, /, "").slice(0, 70), detail: `${job.steps.filter((s) => s.status === "done").length}/${job.steps.length} steps`, pct: job.steps.length ? (job.steps.filter((s) => s.status === "done").length / job.steps.length) * 100 : 10, live: true }]
       : []),
@@ -1126,7 +1136,7 @@ export default function HomeApp() {
     const openRow = (x: Row, from: { view: View; name: string } | null = null) => {
       if (x.kind === "chat") return setChatId(x.id), (chatIdRef.current = x.id), setView("chat");
       if (x.kind === "screen") return toScreen({ id: x.id, own: !x.friend });
-      if (x.kind === "paper") return M.openUrl(x.link!);
+      if (x.kind === "paper" && x.link) return M.openUrl(x.link);
       setOpened({ kind: x.kind === "homework" || x.kind === "note" ? x.kind : "item", id: x.id });
       setOpenedFrom(from);
       if (view !== "library") setLibClass(null);
@@ -1318,6 +1328,7 @@ export default function HomeApp() {
                     onRemove={(o) => void (o.kind === "homework" ? M.work.remove(o.id) : o.kind === "note" ? M.kit.deleteNote(o.id) : M.lib.remove(o.id)).then(() => setMadeN((n) => n + 1), () => {})}
                     first={libClass}
                     onLink={(u) => M.openUrl(u)}
+                    onChanged={() => setMadeN((n) => n + 1)}
                     waysFor={waysFor}
                     workWays={(w) => wordWays(w.title, w.lines.map((l) => `${l.label}\n${l.answer}`).join("\n\n"), w.classId ?? classNamed(w.course, classes))}
                   />
@@ -1374,6 +1385,14 @@ export default function HomeApp() {
   const waysFor = (m: Made): Way[] => {
     const item = libItems.find((x) => x.id === m.id), title = m.title.replace(/^Lesson: /, "");
     const ways: Way[] = [];
+    if (m.app === "doc" || m.app === "slides" || m.app === "sheet") {
+      const inLibrary = view === "library" && opened?.id === m.id;
+      if (!inLibrary) ways.push({ label: "Open and edit", go: () => (setOpenedFrom(view === "chat" ? { view, name: "Chat" } : view === "class" ? { view, name: nameOfClass(classId) || "Class" } : null), setOpened({ kind: "item", id: m.id }), setView("library")) });
+      if (m.app === "doc" && (item?.data as { look?: string } | undefined)?.look !== "code") ways.push({ label: "Make slides from it", go: () => send(`Make slides from “${m.title}”`) });
+      if (m.app === "slides") ways.push({ label: "Quiz me on it", go: () => send(inClassWords((c) => `Make me flashcards${c} on ${title}`, m.classId)) });
+      ways.push({ label: "Put in a study room", go: () => putOnScreen.current(m.classId, { id: jobId(), k: "put", made: m }) });
+      return ways;
+    }
     if (m.app === "study") ways.push({ label: item && isLesson(item) ? "Go on with it" : "Practice it", go: () => M.home.action({ kind: "open_item", id: m.id }) });
     ways.push({ label: "Put in a study room", go: () => putOnScreen.current(m.classId, { id: jobId(), k: "put", made: m }) });
     if (m.app === "note") ways.push({ label: "Quiz me", go: () => send(`Quiz me on my notes: ${title}`) }, { label: "Make cards", go: () => send(inClassWords((c) => `Make me flashcards${c} on ${title}`, m.classId)) });

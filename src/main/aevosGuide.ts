@@ -80,8 +80,8 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "paper", name: "Papers",
-    what: "I write a paper into a Google Doc while you watch, with real sources, or edit one you have open.",
-    how: "Click Write (in a class or a chat, Tools first), then Write a paper or Edit my paper. Or say “write a 3 page paper on” and your topic, or “edit my paper” with your Google Doc open. You approve each change, and you turn it in. Google has to be connected in Settings.",
+    what: "I write a paper right in the chat, in MLA, APA or Chicago, with real sources, or change one of yours.",
+    how: "Click Write (in a class or a chat, Tools first), then Write a paper or Edit my paper. Or say “write a 3 page paper on” and your topic. To change yours, add the Word file to the chat with the paperclip and say what to change: you get a new copy with your formatting kept. A Google Doc you have open works too, once Google is connected in Settings. You save it as Word, PDF or a Google Doc, and you turn it in.",
     clicks: ["Write", "Write a paper", "Edit my paper", "Settings"], names: ["paper (?:writer|editor|tool)", "essay (?:writer|editor|tool)", "write (?:my )?(?:papers|essays)", "edit (?:my )?(?:papers|essays)"], words: ["papers?", "essays?"],
     tools: ["Write a paper", "Edit my paper"], kinds: ["edit_paper"],
   },
@@ -162,8 +162,15 @@ export const GUIDE: readonly GuideEntry[] = [
     clicks: ["Talk to Milo"], names: ["hands[- ]?free(?: mode)?", "talk (?:to (?:you|milo)|out loud)", "voice (?:mode|commands?)", "speech to text"], words: ["dictation", "mic(?:rophone)?", "voice"],
   },
   {
+    id: "files", name: "Files, slides and spreadsheets",
+    what: "I make real files right in the chat: slides with speaker notes, posters, flyers, resumes, letters, lab reports, spreadsheets that add up, and code.",
+    how: "Click Write (in a class or a chat, Tools first), then Make slides, Make a document or Make a spreadsheet. Or say “make slides on” and your topic. Then just say what to change, like “add a slide on the costs”. Under it you save it as PowerPoint, Word, Excel or PDF, or send it to Google. Click Open and edit to type in it yourself.",
+    clicks: ["Write", "Make slides", "Make a document", "Make a spreadsheet", "Open and edit"], names: ["(?:slide ?shows?|slides?|presentations?|power ?points?|spreadsheets?|documents?|resumes?|posters?) (?:maker|creator|builder|generator|tool)", "file (?:maker|creator)", "make (?:files|slides|documents|presentations|spreadsheets)"], words: ["slides?", "slide ?shows?", "power ?points?", "presentations?", "spreadsheets?", "excel", "resumes?", "posters?"],
+    tools: ["Make slides", "Make a document", "Make a spreadsheet"], kinds: ["make"],
+  },
+  {
     id: "library", name: "Library",
-    what: "Everything we made, in one list with a search bar: chats, notes, cards, homework, papers, pictures, tables and study rooms.",
+    what: "Everything we made, in one list with a search bar: chats, notes, cards, homework, papers, slides, pictures, tables and study rooms.",
     how: "Click Library in the sidebar, or say “open my library”. After I make something, say “save it to my notes” or “put it in my study room”.",
     clicks: ["Library"], names: ["(?:past|old) chats", "saved (?:work|notes|homework)", "my library"], words: ["library", "notes"],
     kinds: ["aevos"], place: "library",
@@ -271,5 +278,5 @@ const OFFER = "Want me to open it?", OFFER_ALL = "Want me to open All tools?";
 export const offered = (question: string, said: string) => (said.endsWith(OFFER_ALL) ? ("tools" as const) : said.endsWith(OFFER) ? guideFor(question)?.place ?? null : null);
 
 /** "What can you do?", in Aevos. */
-export const CAN_DO = "I can help with homework, write with you in your own style, make study guides and flashcards, listen to lectures, find sources, plan your week, and do things on your Mac. All tools has everything in one place. Ask me how any of it works.";
+export const CAN_DO = "I can help with homework, write papers with you in your own style, make slides, documents and spreadsheets, make study guides and flashcards, listen to lectures, find sources, plan your week, and do things on your Mac. All tools has everything in one place. Ask me how any of it works.";
 export const asksWhatHeDoes = (raw: string): boolean => /^(?:what (?:all )?can (?:you|milo|aevos|i|this(?: app| system)?|the app)(?: all| even| actually)? (?:do|help(?: me)? with|use (?:you|this|it) for)(?: (?:for me|here|in here|in aevos|in this app|with (?:you|aevos)))?|what (?:do|does) (?:you|aevos|milo|this app)(?: actually| even)? do|what (?:tools|features) (?:do you have|does (?:aevos|this app|this|milo) have|are (?:there|in (?:here|aevos|this app)))|how (?:do i|can i|to) use (?:aevos|milo|this app|this system|you)|how does (?:aevos|this app|this system|milo) work|(?:show me|what are) (?:all )?your (?:tools|features))$/.test(asked(raw));

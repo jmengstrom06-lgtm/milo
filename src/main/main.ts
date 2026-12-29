@@ -49,7 +49,7 @@ import { listItems, registerLibrary } from "./library";
 import { loadIndex } from "./classFiles";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
-import { registerFriends, saveScreens } from "./friendsIpc";
+import { registerFriends, saveScreens, stopMaking } from "./friendsIpc";
 import { addOwnFile } from "./ownFiles";
 import { remakeMap } from "./examMapStore";
 import { registerOwnVoice } from "./ownVoiceIpc";
@@ -475,11 +475,11 @@ ipcMain.handle("milo:ask", (_e, history: ChatMessage[]) => askMilo(history));
 // answer started early, noted only if the page uses it (milo:ask-used).
 const earlyAsks = new Map<string, { history: ChatMessage[]; text: string }>();
 const askStops = new Map<string, AbortController>();
-ipcMain.handle("milo:ask-stream", async (e, id: string, history: ChatMessage[], remember?: boolean) => {
+ipcMain.handle("milo:ask-stream", async (e, id: string, history: ChatMessage[], remember?: boolean, page?: boolean) => {
   const key = String(id ?? "").slice(0, 40);
   const ctl = new AbortController();
   askStops.set(key, ctl);
-  const r = await askMiloStream(Array.isArray(history) ? history : [], (piece) => e.sender.send("milo:ask-chunk", { id: key, text: piece }), remember !== false, ctl.signal).finally(() => askStops.delete(key));
+  const r = await askMiloStream(Array.isArray(history) ? history : [], (piece) => e.sender.send("milo:ask-chunk", { id: key, text: piece }), remember !== false, ctl.signal, undefined, page === true).finally(() => askStops.delete(key));
   if (remember === false && r.ok) {
     earlyAsks.set(key, { history, text: r.text });
     if (earlyAsks.size > 8) earlyAsks.delete(earlyAsks.keys().next().value as string);
@@ -1379,6 +1379,7 @@ ipcMain.handle("milo:pause-get", () => pauseState());
 ipcMain.handle("milo:pause-set", (_e, on: boolean, minutes?: number) =>
   setPause(!!on, Number(minutes) || 0, () => {
     jobs.stop();
+    stopMaking();
     paperStop = true;
   })
 );
@@ -1482,7 +1483,7 @@ async function openDoc(said = "", picked?: string): Promise<{ id: string; title:
   if (r.elsewhere) return { ask: `I can see your doc, but it's open inside ${r.elsewhere}, where I can't reach it. Open it in Chrome or Safari, or copy its link, and ask me again.`, docs: [] };
   return null;
 }
-const NO_DOC = "I don't see a Google Doc open in Chrome or Safari. Open your paper in Google Docs, or copy its link, then ask me again. (A Word file: open it in Google Docs first.)";
+const NO_DOC = "I don't see a Google Doc open in Chrome or Safari. Open your paper in Google Docs, or copy its link, then ask me again. Or add your Word file to a chat in Aevos and tell me what to change.";
 let writingBusy = false;
 /** "Fix my paper": read it, do the work on a copy, show it in the paper panel. Nothing is written until they accept. */
 let lastPortal = "";
@@ -1811,7 +1812,7 @@ ipcMain.handle("milo:read-this", async (_e, q: { path?: string; ask: string; por
   }
 });
 
-ipcMain.handle("milo:paper-stop", () => (paperStop = true));
+ipcMain.handle("milo:paper-stop", () => (stopMaking(), (paperStop = true)));
 ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) => {
   const ask = parsePaperAsk(String(request ?? ""));
   if (!ask) return { ok: false, text: "Tell me what to write, like “write a 3 page paper on the causes of World War 1.”" };
@@ -3533,6 +3534,8 @@ registerFriends(
     },
     classes: () => loadClasses().classes.map((c) => ({ id: c.id, name: c.name })),
     name: () => String(getProfile().name ?? "").trim().split(/\s+/)[0] ?? "",
+    self: () => { const p = getProfile(); return { name: String(p.name ?? "").trim(), school: String(p.school ?? "").trim(), facts: (["name", "school", "major", "minor", "year", "email", "school_email", "phone"] as const).flatMap((k) => (p[k] ? [`${k.replace("_", " ")}: ${p[k]}`] : [])).join("\n") }; },
+    step: (what, text, done) => toHome("milo:paper-progress", done ? { stage: "done", text: "Done", quiet: true } : { stage: "writing", text, what }),
     addToClass: async (id, name, buf) => {
       if (!loadClasses().classes.some((c) => c.id === id)) return { ok: false, why: "Pick one of your classes first." };
       const r = await addOwnFile(id, name, buf);

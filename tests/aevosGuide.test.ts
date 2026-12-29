@@ -11,6 +11,7 @@ import { aevosLocal } from "../src/renderer/aevosGo";
 import { parse } from "../src/renderer/commands";
 import { whereGoes } from "../src/renderer/exact";
 import { localRoute } from "../src/renderer/localRoute";
+import { changesIt, fileAsk } from "../src/renderer/makeAsk";
 import { controlWords } from "../src/renderer/micPolicy";
 import { forClass, TOOLS } from "../src/renderer/home/base/data";
 import { CASES } from "../evals/router.cases";
@@ -47,12 +48,12 @@ describe("the guide is true", () => {
       }
     });
     it(`${e.name}: every line to say does something, without the AI router`, () => {
-      const PARTS: Record<string, string> = { "write a 3 page paper on": " the moon", "what's my grade in": " statistics", "look up": " why the sky is blue", "my classes are": " stats and biology" };
+      const PARTS: Record<string, string> = { "write a 3 page paper on": " the moon", "what's my grade in": " statistics", "look up": " why the sky is blue", "make slides on": " mitosis", "my classes are": " stats and biology" };
       // read by the AI router: each is a real case in evals/router.cases.ts or a line in its own description
       const ROUTER = ["any new emails?", "build me a GPA calculator", "help me with this", "do my discussion post", "look up", "what's my grade in", "open spotify"];
       for (const s of said(e.how)) {
         const t = s + (PARTS[s] ?? ""), to = whereGoes(t), p = parse(t, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind;
-        const does = to !== "router" || !!aevosLocal(t, []) || !!lectureCommand(t) || !!controlWords(t) || p !== "chat" || ROUTER.includes(s);
+        const does = to !== "router" || !!aevosLocal(t, []) || !!lectureCommand(t) || !!controlWords(t) || p !== "chat" || !!fileAsk(t) || changesIt(t) || ROUTER.includes(s);
         expect(does, `“${s}” does nothing on its own (${to}, ${p})`).toBe(true);
       }
     });

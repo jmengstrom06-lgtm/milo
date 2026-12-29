@@ -8,12 +8,12 @@ import type { Part } from "./fileWords";
 
 export type KeptFile = { id: string; title: string; kind: string; parts: Part[]; /** pictures of it, as small JPEGs */ pics: string[]; at: number };
 const ID = /^[0-9a-f-]{36}$/, PIC = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
-const TEXT_MAX = 120_000, PICS_MAX = 12;
+const TEXT_MAX = 120_000, PICS_MAX = 12, RAW_MAX = 20 * 1024 * 1024;
 
 export function chatFiles(dir: () => string) {
   const at = (id: string) => path.join(dir(), `${id}.json`);
   return {
-    put(f: { title: unknown; kind: unknown; parts: unknown; pics: unknown }): string | null {
+    put(f: { title: unknown; kind: unknown; parts: unknown; pics: unknown; /** a Word file itself, so it can be changed with its own formatting */ raw?: Buffer | null }): string | null {
       const parts = (Array.isArray(f.parts) ? f.parts : []).flatMap((p) => (typeof p?.text === "string" ? [{ label: String(p.label ?? "").slice(0, 80), text: p.text.slice(0, 60_000) }] : [])).slice(0, 600);
       const pics = (Array.isArray(f.pics) ? f.pics : []).filter((p): p is string => typeof p === "string" && p.length < 2_000_000 && PIC.test(p)).slice(0, PICS_MAX);
       if (!parts.length && !pics.length) return null;
@@ -21,6 +21,7 @@ export function chatFiles(dir: () => string) {
       try {
         fs.mkdirSync(dir(), { recursive: true });
         fs.writeFileSync(at(id), JSON.stringify(kept), { mode: 0o600 });
+        if (f.raw && f.raw.length <= RAW_MAX && f.raw.readUInt16BE(0) === 0x504b) fs.writeFileSync(path.join(dir(), `${id}.docx`), f.raw, { mode: 0o600 });
         return id;
       } catch {
         return bb("file", "keep_failed", {}), null;
@@ -34,8 +35,16 @@ export function chatFiles(dir: () => string) {
         return null;
       }
     },
+    raw(id: unknown): Buffer | null {
+      if (typeof id !== "string" || !ID.test(id)) return null;
+      try {
+        return fs.readFileSync(path.join(dir(), `${id}.docx`));
+      } catch {
+        return null;
+      }
+    },
     drop(ids: unknown): void {
-      for (const id of Array.isArray(ids) ? ids : []) if (typeof id === "string" && ID.test(id)) fs.rmSync(at(id), { force: true });
+      for (const id of Array.isArray(ids) ? ids : []) if (typeof id === "string" && ID.test(id)) for (const f of [at(id), path.join(dir(), `${id}.docx`)]) fs.rmSync(f, { force: true });
     },
   };
 }

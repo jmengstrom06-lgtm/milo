@@ -10,7 +10,9 @@ import MathText from "../../MathText";
 import { shrink } from "./boardDraw";
 import { blobOf } from "./files";
 import { noteParts, noteWords, picLine, setOf, textOf, whatOf, type Made } from "./madeList";
+import { DeckView, DocView, FileBar, SheetView } from "./Paper";
 import Rich, { isRich } from "./Rich";
+import { readDeck, readDoc } from "../../../main/docShape";
 
 type Milo = Window["milo"];
 
@@ -56,16 +58,10 @@ export function Body({ M, app, data, onLink }: { M: Milo; app: LibApp | "note"; 
     const s = data as Sketch;
     return <div className="bm-pic">{s.graph ? <Graph spec={s.graph} interactive /> : s.svg ? <Drawing svg={s.svg} /> : s.img ? <img src={s.img} alt={s.title || "Picture"} /> : <p className="bx-sub">There is no picture in this one.</p>}</div>;
   }
-  if (app === "sheet") {
-    const t = data as Table;
-    return (
-      <div className="bm-table">
-        <table>
-          <thead><tr>{t.columns?.map((c, i) => <th key={i}>{String(c)}</th>)}</tr></thead>
-          <tbody>{t.rows?.slice(0, 200).map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{String(v ?? "")}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
-    );
+  if (app === "sheet") return <SheetView data={data as Table} />;
+  if (app === "doc" || app === "slides") {
+    const doc = app === "doc" ? readDoc(data) : null, deck = app === "slides" ? readDeck(data) : null;
+    return doc ? <DocView doc={doc} /> : deck ? <DeckView deck={deck} /> : <p className="bx-sub">I couldn't open this one.</p>;
   }
   if (app === "planner")
     return (
@@ -119,7 +115,8 @@ export function MadeCard({ M, made, className, ways, onLink, again, onReady }: {
   return (
     <section className="bm-card" aria-label={it.title}>
       <header><h2>{it.title}</h2><small>{whatOf(made.app, data)}</small></header>
-      <div className="bm-body" data-long={made.app === "note" ? "" : undefined}><Body M={M} app={made.app} data={data} onLink={onLink} /></div>
+      <div className="bm-body" data-long={["note", "doc", "sheet"].includes(made.app) ? "" : undefined} data-paper={made.app === "doc" || made.app === "slides" ? "" : undefined}><Body M={M} app={made.app} data={data} onLink={onLink} /></div>
+      <FileBar M={M} id={made.id} app={made.app} data={data} png={made.app === "sketch" ? () => pngOf(data as Sketch) : undefined} />
       <Ways lead={`Saved in ${className || "your Library"}`} list={doc ? [{ label: "Open the Google Doc", go: () => onLink(doc) }, ...ways] : ways} />
     </section>
   );
@@ -169,6 +166,17 @@ export async function pictureFrom(s: Sketch): Promise<{ src: string; w: number; 
   } catch {
     return null;
   }
+}
+
+/** A drawing as a PNG file: to put in a paper or on a slide. */
+export async function pngOf(s: Sketch): Promise<ArrayBuffer | null> {
+  const p = await pictureFrom(s);
+  if (!p) return null;
+  const i = await load(p.src), c = document.createElement("canvas");
+  (c.width = i.naturalWidth), (c.height = i.naturalHeight);
+  c.getContext("2d")!.drawImage(i, 0, 0);
+  const b = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/png"));
+  return b ? b.arrayBuffer() : null;
 }
 
 /** A copy in their notes: the words, and the drawing itself when there is one. Gives the note, or null when it wasn't saved. */

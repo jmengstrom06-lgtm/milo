@@ -12,12 +12,16 @@ import { doorStep, FRIENDS_TEST, friendsOnTest, guestDoor } from "./friendsDoor"
 import { realRooms, roomsThrough } from "./friendsNet";
 import { models } from "./gateway";
 import { addNote, allNotes } from "./kitipc";
-import { listItems } from "./library";
+import { listItems, saveItem } from "./library";
 import { isPaused } from "./pause";
 import { makePracticeRoom } from "./practiceRoom";
 import { work } from "./work";
 import { roomPrompt, type RoomHow, type RoomSeen } from "./roomMilo";
 import { chatFiles, filesPrompt } from "./chatFiles";
+import { deckWords, docFromWords, docWords, readDeck, readDoc, undoOnce } from "./docShape";
+import { docxBlocks } from "./docxPatch";
+import { keepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
+import { changeThing, docFromFile, makeThing, type MadeThing, type MakeCtx, type MakeKind } from "./maker";
 import { loadClasses } from "./classes";
 import { classFilesOn, loadIndex } from "./classFiles";
 import { findFiles, whereOf } from "./fileFind";
@@ -79,11 +83,18 @@ export type FriendsNeeds = {
   about: ActDeps["about"];
   classes: () => { id: string; name: string }[];
   name: () => string;
+  /** their whole name, their school, and what they saved about themselves, for a name block and a resume */
+  self: () => { name: string; school: string; facts: string };
+  /** what he is doing right now, shown in the chat. "" ends it */
+  step: (what: string, text: string, done?: boolean) => void;
   /** an own file into a class, for its exam map and study guide */
   addToClass: (classId: string, name: string, buf: Buffer) => Promise<{ ok: true; title: string } | { ok: false; why: string }>;
 };
 const say = (text: string) => ({ ok: false as const, code: "failed", text });
 const bytesOf = (v: unknown): Buffer | null => (v instanceof ArrayBuffer ? Buffer.from(v) : ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : null);
+/** What he is making right now. "Stop" ends all of it. */
+const making = new Set<AbortController>();
+export const stopMaking = () => { for (const c of making) c.abort(); };
 let screens: ReturnType<typeof ownScreens> | null = null;
 /** The last changes to the student's own screens, before the app quits. */
 export const saveScreens = () => screens?.flush();
@@ -141,8 +152,49 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       return { ok: true, files: findFiles(searchable(ids), q) };
     }
     if (a.do === "file_drop") return files.drop(a.ids), { ok: true };
+    if (a.do === "file_save") return saveMade(text(a.id, 80), text(a.kind, 20), a.as, bytesOf(a.bytes));
+    if (a.do === "file_open") return openSaved(a.id, a.show === true);
+    if (a.do === "file_google") return toGoogle(text(a.id, 80), text(a.kind, 20));
+    if (a.do === "file_undo") {
+      const it = listItems({}).find((x) => x.id === a.id), d = it?.app === "doc" ? readDoc(it.data) : it?.app === "slides" ? readDeck(it.data) : null, was = d && undoOnce(d);
+      const kept = it && was ? saveItem({ id: it.id, app: it.app, title: it.title.startsWith("Resume: ") ? it.title : was.title, data: was }) : null;
+      return kept ? { ok: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("There is nothing to undo on that one.");
+    }
+    if (a.do === "file_words") {
+      // words he already wrote, as a document of its own: no AI
+      const d = docFromWords(text(a.title, 200) || "From Milo", text(a.text, 200_000)), kept = d && saveItem({ app: "doc", title: d.title, classId: text(a.classId, 80) || null, data: d });
+      return kept ? { ok: true, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I couldn't make that into a document.");
+    }
+    if (a.do === "file_make" || a.do === "file_change") {
+      if (isPaused()) return no("paused");
+      const ask = text(a.text, 20_000), ctl = new AbortController(), what = text(a.what, 20) as MakeKind, change = a.do === "file_change";
+      if (!ask) return say("Tell me what to make.");
+      const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), from = a.from ? listItems({}).find((x) => x.id === a.from) ?? null : null, note = a.from && !from ? allNotes().find((n) => n.id === a.from) ?? null : null;
+      const who = need.self(), label = change ? "Changing it" : what === "slides" ? "Making slides" : what === "sheet" ? "Building a spreadsheet" : what === "code" ? "Writing code" : "Writing it";
+      const talk = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
+      const c: MakeCtx = { name: who.name || text(a.name, 80), school: who.school, facts: who.facts, course: text(a.className, 120), files: got, talk, signal: ctl.signal, step: (t) => need.step(label, t), ...(!change && (from || note) ? { from: { title: (from ?? note)!.title, words: from ? wordsOfItem(from) : note!.body } } : {}) };
+      making.add(ctl);
+      try {
+        if (!change) {
+          const r = await makeThing({ what: ["slides", "sheet", "code"].includes(what) ? what : "doc", kind: text(a.kind, 40), text: ask }, c);
+          return r.ok ? keepMade(r.made, r.title, r.say, text(a.classId, 80) || null) : say(r.text);
+        }
+        // something he made is changed where it is; a file they added stays as it is, and a new copy is made
+        const f = from ? null : got.at(-1) ?? null, raw = f ? files.raw(f.id) : null, own = f ? docFromFile(f, raw && docxBlocks(raw)) : null;
+        if (!from && !own) return say(f ? "I can only read pictures of that one, so I can't change its words. Tell me what to make from it instead." : "I can't find that one any more.");
+        if (from && !["doc", "slides", "sheet"].includes(from.app)) return say("I can't change that one from here.");
+        const r = await changeThing(from ? (from.app as "doc") : "doc", from ? from.data : own, ask, { ...c, files: f ? got.filter((x) => x !== f) : got });
+        if (!r.ok) return say(r.text);
+        if ("answer" in r) return { ok: true, answer: r.answer };
+        if (f && raw && own!.look === "own") keepRaw(f.id, raw);
+        return keepMade(r.made, from?.title.startsWith("Resume: ") ? from.title : r.title, f ? `${r.say} This is a new copy. Your own file hasn't changed.` : r.say, from ? undefined : text(a.classId, 80) || null, from?.id);
+      } finally {
+        making.delete(ctl);
+        need.step("", "", true);
+      }
+    }
     if (a.do === "file_put") {
-      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics });
+      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics, raw: (a.kind as string) === "word" ? bytesOf(a.bytes) : null });
       return id ? { ok: true, id } : say("I couldn't keep that file on this Mac.");
     }
     if (a.do === "file_ask") {
@@ -181,6 +233,14 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     if (a.do !== "room" && a.do !== "list" && a.do !== "board") bb("friends", a.do, { ok: r?.ok !== false, ...(r?.code ? { code: r.code } : {}), practice: pretend && !isOwn, own: isOwn }); // (never a word of what was written)
     return a.do === "list" ? { ...r, practice: pretend } : r;
   });
+}
+const wordsOfItem = (i: { app: string; data: unknown }): string => {
+  const d = i.app === "doc" ? readDoc(i.data) : null, s = i.app === "slides" ? readDeck(i.data) : null;
+  return d ? docWords(d) : s ? deckWords(s) : JSON.stringify(i.data ?? "").slice(0, 60_000);
+};
+function keepMade(m: MadeThing, title: string, line: string, classId: string | null | undefined, over?: string) {
+  const kept = saveItem({ ...(over ? { id: over } : {}), app: m.app, title, data: m.data, ...(classId === undefined ? {} : { classId }) });
+  return kept ? { ok: true as const, say: line, made: { id: kept.id, app: kept.app, title: kept.title, classId: kept.classId } } : say("I made it, but I couldn't save it. It may be too big: take a picture or two out and ask again.");
 }
 const RECAP = `You write the note a college student (or two who study together) reads at the start of their next session, from what is on their screen and what was said.
 Three short parts, each on its own lines, in plain words, no headings but these:

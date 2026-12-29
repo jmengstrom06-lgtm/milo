@@ -45,7 +45,7 @@ export function useAttach(M: Milo): Attached {
         p?.close();
         if (!pics.length) return setNote(`${f.title}: ${NO_SCAN}`), null;
       }
-      const r = await M.friends<{ id: string }>({ do: "file_put", title: f.title, kind: f.kind, parts: f.parts, pics }).catch(() => null);
+      const r = await M.friends<{ id: string }>({ do: "file_put", title: f.title, kind: f.kind as never, parts: f.parts, pics, ...(f.kind === "word" && /\.docx$/i.test(f.file.name) ? { bytes: await f.file.arrayBuffer().catch(() => undefined) } : {}) }).catch(() => null);
       if (!r?.ok && out.length) void M.friends({ do: "file_drop", ids: out.map((x) => x.id) }).catch(() => {});
       if (!r?.ok) return setNote(`${f.title}: ${r?.text ?? "I couldn't keep that file."}`), null;
       out.push({ id: r.id, title: f.title });

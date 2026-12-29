@@ -1,7 +1,7 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
 import type { Made } from "./madeList";
 export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number; /** something he made with it, shown under it */ made?: Made };
-export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true; /** files from the Mac this chat uses (kept in main: chatFiles.ts) */ files?: { id: string; title: string }[] };
+export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true; /** files from the Mac this chat uses (kept in main: chatFiles.ts) */ /** when the last of them was added */ filesAt?: number; files?: { id: string; title: string }[] };
 type Cls = { id: string; name: string };
 const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 // words many class names share: one of these alone says nothing about which class it is

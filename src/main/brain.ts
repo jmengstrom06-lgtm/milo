@@ -371,9 +371,12 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
 /** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
  *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
  *  noted until the app uses it (noteChat). */
-export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText): Promise<{ ok: boolean; text: string }> {
+/** Typed in Aevos, the answer is read on a page, not heard: as long as the ask needs. (Two sentences was the rule for his voice.) */
+const ON_PAGE = `\n\nThis one was TYPED in Aevos and is read on a page, not spoken. So the 1 or 2 sentence rule is off: a small question still gets a short answer, but when they ask for something written, explained, compared, listed or worked out, give all of it, finished. Use headings, bullets, **bold** and tables where they make it easier to read. Math in $...$. If they want a file (a paper, slides, a spreadsheet, a Word file, a PDF), you can make it right here in this chat: tell them to say "make me" and what it is about.`;
+export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
-  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-20) }, onText, signal);
+  const long = page && (tier === "smart" || /\b(?:write|list|give me|make|summar|outline|ideas?|examples?|rewrite|translate|brainstorm)/i.test(history.at(-1)?.content ?? ""));
+  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : 900, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-20) }, onText, signal);
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();
@@ -1204,7 +1207,7 @@ ${profileText()}
 // Router: decides what the student wants, knowing what's open on screen right now.
 export type RouteKind =
   | "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop"
-  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson" | "aevos" | "lecture";
+  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson" | "aevos" | "lecture" | /** a file made in the chat in Aevos (maker.ts) */ "make";
 /** What the student wants done INSIDE the homework lesson that is open (kind "lesson"). */
 export const LESSON_ACTIONS = ["question", "next", "back", "part", "repeat", "explain_again", "do_it", "restart", "stop"] as const;
 export type LessonAction = (typeof LESSON_ACTIONS)[number];
@@ -1240,8 +1243,9 @@ const ROUTE_TOOL = {
     properties: {
       kind: {
         type: "string",
-        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson", "aevos", "lecture"],
+        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson", "aevos", "lecture", "make"],
         description: [
+          "make = ONLY when 'Right now' says Aevos is on: the student wants a finished FILE made in the chat, in any words: a paper, essay, article, report, resume, letter, speech, outline, handout, slides or a presentation, a poster or flyer, a spreadsheet, a code file ('I've got to present on mitosis Thursday, can you put something together', 'I need something to hand in about the Dust Bowl'). Set app to doc, slides, sheet or code, and request to what it is in one to three words ('lab report'). NOT make: changing one that is there (edit_paper), notes, flashcards, quizzes and drawings (kit), an email, a discussion post, homework on the screen.",
           "lecture = the student wants Milo to LISTEN to a class or lecture that is being spoken, now or in a moment, and take notes from it (his lecture listener): 'I need you to listen to my lecture', 'can you sit in on my econ class and write down what she says', 'record my professor'. on:false = the class is over or stop recording. NOT lecture: a reading, slides or a PDF about a lecture (reading), and a QUESTION about whether or how he can do it (chat).",
           "aevos = ONLY when 'Right now' says Aevos is on: the student wants Milo to go somewhere in AEVOS, their own home window (also called home base, home, home page, the app), and nothing else: open it, a class (Aevos keeps one page, or project, per class), a new chat, a past chat, their own open screen, or one of its pages. Set place, and class_name / chat if they named one. Several steps to one spot are ONE aevos with the last place: 'open up home page and go to criminal justice and open a chat' = place new_chat, class_name 'criminal justice', no after. 'and wait there for me' is part of it. Something else they also want goes in after ('go to my bio class and quiz me on chapter 3' = place class, after 'quiz me on chapter 3'). 'home page', 'my project', 'my class', 'the criminal justice chat' mean Aevos when a class of theirs or Aevos is named. NOT aevos: D2L, Brightspace, Canvas, Chrome, a website, ChatGPT or any other app, even with a class named (task or classes); grades, due dates or what a syllabus says (classes, brief); studying, quizzes, notes, homework in a class (kit, look, quiz). Changing something in Aevos (delete or rename a chat, invite or let in a friend, leave a room, send, change a setting) = aevos with place not_mine. NEVER task for Aevos's own window.",
           "lesson = ONLY when a homework lesson is OPEN (see 'Right now'), and what they said is about that lesson or its problem, in any words. Set lesson_action: question = they ask about the problem, a step, a word or why something is done ('why do we divide', 'wait, where did 1.96 come from', 'what's a point estimate') - Milo answers about the part he is on and the lesson stays open; next / back = move one part; part = go to a part they name (set part to its letter or number: 'take me to c', 'let's see the second one'); repeat = say it again; explain_again = they didn't get it and want it another way; do_it = they want him to just solve it or give the answer for the part or the problem ('do part b for me', 'just give me the answer', 'solve it'); restart = start this same problem over from the top ('teach me problem 38' when 38 IS the open lesson, 'start over'); stop = stop talking / be quiet / hold on. A lesson that is open is never left for something that is about it: prefer lesson over look, chat, in_app, kit and ask. NOT lesson: a DIFFERENT problem or page (look), closing the lesson (close), and anything that has nothing to do with it (research, task, move, classes...).",
@@ -1289,7 +1293,7 @@ const ROUTE_TOOL = {
       },
       on: { type: "boolean", description: "For watch, lockin and lecture: true to start, false to stop." },
       minutes: { type: "number", description: "For lockin: session length in minutes, if the student said one ('an hour' = 60)." },
-      app: { type: "string", enum: ["study", "sketch", "notes", "sheet", "planner", "pocket"], description: "For kit: which of Milo's apps." },
+      app: { type: "string", enum: ["study", "sketch", "notes", "sheet", "planner", "pocket", "doc", "slides", "code"], description: "For kit: which of Milo's apps. For make: doc, slides, sheet or code." },
       target: { type: "string", description: "For drop: where to paste it, in their words (e.g. 'ChatGPT', 'my Google Doc'). Empty = where they were." },
       after: { type: "string", description: "When the student asked for more than one thing: EVERYTHING after the first thing, in their words and order, e.g. 'close that and open your notes and make a note that I have a flight' -> kind close, after 'open your notes and make a note that I have a flight'. Milo routes it again after doing the first part." },
       request: { type: "string", description: "For in_app and kit: just the part of what they said that's for the app, cleaned of filler (e.g. 'make another example histogram')." },
@@ -1323,7 +1327,7 @@ function routeSystem(ctx: RouteCtx) {
     const at = ctx.aevos.at, made = ctx.aevos.made, one = (v: unknown) => String(v ?? "").replace(/[\s"]+/g, " ").trim().slice(0, 80);
     if (at?.screen) now.push(`Their own screen for "${one(at.screen.className)}" is open in it.`);
     else if (one(at?.className)) now.push(`They are in the class "${one(at?.className)}" there: "this class" is that one.`);
-    if (one(made?.title)) now.push(`The last thing Milo made is showing in the chat: "${one(made?.title)}" (${made?.app === "sketch" ? "a drawing, app sketch" : made?.app === "sheet" ? "a table, app sheet" : made?.app === "planner" ? "a plan, app planner" : "a note, app notes"}). Changing it ('add labels', 'make it shorter') is in_app with that app.`);
+    if (one(made?.title)) now.push(`The last thing Milo made is showing in the chat: "${one(made?.title)}" (${made?.app === "sketch" ? "a drawing, app sketch" : made?.app === "sheet" ? "a table, app sheet" : made?.app === "planner" ? "a plan, app planner" : made?.app === "doc" ? "a document" : made?.app === "slides" ? "slides" : "a note, app notes"}). Changing it ('add labels', 'make it shorter') is ${made?.app === "doc" || made?.app === "slides" ? "edit_paper, whatever is open in Chrome" : "in_app with that app"}.`);
   }
   if (ctx.convo) now.push(`${ctx.convo.slice(0, 600)} A question about what Milo just did ('did you do it?', 'what did you put?') is chat, not doing it again.`);
   return [
@@ -1357,6 +1361,7 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
 
 /** "aevos" only means something with the new Home on, with a place there is. Without one it is his window, opened. (pure) */
 export function cleanAevos(rt: Route, ctx: RouteCtx): Route {
+  if (rt.kind === "make" && !ctx.aevos) return { ...rt, kind: "task", app: undefined }; // (nothing to make it in: what it was before)
   if (rt.kind !== "aevos") return rt;
   const place = ctx.aevos && AEVOS_PLACES.includes(rt.place as AevosPlace) ? rt.place : "home";
   return { kind: "aevos", place, ...(rt.class_name ? { class_name: String(rt.class_name).slice(0, 120) } : {}), ...(rt.chat ? { chat: String(rt.chat).slice(0, 120) } : {}), ...(rt.after ? { after: String(rt.after) } : {}) };

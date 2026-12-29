@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 
-export type LibApp = "sketch" | "sheet" | "study" | "planner";
+export type LibApp = "sketch" | "sheet" | "study" | "planner" | /** a document and slides (docShape.ts) */ "doc" | "slides";
 export type LibItem = {
   id: string;
   classId: string | null; // null = not filed under a class
@@ -17,9 +17,10 @@ export type LibItem = {
   data: unknown; // the sketch / table / study set / plan itself
 };
 
-const APPS: LibApp[] = ["sketch", "sheet", "study", "planner"];
+const APPS: LibApp[] = ["sketch", "sheet", "study", "planner", "doc", "slides"];
 const MAX_ITEMS = 600;
 const MAX_BYTES = 400_000; // per item (big SVG drawings fit; runaway data doesn't)
+const MAX_BYTES_DOC = 1_400_000; // a paper or slides with a few pictures in them, and how it was before the last change
 
 const file = () => path.join(app.getPath("userData"), "library.json");
 const goneFile = () => path.join(app.getPath("userData"), "library-deleted.json");
@@ -70,7 +71,7 @@ function persist() {
 export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown }): LibItem | null {
   if (!APPS.includes(input.app)) return null;
   const size = JSON.stringify(input.data ?? null).length;
-  if (size > MAX_BYTES) {
+  if (size > (input.app === "doc" || input.app === "slides" ? MAX_BYTES_DOC : MAX_BYTES)) {
     bb("library", "too_big", { app: input.app, size });
     return null;
   }
@@ -184,7 +185,7 @@ export function counts(): Record<string, Record<LibApp, number>> {
   const out: Record<string, Record<LibApp, number>> = {};
   for (const it of all()) {
     const k = it.classId ?? "null";
-    out[k] ??= { sketch: 0, sheet: 0, study: 0, planner: 0 };
+    out[k] ??= { sketch: 0, sheet: 0, study: 0, planner: 0, doc: 0, slides: 0 };
     out[k][it.app]++;
   }
   return out;

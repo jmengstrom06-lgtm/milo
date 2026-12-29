@@ -4,7 +4,9 @@ import MathText from "../../MathText";
 import { pasted } from "./files";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import type { WorkItem } from "../../../main/work";
-import { Body, noteWords, Ways, type Way } from "./Made";
+import type { Sketch } from "../../kit/types";
+import { Body, noteWords, pngOf, Ways, type Way } from "./Made";
+import { FileBar, MadePage } from "./Paper";
 import { classNamed, findRows, rowsOf, textOf, whatOf, type Made, type Row, type Shelf } from "./madeList";
 import ShelfList from "./Shelf";
 import { Speaking, useDictation, joined } from "./Dictate";
@@ -47,6 +49,8 @@ const P: Record<string, ReactNode> = {
   dots: (<><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></>),
   voice: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
   talk: <path d="M4.5 5.500h15v11H10l-3.5 3.300v-3.300h-2z" />,
+  present: <path d="M3.500 5h17v11h-17zM12 16v4M8.500 20h7M7.500 12.500l3-3 2.500 2 3.500-3.500" />,
+  save: <path d="M12 4v11M7.500 11l4.500 4.500L16.500 11M5 19.500h14" />,
   page: <path d="M7 4h7l4 4v12H7zM14 4v4h4M10 12h5M10 15.500h5" />,
   cards: <path d="M4.500 8h11v11h-11zM8 8V5h11v11h-3.500" />,
   done: <path d="M5 4.500h14v15H5zM9 12l2.2 2.200L15.5 10" />,
@@ -605,7 +609,7 @@ const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sho
 /** What is open in the Library. */
 export type Opened = { kind: "homework" | "note" | "item"; id: string };
 /** Everything in one list, and each thing opened the same way: itself, then what can be done with it. */
-export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, waysFor, workWays, first }: { /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
+export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, onChanged, waysFor, workWays, first }: { /** typed over, or changed by him */ onChanged: () => void; /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
   const [q, setQ] = useState("");
   const [only, setOnly] = useState<string | null>(first);
   const top = useRef<HTMLDivElement>(null);
@@ -634,7 +638,8 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
           <article className="bx-note">
             <h1>{title.replace(/^Lesson: /, "")}</h1>
             <p className="bx-sub">{[note ? note.course : nameOf(item!.classId), note ? "" : whatOf(item!.app, item!.data), day((note ?? item)!.updated)].filter(Boolean).join(", ")}</p>
-            <div className="bm-body"><Body M={M} app={note ? "note" : item!.app} data={note ?? item!.data} onLink={onLink} /></div>
+            {item && ["doc", "slides", "sheet"].includes(item.app) ? <MadePage key={item.id} M={M} item={item} className={nameOf(item.classId)} onChanged={onChanged} /> : <div className="bm-body"><Body M={M} app={note ? "note" : item!.app} data={note ?? item!.data} onLink={onLink} /></div>}
+            <FileBar M={M} id={(note ?? item!).id} app={note ? "note" : item!.app} data={note ?? item!.data} png={item?.app === "sketch" ? () => pngOf(item.data as Sketch) : undefined} />
             <Ways list={[...(note?.doc ? [{ label: "Open the Google Doc", go: () => onLink(note.doc!) }] : []), ...waysFor(note ? { id: note.id, app: "note", title: note.title, classId: classNamed(note.course, classes) } : { id: item!.id, app: item!.app, title: item!.title, classId: item!.classId }), copy(note ? noteWords(note.body) : textOf(item!.app, item!.data)), gone]} />
           </article>
         )}
@@ -665,7 +670,7 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
   );
   function openRow(r: Row) {
     if (r.kind === "homework" || r.kind === "note") return onOpen({ kind: r.kind, id: r.id });
-    if (r.kind === "cards" || r.kind === "picture" || r.kind === "table") return onOpen({ kind: "item", id: r.id });
+    if (r.kind === "cards" || r.kind === "picture" || r.kind === "table" || r.kind === "slides" || (r.kind === "paper" && !r.link)) return onOpen({ kind: "item", id: r.id });
     onRow(r);
   }
 }

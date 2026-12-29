@@ -171,7 +171,7 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:look-progress", h);
     return () => ipcRenderer.removeListener("milo:look-progress", h);
   },
-  askStream: (id: string, history: unknown, remember?: boolean) => ipcRenderer.invoke("milo:ask-stream", id, history, remember !== false),
+  askStream: (id: string, history: unknown, remember?: boolean, page?: boolean) => ipcRenderer.invoke("milo:ask-stream", id, history, remember !== false, page === true),
   askUsed: (id: string) => ipcRenderer.send("milo:ask-used", id),
   askAbort: (id: string) => ipcRenderer.send("milo:ask-abort", id),
   lookPrepare: (request: string) => ipcRenderer.invoke("milo:look-prepare", request),

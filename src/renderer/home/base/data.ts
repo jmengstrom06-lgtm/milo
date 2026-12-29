@@ -25,7 +25,10 @@ export const TOOLS: Record<ToolGroup, Tool[]> = {
   Write: [
     { name: "Write Like Me", what: "Milo learns how you sound", page: "voice" },
     { name: "Write a paper", what: "With real sources", fill: "Write a 3 page paper on ", inClass: "Write a 3 page paper for {c} on " },
-    { name: "Edit my paper", what: "You approve each change", say: "Edit my paper" },
+    { name: "Make slides", what: "With what to say on each", fill: "Make slides on ", inClass: "Make slides for {c} on " },
+    { name: "Make a document", what: "Resume, letter, lab report", fill: "Make me a " },
+    { name: "Edit my paper", what: "Yours, or the one that's open", say: "Edit my paper" },
+    { name: "Make a spreadsheet", what: "It does the math", fill: "Make a spreadsheet for " },
     { name: "Discussion post", what: "A draft in your own style", say: "Help me answer this week's discussion", inClass: "Help me answer this week's discussion in {c}" },
     { name: "Works cited page", what: "MLA or APA", say: "Make my works cited page" },
     { name: "Cite this page", what: "The page you have open", say: "Cite this page" },

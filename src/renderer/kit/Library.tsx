@@ -10,6 +10,7 @@ import { noteWords } from "../home/base/madeList";
 import { resolveClass } from "../../main/classResolve";
 import { lessonIn } from "../../main/lessonPlace";
 import type { ClassStore, GraphSpec, Klass, KitApp, LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "./types";
+import { inKit } from "./types";
 
 export type LibFilter = LibApp | "notes" | "all";
 const FILTERS: { id: LibFilter; label: string }[] = [
@@ -183,7 +184,7 @@ export default function Library({
   const [menu, setMenu] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const reload = () => {
-    window.milo.lib.list({ classId: "all" }).then(setItems).catch(() => {});
+    window.milo.lib.list({ classId: "all" }).then((l) => setItems(l.filter(inKit))).catch(() => {});
     window.milo.kit.notes().then(setNotes).catch(() => {});
   };
   useEffect(() => {
@@ -251,7 +252,7 @@ export default function Library({
           {rows.map((r) => {
             const id = r.kind === "item" ? r.item.id : `note-${r.note.id}`;
             const c = r.kind === "item" ? klass(r.item.classId) : classes.classes.find((k) => noteInClass(r.note, k)) ?? null;
-            const app: KitApp = r.kind === "item" ? r.item.app : "notes";
+            const app: KitApp = r.kind === "item" ? (r.item.app as KitApp) : "notes";
             return (
               <div key={id} className="lib-card" onClick={() => (r.kind === "item" ? onOpen(r.item) : onOpenNote(r.note))}>
                 {r.kind === "item" ? (

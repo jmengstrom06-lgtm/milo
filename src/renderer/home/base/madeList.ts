@@ -3,6 +3,7 @@
 // Pure (tests/madeList.test.ts).
 import type { WorkItem } from "../../../main/work";
 import type { LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "../../kit/types";
+import { docCount, docWords, deckWords, readDeck, readDoc, type Deck, type Doc } from "../../../main/docShape";
 import { classIn, classOfChat, has, type PastChat } from "./chats";
 import { workLine } from "./data";
 
@@ -13,12 +14,12 @@ export type Made = { id: string; app: LibApp | "note"; title: string; classId: s
 /** A message from the screen, checked. */
 export function readMade(v: unknown): Made | null {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
-  if (!o || typeof o.id !== "string" || !o.id || !["sketch", "sheet", "study", "planner", "note"].includes(String(o.app))) return null;
+  if (!o || typeof o.id !== "string" || !o.id || !["sketch", "sheet", "study", "planner", "note", "doc", "slides"].includes(String(o.app))) return null;
   return { id: o.id.slice(0, 80), app: o.app as Made["app"], title: String(o.title ?? "").slice(0, 200) || "Untitled", classId: typeof o.classId === "string" && o.classId ? o.classId : null };
 }
 
-export type Kind = "chat" | "note" | "cards" | "homework" | "picture" | "table" | "paper" | "screen";
-export const KINDS: [Kind, string][] = [["chat", "Chats"], ["note", "Notes"], ["cards", "Cards"], ["homework", "Homework"], ["paper", "Papers"], ["picture", "Pictures"], ["table", "Tables and plans"], ["screen", "Rooms"]];
+export type Kind = "chat" | "note" | "cards" | "homework" | "picture" | "table" | "paper" | "slides" | "screen";
+export const KINDS: [Kind, string][] = [["chat", "Chats"], ["note", "Notes"], ["cards", "Cards"], ["homework", "Homework"], ["paper", "Papers"], ["slides", "Slides"], ["picture", "Pictures"], ["table", "Tables and plans"], ["screen", "Rooms"]];
 export type Row = { key: string; kind: Kind; id: string; title: string; what: string; classId: string | null; at: number; /** a screen a friend is on */ friend?: string; link?: string; /** the class it was filed under by name, when that class isn't in the list any more */ course?: string; /** what a search looks through */ words: string };
 type Cls = { id: string; name: string };
 type Act = { id: string; at: number; kind: string; title: string; detail?: string; link?: string; undone?: number };
@@ -49,7 +50,18 @@ export const whatOf = (app: LibApp | "note", data?: unknown): string => {
     if (d?.course) return "Lesson";
     return d?.mode === "practice" || d?.mode === "worked" ? n(k, "problem") : d?.mode === "test" ? `Practice test, ${n(k, "question")}` : d?.mode === "learn" ? "Lesson" : n(k, "card");
   }
-  return { sketch: (data as Sketch | null)?.graph ? "Graph" : "Picture", sheet: "Table", planner: "Plan", note: "Note" }[app];
+  if (app === "slides") {
+    const d = data as Deck | null, k = d?.slides?.length ?? 0;
+    return d?.kind === "poster" ? "Poster" : d?.kind === "flyer" ? "Flyer" : n(k, "slide");
+  }
+  if (app === "doc") {
+    const d = data as Doc | null;
+    if (!Array.isArray(d?.blocks)) return "Document";
+    if (d.look === "code") return `${d.ext ?? "code"} file`;
+    const kind = d.look === "own" ? "Your file, changed" : d.kind && d.kind.length < 24 ? d.kind[0].toUpperCase() + d.kind.slice(1) : "Document";
+    return d.look === "resume" || d.look === "letter" ? kind : `${kind}, ${n(docCount(d), "word")}`;
+  }
+  return { sketch: (data as Sketch | null)?.graph ? "Graph" : "Picture", sheet: "Table", planner: "Plan", note: "Note" }[app as "note"];
 };
 const DOC = /^(?:wrote|outlined|answered|made a google doc:?)\s+(.+)$/i;
 /** One list of everything, newest first. */
@@ -59,7 +71,7 @@ export function rowsOf(s: Shelf): Row[] {
   for (const w of s.work) out.push({ key: `work ${w.id}`, kind: "homework", id: w.id, title: w.title, what: workLine(w), classId: w.classId ?? classNamed(w.course, s.classes), course: w.course, at: w.updated, words: w.lines.map((l) => `${l.label} ${l.answer}`).join(" ") });
   for (const x of s.notes) out.push({ key: `note ${x.id}`, kind: "note", id: x.id, title: x.title, what: x.kind === "guide" ? "Study guide" : "Note", classId: classNamed(x.course, s.classes), course: x.course === "General" ? "" : x.course, at: x.updated, words: noteWords(x.body) });
   for (const i of s.items) {
-    const kind: Kind = i.app === "study" ? "cards" : i.app === "sketch" ? "picture" : "table";
+    const kind: Kind = i.app === "study" ? "cards" : i.app === "sketch" ? "picture" : i.app === "doc" ? "paper" : i.app === "slides" ? "slides" : "table";
     out.push({ key: `item ${i.id}`, kind, id: i.id, title: i.title.replace(/^Lesson: /, ""), what: whatOf(i.app, i.data), classId: i.classId, at: i.updated, words: textOf(i.app, i.data) });
   }
   for (const x of s.screens) out.push({ key: `screen ${x.id}`, kind: "screen", id: x.id, title: x.topic || roomName(x.className), what: x.friend ? `Study room with ${x.friend}` : "Study room", classId: classNamed(x.className, s.classes), at: Date.parse(x.at) || 0, words: `${x.className} screen`, ...(x.friend ? { friend: x.friend } : {}) });
@@ -85,6 +97,8 @@ export function textOf(app: LibApp | "note", data: unknown): string {
   if (!data) return "";
   if (app === "note") return noteWords(String((data as Note).body ?? ""));
   if (app === "sketch") return String((data as Sketch).say ?? "");
+  if (app === "doc") { const d = readDoc(data); return d ? docWords(d) : ""; }
+  if (app === "slides") { const d = readDeck(data); return d ? deckWords(d) : ""; }
   if (app === "sheet") {
     const t = data as Table, row = (l: unknown[]) => `| ${l.map((v) => String(v ?? "").replace(/[|\n]/g, " ")).join(" | ")} |`;
     return Array.isArray(t.columns) && Array.isArray(t.rows) ? [row(t.columns), row(t.columns.map(() => "---")), ...t.rows.slice(0, 200).map((r) => row(Array.isArray(r) ? r : []))].join("\n") : "";

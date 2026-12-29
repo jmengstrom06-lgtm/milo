@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { KINDS, type Kind, type Row } from "./madeList";
 import { Icon } from "./Shell";
 
-export const ICON: Record<Kind, string> = { chat: "talk", note: "page", cards: "cards", homework: "done", paper: "page", picture: "image", table: "grid", screen: "room" };
+export const ICON: Record<Kind, string> = { chat: "talk", note: "page", cards: "cards", homework: "done", paper: "page", slides: "present", picture: "image", table: "grid", screen: "room" };
 export const day = (t: number, now = Date.now()) => {
   const d = (x: number) => new Date(x).toDateString();
   return d(t) === d(now) ? "Today" : d(t) === d(now - 86400e3) ? "Yesterday" : new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });

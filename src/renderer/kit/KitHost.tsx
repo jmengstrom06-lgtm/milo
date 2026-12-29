@@ -27,7 +27,7 @@ import type { MapTopic } from "../../main/examMap";
 import { cleanSet, isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
-import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
+import { inKit, KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
 
 export type KitHandle = {
   /** context: material to work from (the section of a study guide just taught), kept apart from the request */
@@ -325,6 +325,7 @@ const KitHost = forwardRef<KitHandle, {
   /** Reopen something from the library, exactly as it was. `fresh`: this is what is on disk now. (A lesson's list entry
    *  can be older than its place.) `more`: its last questions are still being made. */
   const openItem = (it: LibItem, o: { fresh?: boolean; more?: boolean } = {}) => {
+    if (!inKit(it)) return;
     if (!o.fresh && lessonIn(it.data)) return void goLesson(it.id, false, "button");
     setPlanOn(null);
     req.current++;
@@ -754,7 +755,8 @@ const KitHost = forwardRef<KitHandle, {
       const filter = browse.filter === "all" && a !== "pocket" ? libFilterFor(a) : browse.filter;
       if (browse.latest) {
         const want = filter === "all" || filter === "notes" ? undefined : filter;
-        window.milo.lib.list({ classId: named ? named.id : "all", app: want ?? "all" }).then((xs) => {
+        window.milo.lib.list({ classId: named ? named.id : "all", app: want ?? "all" }).then((all) => {
+          const xs = all.filter(inKit);
           if (xs[0] && resumeOf([xs[0]], Date.now())) showLesson(xs[0].id); // (a line starts no lesson)
           else if (xs[0] && !lessonIn(xs[0].data)) openItem(xs[0]);
           else {

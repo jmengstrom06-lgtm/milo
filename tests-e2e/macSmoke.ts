@@ -7,7 +7,7 @@
 // Prints one line per flow ("SMOKE PASS launch 3.2s"), saves screenshots and logs in test-results/mac-smoke/,
 // and exits non-zero if any flow fails, the app crashes, or any error shows up in the app.
 
-import { _electron as electron, type ElectronApplication, type Page } from "playwright";
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from "playwright";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -755,6 +755,82 @@ async function main() {
   });
 
   // 7f. The Friends room with the pretend friend: both lists, a round of teaching, a quiz, the talk, something from the Library.
+  await flow("files", 240000, async () => {
+    // The three lines that failed for Jake on Dec 28, word for word, and what a student does next: slides from it, a sheet, a
+    // change, an undo, their own Word file changed, and each saved as a real file.
+    const downloads = fs.mkdtempSync(path.join(os.tmpdir(), "milo-smoke-files-"));
+    await app!.evaluate(({ app: a }, dir) => a.setPath("downloads", dir), downloads);
+    const h = await newHome();
+    await h.keyboard.press("Escape");
+    await h.locator(".bx-side").getByText("New chat").click();
+    const ask = async (text: string) => {
+      const n = await h.locator(".hb-milo").count();
+      await h.locator("#bx-ask").fill(text);
+      await h.locator("#bx-ask").press("Enter");
+      await h.locator(".hb-milo").nth(n).waitFor({ timeout: 60000 });
+      return h.locator(".hb-milo").nth(n);
+    };
+    const first = await ask("can you create me a file ?");
+    if (!/what should it be/i.test(await first.innerText())) throw new Error(`asked for a file, he said: ${await first.innerText()}`);
+    const second = await ask("i want it made inside the chat");
+    if (!/right here in the chat/i.test(await second.innerText())) throw new Error(`said where, he said: ${await second.innerText()}`);
+    const paper = await ask("can you create me a google doc inside this chat so i can access it from here - inside the doc i want a research article in mla format on why fortnite is the best game ever made");
+    await paper.locator(".mk-paper").waitFor({ timeout: 60000 });
+    const words = await paper.innerText();
+    if (!words.includes("Why the Smoke Paper Stands") || !words.includes("[YOUR PROFESSOR'S NAME]") || !/Google isn't connected/.test(words)) throw new Error(`the paper isn't right: ${words.slice(0, 300)}`);
+    await shot("files-paper");
+    const save = async (card: Locator, name: string, magic: string) => {
+      const had = new Set(fs.readdirSync(downloads));
+      await card.locator(".mk-bar").getByRole("button", { name, exact: true }).click();
+      await card.locator(".mk-bar > p b").waitFor({ timeout: 40000 }).catch(async () => { throw new Error(`${name}: ${await card.locator(".mk-bar").innerText()}`); });
+      await sleep(200);
+      const got = fs.readdirSync(downloads).find((f) => !had.has(f));
+      if (!got) throw new Error(`${name}: nothing was saved`);
+      const buf = fs.readFileSync(path.join(downloads, got));
+      if (buf.subarray(0, magic.length).toString("latin1") !== magic || buf.length < 1500) throw new Error(`${got} isn't a real file (${buf.length} bytes)`);
+      return `${got} ${Math.round(buf.length / 1024)} KB`;
+    };
+    const made = [await save(paper, "Word", "PK"), await save(paper, "PDF", "%PDF")];
+    const changed = await ask("make the first paragraph stronger");
+    await changed.getByText("this paragraph was changed").waitFor({ timeout: 40000 });
+    const back = await ask("undo that");
+    await back.getByText("Put back how it was").waitFor({ timeout: 20000 });
+    if (await back.getByText("this paragraph was changed").count()) throw new Error("undo left the change in");
+    const slides = await ask("now make slides from it");
+    await slides.locator(".mk-stage").waitFor({ timeout: 60000 });
+    made.push(await save(slides, "PowerPoint", "PK"), await save(slides, "PDF", "%PDF"));
+    await shot("files-slides");
+    const sheet = await ask("make a spreadsheet to track my rent and food");
+    await sheet.getByText("$1,000").waitFor({ timeout: 40000 });
+    made.push(await save(sheet, "Excel", "PK"));
+    const lab = await ask("write a lab report on the pendulum lab");
+    await lab.locator(".mk-paper svg").waitFor({ timeout: 40000 });
+    made.push(await save(lab, "Word", "PK"));
+    // typed over by hand, on its own page, and still there after
+    await lab.getByRole("button", { name: "Open and edit" }).click();
+    const spot = h.locator('.mk-page [data-p="blocks.1.text"]');
+    await spot.click();
+    await h.keyboard.press("End");
+    await h.keyboard.type(" Typed by hand.");
+    await h.locator(".mk-hint").click();
+    await sleep(600);
+    await h.locator(".bx-side").getByText("Library").click();
+    await h.locator(".bs button", { hasText: "Smoke lab" }).click();
+    await h.locator(".mk-page").getByText("Typed by hand.").waitFor({ timeout: 8000 });
+    // their own Word file: a changed copy, and the words it doesn't touch stay
+    const own = fs.readdirSync(downloads).find((f) => /^Smoke lab.*\.docx$/.test(f))!;
+    await h.locator(".bx-side").getByText("New chat").click();
+    await h.locator('input[type="file"]').setInputFiles({ name: "My lab.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: fs.readFileSync(path.join(downloads, own)) });
+    await h.locator(".bx-files").getByText("My lab").waitFor({ timeout: 15000 });
+    const fixed = await ask("fix the grammar in this");
+    await fixed.getByText("Your own file hasn't changed").waitFor({ timeout: 40000 });
+    made.push(await save(fixed, "Word", "PK"));
+    await shot("files-own");
+    await h.close();
+    fs.rmSync(downloads, { recursive: true, force: true });
+    return made.join(", ");
+  });
+
   await flow("friends-room", 150000, async () => {
     const h = await newHome();
     h.on("dialog", (d) => void d.accept().catch(() => {}));

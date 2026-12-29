@@ -53,6 +53,10 @@ export const STUB_PLAN = {
 
 export const STUB_QUIZ = { title: "Smoke quiz", questions: [{ q: "What is 1 + 1?", options: ["2", "3", "4", "5"] }, { q: "What is 2 + 2?", options: ["3", "4", "5", "6"] }] };
 
+export const STUB_PAPER = { title: "Why the Smoke Paper Stands", thesis: "A paper that is made in the chat can be handed in.", sections: [{ heading: "Introduction", goal: "Say why.", words: 300 }, { heading: "Body", goal: "Show it.", words: 500 }, { heading: "Conclusion", goal: "Close.", words: 200 }], searches: ["smoke"] };
+const STUB_SECTION = "The smoke paper has words in it, enough of them to count as a section, and they say one thing plainly. A chat that can make a paper has to give the whole paper back, on a page, with a name block, a title and paragraphs that a student can read, change and save as a real file.";
+export const STUB_SLIDES = { title: "Smoke slides", theme: "purple", slides: [{ kind: "title", title: "Smoke slides stand up", sub: "A check", notes: "Hello." }, { kind: "points", title: "Three things hold", items: [{ text: "They open" }, { text: "They are real" }, { text: "They can be changed" }], notes: "Say all three." }, { kind: "chart", title: "One bar is taller", chart: { type: "bar", labels: ["A", "B"], series: [{ name: "n", values: [1, 2] }] }, take: "B is taller.", notes: "Point at B." }], say: "Three slides." };
+export const STUB_SHEET = { title: "Smoke budget", columns: ["Item", "Cost"], formats: ["text", "money"], rows: [["Rent", 700], ["Food", 300], ["Total", "=SUM(B2:B3)"]], say: "It adds up." };
 /** What the stand-in brain answers for one Messages API request. */
 /** What Milo shows on the open screen in Friends. */
 const STUB_BOARD = { say: STUB_REPLY, show: [{ who: "a", do: "title", text: "Bar charts" }, { who: "b", do: "boxes", boxes: [{ id: "a", text: "One group", col: 0, row: 0 }, { id: "b", text: "One bar", col: 1, row: 0 }], arrows: [{ from: "a", to: "b", text: "" }] }] };
@@ -64,6 +68,13 @@ export function answer(req: { messages?: unknown; tools?: Tool[]; tool_choice?: 
   if (tools.some((t) => t.name === "route") && /draw me a cell/i.test(JSON.stringify(Array.isArray(req.messages) ? req.messages.at(-1) : ""))) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "kit", app: "sketch", request: "draw me a cell" } }];
   if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
   if (tools.some((t) => t.name === "doc_plan")) return [{ type: "tool_use", id: "toolu_smoke_plan", name: "doc_plan", input: STUB_PLAN }];
+  const named = (n: string) => tools.some((t) => t.name === n);
+  if (named("paper_plan")) return [{ type: "tool_use", id: "toolu_smoke_paper", name: "paper_plan", input: STUB_PAPER }];
+  if (named("slides")) return [{ type: "tool_use", id: "toolu_smoke_slides", name: "slides", input: STUB_SLIDES }];
+  if (named("spreadsheet")) return [{ type: "tool_use", id: "toolu_smoke_sheet", name: "spreadsheet", input: STUB_SHEET }];
+  if (named("document")) return [{ type: "tool_use", id: "toolu_smoke_doc", name: "document", input: { title: "Smoke lab", look: "plain", head: [], blocks: [{ t: "h1", text: "Purpose" }, { t: "p", text: "To see that the smoke lab is made." }, { t: "chart", text: "Figure 1", chart: { type: "bar", labels: ["A", "B"], series: [{ name: "n", values: [1, 2] }] } }], say: "Here's the smoke lab." } }];
+  if (named("change")) return [{ type: "tool_use", id: "toolu_smoke_change", name: "change", input: { ops: [{ op: "set", n: 1, text: "Smoke check: this paragraph was changed, and nothing else was." }], say: "I changed the first paragraph." } }];
+  if (!tools.length && /You write one section of a college/.test(JSON.stringify((req as { system?: unknown }).system ?? ""))) return [{ type: "text", text: STUB_SECTION }];
   // (a Friends room's quiz: two questions)
   if (tools.some((t) => t.name === "make")) return [{ type: "tool_use", id: "toolu_smoke_make", name: "make", input: STUB_QUIZ }];
   if (tools.some((t) => t.name === "board")) return [{ type: "tool_use", id: "toolu_smoke_board", name: "board", input: STUB_BOARD }];

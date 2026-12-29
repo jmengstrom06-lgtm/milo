@@ -375,6 +375,15 @@ export async function docsFile(docId: string, folders: string[]): Promise<boolea
   await g(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}?addParents=${parent}&removeParents=root&fields=id`, { method: "PATCH", body: "{}" });
   return true;
 }
+const GOOGLE = { docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.google-apps.document"], pptx: ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.google-apps.presentation"], xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.google-apps.spreadsheet"] } as const;
+/** A file Milo made, as a new Google Doc, Slides or Sheet in their Drive: Google turns the Word, PowerPoint or Excel file into its own. */
+export async function driveMake(name: string, buf: Buffer, kind: keyof typeof GOOGLE): Promise<{ id: string; url: string }> {
+  const [from, to] = GOOGLE[kind], b = `aevos${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const body = Buffer.concat([Buffer.from(`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: name.slice(0, 200), mimeType: to })}\r\n--${b}\r\nContent-Type: ${from}\r\n\r\n`), buf, Buffer.from(`\r\n--${b}--\r\n`)]);
+  const r = await g<{ id: string; webViewLink?: string }>("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", { method: "POST", headers: { "content-type": `multipart/related; boundary=${b}` }, body: new Uint8Array(body) });
+  bb("google", "file_made", { kind, bytes: buf.length });
+  return { id: r.id, url: r.webViewLink && /^https:\/\/(?:docs|drive)\.google\.com\//.test(r.webViewLink) ? r.webViewLink : `https://drive.google.com/file/d/${encodeURIComponent(r.id)}/view` };
+}
 export async function driveSearch(words: string, max = 8) {
   const q = `name contains '${words.replace(/['\\]/g, " ")}' and trashed = false`;
   const r = await g<{ files?: { id: string; name: string; webViewLink?: string; mimeType: string; modifiedTime: string }[] }>(

@@ -87,7 +87,7 @@ declare global {
     box?: MiloBox | null;
   };
   type MiloRoute = {
-    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson" | "aevos" | "lecture";
+    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson" | "aevos" | "lecture" | "make";
     place?: import("../main/aevosPlaces").AevosPlace;
     class_name?: string;
     chat?: string;
@@ -321,7 +321,7 @@ declare global {
       /** The fast look's progress: captured, located (the box), each lesson line, restart, done. */
       onLookProgress: (fn: (ev: import("../main/lookFast").LookEvent | { kind: "captured"; early?: boolean }) => void) => () => void;
       /** A chat answer, streamed: onAskChunk gets its text as it arrives; resolves to the whole answer. */
-      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean) => Promise<{ ok: boolean; text: string }>;
+      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean, /** typed in Aevos: read on a page, so as long as it needs */ page?: boolean) => Promise<{ ok: boolean; text: string }>;
       /** An answer started early (remember=false) was used: let Milo note it like any other. */
       askUsed: (id: string) => void;
       /** Stop a streamed answer (and stop paying for it). */
@@ -430,7 +430,7 @@ declare global {
       readThis: (q: { path?: string; ask: string; portal?: string }) => Promise<MiloReadResult>;
       onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => () => void;
       onAssignProgress: (fn: (p: MiloAssignProgress) => void) => () => void;
-      onPaperProgress: (fn: (p: { stage: string; text: string; url?: string; step?: number; of?: number }) => void) => () => void;
+      onPaperProgress: (fn: (p: { stage: string; text: string; url?: string; step?: number; of?: number; /** what is being made, when it isn't a paper */ what?: string; /** the chat says how it ended */ quiet?: true }) => void) => () => void;
       d2lFeedUrl: (portal: string) => Promise<string | null>;
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;
       d2lCourses: (portal: string) => Promise<{ ok: true; courses: { name: string; short: string }[] } | { ok: false; signin: boolean; text: string }>;
@@ -476,7 +476,7 @@ declare global {
       classAbout: (id: string) => Promise<import("../main/classMemory").ClassMemory | null>;
       /** Write Like Me: everything stays in one file on this Mac; the recorded answers are never kept */
       /** Friends (src/main/friendsIpc.ts) */
-      friends: <T = object>(a: { do: "practice" | "list" | "create" | "invite" | "preview" | "join" | "let_in" | "room" | "say" | "milo" | "board" | "answer" | "take" | "piece" | "make" | "about_me" | "mark" | "again" | "mine" | "share" | "peek" | "keep" | "learned" | "recap" | "screens" | "screen" | "file_read" | "file_put" | "file_ask" | "file_drop" | "file_find" | "file_class" | "leave" | "close" } & Record<string, unknown>) => Promise<import("../main/friends").Out<T>>;
+      friends: <T = object>(a: { do: "practice" | "list" | "create" | "invite" | "preview" | "join" | "let_in" | "room" | "say" | "milo" | "board" | "answer" | "take" | "piece" | "make" | "about_me" | "mark" | "again" | "mine" | "share" | "peek" | "keep" | "learned" | "recap" | "screens" | "screen" | "file_read" | "file_put" | "file_ask" | "file_drop" | "file_make" | "file_change" | "file_undo" | "file_words" | "file_save" | "file_open" | "file_google" | "file_find" | "file_class" | "leave" | "close" } & Record<string, unknown>) => Promise<import("../main/friends").Out<T>>;
       ownVoice: {
         ask: <T = { state: import("../main/ownVoice").VoiceState; problems: { name: string; why: string }[] }>(a: { do: "ears" | "get" | "files" | "paste" | "talk" | "remove" | "set" | "forget" | "learn" | "rewrite"; id?: string; text?: string; title?: string; card?: string[]; on?: boolean }) => Promise<T>;
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;

@@ -86,5 +86,7 @@ export const SUBJECT_NAMES: Record<Subject, string> = {
 };
 
 // The class library: everything Milo makes is filed under a class (mirror of src/main/library.ts).
-export type LibApp = "sketch" | "sheet" | "study" | "planner";
+export type LibApp = "sketch" | "sheet" | "study" | "planner" | "doc" | "slides";
+/** What the small apps can open. Documents and slides have a page of their own in Aevos. */
+export const inKit = <T extends { app: LibApp }>(i: T): i is T & { app: Exclude<LibApp, "doc" | "slides"> } => i.app !== "doc" && i.app !== "slides";
 export type LibItem = { id: string; classId: string | null; app: LibApp; title: string; created: number; updated: number; data: unknown };
