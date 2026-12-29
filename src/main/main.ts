@@ -60,6 +60,8 @@ import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
 import { makeGamePlan } from "./homework";
 import { startSync } from "./sync";
+import { readSafe, writeSafe } from "./safeFile";
+import { denyAll, followScreen, onlyMilo, reloadOnCrash } from "./windowCare";
 import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./jobs";
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
@@ -117,7 +119,7 @@ import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
-import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
+import { account, ensureAccount, onOtherStudent, settleAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
@@ -151,6 +153,7 @@ if (!app.isPackaged) dotenv.config({ path: path.join(app.getAppPath(), ".env") }
 startTelemetry();
 // One Milo at a time (login item + opening the app = still one frog).
 if (!app.requestSingleInstanceLock()) app.quit();
+else settleAccount(); // before anything reads a file of the student's: whose things are on this Mac (owner.ts)
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
@@ -253,6 +256,13 @@ function createOverlay() {
   }
 
   overlay.on("closed", () => (overlay = null));
+  // his page crashed: clicks go to the apps underneath again (never a dead sheet over the screen), and he comes back
+  reloadOnCrash(overlay, "overlay", () => {
+    overlay?.setIgnoreMouseEvents(true, { forward: true });
+    closeFlux();
+    micLive = false;
+    onMicLive();
+  });
   // the full record also keeps what the main process tells the window (lesson progress, live words, the box)
   if (rec) {
     const wc = overlay.webContents;
@@ -1737,6 +1747,10 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
   };
   if (body) {
     const main = await postToTopic(d.portal, d.course.id, d.topic, { subject: String(q.subject), html: toHtml(body) });
+    if (main === "unsure") {
+      handOff(body);
+      return { ok: false, pasted: true, text: "D2L didn't answer, so I can't tell if your post went up. I opened the discussion: check if it's there first. If it isn't, your post is copied, so paste it (⌘V) and post." };
+    }
     if (!main) {
       handOff(body);
       return { ok: false, pasted: true, text: "I opened the discussion and copied your post. Click “Start a new thread”, paste it (⌘V) and post." };
@@ -1744,14 +1758,15 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
     posted.push(main.postId);
   }
   const failed: string[] = [];
+  let unsure = false; // (D2L never said: it may be there)
   for (const rp of replies) {
     const r = await postToTopic(d.portal, d.course.id, d.topic, { subject: `RE: ${String(q.subject || d.topic.name).slice(0, 140)}`, html: toHtml(rp.body), parentId: rp.parentId });
-    if (r) posted.push(r.postId);
-    else failed.push(rp.to);
+    if (r && r !== "unsure") posted.push(r.postId);
+    else failed.push(rp.to), (unsure ||= r === "unsure");
   }
   if (!posted.length) {
     handOff(replies.map((x) => `Reply to ${x.to}:\n${x.body}`).join("\n\n"));
-    return { ok: false, pasted: true, text: "I opened the discussion and copied your replies. Click Reply under each classmate's post and paste." };
+    return { ok: false, pasted: true, text: unsure ? "D2L didn't answer, so I can't tell if your replies went up. I opened the discussion: check if they're there first. If not, they're copied for you to paste." : "I opened the discussion and copied your replies. Click Reply under each classmate's post and paste." };
   }
   // check it really landed: read the topic back and find each post
   forgetClasses();
@@ -3369,7 +3384,7 @@ ipcMain.handle("milo:research", async (_e, question: string, history?: { q: stri
     if ("error" in r) return tell({ type: "error", text: r.error }), true;
     const text = reportText(r);
     const note = addNote({ title: r.title, course: klass?.name ?? "", body: text });
-    const saved = allNotes().some((n) => n.id === note.id);
+    const saved = !!note;
     if (how.chrome) for (const s of r.sources.filter((x) => x.opened).slice(0, 3)) if (!mine.signal.aborted) await openUrl(s.url).catch(() => {});
     if (mine.signal.aborted) return true;
     tell({ type: "done", answer: r.lead, top: r.sources[0]?.url ?? null, live: true, report: { text, course: klass?.name ?? "", saved, sources: r.sources.length, opened: r.opened } });
@@ -3572,13 +3587,7 @@ ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => {
 // being closed never blanks them: Home shows what it last knew and fills in fresh numbers when D2L answers.
 type HomeGrade = { name: string; grade: number | null };
 const gradeFile = () => path.join(app.getPath("userData"), "home-grades.json");
-let gradeCache: { at: number; portal: string; list: HomeGrade[] } | null = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(gradeFile(), "utf8"));
-  } catch {
-    return null;
-  }
-})();
+let gradeCache = readSafe<{ at: number; portal: string; list: HomeGrade[] }>(gradeFile);
 ipcMain.handle("milo:home-grades", async (_e, portal: string, fresh?: boolean) => {
   const p = String(portal ?? "");
   if (!p) return [];
@@ -3597,7 +3606,7 @@ ipcMain.handle("milo:home-grades", async (_e, portal: string, fresh?: boolean) =
     if (list.some((x) => x.grade != null) || !last.length) {
       gradeCache = { at: Date.now(), portal: p, list };
       try {
-        fs.writeFileSync(gradeFile(), JSON.stringify(gradeCache));
+        writeSafe(gradeFile(), JSON.stringify(gradeCache));
       } catch {
         /* not fatal */
       }
@@ -3901,9 +3910,15 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
 /** Screen Recording only takes effect after a restart. */
 ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
+  restartMilo();
+});
+const restartMilo = () => {
+  if (updateReady()) return installUpdate(); // (it opens the new one itself)
   app.relaunch();
   app.quit(); // the normal capped quit (quit.ts): mic closed, voice freed, gone within 3s, then the new copy starts
-});
+};
+// Someone else signed in on this Mac: start again with their own things (after a moment, so the answer is seen)
+onOtherStudent(() => setTimeout(restartMilo, 2500));
 
 ipcMain.handle("milo:mic-access", async () => {
   if (smokeOn()) return smokeFakeMic(); // smoke test: never ask macOS; the mic is Chromium's fake device
@@ -3917,30 +3932,25 @@ ipcMain.handle("milo:tts", (_e, text: string, urgent?: boolean, around?: { previ
 ipcMain.handle("milo:account", () => account());
 ipcMain.handle("milo:account-ensure", async () => (await ensureAccount().catch(() => false)) && account().signedIn);
 ipcMain.handle("milo:account-send", (_e, email: string) => sendCode(email));
-ipcMain.handle("milo:account-verify", async (_e, email: string, code: string) => {
-  const r = await verifyCode(email, code);
-  if (r.ok) {
-    const id = userId();
-    if (id) identify(id, account().email);
-    await syncMemories();
-  }
-  return r;
+ipcMain.handle("milo:account-verify", (_e, email: string, code: string) => {
+  return verifyCode(email, code); // (onAccountChange below does the rest)
 });
 ipcMain.handle("milo:account-signout", () => {
   signOut();
   forgetClassContext();
   drafts.clear();
   track("sign_out");
+  toOverlay("milo:account-changed", undefined);
   return account();
 });
-// Signed in from the browser link: catch up and tell the window.
-onAccountChange(async () => {
+// Signed in (by link or code), a guest account made, or a sign-in that ran out: catch up and tell both windows.
+onAccountChange(() => {
   forgetClassContext(); // maybe someone else on this Mac now
   drafts.clear();
   const id = userId();
   if (id) identify(id, account().email);
-  await syncMemories();
-  overlay?.webContents.send("milo:account-changed");
+  toOverlay("milo:account-changed", undefined);
+  void syncMemories().catch(() => {});
 });
 // ---------- lock-in mode ----------
 ipcMain.handle("milo:focus-start", (_e, minutes: number) => {
@@ -4046,6 +4056,14 @@ app.on("web-contents-created", (_e, contents) => {
   }
 });
 
+// He opened Milo again (Finder, Spotlight, the Dock): show him Aevos. (Not for the opening that starts Milo.)
+let upSince = 0;
+const openedAgain = () => void (upSince && Date.now() - upSince > 3000 && openHome(isDev));
+app.on("activate", openedAgain);
+app.on("second-instance", openedAgain);
+// Every session but Milo's own (the web pages he shows) gets nothing: set before a page can ask.
+app.on("session-created", (ses) => denyAll(ses));
+
 app.whenReady().then(() => {
   sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
   saveDir(app.getPath("userData"));
@@ -4069,9 +4087,11 @@ app.whenReady().then(() => {
   if (process.platform === "darwin") app.dock?.hide();
   if (!smokeOn()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
   // Let Milo's window use the microphone.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "media"));
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "media");
+  onlyMilo(session.defaultSession, () => [overlay?.webContents, homeWin()?.webContents]);
+  denyAll(session.fromPartition("persist:milo-research")); // (the research panel and D2L)
   createOverlay();
+  followScreen(screen, () => overlay);
+  upSince = Date.now();
   if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)
@@ -4115,7 +4135,10 @@ app.whenReady().then(() => {
   // Mic off / on from anywhere (push-to-mute): stops listening at once, even mid-sentence.
   globalShortcut.register(MIC_KEY, () => overlay?.webContents.send("milo:mic-toggle"));
   // Cmd+Q quits Milo whenever one of his windows is in front (he has no Dock icon, so this menu is never shown).
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" },
+    // (Aevos only: closing the see-through window would take Milo off the screen)
+    { label: "Window", submenu: [{ label: "Close Window", accelerator: "CommandOrControl+W", click: () => void (homeWin()?.isFocused() && homeWin()!.close()) }] },
+  ]));
   // The magic button: Milo looks at your screen and teaches whatever you're stuck on.
   globalShortcut.register("CommandOrControl+Shift+Y", () => {
     overlay?.webContents.send("milo:teach-screen");

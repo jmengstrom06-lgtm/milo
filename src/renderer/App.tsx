@@ -994,6 +994,15 @@ export default function App() {
     });
   }, []);
 
+  // Another screen or resolution (windowCare.ts sizes this window to it): he is never left off the edge.
+  useEffect(() => {
+    const fit = () => {
+      const p = posRef.current;
+      if (clamp(p.x, MARGIN, window.innerWidth - MILO_W - MARGIN) !== p.x || clamp(p.y, MARGIN, window.innerHeight - MILO_H - 4) !== p.y) void moveTo(p, "zip");
+    };
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [moveTo]);
   // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
   const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   showing.current = !!(lesson || busy || working || researchQ || kitApp || cardUp || sweep);

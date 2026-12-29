@@ -24,7 +24,9 @@ export default function AccountChip() {
     window.milo.account().then(setAcct).catch(() => {});
     // Clicking Log In in the email signs Milo in from the browser.
     return window.milo.onAccountChange(async () => {
-      setAcct(await window.milo.account());
+      const now = await window.milo.account();
+      setAcct(now);
+      if (!now.signedIn || !now.email) return; // (signed out, or a guest account made quietly)
       setStep("email");
       setCode("");
       setMsg("You're signed in.");
