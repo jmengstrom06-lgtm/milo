@@ -85,3 +85,26 @@ export function markUnknown(text: string, unknown: Found[]): string {
   for (const e of ends) t = `${t.slice(0, e)} ${CHECK_NOTE}${t.slice(e)}`;
   return t;
 }
+
+type WebSource = { title: string; author?: string; site?: string; date?: string };
+/** The names a web source can go by in the text: its people, its office (and the office's letters), its site, its title. */
+function namesOf(s: WebSource): string[] {
+  const people = (s.author ?? "").replace(/\s*\([^)]*\)/g, "").split(/\s*;\s*/).filter(Boolean).map((a) => (/^[^,]+, [^,]+$/.test(a) ? a.split(", ").reverse().join(" ") : a));
+  const site = (s.site ?? "").replace(/\s*\([^)]*\)/g, "").replace(/^www\./, "").replace(/\.(?:com|org|gov|edu|net)$/i, "").trim();
+  const letters = [...people, site].flatMap((x) => { const l = (x.match(/\b\p{Lu}/gu) ?? []).join(""); return x.split(/\s+/).length > 2 && l.length > 1 ? [l, ...(l.length > 3 ? [l.slice(0, -1)] : [])] : []; }); // (CDC leaves out the P)
+  return [...people, site, ...letters].filter(Boolean);
+}
+/** A paper on web pages: which of its sources the text uses, and which citations match none. Generous, as above: a source goes
+ *  only when no name of it is anywhere in the text. (pure) */
+export function webCites(texts: string[], sources: WebSource[], style: "MLA" | "APA" | "Chicago"): { cited: boolean[]; unknown: Found[] } {
+  const all = norm(texts.join("\n")), raw = texts.join("\n"), year = (s: WebSource) => Number(/\b(?:1[5-9]|20)\d{2}\b/.exec(s.date ?? "")?.[0]) || undefined;
+  const has = (w: string, exact: boolean) => new RegExp(`(?<!\\p{L})${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "u").test(exact ? raw : all);
+  const cited = sources.map((s) => {
+    const short = s.title.split(/[:?.]/)[0].split(/\s+/).slice(0, 3).join(" ");
+    return (short.length > 5 && has(norm(short), false)) || namesOf(s).some((n) => (/^\p{Lu}+$/u.test(n) ? has(n, true) : has(norm(n), false) || has(lastOf(n), true)));
+  });
+  const srcs = sources.map((s) => ({ authors: [...namesOf(s), s.title.split(/[:?.]/)[0]], year: year(s) }));
+  // (a page with no date is cited with the year they gave it: its name is enough)
+  const unknown = checkCitations(texts, srcs, style === "MLA" ? "MLA" : "APA").unknown.filter((f) => !srcs.some((s) => !s.year && s.authors.some((a) => norm(lastOf(a)) === f.name)));
+  return { cited, unknown };
+}

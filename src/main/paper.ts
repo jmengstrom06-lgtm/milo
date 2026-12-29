@@ -3,6 +3,7 @@
 
 import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
+import { markUnknown, webCites } from "./citeCheck";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
 import { docsBatch, docsNew } from "./google";
@@ -161,7 +162,8 @@ export async function writePaper(ask: PaperAsk, opts: { course?: string; name?: 
 
   // The doc opens now; the paper appears in it section by section.
   const doc = opts.here ? { id: "", url: "" } : await docsNew(p.title);
-  const kept: Para[] = [], cites = sources.map(({ notes: _n, ...s }) => s);
+  const kept: Para[] = [], cites = sources.map(({ notes: _n, ...s }) => s), said: string[] = [];
+  let missing = 0, failed = 0, why: unknown;
   let at = 1;
   const add = async (paras: Para[]) => {
     if (opts.here) return void kept.push(...paras);
@@ -189,7 +191,7 @@ export async function writePaper(ask: PaperAsk, opts: { course?: string; name?: 
     if (entries.length) await add([{ text: ask.style === "APA" ? "References" : "Works Cited", role: "cited_title" }, ...entries.map((text) => ({ text, role: "cited" as const }))]);
     bb("paper", "outline_done", { sections: p.sections.length, sources: sources.length });
     emit({ stage: "done", text: "Done", url: doc.url });
-    return { url: doc.url, title: p.title, words: 0, sources: sources.length, thesis: p.thesis, outline: true, paras: kept, cites };
+    return { url: doc.url, title: p.title, words: 0, sources: sources.length, thesis: p.thesis, outline: true, paras: kept, cites, missing: 0 };
   }
 
   let body = "";
@@ -198,21 +200,41 @@ export async function writePaper(ask: PaperAsk, opts: { course?: string; name?: 
     if (opts.aborted?.()) break;
     emit({ stage: "writing", text: `Writing part ${i + 1} of ${p.sections.length}: ${p.sections[i].heading}`, url: doc.url, step: i + 1, of: p.sections.length });
     bb("paper", "stage", { stage: "section", n: i + 1 });
-    const text = await limit(writeSection(ask, p, i, sources, body), 150, `Writing part ${i + 1}`);
+    let text = "";
+    try {
+      // (two in a row that wouldn't come: the rest won't either)
+      if (failed < 2) text = await limit(writeSection(ask, p, i, sources, body), 150, `Writing part ${i + 1}`);
+      failed = failed < 2 ? 0 : failed;
+    } catch (e) {
+      if (!opts.here || opts.aborted?.()) throw e;
+      (failed++, (why = e));
+      bb("paper", "section_failed", { n: i + 1, error: (e as Error).message.slice(0, 120) });
+    }
+    if (!text) {
+      // what is written stays, and the hole is where they can see it
+      missing++;
+      if (missing === p.sections.length) throw why; // (nothing at all was written)
+      await add([{ text: `[MILO DIDN'T WRITE: ${p.sections[i].heading.replace(/[[\]\n]/g, " ").slice(0, 120)}]`, role: "body" }]);
+      continue;
+    }
     body += `\n\n${text}`;
+    said.push(text);
+    if (sources.length) text = markUnknown(text, webCites([text], sources, ask.style).unknown);
     const paras: Para[] = text.split(/\n\s*\n/).map((x) => ({ text: x, role: "body" as const }));
     const skipHeading = i === 0 || /^(introduction|conclusion)$/i.test(p.sections[i].heading);
     await add(withHeadings && !skipHeading ? [{ text: p.sections[i].heading, role: "heading" }, ...paras] : paras);
   }
 
   emit({ stage: "citing", text: ask.style === "APA" ? "Adding References…" : "Adding Works Cited…", url: doc.url });
-  const entries = citeList(sources, ask.style);
+  // only what the paper really uses goes on the list
+  const used = webCites(said, sources, ask.style).cited, listed = cites.filter((_, i) => used[i]);
+  const entries = citeList(listed, ask.style);
   bb("paper", "cited", { entries: entries.length });
   if (entries.length) await add([{ text: ask.style === "APA" ? "References" : ask.style === "Chicago" ? "Bibliography" : "Works Cited", role: "cited_title" }, ...entries.map((text) => ({ text, role: "cited" as const }))]);
 
   const words = countWords(body);
   bb("paper", "done", { words, target: ask.words, sources: sources.length, sections: p.sections.length, seconds: Math.round((Date.now() - t0) / 1000), style: ask.style });
-  lastPaper = { url: doc.url, words, sources: sources.length, target: ask.words };
+  lastPaper = { url: doc.url, words, sources: listed.length, target: ask.words };
   emit({ stage: "done", text: "Done", url: doc.url });
-  return { url: doc.url, title: p.title, words, sources: sources.length, thesis: p.thesis, outline: false, paras: kept, cites };
+  return { url: doc.url, title: p.title, words, sources: opts.here ? sources.length : listed.length, thesis: p.thesis, outline: false, paras: kept, cites: listed, missing };
 }
