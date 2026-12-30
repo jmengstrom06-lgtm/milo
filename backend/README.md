@@ -16,5 +16,7 @@ Copies of what's deployed, so changes are reviewed like the app.
   Still open: what goes to Deepgram straight from the Mac (`deepgram-token`) has only the daily count of passes; an email account
   that is deleted, or a second email, starts a new month.
 - `milo-auth/` – email sign-in hand-off. Copied from live on Nov 30 2026.
+- `milo-account/` – "Delete my account" (JWT on). Migration `20270101000000_phone.sql` first, then deploy the folder (two files). The
+  steps and their order are in `accountCore.ts` (tests/accountDelete.test.ts).
 
-The test copy ("milo-test", ref vtzzoadknvgwgqbnwxkm) runs these same four functions. See `docs/supabase-test-copy.md`.
+The test copy ("milo-test", ref vtzzoadknvgwgqbnwxkm) runs these same functions. See `docs/supabase-test-copy.md`.
