@@ -50,7 +50,7 @@ jobs:
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
-        run: node tools/sync-live.mjs
+        run: node tools/sync-live.mjs && node tools/sync-live-full.mjs
   rooms:
     if: inputs.bench == 'rooms'
     runs-on: ubuntu-latest
