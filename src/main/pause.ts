@@ -28,6 +28,9 @@ function save() {
     bb("pause", "save_failed", { error: (e as Error).message });
   }
 }
+let onChange: (on: boolean) => void = () => {};
+/** He was paused, or turned back on (phoneIpc.ts). */
+export const onPauseChange = (fn: (on: boolean) => void) => void (onChange = fn);
 function broadcast() {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:pause", state);
 }
@@ -53,6 +56,7 @@ export function setPause(on: boolean, minutes?: number, onPause?: () => void): P
   bb("pause", on ? "on" : "off", { minutes: minutes ?? null });
   if (on) onPause?.();
   broadcast();
+  onChange(on);
   return state;
 }
 

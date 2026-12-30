@@ -1,6 +1,7 @@
 // Which Supabase project Milo talks to. Pure logic (no Electron), so tests and tools can use it too.
 //
 // Production (no test flags): MILO_SUPABASE_URL if set, else the live project. Unchanged from before.
+// MILO_DEV_TEST=1 (`npm run dev:test`): always the TEST copy, whatever else is set.
 // Test runs (MILO_TEST, MILO_SMOKE, MILO_EVAL, MILO_TEST_JOBS, MILO_TEST_COMPUTER, vitest, NODE_ENV=test):
 //   the URL must be the TEST copy ("milo-test"). It comes only from env:
 //     MILO_SUPABASE_URL, else MILO_SUPABASE_TEST_URL, else https://<MILO_SUPABASE_TEST_REF>.supabase.co.
@@ -12,6 +13,9 @@ export const LIVE_URL = `https://${LIVE_REF}.supabase.co`;
 /** Public by design: it can only do what row-level security allows a signed-in student to do. */
 export const LIVE_ANON =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNTA5MjUsImV4cCI6MjExMDYyNjkyNX0.mC3xaAR52KxW918DscQq8zY7kiDiY_LXjgkjFDsgxNU";
+/** The test copy ("milo-test"). Its key is public by design too. */
+export const TEST_URL = "https://vtzzoadknvgwgqbnwxkm.supabase.co";
+export const TEST_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwODc2MTAsImV4cCI6MjExMTY2MzYxMH0.y8kleIy6bhUg25Ydg5RwYSLCspbat8oBffPrrAA2bvE";
 /** Test runs with no test project configured go here: the .invalid name never resolves (RFC 2606). */
 export const NO_TEST_PROJECT_URL = "https://milo-supabase-test-not-set.invalid";
 
@@ -68,7 +72,12 @@ export function refFromKey(key: string): string | null {
 
 const mentionsLive = (s: string) => s.toLowerCase().includes(LIVE_REF);
 
+/** `npm run dev:test`: the whole app on the test copy (devTest.ts). */
+export const onTestServer = (env: Env = process.env): boolean => val(env, "MILO_DEV_TEST") === "1" && !isTestRun(env);
+
 export function resolveSupabaseTarget(env: Env = process.env): SupabaseTarget {
+  // (nothing in the environment or a .env file can point it anywhere else)
+  if (onTestServer(env)) return { mode: "test", url: TEST_URL, anon: TEST_ANON, ref: refFromUrl(TEST_URL), offline: false };
   if (!isTestRun(env)) {
     const url = val(env, "MILO_SUPABASE_URL") || LIVE_URL;
     return { mode: "production", url, anon: val(env, "MILO_SUPABASE_ANON") || LIVE_ANON, ref: refFromUrl(url), offline: false };

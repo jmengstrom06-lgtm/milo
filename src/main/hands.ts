@@ -9,9 +9,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { native } from "./native";
 
+let at = 0, moving = 0;
+/** When Milo himself last moved the mouse or typed. Anything later was the student. */
+export const milosHands = () => (moving ? Date.now() : at);
+const hand = <T>(p: Promise<T>): Promise<T> => (moving++, p.finally(() => (moving--, (at = Date.now()))));
 /** Try the native helper. true = done, false = not available (use osascript). Throws on a real error. */
 async function viaNative(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<boolean> {
-  const r = await native(cmd, args, timeoutMs);
+  const r = await hand(native(cmd, args, timeoutMs));
   if (!r) return false;
   if (r.ok) return true;
   if (r.error === "accessibility") throw new Error(ACCESSIBILITY_HELP);
@@ -19,12 +23,13 @@ async function viaNative(cmd: string, args: Record<string, unknown>, timeoutMs?:
 }
 
 function run(cmd: string, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
+  const doing = new Promise<string>((resolve, reject) => {
     execFile(cmd, args, { timeout: 15000 }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout.trim());
     });
   });
+  return /keystroke|key code|CGEventPost|click at/.test(args.join(" ")) ? hand(doing) : doing;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

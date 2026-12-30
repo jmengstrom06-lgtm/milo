@@ -482,6 +482,11 @@ declare global {
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;
       };
       /** the homework Milo brought home (src/main/work.ts): saved on this Mac, and in the student's account (src/main/workSync.ts) */
+      /** "Delete my account", with the words they typed. */
+      accountDelete: (words: string) => Promise<{ ok: boolean; text: string }>;
+      /** The student's iPhone (src/main/phoneIpc.ts): the code, what it sent, how it goes. */
+      phone: (a: { do: "said" | "connect" | "cancel" | "off" | "take" } | { do: "ready"; id: string; ok: true | string } | { do: "say"; id: string; says: import("../main/phoneJobs").SaysBody; onScreen: boolean } | { do: "stop"; id: string }) => Promise<{ said: import("../main/phoneLink").PhoneSaid; start?: { id: string; body: import("../main/phoneJobs").StartBody } }>;
+      onPhone: (cb: (a: { do: "start" } | { do: "now"; said: import("../main/phoneLink").PhoneSaid } | { do: "answer"; id: string; to: string; text: string } | { do: "stop"; id: string } | { do: "hold"; id: string; text: string }) => void) => () => void;
       /** What is due besides what the school says: typed dates, ticks, and what another Mac read (src/main/dueStore.ts). */
       due: {
         do: (a: { do: "list" } | { do: "add"; typed: { title: string; classId: string | null; due: string; allDay: boolean; kind?: string } } | { do: "edit"; id: string; typed: { title?: string; classId?: string | null; due?: string; allDay?: boolean } } | { do: "drop"; id: string } | { do: "tick"; key: string; done: boolean }) => Promise<{ ok: boolean; said: import("../main/dueStore").DueSaid }>;

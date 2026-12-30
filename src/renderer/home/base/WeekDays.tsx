@@ -40,7 +40,7 @@ export default function WeekDays({ due, trouble, pending, now, classes, choice, 
           <div>
             <small>Do this first</small>
             <h2>{lead.title}</h2>
-            <p>{lead.course}. {Date.parse(lead.due_iso!) < now ? "Past due" : `Due ${dueWords(lead.due_iso!, now)}`}.</p>
+            <p>{lead.course ? `${lead.course}. ` : ""}{Date.parse(lead.due_iso!) < now ? "Past due" : `Due ${dueWords(lead.due_iso!, now)}`}.</p>
           </div>
           <button className="bx-go" aria-expanded={pick === key(lead)} onClick={() => press(lead)}>{onlyTeach(lead) ? "Get ready" : "Start"}<Icon k="next" size={15} w={2.2} /></button>
         </section>

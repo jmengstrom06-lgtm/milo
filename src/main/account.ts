@@ -8,7 +8,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { isSomeoneElse, othersHere, ownedBy, ownerIn, putAway, settleOwner, takeOver, type Who } from "./owner";
 import { readSafe, writeSafe } from "./safeFile";
-import { resolveSupabaseTarget } from "./supabaseTarget";
+import { onTestServer, resolveSupabaseTarget } from "./supabaseTarget";
 import { noteMonth } from "./monthLimit";
 
 // Which project: live for students, the test copy in any test run (throws if a test run points at live).
@@ -49,7 +49,7 @@ function save() {
 
 // ---- whose things are on this Mac (owner.ts) ----
 // (a test run signs in to the test copy: it never says whose the things here are, and never moves them)
-const OWNED = TARGET.mode !== "test";
+const OWNED = TARGET.mode !== "test" || onTestServer(); // (`npm run dev:test` has a folder of its own, and works there like the real one)
 const dir = () => app.getPath("userData");
 const whoIs = (s: Session): Who => ({ id: s.user_id, guest: !!s.guest || !s.email });
 /** First thing at startup, before any file of the student's is read. False: someone's things could not be put away or brought
@@ -356,11 +356,11 @@ export function ensureAccount(): Promise<boolean> {
 
 /** They pressed Sign out. Their things are put away first, whole, which takes a restart (owner.ts). False: this Mac couldn't
  *  write that down (it may be full), and they are still signed in. */
-export function signOut(): boolean {
+export function signOut(/** the account is deleted: what is here goes too, instead of being put away */ forget = false): boolean {
   load();
   let away = false;
   try {
-    away = OWNED && !!session && putAway(dir(), whoIs(session));
+    away = OWNED && !!session && putAway(dir(), whoIs(session), forget);
   } catch (e) {
     bb("account", "put_away_failed", { error: (e as Error).message });
     return false;
@@ -371,6 +371,21 @@ export function signOut(): boolean {
   if (away) onSwitch();
   return true;
 }
+/** Delete the account, on the server (backend/milo-account), and then what is on this Mac. Nothing is taken away here until the
+ *  server says it is done; when it isn't, it says why, and asking again goes on where it stopped. */
+export async function deleteAccount(confirm: string, before: () => Promise<void>): Promise<{ ok: boolean; text: string }> {
+  const token = await accessToken().catch(() => null);
+  if (!token || !session || session.guest || !session.email) return { ok: false, text: session ? "There is no account to delete: you're not signed in with an email." : noPassText() };
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-account`, { method: "POST", signal: AbortSignal.timeout(170_000), headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" }, body: JSON.stringify({ do: "delete", confirm }) }).catch(() => null);
+  const r = (await res?.json().catch(() => null)) as { ok?: boolean; text?: string } | null;
+  if (!res || !r) return { ok: false, text: "I couldn't reach Aevos's server, so I don't know if it's done. Check your internet and try again." };
+  if (!r.ok) return { ok: false, text: r.text || "That didn't work. Try again in a minute." };
+  await before().catch(() => {});
+  bb("account", "deleted", {});
+  if (signOut(true)) return { ok: true, text: "Your account is deleted. Aevos is starting fresh." };
+  dropSession();
+  return { ok: true, text: "Your account is deleted. I couldn't clear everything on this Mac: it may be full." };
+}
 function dropSession() {
   session = null;
   lapsed = "";
@@ -379,9 +394,9 @@ function dropSession() {
 
 /** again: the email of an account whose sign-in ran out ("sign in again"). restarting: signed out or in as someone else, and
  *  about to start again. others: another student's things are kept on this Mac. */
-export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string; restarting?: true; others?: true } {
+export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string; restarting?: true; others?: true; /** `npm run dev:test` */ test?: true } {
   load();
-  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}), ...(leaving ? { restarting: true as const } : {}), ...(OWNED && othersHere(dir()) ? { others: true as const } : {}) };
+  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}), ...(leaving ? { restarting: true as const } : {}), ...(OWNED && othersHere(dir()) ? { others: true as const } : {}), ...(onTestServer() ? { test: true as const } : {}) };
 }
 /** Why Milo has no pass to his server right now, in words for the student. */
 export function noPassText(): string {
