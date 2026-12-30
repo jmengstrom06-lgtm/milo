@@ -20,7 +20,7 @@ describe.runIf(!!pgBin())("saved homework on every device", () => {
       who: () => ({ id: id(n), guest: m.guest }),
       rest: async (p, i) => (m.asked.push(p), await m.during?.(i?.method ?? "GET"), m.online ? restOn(on, () => n)(p, i) : { status: 0, data: null }),
       load: () => (state ? JSON.parse(state) : null), save: (s) => void (state = JSON.stringify(s)),
-      work: { list: () => m.work.list(), take: (p, d) => m.work.take(p, d, joinWork), gone: () => gone, goneOk: (x) => void (gone = gone.filter((g) => !x.includes(g))), most: 200 },
+      work: { list: () => m.work.list(), take: (p, d, j) => m.work.take(p, d, j), gone: () => gone, goneOk: (x) => void (gone = gone.filter((g) => !x.includes(g))), most: 200 },
     });
     return Object.assign(m, { add: (of: string, ...labels: string[]) => m.work.save({ of, title: of, lines: labels.map((l) => ({ label: l, answer: `answer ${l}`, filled: false })) })!.item.id, lines: (x: string) => m.work.list().find((w) => w.id === x)?.lines.map((l) => l.label) ?? null });
   }
@@ -40,6 +40,38 @@ describe.runIf(!!pgBin())("saved homework on every device", () => {
     expect(b.lines(w)!.sort()).toEqual(["1", "2", "3"]);
     const rev = () => pg.sql("select rev from public.sync_items where kind = 'work'"), was = await rev();
     for (let i = 0; i < 3; i++) await b.sync(), await a.sync();
+    expect(await rev()).toBe(was);
+  });
+
+  it("two copies of the same homework: the newest answer of each question, in the order of the questions, whichever comes first", async () => {
+    const line = (label: string, answer: string, at?: number) => ({ label, answer, filled: false, ...(at ? { at } : {}) });
+    const item = (updated: number, ...lines: WorkItem["lines"]): WorkItem => ({ id: "w1", title: "HW", course: "", classId: null, of: "", said: "", at: 1, updated, lines });
+    // the copy changed last has the OLDER answer to Q1
+    const x = item(20, line("Q1", "right", 20), line("Q3", "c", 15)), y = item(30, line("Q1", "first try", 10), line("Q2", "b", 30));
+    for (const j of [joinWork(x, y), joinWork(y, x)]) expect(j.lines.map((l) => `${l.label} ${l.answer}`)).toEqual(["Q1 right", "Q2 b", "Q3 c"]);
+    const j = joinWork(x, y);
+    for (const again of [joinWork(j, x), joinWork(y, j), joinWork(j, j)]) expect(again).toEqual(j);
+    expect(joinWork(item(30, line("Q3", "c")), item(20, line("Q1", "a"), line("Q2", "b"), line("Q10", "d"))).lines.map((l) => l.label)).toEqual(["Q1", "Q2", "Q3", "Q10"]);
+    // from before lines had a time: the homework's own
+    expect(joinWork(item(20, line("Q1", "old")), item(30, line("Q1", "new"))).lines[0].answer).toBe("new");
+    expect(joinWork(item(20, line("Q1", "old")), item(30, line("Q1", "older still", 5), line("Q2", "b", 30))).lines[0].answer).toBe("old");
+    // taken out on the newer copy, after both had it: stays out. Answered again elsewhere since: stays
+    const base = { u: 20, l: { Q1: 10, Q2: 10 } }, had = item(20, line("Q1", "a", 10), line("Q2", "b", 10)), less = item(30, line("Q1", "a", 10));
+    for (const k of [joinWork(had, less, base), joinWork(less, had, base)]) expect(k.lines.map((l) => l.label)).toEqual(["Q1"]);
+    expect(joinWork(item(25, line("Q1", "a", 10), line("Q2", "again", 25)), less, base).lines.map((l) => l.label)).toEqual(["Q1", "Q2"]);
+  });
+
+  it("a line taken out on one device is gone on the other, also when that one adds something meanwhile", async () => {
+    const a = mac(), b = mac(), w = a.add("hw4", "1", "2");
+    await a.sync(), await b.sync();
+    a.work.take([], [w], joinWork);
+    a.work.take([{ ...b.work.list()[0], updated: (clock += 1000), lines: b.work.list()[0].lines.slice(0, 1) }], [], joinWork);
+    b.work.list()[0].of = "hw4";
+    b.add("hw4", "3");
+    await a.sync(), await b.sync(), await a.sync(), await b.sync();
+    expect([a.lines(w), b.lines(w)]).toEqual([["1", "3"], ["1", "3"]]);
+    const rev = () => pg.sql("select rev from public.sync_items where kind = 'work'"), was = await rev();
+    await a.sync(), await b.sync();
     expect(await rev()).toBe(was);
   });
 

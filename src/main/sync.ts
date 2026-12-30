@@ -14,7 +14,7 @@ import { makeFileSync } from "./chatFileSync";
 import { askFrom, makeChatSync, type ChatAsk, type ChatSay } from "./chatSync";
 import { readSafe, writeSafe } from "./safeFile";
 import { MAX_ITEMS, onWorkChange, work, workGone, workGoneOk } from "./work";
-import { joinWork, makeWorkSync } from "./workSync";
+import { makeWorkSync } from "./workSync";
 import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
 
 type Kind = "library" | "classes" | "gameplan";
@@ -22,9 +22,9 @@ type Remote = { item_id: string; updated: number | string; deleted: boolean; dat
 
 const q = (id: string) => `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
-/** Papers and slides too big for a server that hasn't been brought up to date: tried once each as they are, by themselves, so
- *  they never hold up the rest. */
-const tooBig = new Set<string>();
+/** What the server wouldn't take (no room, or too big for it): tried once by itself, and again only when it changes, something was
+ *  deleted, or at the next start. So it never holds up the rest, and isn't sent every 5 minutes for nothing. */
+const tooBig = new Set<string>(), PUT = "sync_items?on_conflict=user_id,kind,item_id";
 /** Push what's newer here, pull what's newer there. Returns what came down (or null if offline / signed out). */
 export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] | null> {
   const uid = userId();
@@ -36,25 +36,43 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
 
   // up: anything new or edited here
   const up = local.filter((l) => !there.has(l.id) || l.updated > (there.get(l.id) ?? 0));
-  let batch: unknown[] = [];
+  let batch: { as: string; row: { deleted: boolean } }[] = [];
   let bytes = 0, stuck = false;
   const flush = async () => {
     if (!batch.length) return true;
-    const ok = await rest("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: batch, prefer: "resolution=merge-duplicates,return=minimal" });
+    const l = batch;
     batch = [];
     bytes = 0;
-    return ok !== null;
+    if ((await rest(PUT, { method: "POST", body: l.map((x) => x.row), prefer: "resolution=merge-duplicates,return=minimal" })) !== null) {
+      if (tooBig.size && l.some((x) => x.row.deleted)) tooBig.clear(), roomAgain();
+      return true;
+    }
+    // one of them wasn't taken, and then none is: each by itself. After ten in a row there is no room for the others either
+    let row = 0;
+    for (const x of l) {
+      if (row >= 10 && !x.row.deleted) { tooBig.add(x.as); continue; }
+      const how = await alone(x);
+      if (how === "off") return false;
+      row = how === "no" ? row + 1 : 0;
+    }
+    return true;
+  };
+  const alone = async (x: { as: string; row: unknown }): Promise<"ok" | "no" | "off"> => {
+    const { status } = await restAs(PUT, { method: "POST", body: [x.row], prefer: "resolution=merge-duplicates,return=minimal" });
+    if (status >= 200 && status < 300) return "ok";
+    if (![400, 403, 409, 413, 422].includes(status)) return "off";
+    return tooBig.add(x.as), bb("sync", "refused", { kind, status }), "no";
   };
   for (const l of up) {
     const row = { user_id: uid, kind, item_id: l.id, updated: l.updated, deleted: !!l.deleted, data: l.deleted ? null : (l.data ?? null) };
-    const size = JSON.stringify(row).length, as = `${uid} ${kind} ${l.id} ${l.updated}`;
+    const size = JSON.stringify(row).length, as = `${uid} ${account().guest ? "guest" : ""} ${kind} ${l.id} ${l.updated}`;
     if (tooBig.has(as)) continue;
     if (size > 350_000) {
-      if ((await restAs("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: [row], prefer: "resolution=merge-duplicates,return=minimal" })).status >= 400) tooBig.add(as), bb("sync", "too_big", { kind, size });
+      if ((await alone({ as, row })) === "off") stuck = true;
       continue;
     }
     if (bytes + size > 1_500_000 || batch.length >= 40) if (!(await flush())) stuck = true;
-    batch.push(row);
+    batch.push({ as, row });
     bytes += size;
   }
   if (!(await flush())) stuck = true; // (no room, or no internet: what is new elsewhere still comes down)
@@ -96,13 +114,14 @@ export const chatFileSync = makeFileSync({ who: whoNow, rest: (p, i) => restAs(p
 export const chats = makeChatSync({ ahead: () => clockAhead(), who: whoNow, rest: (p, i) => restAs(p, i), ...note("chat-sync.json"), log: (what, d) => bb("sync", what, d) });
 
 /** Homework Milo brought home. */
-export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("work-sync.json"), log: (what, d) => bb("sync", what, d), work: { list: () => work.list(), take: (put, drop) => work.take(put, drop, joinWork), gone: workGone, goneOk: workGoneOk, most: MAX_ITEMS } });
+export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("work-sync.json"), log: (what, d) => bb("sync", what, d), work: { list: () => work.list(), take: (put, drop, join) => work.take(put, drop, join), gone: workGone, goneOk: workGoneOk, most: MAX_ITEMS } });
 
 /** Their chats first; then, in the background, the files in them. */
-async function syncChats(a: ChatAsk): Promise<ChatSay> {
+export async function syncChats(a: ChatAsk): Promise<ChatSay> {
   const r = await chats.exchange(a);
   if (r.state === "ok" && !r.want.length && !r.down.length && !r.more) void chatFileSync.look(a.files); // (the window and the account have the same chats now)
   if (r.goneOk.length) roomAgain();
+  if (r.state === "guest") return r; // (they have no chats there to delete: Settings asks them to sign in)
   return { ...r, ...(chatFileSync.isFull() || accountFull() ? { full: true as const } : {}) };
 }
 

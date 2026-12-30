@@ -107,13 +107,16 @@ describe("he never says it is better than it is", () => {
   });
 });
 
-describe("the homework file stays on this Mac", () => {
-  it("nothing that syncs or sends knows about it", async () => {
+// (Jake, Dec 29 2026: saved homework follows the student's account. Before that it never left this Mac)
+describe("the homework goes to the student's own account, and nowhere else", () => {
+  it("only the sync knows about it, never without an email, and never the address it came from", async () => {
     const fs = await import("node:fs");
-    for (const f of ["sync", "library", "telemetry", "account"]) expect(fs.readFileSync(`src/main/${f}.ts`, "utf8")).not.toMatch(/work\.json|from "\.\/work"/);
+    for (const f of ["library", "telemetry", "account", "blackbox", "chatSync"]) expect(fs.readFileSync(`src/main/${f}.ts`, "utf8")).not.toMatch(/work\.json|from "\.\/work"/);
+    expect(fs.readFileSync("src/main/workSync.ts", "utf8")).toMatch(/if \(me\.guest\) return "guest";[^]*of: ""|of: ""[^]*if \(me\.guest\) return "guest";/);
     const src = fs.readFileSync("src/main/work.ts", "utf8");
     expect(src).not.toMatch(/fetch\(|supabase|https?:/i);
-    expect(src).toContain("0o600"); // only this user can read it
+    expect(src).toContain("writeSafe(file()"); // only this user can read it (safeFile.ts: 0o600)
+    expect(fs.readFileSync("src/main/safeFile.ts", "utf8")).toContain("mode = 0o600");
   });
 });
 
