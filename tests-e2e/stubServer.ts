@@ -8,8 +8,11 @@
 
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { ACCOUNT_ID, makeAccount } from "./stubAccount";
 
 export const STUB_REPLY = "Smoke check: the stand-in brain hears you loud and clear.";
+
+export const STUB_ASKS = "Smoke check. Should I go on?";
 
 export type Hit = { method: string; path: string; status: number; tool?: string };
 
@@ -84,6 +87,8 @@ export function answer(req: { messages?: unknown; tools?: Tool[]; tool_choice?: 
     const t = tools.find((x) => x.name === forced) ?? tools[0];
     return [{ type: "tool_use", id: "toolu_smoke_tool", name: t.name, input: minimal(t.input_schema) }];
   }
+  // (one line gets a question back, and what they answer to it the known reply)
+  if (/ask me back/i.test(JSON.stringify(Array.isArray(req.messages) ? req.messages.at(-1) : ""))) return [{ type: "text", text: STUB_ASKS }];
   return [{ type: "text", text: STUB_REPLY }];
 }
 
@@ -109,8 +114,8 @@ function sse(res: http.ServerResponse, blocks: Block[], model: string) {
   res.end();
 }
 
-export async function startStub(): Promise<{ url: string; hits: Hit[]; close: () => Promise<void> }> {
-  const hits: Hit[] = [];
+export async function startStub(): Promise<{ url: string; hits: Hit[]; /** a student signed in with an email, once it is `on` */ account: ReturnType<typeof makeAccount>; close: () => Promise<void> }> {
+  const hits: Hit[] = [], account = makeAccount();
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -124,6 +129,9 @@ export async function startStub(): Promise<{ url: string; hits: Hit[]; close: ()
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(data));
       };
+      if (account.on && p === "/auth/v1/token") return json(200, { ...SESSION, user: { id: ACCOUNT_ID, email: "smoke@example.edu", is_anonymous: false } });
+      const kept = account.on && p.startsWith("/rest/v1/") ? account.ask(req.method ?? "GET", url, body, String(req.headers.prefer ?? "")) : null;
+      if (kept) return json(kept.status, kept.data);
       if (p === "/auth/v1/signup" || p === "/auth/v1/token") return json(200, SESSION);
       if (p === "/auth/v1/user") return json(200, USER);
       if (p === "/functions/v1/milo/health") return json(200, { ok: true, anthropic: true });
@@ -159,6 +167,7 @@ export async function startStub(): Promise<{ url: string; hits: Hit[]; close: ()
   return {
     url: `http://127.0.0.1:${port}`,
     hits,
+    account,
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }

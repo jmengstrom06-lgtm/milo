@@ -2057,7 +2057,7 @@ export default function HomeApp() {
               onClass={(id) => (setClassId(id), setView("class"))}
               first={next && next.due_iso ? next : null}
               ahead={[
-                ...laterDue.map((d) => ({ label: `Get ahead on ${d.title}`, hint: new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), due: onlyTeach(d) ? d : undefined, go: () => send(`Start ${d.title} for ${d.course}`) })),
+                ...laterDue.map((d) => ({ label: `Get ahead on ${d.title}`, hint: new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), due: onlyTeach(d) ? d : undefined, go: () => send(`Start ${d.title}${d.course ? ` for ${d.course}` : ""}`) })),
                 { label: "Quiz me on my last lecture", hint: "6 questions", go: () => send("Quiz me on my last lecture") },
                 { label: "Lock in for 25 minutes", hint: "Quiet, no pings", go: () => send("Lock in for 25 minutes") },
               ]}
