@@ -47,7 +47,7 @@ export const examSoon = <T extends { kind?: string; due_iso?: string }>(week: T[
   week.find((d) => { const left = d.kind === "exam" && d.due_iso ? Date.parse(d.due_iso) - now : 0; return left > 0 && left < 36 * 3600e3; });
 
 /** In a chat with files: is this line for Milo himself (the screen, the lecture, a reminder, what's due), and not about a file? */
-export function notAboutFiles(raw: string): boolean {
+export function notAboutFiles(raw: string, /** a file is in the box, about to go along: a due date, a grade or a hand-in is asked of that */ along = false): boolean {
   const t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/^(?:hey |ok(?:ay)? |hi )?milo\b[\s,.!?:-]*/, "").replace(/^(?:please |can you |could you |will you )+/, "").replace(/[\s.!?]+$/, "").trim();
   return (
     !!controlWords(raw) ||
@@ -56,15 +56,16 @@ export function notAboutFiles(raw: string): boolean {
     /^(?:summari[sz]e|cite|explain|quiz me on) (?:this|the) (?:web ?)?page$/.test(t) ||
     /^(?:listen to|record) (?:my |this |the )?(?:lecture|class)\b|^class is over$/.test(t) ||
     /^lock (?:me )?in\b/.test(t) ||
-    /^(?:what's|what is) (?:next|due)(?: (?:today|tomorrow|this week|next week))?$|^(?:fix|plan) my week$/.test(t) ||
+    /^(?:fix|plan) my week$/.test(t) ||
+    (!along && /^(?:what's|what is) (?:next|due)(?: (?:today|tomorrow|this week|next week))?$/.test(t)) ||
     /^remind me (?:to|at|in|on|about|tomorrow|tonight)\b/.test(t) ||
     /^help me connect my school/.test(t) ||
-    /^(?:when's|when is) my (?:next )?(?:exam|quiz|test|midterm|final|class|assignment)\b(?!.* (?:in|on|from) (?:this|the) (?:file|syllabus|pdf|page|slides?)\b)/.test(t) ||
-    /^(?:did i|have i) (?:turn(?:ed)?|hand(?:ed)?|submit(?:ted)?)\b/.test(t) ||
+    (!along && /^(?:when's|when is) my (?:next )?(?:exam|quiz|test|midterm|final|class|assignment)\b(?!.* (?:in|on|from|to) (?:this|the) (?:file|syllabus|pdf|page|slides?)\b|.*\baccording to\b)/.test(t)) ||
+    (!along && /^(?:did i|have i) (?:turn(?:ed)?|hand(?:ed)?|submit(?:ted)?)\b(?!.*\b(?:rubric|prompt|instructions|enough)\b)/.test(t)) ||
     /^open (?:my |up )?(?:d2l|canvas|chrome|safari|gmail|google (?:docs|drive|calendar)|spotify)$/.test(t) ||
     /^(?:start|set) a (?:\d+ minute )?timer\b/.test(t) ||
     // (his grades, his mail and his calendar, unless the line points at the file)
-    (!/\b(?:this|file|pdf|syllabus|document|attached|slides?|it says)\b/.test(t) && (!!parseGradeNow(t) || !!parseForecast(t) || ["draft", "mail", "calendar", "event"].includes(parseGoogle(t)?.do ?? "")))
+    (!along && !/\b(?:this|file|pdf|syllabus|document|attached|slides?|it says)\b/.test(t) && (!!parseGradeNow(t) || !!parseForecast(t) || ["draft", "mail", "calendar", "event"].includes(parseGoogle(t)?.do ?? "")))
   );
 }
 
