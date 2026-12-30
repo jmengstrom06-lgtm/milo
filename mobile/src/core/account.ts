@@ -5,14 +5,14 @@ import { disk } from "../mac/disk";
 import { log } from "../mac/blackbox";
 import { native } from "../mac/native";
 import { secrets } from "../mac/secrets";
-import { account as now, accessToken, backend, ensureAccount, noPassText, OFFLINE, onAccountChange, onOtherStudent, ownerId, sendCode, settleAccount, signInGoesOn, signInLink, signInWaits, signOut, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "../../../src/main/account";
+import { account as now, accessToken, backend, ensureAccount, noPassText, onAccountChange, onOtherStudent, ownerId, sendCode, settleAccount, signInGoesOn, signInLink, signInWaits, signOut, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "../../../src/main/account";
 import { ownerIn, STUDENT_THINGS } from "../../../src/main/owner";
 import { setUserName } from "../../../src/main/brain";
 import { noteUsage, monthNow } from "../../../src/main/monthLimit";
 import { getProfile, setProfile } from "../../../src/main/profile";
 import type { Account, Month, Say } from "./api";
 import { alike, box } from "./box";
-import { close, flush, keys } from "./store";
+import { chats, classes, close, dueBook, flush, keys, library, noteBook } from "./store";
 
 export const account = box<Account>({ state: "none", email: "", name: "" }, alike), consentAt = box(0), month = box<Month | null>(null, alike);
 /** Nothing of theirs may be read: someone's things couldn't be put away at the start. */
@@ -27,13 +27,39 @@ function look(): void {
   month.set(monthNow(userId()));
 }
 export const lookMonth = () => month.set(monthNow(userId()));
-async function restart(): Promise<void> {
+export async function restart(): Promise<void> {
   if (restarting) return;
   restarting = true;
   flush();
   close();
   await disk.settled();
   await native.reload().catch((e) => log("account", "reload_failed", { error: (e as Error).message }));
+}
+
+// ---- "Delete my account", when the app is closed in the middle ----
+// Written down before the server is asked, and again when it said it is done. So the next start knows: done, then this phone is cleared
+// first of all. Asked and no answer seen: the server is asked if the account is still there. It never deletes anything by itself.
+const MARK = "/data/.deleting";
+type Mark = { uid: string; gone: boolean };
+const mark = (): Mark | null => { try { return disk.what(MARK) === "file" ? (JSON.parse(disk.text(MARK)) as Mark) : null; } catch { return null; } };
+const setMark = (m: Mark | null) => { if (m) disk.write(MARK, JSON.stringify(m)); else if (disk.what(MARK)) disk.remove(MARK); };
+/** Is the account that was to be deleted gone? null: can't tell now. */
+async function isGone(): Promise<boolean | null> {
+  const token = await accessToken().catch(() => undefined);
+  if (token === undefined) return null;
+  if (!token) return now().signedIn ? null : true; // (the server took the pass back: there is nobody to renew it for)
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, { signal: AbortSignal.timeout(15_000), headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${token}` } }).catch(() => null);
+  return !r ? null : r.ok ? false : [401, 403, 404].includes(r.status) ? true : null;
+}
+let looking = false, deleting = false;
+async function finishDelete(): Promise<void> {
+  const m = mark();
+  if (!m || m.gone || looking || deleting) return;
+  if ((userId() ?? ownerId()) !== m.uid) return setMark(null);
+  looking = true;
+  const gone = await isGone().finally(() => (looking = false));
+  if (gone === false) setMark(null);
+  if (gone) setMark({ ...m, gone: true }), signOut(true), await wipe();
 }
 
 /** First of all, before anything of the student's is read. */
@@ -44,6 +70,7 @@ export function begin(): void {
     disk.mkdir("/data");
     disk.write("/data/.here", "1");
   }
+  if (mark()?.gone) { secrets.cut("account.json"); clear(); for (const n of ["owner.json", "owner-switch.json", `students/${mark()!.uid}`]) fs.rmSync(`/data/${n}`, { recursive: true, force: true }); setMark(null); } // (closed between the server's yes and the clearing)
   stuck = !settleAccount();
   onOtherStudent(() => void restart());
   onAccountChange(() => { if (now().signedIn) secrets.cut("signin"); look(); });
@@ -53,7 +80,9 @@ export function ready(): void {
   setUserName(keys.get("name") ?? "");
   consentAt.set(Number(keys.get("consent")) || 0);
   look();
-  if (account.get().state === "none" && ownerIn("/data")?.guest) void ensureAccount(); // (a guest whose pass was lost gets a new one: what they made is still here)
+  native.onFront((front) => { if (front) void finishDelete(); });
+  if (mark()) void finishDelete();
+  else if (account.get().state === "none" && ownerIn("/data")?.guest && (chats.get().length || library.get().length || classes.get().length || Object.keys(noteBook.get().notes).length || Object.keys(dueBook.get().mine).length)) void ensureAccount(); // (a guest whose pass was lost gets a new one: what they made is still here. Nothing here: signed out, and it stays that way)
   const w = secrets.get("signin");
   if (w) try { signInGoesOn(JSON.parse(w) as Parameters<typeof signInGoesOn>[0]); } catch { secrets.cut("signin"); }
   native.onLink((url) => {
@@ -73,7 +102,8 @@ export async function guest(): Promise<Say> {
 }
 export async function send(email: string): Promise<Say> {
   const r = await sendCode(email), w = signInWaits();
-  if (r.ok && w) secrets.set("signin", JSON.stringify(w)); // (the app may be closed while they look for the email)
+  // (the app may be closed while they look for the email. A Keychain that won't take it: then the code has to be typed before that)
+  if (r.ok && w) try { secrets.set("signin", JSON.stringify(w)); } catch (e) { log("account", "keychain_failed", { error: (e as Error).message }); }
   return r.ok ? { ok: true } : { ok: false, text: r.text };
 }
 export async function verify(email: string, code: string): Promise<Say> {
@@ -92,34 +122,49 @@ export async function leave(left: () => Promise<string>, bye: () => Promise<void
     if (text) return (askedOut = Date.now()), { ok: false, text };
   }
   askedOut = 0;
+  // a guest's account has no name and no way back in: it is deleted, or it would stay on the server for ever
+  if (st === "guest") { const r = await remove(); if (!r.ok) askedOut = Date.now(); return r; } // (they said yes to it already: trying again tries again)
   await Promise.race([bye().catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   if (!signOut()) return { ok: false, text: "This phone couldn't write that down. It may be full. You're still signed in." };
   await wipe();
   return { ok: true };
 }
 /** This student's things leave the phone. (Another student's, put away here before, stay as they are.) */
-async function wipe(): Promise<void> {
-  close();
+function clear(): void {
   for (const k of ["signin", "phone-link"]) secrets.cut(k);
   for (const n of [...STUDENT_THINGS, "tmp"]) for (const f of (fs.readdirSync("/data") as string[]).filter((x) => x === n || x.startsWith(`${n}.`))) fs.rmSync(`/data/${f}`, { recursive: true, force: true });
+}
+async function wipe(): Promise<void> {
+  close();
+  clear();
   account.set({ state: "none", email: "", name: "" });
   await disk.settled();
   await restart();
 }
-/** Delete my account: the server does it, all of it, and only then does the phone forget them. */
+/** Delete my account, or a guest's nameless one: the server does it, all of it, and only then does the phone forget them. */
 export async function remove(): Promise<Say> {
-  const token = await accessToken().catch(() => null);
-  if (!token) return { ok: false, text: noPassText() };
+  const UNSURE = "I couldn't reach Aevos's server, so I don't know if it's deleted. Nothing on this phone changed. Check your connection and try again.";
+  if (deleting) return { ok: false, text: "It's being deleted. Give it a moment." };
+  deleting = true;
   try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-account`, { method: "POST", signal: AbortSignal.timeout(60_000), headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" }, body: JSON.stringify({ do: "delete", confirm: "delete my account" }) });
+    const token = await accessToken().catch(() => null), uid = userId();
+    if (!token || !uid) return { ok: false, text: noPassText() };
+    setMark({ uid, gone: false });
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-account`, { method: "POST", signal: AbortSignal.timeout(120_000), headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" }, body: JSON.stringify({ do: "delete", confirm: "delete my account" }) }).catch(() => null);
+    if (!res) return { ok: false, text: UNSURE }; // (the mark stays: the next start asks if it is gone)
     const d = (await res.json().catch(() => null)) as { ok?: boolean; text?: string } | null;
-    if (!res.ok || d?.ok !== true) return { ok: false, text: typeof d?.text === "string" ? d.text : "I couldn't delete it just now. Nothing on this phone changed. Try again in a minute." };
-  } catch {
-    return { ok: false, text: OFFLINE };
+    // (401: it was done an earlier time, and the answer got lost)
+    if (!(res.ok && d?.ok === true) && !(res.status === 401 && (await isGone()) === true)) {
+      setMark(null);
+      return { ok: false, text: typeof d?.text === "string" ? d.text : "I couldn't delete it just now. Nothing on this phone changed. Try again in a minute." };
+    }
+    setMark({ uid, gone: true });
+    signOut(true);
+    await wipe();
+    return { ok: true };
+  } finally {
+    deleting = false;
   }
-  signOut();
-  await wipe();
-  return { ok: true };
 }
 /** Where the month stands, asked of the server. */
 export async function askMonth(): Promise<void> {

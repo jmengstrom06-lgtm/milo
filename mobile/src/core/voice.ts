@@ -1,12 +1,13 @@
-// Talking. Speech becomes words by the iPhone itself, on the phone where it can; the sound is never kept and never sent by Aevos.
+// Talking. Speech becomes words on the iPhone itself, or not at all: the sound is never kept and never sent anywhere.
 // He speaks with the phone's own voice.
 import { native } from "../mac/native";
 import type { Core } from "./api";
 const WHY: Record<string, string> = {
   "not-allowed": "Aevos may not use the microphone. Turn it on in the iPhone's Settings, Aevos.", "service-not-allowed": "Speech is turned off on this phone. Turn on Siri or Dictation in the iPhone's Settings.",
-  "no-speech": "I didn't hear anything.", "speech-timeout": "I didn't hear anything.", network: "I need the internet to hear you on this phone.", busy: "The microphone is busy. Try again in a moment.", "audio-capture": "I couldn't use the microphone. Another app may have it.", "language-not-supported": "This phone can't turn English speech into words yet. Turn on Dictation in the iPhone's Settings.",
+  "no-speech": "I didn't hear anything.", "speech-timeout": "I didn't hear anything.", busy: "The microphone is busy. Try again in a moment.", "audio-capture": "I couldn't use the microphone. Another app may have it.", "language-not-supported": "This phone can't turn English speech into words yet. Turn on Dictation in the iPhone's Settings.",
 };
 const NO_MIC = "This phone or browser gives me no microphone here. Type it instead, or use the microphone on the keyboard.";
+export const NOT_HERE = "This iPhone can't turn speech into words by itself. Use the microphone on the keyboard instead.";
 let ear: (() => void) | null = null, said = 0;
 export const voice: Core["voice"] = {
   async listen(on) {
@@ -17,10 +18,11 @@ export const voice: Core["voice"] = {
     const h = native.hearing?.ExpoSpeechRecognitionModule;
     if (!h) return end(NO_MIC), nothing;
     try {
+      // (first of all: a phone that can't do it alone would send the sound to Apple)
+      if (!(await Promise.resolve().then(() => h.supportsOnDeviceRecognition()).catch(() => false))) return end(NOT_HERE), nothing;
       const p = await h.requestPermissionsAsync();
       if (!p.granted) return end(WHY["not-allowed"]), nothing;
       if (over) return nothing;
-      const here = await Promise.resolve().then(() => h.supportsOnDeviceRecognition()).catch(() => false);
       let before = "";
       subs.push(
         h.addListener("result", (e) => { const t = e.results[0]?.transcript ?? ""; if (over || !t) return; on.words(`${before}${t}`.trim(), e.isFinal); if (e.isFinal) before = `${before}${t} `; }),
@@ -28,7 +30,7 @@ export const voice: Core["voice"] = {
         h.addListener("end", () => end()),
       );
       ear = () => { try { h.stop(); } catch { /* it wasn't on */ } setTimeout(() => end(), 1500); };
-      h.start({ lang: "en-US", interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition: here, recordingOptions: { persist: false } });
+      h.start({ lang: "en-US", interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition: true, recordingOptions: { persist: false } });
       return { stop: ear };
     } catch {
       return end(NO_MIC), nothing;

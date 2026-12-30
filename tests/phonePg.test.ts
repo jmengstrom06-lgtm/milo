@@ -138,9 +138,12 @@ describe.runIf(!!pgBin())("Aevos on iPhone, the account", () => {
     a.notes = dropNote(a.notes, "n1", tickClock());
     b.notes = putNote(b.notes, "n1", { title: "Cells", body: "again" }, tickClock());
     await a.syncNotes(), await b.syncNotes(), await a.syncNotes();
-    expect([Object.keys(a.notes.notes), Object.keys(b.notes.notes)]).toEqual([[], []]);
-    expect(await pg.sql("select deleted, data is null from public.sync_items where kind = 'note'")).toBe("t|t");
-    expect(await pg.asUser("a", "with d as (update public.sync_items set deleted = false, data = '{}' where kind = 'note' returning 1) select count(*) from d")).toBe("0");
+    // (the edit that lost is a note of its own, the same one on both; the deleted one stays deleted)
+    const [copy, ...more] = Object.keys(a.notes.notes);
+    expect([more, Object.keys(b.notes.notes), copy === "n1"]).toEqual([[], [copy], false]);
+    expect(b.notes.notes[copy]).toMatchObject({ title: "Cells (from your other device)", body: "older" });
+    expect(await pg.sql("select deleted, data is null from public.sync_items where kind = 'note' and item_id = 'n1'")).toBe("t|t");
+    expect(await pg.asUser("a", "with d as (update public.sync_items set deleted = false, data = '{}' where kind = 'note' and item_id = 'n1' returning 1) select count(*) from d")).toBe("0");
     // one with what a database can't keep in it still goes
     a.notes = putNote(a.notes, "n2", { title: "x\0", body: "half \ud83d" }, tickClock());
     await a.syncNotes(), await b.syncNotes();

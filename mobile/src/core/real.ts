@@ -27,6 +27,8 @@ import { pageOf } from "./page";
 import { remind, reset, setRemind, start as startRemind } from "./remind";
 import { chats, chatOf, className, classes, close, dueAll, dueBook, editChats, flush, keys, library, load, localStore, noteBook, noteList, refresh, serverNow, setDue, setNotes, voice as voiceStore, voiceKept, works } from "./store";
 import { lookToday, study, today } from "./study";
+import { JOB } from "../../../src/main/phoneJobs";
+import { isReview, setReview } from "./review";
 import { beat, changed, chatFileStore, fileRows, look, net, notUpYet, remembered, start as startSync } from "./sync";
 import { voice } from "./voice";
 
@@ -79,11 +81,12 @@ const saved = (l: { id: string }[], want: boolean, id: string): Say => (l.some((
 
 export const real: Core = {
   start: () => (started ??= begin()),
+  demo: { use: () => false, leave: async () => {} },
   keep: { get: (k) => keys.get(`k ${k}`), set: (k, v) => keys.set(`k ${k}`, v, true) },
-  account: { use: who.account.use, setName: who.setName, guest: who.guest, sendCode: who.send, verify: who.verify, useConsent: who.consentAt.use, consent: who.consent, useMonth: who.month.use, signOut: () => who.leave(notUpYet, endLink), remove: who.remove },
+  account: { use: who.account.use, setName: who.setName, guest: who.guest, sendCode: (e) => (isReview(e) ? Promise.resolve(ok) : who.send(e)), verify: async (e, code) => { if (!isReview(e)) return who.verify(e, code); setReview(true); await who.restart(); return ok; }, useConsent: who.consentAt.use, consent: who.consent, useMonth: who.month.use, signOut: () => who.leave(notUpYet, endLink), remove: who.remove },
   net: { use: net.use, syncNow: look },
   chats: {
-    use: chats.use, useLive: (c) => lives.part(`l${c}`, (l) => (c && l[c]) || null), useOffer: (c) => offers.part(`o${c}`, (l) => (c && l[c]) || null),
+    use: chats.use, useLive: (c) => lives.part(`l${c}`, (l) => (c && l[c]) || null), useOffer: (c) => { const files = chats.part(`n${c}`, (l) => Math.min(JOB.files, l.find((x) => x.id === c)?.files?.length ?? 0)); return offers.part(`o${c} ${files}`, (l) => (c && l[c] ? { ...l[c], ...(files ? { files } : {}) } : null)); },
     send, stop, again,
     rename: (id, title) => { const t = title.replace(/\s+/g, " ").trim().slice(0, 200); if (t) editChats((l) => l.map((c) => (c.id === id ? { ...c, title: t } : c))); },
     move: (id, classId) => editChats((l) => l.map((c) => (c.id === id ? { ...c, classId, set: true as const } : c))),
@@ -93,7 +96,7 @@ export const real: Core = {
       editChats((l) => l.filter((c) => c.id !== id));
       const left = new Set(chats.get().flatMap((c) => c.files?.map((f) => f.id) ?? []));
       chatFileStore.drop(gone.filter((f) => !left.has(f)));
-      keys.set(`how ${id}`, null);
+      for (const k of ["how", "add"]) keys.set(`${k} ${id}`, null);
     },
     search: (q) => findChats(chats.get(), q, className).slice(0, 60).map((f) => ({ chat: f.chat, line: `${f.before}${f.hit}${f.after}` })),
     async wrong(chatId, msgId, note) {

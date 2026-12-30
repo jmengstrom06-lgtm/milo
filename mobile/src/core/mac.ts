@@ -4,7 +4,7 @@ import { randomUUID } from "../mac/crypto";
 import { native } from "../mac/native";
 import { secrets } from "../mac/secrets";
 import { restAs } from "../../../src/main/account";
-import { jobLine, jobView, macOn, newJob, withAnswer, withStop, type JobRow, type JobView, type LinkRow } from "../../../src/main/phoneJobs";
+import { jobLine, jobView, macOn, newJob, OVER, startOf, withAnswer, withStop, type JobRow, type JobView, type LinkRow } from "../../../src/main/phoneJobs";
 import { readCode, signLink, type Envelope, type Link } from "../../../src/main/phoneSeal";
 import type { Core, JobNow, MacState, Say } from "./api";
 import { account, userId } from "./account";
@@ -31,9 +31,10 @@ const show = (): void => {
   mac.set({ linked: true, name: row?.mac_name || k.name, on: macOn(row, now), seen: Date.parse(row?.seen_at ?? "") || 0 });
   jobs.set([...rows.values()].flatMap((r): JobNow[] => {
     if (r.link_id !== k.linkId) return [];
-    const v = jobView(k, r, row, now, views.get(r.id)), b = (r.ask?.[0]?.body ?? {}) as { text?: string };
+    const v = jobView(k, r, row, now, views.get(r.id)), b = startOf(k, r);
+    if (!b) return []; // (not something this phone sent)
     views.set(r.id, v);
-    return [{ id: r.id, chatId: r.chat_id, text: String(b.text ?? ""), at: Number(r.ask?.[0]?.at) || Date.parse(r.created_at ?? "") || 0, state: v.state, steps: v.steps, question: v.answered ? null : v.question, end: v.end, line: jobLine(v, macOn(row, now)), stopping: v.stopping, answered: v.answered }];
+    return [{ id: r.id, chatId: r.chat_id, text: b.text, at: Number(r.ask?.[0]?.at) || Date.parse(r.created_at ?? "") || 0, state: v.state, steps: v.steps, question: v.answered ? null : v.question, end: v.end, line: jobLine(v, macOn(row, now)), stopping: v.stopping, answered: v.answered, ...(b.files.length ? { files: b.files.length } : {}) }];
   }).sort((a, b) => b.at - a.at));
 };
 let busy: Promise<void> | null = null;
@@ -59,7 +60,7 @@ export function look(): Promise<void> {
   })().finally(() => (busy = null)));
 }
 /** Their words at the end of a job's list. The server takes it only when it goes on from what is there: else read again. */
-async function tell(id: string, f: (r: JobRow, k: Kept) => Envelope[] | null): Promise<Say> {
+async function tell(id: string, f: (r: JobRow, k: Kept) => Envelope[] | null, /** it can't be added */ else1?: () => Promise<Say>): Promise<Say> {
   const k = kept();
   if (!k) return { ok: false, text: UNLINKED };
   for (let i = 0; i < 4; i++) {
@@ -73,9 +74,18 @@ async function tell(id: string, f: (r: JobRow, k: Kept) => Envelope[] | null): P
     if (!ask) return { ok: true };
     const w = await restAs(`mac_jobs?id=eq.${id}&select=${JOBS}`, { method: "PATCH", body: { ask }, prefer: "return=representation" }), got = good(w) ? first<JobRow>(w.data) : undefined;
     if (got) { rows.set(id, got); show(); return { ok: true }; }
-    if (!good(w) && w.status !== 409) return { ok: false, text: OFF };
+    if (!good(w) && w.status !== 409) return else1 && w.status ? else1() : { ok: false, text: OFF };
   }
-  return { ok: false, text: OFF };
+  return else1 ? else1() : { ok: false, text: OFF };
+}
+/** Their Stop didn't fit in the list (someone filled it up): the job is ended on the account, which the Mac takes for a stop too. The phone
+ *  says "Stopped" only when the Mac signed that (phoneJobs.ts). */
+async function endIt(id: string): Promise<Say> {
+  const w = await restAs(`mac_jobs?id=eq.${id}&select=${JOBS}`, { method: "PATCH", body: { state: "stopped" }, prefer: "return=representation" }), got = good(w) ? first<JobRow>(w.data) : undefined;
+  if (!got) return { ok: false, text: OFF };
+  rows.set(id, got);
+  show();
+  return { ok: true };
 }
 
 export const macCore: Core["mac"] = {
@@ -93,7 +103,12 @@ export const macCore: Core["mac"] = {
     const got = first<LinkRow>(w.data);
     if (!got) return { ok: false, text: "That code is too old or was used already. On your Mac, press Connect for a new one. Both have to be signed in to the same account." };
     claim = null;
-    secrets.set("phone-link", JSON.stringify({ secret: c.secret, linkId: c.linkId, uid: userId()!, name: got.mac_name } satisfies Kept));
+    try {
+      secrets.set("phone-link", JSON.stringify({ secret: c.secret, linkId: c.linkId, uid: userId()!, name: got.mac_name } satisfies Kept));
+    } catch {
+      await restAs(`mac_links?link_id=eq.${c.linkId}&select=link_id`, { method: "PATCH", body: { ended_at: new Date(serverNow()).toISOString() }, prefer: "return=representation" });
+      return { ok: false, text: "This iPhone couldn't keep the key to your Mac safe, so I didn't connect them. Restart the iPhone and try a new code." };
+    }
     row = got;
     (rows = new Map()), (views = new Map());
     show();
@@ -129,7 +144,7 @@ export const macCore: Core["mac"] = {
     return { ok: true };
   },
   answer: (id, to, text) => tell(id, (r, k) => withAnswer(k, r, to, text, serverNow())),
-  stop: (id) => tell(id, (r, k) => (r.ask.some((e) => e.k === "stop") ? null : withStop(k, r, serverNow()))),
+  stop: (id) => tell(id, (r, k) => (r.ask.some((e) => e.k === "stop") ? null : withStop(k, r, serverNow())), () => endIt(id)),
 };
 /** Before signing out. */
 export const endLink = () => macCore.unlink();
@@ -138,6 +153,6 @@ export function start(): void {
   show();
   alsoLook(look);
   // while something runs, or waits for an answer: every 4 seconds, only with the app in front
-  setInterval(() => { if (inFront() && jobs.get().some((j) => !["done", "stopped", "failed", "refused", "late"].includes(j.state))) void look(); }, 4000);
+  setInterval(() => { if (inFront() && jobs.get().some((j) => !OVER.has(j.state) && !OVER.has(rows.get(j.id)?.state ?? ""))) void look(); }, 4000);
   setInterval(show, 30e3); // (a Mac that went quiet is off, also when nothing new comes)
 }

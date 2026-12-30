@@ -20,6 +20,26 @@ export type StudyProgress = {
   of?: number;
 };
 
+type Held = { set: { items: { id: string }[] }; progress?: StudyProgress | null; course?: unknown; /** how often it was started over */ takes?: number };
+const held = (d: unknown): Held | null => { const x = d as Held | null; return x && typeof x === "object" && Array.isArray(x.set?.items) && !x.course ? x : null; };
+const answersOf = (d: Held | null): StudyResult[] => (Array.isArray(d?.progress?.results) ? d.progress.results : []);
+/** What is saved over a set. Answers that were there and aren't any more: it was started over, and that is counted (`takes`), so another
+ *  device's answers from the time before never come back into it. (pure) */
+export function countTakes(cur: unknown, next: unknown): unknown {
+  const a = held(cur), b = held(next);
+  if (!a || !b) return next;
+  const now = answersOf(b), takes = Math.max((a.takes ?? 0) + (answersOf(a).some((r, k) => r && !now[k]) ? 1 : 0), b.takes ?? 0);
+  return takes && takes !== b.takes ? { ...b, takes } : next;
+}
+/** Two devices went on in the same set without internet: the newer copy with the answers only the older one has. null: it has them all,
+ *  or it is another take or another set. (pure) */
+export function joinAnswers(older: unknown, newer: unknown): unknown | null {
+  const a = held(older), b = held(newer), one = answersOf(a), two = answersOf(b);
+  if (!a || !b || !b.progress || (a.takes ?? 0) !== (b.takes ?? 0) || !one.some((r, k) => r && !two[k]) || a.set.items.length !== b.set.items.length || a.set.items.some((x, k) => x?.id !== b.set.items[k]?.id)) return null;
+  const results = b.set.items.map((_, k) => two[k] ?? one[k] ?? null), finished = results.every(Boolean);
+  return { ...b, progress: { ...b.progress, results, lesson: -1, finished, ...(finished ? { of: results.length } : {}) } };
+}
+
 /** `retaught`: how often it was explained another way. */
 export type CourseSection = { title: string; key: string; status: "todo" | "now" | "done"; set: ClassSet | null; progress: StudyProgress | null; retaught: number };
 export type Course = { v: 1; from: { kind: "topic" | "guide"; id: string; title: string }; i: number; sections: CourseSection[] };

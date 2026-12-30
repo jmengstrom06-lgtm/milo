@@ -10,7 +10,7 @@ const OFFER: Record<string, Offer> = { c6: { text: "Do my stats Problem Set 4", 
 const chats = box(CHATS), lives = box<Record<string, Live>>({}), offers = box(OFFER), files = box(FILES), month = box<Month | null>({ percent: 34, level: "ok", resets: "2027-01-01" });
 const account = box<ReturnType<Core["account"]["use"]>>({ state: "in", email: "maya@tcu.edu", name: "Maya" }), consent = box(now), klasses = box(KLASSES), library = box(LIB), works = box(WORK), notes = box(NOTES);
 const dues = box<DueAll>({ items: DUES, read: now - 40 * MIN, from: "Maya's MacBook Air" }), remind = box({ on: false, before: 24, study: false }), net = box({ online: true, synced: now, full: false });
-const macs = box({ linked: true, name: "Maya's MacBook Air", on: true, seen: now }), jobs = box<JobNow[]>([]), memory = box(["Maya is a sophomore.", "She likes a worked example before the rule.", "Her statistics midterm went badly, so go slow there."]);
+const shown = box(false), macs = box({ linked: true, name: "Maya's MacBook Air", on: true, seen: now }), jobs = box<JobNow[]>([]), memory = box(["Maya is a sophomore.", "She likes a worked example before the rule.", "Her statistics midterm went badly, so go slow there."]);
 const voice = box({ on: true, card: ["Short sentences, then one long one.", "Starts with the point.", "Almost never uses adverbs."], samples: [{ id: "v1", title: "Response paper 2", words: 640 }] });
 const today = box<Review[]>([{ classId: "k3", name: "Elementary Statistics", topic: "z-scores", due: now, mastery: 0.42 }, { classId: "k1", name: "Microeconomics", topic: "Elasticity", due: now, mastery: 0.66 }]), shared = box<ReturnType<Core["shared"]["use"]>>(null);
 const stops = new Set<string>();
@@ -18,7 +18,7 @@ const stops = new Set<string>();
 /** Any state at once, for pictures: globalThis.aevosDemo.set({ net: { online: false } }), or ?demo={"net":{"online":false}} on the web. */
 export type DemoState = {
   account?: Partial<ReturnType<typeof account.get>>; net?: Partial<ReturnType<typeof net.get>>; month?: Month | null; consent?: number; mac?: Partial<ReturnType<typeof macs.get>>; remind?: Partial<ReturnType<typeof remind.get>>;
-  jobs?: Partial<JobNow>[]; due?: { read?: number | "old" | "fresh"; from?: string }; live?: Live | null; offer?: Offer | null; shared?: ReturnType<typeof shared.get>; /** a new student: nothing there yet */ empty?: true; /** and everything back */ full?: true;
+  jobs?: Partial<JobNow>[]; due?: { read?: number | "old" | "fresh"; from?: string }; live?: Live | null; offer?: Offer | null; shared?: ReturnType<typeof shared.get>; /** as on the reviewer's phone */ demo?: boolean; /** a new student: nothing there yet */ empty?: true; /** and everything back */ full?: true;
 };
 function set(s: DemoState) {
   if (s.empty || s.full) {
@@ -26,6 +26,7 @@ function set(s: DemoState) {
     chats.set(e ? [] : CHATS); klasses.set(e ? [] : KLASSES); library.set(e ? [] : LIB); works.set(e ? [] : WORK); notes.set(e ? [] : NOTES); today.set(e ? [] : today.get()); memory.set((l) => (e ? [] : l)); jobs.set([]);
     files.set(e ? {} : FILES); offers.set(e ? {} : OFFER); lives.set({}); voice.set((v) => (e ? { on: false, card: [], samples: [] } : v)); dues.set(e ? { items: [], read: 0, from: "" } : { items: DUES, read: now - 40 * MIN, from: "Maya's MacBook Air" });
   }
+  if (s.demo !== undefined) shown.set(s.demo);
   if (s.account) account.set((a) => ({ ...a, ...s.account }));
   if (s.net) net.set((a) => ({ ...a, ...s.net }));
   if (s.month !== undefined) month.set(s.month);
@@ -65,7 +66,7 @@ async function answer(cid: string, text: string): Promise<Say> {
   }
   const stopped = stops.delete(cid);
   if (shown) say(cid, { id: id("x"), role: "milo", text: shown, at: Date.now(), ...(made && !stopped ? { made } : {}) });
-  if (mac && !stopped) offers.set((l) => ({ ...l, [cid]: { text, chatId: cid } }));
+  if (mac && !stopped) offers.set((l) => ({ ...l, [cid]: { text, chatId: cid, ...(files.get()[cid]?.length ? { files: files.get()[cid].length } : {}) } }));
   lives.set(({ [cid]: _l, ...l }) => l);
   return stopped ? { ok: false, text: "Stopped." } : ok;
 }
@@ -103,6 +104,7 @@ export const demo: Core = {
       /* (not on the web, or not JSON) */
     }
   },
+  demo: { use: shown.use, leave: async () => shown.set(false) },
   keep: { get: (k) => kept.get(k) ?? null, set: (k, v) => void (v === null ? kept.delete(k) : kept.set(k, v)) },
   account: {
     use: account.use, setName: (name) => account.set((a) => ({ ...a, name })), useConsent: consent.use, consent: (y) => consent.set(y ? Date.now() : 0), useMonth: month.use,
@@ -153,7 +155,7 @@ export const demo: Core = {
   due: { use: dues.use, add: (d) => dues.set((l) => ({ ...l, items: [...l.items, { key: id("my-"), course: KLASSES.find((k) => k.id === d.classId)?.name ?? "", kind: "assignment", done: false, mine: true, ...d }] })), edit: (k, d) => dues.set((l) => ({ ...l, items: l.items.map((x) => (x.key === k ? { ...x, ...d } : x)) })), done: (k, done) => dues.set((l) => ({ ...l, items: l.items.map((x) => (x.key === k ? { ...x, done } : x)) })), remove: (k) => dues.set((l) => ({ ...l, items: l.items.filter((x) => x.key !== k) })), useRemind: remind.use, setRemind: async (r) => (remind.set(r), ok) },
   mac: {
     use: macs.use, useJobs: jobs.use, link: async (c) => (await wait(900), c.replace(/[^A-Za-z2-7]/g, "").length >= 52 ? (macs.set((m) => ({ ...m, linked: true, on: true, seen: Date.now() })), ok) : { ok: false, text: "That code isn't right. Get a new one on your Mac: Settings, Your iPhone." }), unlink: async () => macs.set((m) => ({ ...m, linked: false, on: false })),
-    start: async (o) => { const j: JobNow = { id: id("j"), chatId: o.chatId, text: o.text, at: Date.now(), state: "waiting", steps: [], question: null, end: "" }; jobs.set((l) => [j, ...l]); offers.set(({ [o.chatId]: _o, ...l }) => l); void runJob(j.id); return ok; },
+    start: async (o) => { const j: JobNow = { id: id("j"), chatId: o.chatId, text: o.text, at: Date.now(), state: "waiting", steps: [], question: null, end: "", ...(o.files ? { files: o.files } : {}) }; jobs.set((l) => [j, ...l]); offers.set(({ [o.chatId]: _o, ...l }) => l); void runJob(j.id); return ok; },
     answer: async (j) => (void endJob(j), ok), stop: async (j) => (job(j, (x) => ({ ...x, state: "stopped", question: null, end: "Stopped. What was done is kept." })), ok),
   },
   voice: { listen: async (on) => { const words = "What is marginal cost".split(" "); let i = 0; const t = setInterval(() => (on.words(words.slice(0, ++i).join(" "), i === words.length), i === words.length && (clearInterval(t), on.end())), 350); return { stop: () => (clearInterval(t), on.end()) }; }, speak: (t, end) => void setTimeout(() => end?.(), Math.min(4000, t.length * 40)), hush: () => {} },

@@ -6,7 +6,7 @@ import { disk } from "../mac/disk";
 import { log } from "../mac/blackbox";
 import { native } from "../mac/native";
 import { accountFull, mine, onAccountChange, rest, restAs, userId, account as session } from "../../../src/main/account";
-import { chatFileStore, chatFileSync, syncChats, syncNow } from "../../../src/main/sync";
+import { chatFileStore, chatFileSync, classesNow, syncChats, syncNow } from "../../../src/main/sync";
 import { askFrom } from "../../../src/main/chatSync";
 import { putRight, stamp, takeIn, type Chat } from "../../../src/main/chatShape";
 import { removedIds } from "../../../src/main/classMerge";
@@ -16,7 +16,7 @@ import { onStudyChange, studyAka, studySyncRows } from "../../../src/main/studyS
 import { makeDueSync, moveDates } from "../../../src/main/dueSync";
 import { makeNoteSync, putNote } from "../../../src/main/noteSync";
 import { makeVoiceSync } from "../../../src/main/voiceSync";
-import { syncMemories } from "../../../src/main/memory";
+import { memories, syncMemories } from "../../../src/main/memory";
 import type { RowSaid } from "../../../src/main/rowSync";
 import { onWorkChange, work } from "../../../src/main/work";
 import { readSafe, writeSafe } from "../../../src/main/safeFile";
@@ -40,7 +40,7 @@ const due = makeDueSync({ ...host("due"), mac: false, book: { get: dueBook.get, 
 const notes = makeNoteSync({ ...host("note"), book: { get: noteBook.get, set: (b) => setNotes(b, false) } });
 const voices = makeVoiceSync({ ...host("voice"), book: { get: voiceNow, set: voiceCameIn } });
 
-let driver: Driver | null = null, front = true, used = 0, last = 0, running: Promise<void> | null = null, again = false, said: RowSaid["state"] | "" = "", chatSaid = "", soon: ReturnType<typeof setTimeout> | null = null;
+let driver: Driver | null = null, front = true, used = 0, last = 0, running: Promise<void> | null = null, again = false, said: RowSaid["state"] | "" = "", rowsOff = false, chatSaid = "", soon: ReturnType<typeof setTimeout> | null = null;
 const more: (() => Promise<void> | void)[] = [];
 /** Looked at in the same round (the Mac's jobs). */
 export const alsoLook = (f: () => Promise<void> | void) => void more.push(f);
@@ -73,6 +73,7 @@ async function round(): Promise<void> {
   if (st === "in") {
     said = (await due()).state;
     const n = await notes(), v = await voices();
+    rowsOff = [said, n.state, v.state].includes("off");
     if ([n, v].some((x) => x.full)) net.set((x) => ({ ...x, full: true }));
     if (Date.now() - memoryAt > 5 * 60e3) (memoryAt = Date.now()), await syncMemories(), remembered.set((n) => n + 1);
   } else said = (await rest("sync_items?select=item_id&limit=1").catch(() => null)) === null ? "off" : "ok";
@@ -151,25 +152,36 @@ export function fileRows(c: Chat | undefined): FileRow[] {
 export const came = new Set<string>();
 const guess = (t: string) => (/\.(?:jpe?g|png|heic|webp|gif)$/i.test(t) ? "picture" : /\.pdf$/i.test(t) ? "pdf" : /\.pptx?$/i.test(t) ? "slides" : /\.docx?$/i.test(t) ? "word" : /\.(?:xlsx?|csv)$/i.test(t) ? "sheet" : "");
 
-/** What this phone has that the account doesn't, after a last look. "" when there is nothing. */
+/** What this phone has that the account doesn't, after a last look. "" when there is nothing. What is compared is what is in it, never
+ *  only that it is there: an edit that didn't go up is as easily lost as a new thing. */
 export async function notUpYet(): Promise<string> {
-  const guest = account.get().state === "guest";
-  if (!guest) await Promise.race([look(), new Promise((r) => setTimeout(r, 15_000))]);
-  if (guest) return chats.get().length || librarySyncRows().some((r) => !r.deleted) || Object.keys(noteBook.get().notes).length ? "You're looking around without an account, so your chats and files are only on this phone. Signing out deletes them. Sign in with your email to keep them." : "";
+  const some = (o: object) => Object.keys(o).length > 0;
+  if (account.get().state === "guest") return chats.get().length || librarySyncRows().some((r) => !r.deleted) || some(noteBook.get().notes) || some(dueBook.get().mine) || loadClasses().classes.length || memories().length || voiceNow().samples.length ? "You're looking around without an account, so your things are only on this phone and nobody can get them back after this. Signing out deletes all of them. Sign in with your email to keep them." : "";
+  const NO = "I can't reach your account right now, so something from this phone may not be in it yet. Signing out deletes what is on this phone.";
+  const looked = await Promise.race([look().then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 15_000))]);
+  if (!looked || rowsOff || chatSaid === "off") return NO;
   const left: string[] = [], add = (n: number, one: string, many: string) => { if (n) left.push(n === 1 ? `1 ${one}` : `${n} ${many}`); };
+  const [there, k, facts] = await Promise.all([
+    rest("sync_items?select=item_id,updated,kind&kind=in.(library,work)&limit=5000").catch(() => null) as Promise<{ item_id: string; updated: number | string; kind: string }[] | null>,
+    classesNow().catch(() => "off" as const), // (sends what isn't there yet, and says "off" when it couldn't)
+    rest("memories?select=fact&limit=1000").catch(() => null) as Promise<{ fact: string }[] | null>,
+  ]);
+  if (!Array.isArray(there) || !Array.isArray(facts) || k === "off") return NO;
   const sent = readSafe<{ sent?: Record<string, string> }>("/data/chat-sync.json")?.sent ?? {};
   add(chats.get().filter((c) => sent[c.id] !== stamp(c)).length, "chat", "chats");
-  const there = (await rest("sync_items?select=item_id,updated,kind&kind=in.(library,work)&limit=5000").catch(() => null)) as { item_id: string; updated: number | string; kind: string }[] | null;
-  if (!Array.isArray(there)) return "I can't reach your account right now, so something from this phone may not be in it yet. Signing out deletes what is on this phone.";
   const at = new Map(there.map((r) => [`${r.kind} ${r.item_id}`, Number(r.updated)])), late = (kind: string, l: { id: string; updated: number; deleted?: boolean }[]) => l.filter((r) => !r.deleted && (at.get(`${kind} ${r.id}`) ?? -1) < r.updated).length;
   add(late("library", librarySyncRows()), "thing in your Library", "things in your Library");
   add(late("work", work.list()), "homework", "pieces of homework");
   if (late("library", studySyncRows())) left.push("your last study answers");
   const files = readSafe<{ there?: Record<string, 0 | 1> }>("/data/chat-files-sync.json")?.there ?? {};
   add(new Set(chats.get().flatMap((c) => c.files ?? []).map((f) => f.id).filter((id) => chatFileStore.get(id) && files[id] !== 1)).size, "file", "files");
-  const seen = (name: string) => readSafe<{ seen?: Record<string, { is: string }> }>(`${DIR}/${name}-sync.json`)?.seen ?? {};
-  add(Object.keys(noteBook.get().notes).filter((id) => !seen("note")[id]).length, "note", "notes");
-  add(Object.keys(dueBook.get().mine).filter((id) => !seen("due")[id]).length, "date", "dates");
+  const dates = due.pending();
+  add(notes.pending().length, "note", "notes");
+  add(dates.filter((id) => id !== "marks").length, "date", "dates");
+  if (dates.includes("marks")) left.push("what you ticked off");
+  if (voices.pending().length) left.push("your Write Like Me changes");
+  const known = new Set(facts.map((f) => f.fact));
+  add(memories().filter((f) => !known.has(f)).length, "thing Milo remembers", "things Milo remembers");
   await disk.settled();
   return left.length ? `Not in your account yet: ${left.join(", ")}. Signing out deletes ${left.length === 1 && /^1 /.test(left[0]) ? "it" : "them"} from this phone.` : "";
 }
