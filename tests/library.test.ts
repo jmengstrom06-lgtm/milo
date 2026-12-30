@@ -64,7 +64,7 @@ describe("library storage", () => {
     lib.moveItem(a.id, "m");
     expect(lib.listItems({ classId: "m" }).length).toBe(2);
     expect(lib.listItems({ classId: "all", app: "sheet" }).map((x) => x.id)).toEqual([b.id]);
-    lib.unfileMissing(["b"]);
+    lib.unfileClasses(["m"]);
     expect(lib.listItems({ classId: null as any }).length).toBe(2);
     lib.deleteItem(a.id);
     expect(lib.listItems({ classId: "all" }).length).toBe(1);

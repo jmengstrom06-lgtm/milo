@@ -79,7 +79,7 @@ export type ChartPick = { kind: ChartKind; x?: string; y: string; bins?: number 
 
 export type Subject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
-export type ClassStore = { classes: Klass[]; active: string | null };
+export type ClassStore = { classes: Klass[]; active: string | null; /** ids that are another class's now (src/main/classMerge.ts) */ aka?: Record<string, string> };
 export const SUBJECT_NAMES: Record<Subject, string> = {
   math: "Math", stats: "Statistics", science: "Science", english: "English / Writing", history: "History / Social science",
   language: "Language", cs: "Computer science", business: "Business / Econ", arts: "Arts", other: "Other",

@@ -1,5 +1,6 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
 import { IS_IT_REAL, testReply } from "../../../main/testWord";
+import { nowId } from "../../../main/classMerge";
 import { placeOf, type Chat, type Msg } from "../../../main/chatShape";
 // (what a chat is, on every device: src/main/chatShape.ts)
 export type ChatMsg = Msg;
@@ -18,6 +19,15 @@ export function classIn(text: string, classes: Cls[]): string | null {
   const words = (c: Cls) => new Set(plain(c.name).trim().split(" ").filter((w) => w.length >= 5 && !COMMON.has(w)));
   const hit = classes.filter((c) => [...words(c)].some((w) => t.includes(` ${w} `) && classes.every((o) => o === c || !words(o).has(w))));
   return hit.length === 1 ? hit[0].id : null;
+}
+/** Two ids turned out to be one class: its chats go along to the one that stays. A class they chose for a chat later still counts. (pure) */
+export function followClasses(l: PastChat[], aka: Record<string, string>): PastChat[] {
+  let same = true;
+  const out = l.map((c) => {
+    const to = c.classId ? nowId(aka, c.classId) : null;
+    return to === c.classId ? c : ((same = false), { ...c, classId: to, classAt: (c.classAt ?? 0) + 1 });
+  });
+  return same ? l : out;
 }
 /** The class a chat sits under: where it was started or put, else what its first message names. */
 export function classOfChat(c: PastChat, classes: Cls[]): string | null {

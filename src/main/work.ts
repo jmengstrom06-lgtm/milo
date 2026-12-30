@@ -96,6 +96,10 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
       const left = items().filter((x) => x.id !== id);
       return left.length === items().length ? false : (o.onRemove?.(id), keep(left));
     },
+    /** This class goes by another id now: its homework goes along. */
+    moveClass(from: string, to: string): void {
+      if (items().some((x) => x.classId === from)) keep(items().map((x) => (x.classId === from ? { ...x, classId: to, updated: x.updated + 1, lines: x.lines.map((l) => ({ ...l, at: l.at ?? x.updated })) } : x)));
+    },
     /** From the student's other devices: joined with what is here. False: it isn't on the disk. */
     take(put: WorkItem[], drop: string[], join: (a: WorkItem, b: WorkItem) => WorkItem): boolean {
       const by = new Map(items().filter((x) => !drop.includes(x.id)).map((x) => [x.id, x]));

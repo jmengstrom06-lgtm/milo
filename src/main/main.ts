@@ -73,7 +73,7 @@ import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
 import { asideFor, homeWin, openHome, toHome, whenHomeGone } from "./home";
 import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, forgetLectureNote, lectureNow, startLecture } from "./lecture";
-import { classFor, classNamed, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
+import { classFor, classNamed, COLORS, loadClasses, saveClasses, setClassClock, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
@@ -128,7 +128,7 @@ import { forget, forgetAll, memories, onRemember, remember, syncMemories } from 
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { isBrowser, planBlocks } from "./focusRules";
-import { backend, rest } from "./account";
+import { backend, clockAhead, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
 import { type ResearchEvent, research } from "./research";
@@ -4225,6 +4225,7 @@ app.whenReady().then(() => {
   upSince = Date.now();
   // The student opened the app: it opens to Home. The Mac started it at login: it stays quiet until they come.
   if (withEnv(prefs()).newHome && (!smokeOn() || process.env.MILO_HOME === "1") && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
+  setClassClock(() => Date.now() + (clockAhead() ?? 0));
   if (overlay) startSync(overlay, homeWin); // class folders, classes, game plans, chats and homework follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)

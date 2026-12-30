@@ -11,6 +11,13 @@ export function loadRules(): Rules {
   if (cache) return cache;
   return (cache = readSafe<Rules>(file) ?? {});
 }
+/** This class goes by another id now. A rule the other one has already stays. */
+export function moveRule(from: string, to: string): void {
+  const r = loadRules()[from];
+  if (!r) return;
+  if (!loadRules()[to]) saveRule(to, r);
+  saveRule(from, null);
+}
 export function saveRule(classId: string, rule: ClassRule | null): Rules {
   const next = { ...loadRules() };
   if (rule) next[classId] = rule;

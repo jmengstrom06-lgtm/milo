@@ -7,7 +7,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { bridgeConnected, call as ext } from "./bridge";
 import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
-import { unfileMissing } from "./library";
+import { unfileClasses } from "./library";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, plainNote, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { aboutProblem, buildClassGuide, type GuideFocus, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
@@ -306,8 +306,9 @@ export function registerKit(d: Deps) {
   // ---- Your classes
   ipcMain.handle("kit:classes", () => loadClasses());
   ipcMain.handle("kit:classes-save", (_e, classes: Klass[], active: string | null) => {
-    const saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
-    unfileMissing(saved.classes.map((c) => c.id)); // a removed class's work stays, just unfiled
+    const before = loadClasses().classes, saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
+    // a removed class's work stays, just unfiled. (Only that one's: what came from another device can be ahead of its class)
+    unfileClasses(before.filter((c) => !saved.classes.some((x) => x.id === c.id)).map((c) => c.id));
     return saved;
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {

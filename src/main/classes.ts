@@ -6,11 +6,18 @@ import path from "node:path";
 import { callTool, persona, type ApiErr, type ApiOk } from "./brain";
 import { resolveClass } from "./classResolve";
 import { readSafe, writeSafe } from "./safeFile";
-import { COLORS, MAX_CLASSES, SUBJECT_WORDS, type Subject } from "./subjects";
+import { nowId } from "./classMerge";
+import { COLORS, SUBJECT_WORDS, type Subject } from "./subjects";
 export { COLORS, SUBJECT_WORDS, type Subject };
 
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
-type Store = { classes: Klass[]; active: string | null; updated?: number };
+/** edited, gone: when each class was last changed here, and what was removed here; aka: ids that are another class's now (classMerge.ts). */
+type Store = { classes: Klass[]; active: string | null; updated?: number; edited?: Record<string, number>; gone?: Record<string, number>; aka?: Record<string, string> };
+/** The most a list ever holds. MAX_CLASSES is for adding: two devices' lists together can be longer, and nothing is let go for that. */
+const KEPT = 100;
+/** The time, by the server's clock when it is known (main.ts): the last rename wins, whatever a Mac's own clock says. */
+let clock = () => Date.now();
+export const setClassClock = (f: () => number) => void (clock = f);
 // sync: told when the class list changes (not when you just switch classes)
 const listeners: (() => void)[] = [];
 export const onClassesChange = (fn: () => void) => listeners.push(fn);
@@ -23,24 +30,33 @@ export const SUBJECTS: Subject[] = ["math", "stats", "science", "english", "hist
 const file = () => path.join(app.getPath("userData"), "classes.json");
 export function loadClasses(): Store {
   const s = readSafe<Store>(file);
-  return s ? { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0 } : { classes: [], active: null };
+  return s ? { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0, ...(s.edited ? { edited: s.edited } : {}), ...(s.gone ? { gone: s.gone } : {}), ...(s.aka ? { aka: s.aka } : {}) } : { classes: [], active: null };
 }
 export function saveClasses(s: Store, fromSync?: number) {
-  const before = loadClasses();
+  const before = loadClasses(), had = new Set<string>();
   const clean: Store = {
-    classes: s.classes.slice(0, MAX_CLASSES).map((c, i) => ({
-      id: String(c.id || `c${Date.now().toString(36)}${i}`),
+    classes: s.classes.slice(0, KEPT).map((c, i) => ({
+      id: nowId(before.aka, String(c.id || `c${Date.now().toString(36)}${i}`)),
       name: String(c.name || "").slice(0, 80),
       code: String(c.code || "").slice(0, 24),
       subject: SUBJECTS.includes(c.subject) ? c.subject : "other",
       color: c.color || COLORS[i % COLORS.length],
-    })).filter((c) => c.name.trim()),
-    active: s.active,
+    })).filter((c) => c.name.trim() && !had.has(c.id) && had.add(c.id)),
+    active: s.active && nowId(before.aka, s.active),
   };
   if (clean.active && !clean.classes.some((c) => c.id === clean.active)) clean.active = null;
   // the list itself changed (not just which class is on): stamp it, so the newest list wins across your Macs
   const changed = JSON.stringify(before.classes) !== JSON.stringify(clean.classes);
   clean.updated = fromSync ?? (changed ? Date.now() : before.updated ?? 0);
+  if (fromSync !== undefined) Object.assign(clean, { edited: s.edited ?? {}, gone: s.gone ?? {}, aka: s.aka ?? before.aka ?? {} });
+  else {
+    // when each was changed, and what was taken off, so another device can tell (classMerge.ts)
+    const was = new Map(before.classes.map((c) => [c.id, c])), at = clock();
+    clean.edited = Object.fromEntries(clean.classes.map((c) => { const w = was.get(c.id), t = before.edited?.[c.id] ?? before.updated ?? 0; return [c.id, w && JSON.stringify([w.name, w.code, w.subject, w.color]) === JSON.stringify([c.name, c.code, c.subject, c.color]) ? t : Math.max(at, t + 1)]; }));
+    clean.gone = { ...before.gone, ...Object.fromEntries(before.classes.filter((c) => !had.has(c.id)).map((c) => [c.id, at])) };
+    for (const id of had) delete clean.gone[id];
+    clean.aka = before.aka ?? {};
+  }
   try {
     writeSafe(file(), JSON.stringify(clean, null, 1));
   } catch {
@@ -77,7 +93,11 @@ export function classNamed(text: string): Klass | null {
 }
 /** Milo's own class list in the resolver's shape (the code's letters are the department). */
 const asResolvable = (k: Klass) => ({ id: k.id, name: k.name, short: k.name, code: k.code, subject: (k.code.match(/^\s*([A-Za-z]{2,5})\s*-?\s*\d/) ?? [])[1] ?? "", k });
-export const classById = (id: string | null) => (id ? loadClasses().classes.find((c) => c.id === id) ?? null : null);
+export const classById = (id: string | null): Klass | null => {
+  if (!id) return null;
+  const s = loadClasses(), now = nowId(s.aka, id);
+  return s.classes.find((c) => c.id === now) ?? null;
+};
 
 export function classFor(request: string): Klass | null {
   const s = loadClasses();

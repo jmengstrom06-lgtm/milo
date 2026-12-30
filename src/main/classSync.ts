@@ -77,5 +77,9 @@ export function mergeD2l(
   });
   // the student's own extra classes stay, after the D2L ones
   existing.forEach((e, ei) => !usedE.has(ei) && out.push(e));
-  return { classes: out.slice(0, MAX_CLASSES), added, renamed, ...(real.length > MAX_CLASSES ? { more: real.length } : {}) };
+  // more than are kept: new ones are left out, never one they have
+  const had = new Set(existing.map((e) => e.id));
+  let room = MAX_CLASSES - out.filter((c) => had.has(c.id)).length;
+  const kept = out.filter((c) => had.has(c.id) || room-- > 0);
+  return { classes: kept, added: added.filter((n) => kept.some((c) => c.name === n)), renamed, ...(real.length > MAX_CLASSES ? { more: real.length } : {}) };
 }
