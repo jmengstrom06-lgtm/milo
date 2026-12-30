@@ -1,0 +1,50 @@
+// The spending rules on a throwaway Postgres, on top of the real accounts tables (baseline, policies). Never touches any Supabase project.
+import { execFile, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pgBin } from "./roomsPg";
+
+export const id = (n: string) => `00000000-0000-4000-8000-0000000000${n.charCodeAt(0).toString(16)}`;
+export function startSpend() {
+  const bin = pgBin()!, dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-pg-spend-")), root = process.getuid?.() === 0;
+  if (root) execFileSync("chown", ["postgres", dir]);
+  const as = (cmd: string, args: string[]) => (root ? ["runuser", ["-u", "postgres", "--", path.join(bin, cmd), ...args]] : [path.join(bin, cmd), args]) as [string, string[]];
+  const run = (cmd: string, args: string[], input?: string) => execFileSync(...as(cmd, args), { encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"], cwd: dir });
+  const port = String(57000 + Math.floor(Math.random() * 900)), data = path.join(dir, "data");
+  run("initdb", ["-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-instructions"]);
+  run("pg_ctl", ["-D", data, "-w", "-o", `-k ${dir} -p ${port} -c listen_addresses='' -c max_connections=120`, "-l", path.join(dir, "log"), "start"]);
+  const PSQL = ["-h", dir, "-p", port, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-X", "-q", "-A", "-t"];
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, "../..", f), "utf8");
+  run("psql", PSQL, [
+    read("supabase/tests/supabase-shim.sql"),
+    "alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;",
+    read("supabase/migrations/20261130000000_baseline.sql").replace(/^create extension.*$/m, ""), // (pg_net: only on Supabase)
+    read("supabase/migrations/20261130000100_policies_functions.sql"),
+    read("supabase/migrations/20261230000000_spend_limits.sql"),
+    ...["a", "b", "c"].map((n) => `insert into auth.users (id, email) values ('${id(n)}', '${n}@x.edu');`),
+  ].join("\n"));
+  const sql = (q: string) =>
+    new Promise<string>((ok, no) => {
+      const [c, a] = as("psql", PSQL);
+      const p = execFile(c, a, { encoding: "utf8", cwd: dir, maxBuffer: 1e8 }, (e, out, err) => (e ? no(new Error(err.trim() || e.message)) : ok(out.trim())));
+      p.stdin!.end(q);
+    });
+  const asUser = (n: string, q: string, role = "authenticated") => sql(`set role ${role}; set request.jwt.claims = '${JSON.stringify({ sub: id(n), role })}'; ${q};`);
+  const lit = (v: unknown) => (v === null || v === undefined ? "null" : `'${String(v).replace(/'/g, "''")}'`);
+  /** As the server's own client runs one. */
+  const rpc = async (name: string, a: Record<string, unknown>) => JSON.parse((await asUser("a", `select to_json(public.${name}(${Object.entries(a).map(([k, v]) => `${k} => ${lit(v)}`).join(", ")}))`, "service_role")) || "null");
+  const month = async (n: string) => JSON.parse(await sql(`select coalesce(json_agg(json_build_object('month', month, 'spent', spent_micros, 'held', held_micros) order by month), '[]') from public.spend_months where user_id = '${id(n)}'`)) as { month: string; spent: number; held: number }[];
+  return {
+    sql, asUser, rpc, month,
+    clear: () => sql("delete from public.spend_calls; delete from public.spend_months; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
+    stop: () => {
+      try {
+        run("pg_ctl", ["-D", data, "-m", "immediate", "stop"]);
+      } catch {
+        /* already down */
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
