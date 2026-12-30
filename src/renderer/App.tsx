@@ -2556,6 +2556,7 @@ export default function App() {
     const was = testOk.current?.text ?? "", n = (t: string) => (t.match(/\d+/g) ?? []).join(), c = (t: string) => classIn(t, aevosClasses.current);
     return (!!n(text) && n(text) !== n(was)) || (!!c(text) && !!c(was) && c(text) !== c(was));
   };
+  const tapForMe = () => void say("Tap one of the buttons for me.").then(() => setBubble(null)); // (a yes from who knows whom)
   const answerTest = (w: "ok" | "no", spoken: boolean) => {
     const ask = testAsk.current;
     testAsk.current = null;
@@ -5724,7 +5725,7 @@ export default function App() {
     // "Is it practice, or does your teacher allow AI on it?": their answer, only from a line that is surely theirs
     if (testAsked()) {
       const w = testReply(text.replace(/ \(for [^()]+\)$/, ""));
-      if (w && !sureTurn) return void say("Tap one of the buttons for me.").then(() => setBubble(null));
+      if (w && !sureTurn) return tapForMe();
       if (w) return answerTest(w, spoken);
       if (sureTurn) testAsk.current = null; // (they went on to something else. Talk in the room is not them going on)
     }
@@ -5732,7 +5733,7 @@ export default function App() {
     if (testOk.current && sureTurn && text !== testOk.current.text && !asksToTake(text) && !/\b(?:fill|answers?|solve|finish|complete|do (?:it|this|these|them|the rest|all|number|questions?)|go on|go ahead|keep going|next|continue|started?|ready)\b/i.test(text)) (testOk.current = null), window.milo.setContext?.({ testWord: "over" });
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
-    const openAnswer = opening.current.route(text, Date.now(), sureTurn);
+    const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"

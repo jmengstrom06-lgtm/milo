@@ -583,7 +583,7 @@ describe("P7b: milo:sweep-step, sweep-read and sweep-drop are reached only from 
     // the sixth: a run that passed its own check already and stopped at "is it practice?". Only a sure line or a click answers that
     const again = starts.filter((i) => lines[i].includes("theirsAlone(out.error, () => void runSweep("));
     expect(again).toHaveLength(1);
-    expect(app()).toMatch(/if \(w && !sureTurn\) return void say\("Tap one of the buttons for me\."\)[^\n]*\n\s*if \(w\) return answerTest\(w, spoken\);/);
+    expect(app()).toMatch(/if \(w && !sureTurn\) return tapForMe\(\);\n\s*if \(w\) return answerTest\(w, spoken\);/);
     for (const i of starts.filter((i) => !named.includes(i) && !again.includes(i))) expect(lines.slice(Math.max(0, i - 20), i).join("\n"), lines[i].trim()).toContain("SWEEP_NEEDS_NAME");
   });
 });
