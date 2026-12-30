@@ -613,7 +613,7 @@ const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sho
 /** What is open in the Library. */
 export type Opened = { kind: "homework" | "note" | "item"; id: string };
 /** Everything in one list, and each thing opened the same way: itself, then what can be done with it. */
-export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, onChanged, waysFor, workWays, first }: { /** typed over, or changed by him */ onChanged: () => void; /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
+export function LibraryPage({ onStart, M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, onChanged, waysFor, workWays, first }: { /** nothing here yet: to the message box */ onStart: () => void; /** typed over, or changed by him */ onChanged: () => void; /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
   const [q, setQ] = useState("");
   const [only, setOnly] = useState<string | null>(first);
   const top = useRef<HTMLDivElement>(null);
@@ -670,6 +670,7 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
         </div>
       )}
       <ShelfList key={`${q ? "found" : "all"} ${only ?? ""}`} byDay={!q.trim()} rows={found} nameOf={(id) => nameOf(id)} hits={hits} first={q ? 40 : 24} onOpen={openRow} empty={q ? `Nothing with “${q.trim()}” in it${only ? " in this class" : ""}.` : only ? "Nothing in this class yet. What you and Milo make lands here by itself." : "What you and Milo make lands here by itself: chats, homework, notes, cards, papers, pictures and study rooms."} />
+      {!q && !only && !found.length && <button className="bx-go" onClick={onStart}>Ask Milo for something</button>}
     </div>
   );
   function openRow(r: Row) {

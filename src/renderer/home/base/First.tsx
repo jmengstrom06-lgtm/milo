@@ -264,7 +264,7 @@ function Classes(p: Stage) {
   };
   const asking = phase === "where", busy = phase === "looking" || phase === "reading" || phase === "sign";
   return (
-    <Page p={p} name="classes" head={asking ? SAY.where : solo ? SAY.addOne : SAY.classes} sub={asking ? SAY.whereSub : SAY.classesSub} under={solo ? <button className="bx-link" onClick={p.onHome}>{SAY.never}</button> : !busy && !asking && !classes.length && <button className="bx-link" onClick={done}>{SAY.later}</button>}>
+    <Page p={p} name="classes" head={asking ? SAY.where : phase === "sign" ? SAY.signHead : phase === "reading" ? SAY.inNow : solo ? SAY.addOne : SAY.classes} sub={asking || phase === "sign" ? SAY.whereSub : SAY.classesSub} under={solo ? <button className="bx-link" onClick={p.onHome}>{SAY.never}</button> : !busy && !asking && !classes.length && <button className="bx-link" onClick={done}>{SAY.later}</button>}>
       {busy ? (
         <div className="f1-ask f1-wait" role="status">
           <i className="hb-spin" aria-hidden="true" />
@@ -324,7 +324,7 @@ function Desk(p: Stage) {
   }, [eyes, M]);
   const line = eyes === "wait" ? SAY.eyesOn : eyes === "no" ? SAY.eyesNo : eyes === "yes" ? SAY.deskYes : SAY.eyes;
   return (
-    <Page p={p} name="desk" head={sent ? SAY.deskOut : SAY.desk} sub={SAY.deskSub} under={!sent && <button className="bx-link" onClick={over}>{SAY.notNow}</button>}>
+    <Page p={p} name="desk" head={sent ? SAY.deskOut : SAY.desk} sub={SAY.deskSub} under={!sent && <button className="bx-link" onClick={() => (first.end(), p.onHome())}>{SAY.notNow}</button>}>
       {!sent ? (
         <div className="f1-ask f1-one"><button className="bx-go" autoFocus onClick={() => void bring()}>{SAY.deskGo}</button></div>
       ) : (

@@ -10,7 +10,7 @@ export type First = {
   step: Step;
   /** he did one real thing for them */
   helped?: true;
-  /** he was on their screen, or they said not now */
+  /** he was on their screen */
   out?: true;
   /** the class it opened */
   classId?: string;
@@ -100,8 +100,8 @@ export function classInSyllabus(text: string, file: string): string {
     const hit = m && (good(m[1]) || good(lines[i + 1] ?? ""));
     if (hit) return classNames(hit === hit.toUpperCase() ? hit.toLowerCase() : hit)[0] ?? "";
   }
-  const f = file.replace(/\.\w+$/, "").replace(/[_\-.]+/g, " ").replace(/\b(?:syllabus|syllabi|spring|summer|fall|winter|final|draft|copy|v?\d+)\b/gi, " ").replace(/\s+/g, " ").trim();
-  return f.length > 2 && /\p{L}{3}/u.test(f) ? classNames(f.toLowerCase() === f ? f : f)[0] ?? "" : "";
+  const f = file.replace(/\.\w+$/, "").replace(/[_\-.]+/g, " ").replace(/\b(?:syllabus|syllabi|(?:spring|summer|fall|winter|final|draft|copy|v)?\d+|spring|summer|fall|winter|final|draft|copy)\b/gi, " ").replace(/\s+/g, " ").trim();
+  return f.length > 2 && /\p{L}{3}/u.test(f) ? classNames(f)[0] ?? "" : "";
 }
 
 // ---------- one real thing, for their class ----------
@@ -198,12 +198,14 @@ export const SAY = {
   full: "Eight is the most I can hold right now.",
   isIt: "Is this the class? Fix it if not, then press Add.",
   noName: "I couldn't tell which class it is. Type its name.",
-  where: "Where do you go?",
+  where: "Where do you go to school?",
   whereSub: "You sign in on your school's own page.",
   notSchool: "Try TCU, or the address where you sign in to D2L.",
   looking: "Checking if you're already signed in.",
-  signIn: "Sign in on your school's page. I'll notice when you're in.",
-  reading: "You're in. Getting your classes.",
+  signHead: "Sign in on the right",
+  signIn: "I'll notice when you're in.",
+  inNow: "You're in",
+  reading: "Getting your classes.",
   noRead: "I couldn't read your classes yet. Type one for now.",
   notIn: "I couldn't get in yet. Try again, or type your classes.",
   typeIt: "Type them instead",

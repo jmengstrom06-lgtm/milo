@@ -1487,6 +1487,7 @@ export default function HomeApp() {
                   <LibraryPage
                     key={libClass ?? "all"}
                     M={M}
+                    onStart={newChat}
                     shelf={shelf}
                     opened={opened}
                     from={openedFrom?.name ?? ""}
@@ -1582,7 +1583,7 @@ export default function HomeApp() {
   // ---------------- what both looks share: the pages, and what lies over them ----------------
   const classPage = () => <ClassPage cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   // (on exam night too: "Find me time for it" is on the top line then as well)
-  const weekPanel = weekOpen && !paused?.on && (
+  const weekPanel = weekOpen && !paused?.on && !(base && dueErr === "setup") && ( // (no school yet: the card right there offers it)
     <WeekPanel
       M={M}
       due={due}
@@ -1851,7 +1852,7 @@ export default function HomeApp() {
               trouble={trouble}
               pending={duePending}
               now={now}
-              classes={classes.map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
+              classes={(portal ? classes : []).map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
               choice={(d, over) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />}
               onClass={(id) => (setClassId(id), setView("class"))}
               first={next && next.due_iso ? next : null}

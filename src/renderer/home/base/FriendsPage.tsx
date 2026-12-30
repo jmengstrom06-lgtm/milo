@@ -107,12 +107,12 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
       <input id="bx-who" value={who} maxLength={40} autoComplete="off" onChange={(e) => setWho(e.target.value)} />
     </>
   );
-  const solo = screens.filter((x) => x.className.toLowerCase() === cls.trim().toLowerCase()).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+  const solo = screens.filter((x) => x.className.toLowerCase() === (cls.trim() || "My screen").toLowerCase()).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
   /** The room they have for this class, or a new one. Something typed to work on is always one of its own. */
   const openMine = (fresh = false) => {
     const same = topic.trim() ? screens.find((x) => x.className.toLowerCase() === cls.trim().toLowerCase() && x.topic.toLowerCase() === topic.trim().toLowerCase()) : solo;
     if (same && !fresh) return enter(same.id, "own");
-    void run<{ id: string }>({ do: "screen", className: cls, topic }).then((r) => r && enter(r.id, "own"));
+    void run<{ id: string }>({ do: "screen", className: cls.trim() || "My screen", topic }).then((r) => r && enter(r.id, "own"));
   };
   const look = () => run<{ className: string; topic: string; friend: string }>({ do: "preview", code }).then((r) => r && (setSeen({ className: r.className, topic: r.topic, friend: r.friend }), setMode("code")));
   const all = [
@@ -158,7 +158,7 @@ export default function FriendsPage({ M, classes, name, paused, onKnock, wide, c
               <div>
                 <h2>Study solo</h2>
                 <p>A private board. Just you and Milo.{solo && !topic.trim() && <> <button className="bx-link" disabled={busy} onClick={() => openMine(true)}>Start a new one</button></>}</p>
-                <button className="bx-go" disabled={busy || !cls.trim()} onClick={() => openMine()}>Open my room</button>
+                <button className="bx-go" disabled={busy} onClick={() => openMine()}>Open my room</button>
               </div>
             </article>
             <article>
