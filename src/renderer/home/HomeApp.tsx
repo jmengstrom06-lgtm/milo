@@ -34,6 +34,9 @@ import { endedWords, onlyTeach } from "./base/data";
 import FriendsPage, { type Screen } from "./base/FriendsPage";
 import type { Job, JobDone } from "./base/Room";
 import WeekDays, { weekSpan } from "./base/WeekDays";
+import { AddDate, DueMore } from "./base/AddDate";
+import { dueNow, type Due } from "./base/dueList";
+import type { DueSaid } from "../../main/dueStore";
 import ClassMenu from "./base/ClassMenu";
 import ClassTop, { NO_SCHOOL, inOrder, whenDue } from "./base/ClassTop";
 import Finder from "./base/Finder";
@@ -54,7 +57,6 @@ import "./base/look.css";
 const DEMO = demoOn();
 const M: Window["milo"] = DEMO ? withDemo(window.milo) : window.milo;
 
-type Due = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string };
 type Klass = { id: string; name: string; code: string; subject: string; color: string };
 type Grade = { name: string; grade: number | null };
 type Msg = ChatMsg;
@@ -168,7 +170,7 @@ export default function HomeApp() {
   useEffect(() => setView((v) => (base ? (v === "today" ? "home" : v) : v === "home" || v === "tools" || v === "library" || v === "voice" ? "today" : v)), [base]);
   const [classId, setClassId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<null | "cmdk" | "voice">(null);
-  const [due, setDue] = useState<Due[] | null>(null);
+  const [live, setDue] = useState<Due[] | null>(null); // what this Mac read from the school
   // items D2L's list left out because their turn-in status was still being read (main's `pending`): the list is not
   // whole, so no count, "Nothing due" or "all caught up" until the full list (milo:d2l-due-later) lands
   const [duePending, setDuePending] = useState(0);
@@ -210,7 +212,21 @@ export default function HomeApp() {
       return false;
     }
   });
-  const [dueErr, setDueErr] = useState<string | null>(null);
+  const [liveErr, setDueErr] = useState<string | null>(null);
+  // the dates they typed and what they ticked off, on any device, and what another Mac read (src/main/dueStore.ts)
+  const [dueSaid, setDueSaid] = useState<DueSaid | null>(null);
+  useEffect(() => {
+    if (DEMO || !base) return;
+    let was: string[] = [];
+    const read = () => void M.due.do({ do: "list" }).then((r) => {
+      if (was.some((k) => !r.said.ticked.includes(k))) void loadDueRef.current(); // (not done after all: the school's list has it again)
+      was = r.said.ticked;
+      setDueSaid(r.said);
+    }, () => {});
+    read();
+    return M.due.onChange(read);
+  }, [base]);
+  const { due, err: dueErr } = useMemo(() => dueNow(live, liveErr, dueSaid, Date.now()), [live, liveErr, dueSaid]);
   const [classes, setClasses] = useState<Klass[]>([]);
   const [grades, setGrades] = useState<Grade[]>([]);
   const [acts, setActs] = useState<MiloActivity[]>([]);
@@ -1535,7 +1551,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} menu={place === "class" && !DEMO && typedClass(k, portal) ? <ClassMenu key={k.name} name={k.name} onName={(n) => nameClass(k, n)} onRemove={() => void dropClass(k)} /> : null} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={noSchool ? { label: school === "School signed out" ? "Sign back in" : NO_SCHOOL, go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} menu={place === "class" && !DEMO && typedClass(k, portal) ? <ClassMenu key={k.name} name={k.name} onName={(n) => nameClass(k, n)} onRemove={() => void dropClass(k)} /> : null} code={k.code} grade={gradeOf(k.name)} add={dueForm(k.id, "bc-line bc-add")} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={noSchool ? { label: school === "School signed out" ? "Sign back in" : NO_SCHOOL, go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => dueWays(d, done, <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />)} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
@@ -1719,6 +1735,8 @@ export default function HomeApp() {
     return ways;
   };
   // ---------------- what both looks share: the pages, and what lies over them ----------------
+  const dueForm = (classId: string | null, className?: string) => (DEMO ? null : <AddDate M={M} classes={classes} classId={classId} className={className} onSaid={setDueSaid} />);
+  const dueWays = (d: Due, done: () => void, ways: JSX.Element) => (DEMO ? ways : <DueMore M={M} d={d} classes={classes} onSaid={setDueSaid} onDone={done}>{ways}</DueMore>);
   const classPage = () => <ClassPage cls={cls!} grade={gradeOf(cls!.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls!.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls!.id).length} chats={chats.filter((c) => classOfChat(c, classes) === cls!.id).sort((a, b) => b.at - a.at)} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />;
   // (on exam night too: "Find me time for it" is on the top line then as well)
   const weekPanel = weekOpen && !paused?.on && !(base && dueErr === "setup") && ( // (no school yet: the card right there offers it)
@@ -1991,7 +2009,8 @@ export default function HomeApp() {
               pending={duePending}
               now={now}
               classes={(portal ? classes : []).map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
-              choice={(d, over) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />}
+              choice={(d, over) => dueWays(d, over, <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />)}
+              add={dueForm(null)}
               onClass={(id) => (setClassId(id), setView("class"))}
               first={next && next.due_iso ? next : null}
               ahead={[

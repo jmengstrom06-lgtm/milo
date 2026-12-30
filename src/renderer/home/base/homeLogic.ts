@@ -2,21 +2,10 @@
 import { controlWords } from "../../micPolicy";
 import { SCHOOLS } from "../../schools";
 import { parseForecast, parseGoogle, parseGradeNow } from "../../decide";
-import { classNamed } from "./madeList";
+import { classOfName } from "../../../main/classOf";
 
-type Cls = { id: string; name: string };
-const low = (s: string) => s.trim().toLowerCase(), lab = (s: string) => /\blab\b/i.test(s);
-/** The class a D2L name belongs to: the same name first. A lab is never its lecture, and two that fit is no class. */
-export function classOfName<T extends Cls>(name: string, classes: T[]): T | null {
-  const id = classNamed(name, classes);
-  if (id) return classes.find((c) => c.id === id) ?? null;
-  // ("Accounting" typed by hand is the school's "Accounting I", when no class says its own number)
-  const n = low(name), bare = (s: string) => s.replace(/ (?:\d{1,2}|i{1,3}|iv|v)$/, ""), one = n ? classes.filter((c) => bare(n) === bare(low(c.name))) : [];
-  if (one.length === 1 && (bare(n) === n || bare(low(one[0].name)) === low(one[0].name))) return one[0];
-  // ("Bio" typed by hand is "Biology")
-  const hit = n ? classes.filter((c) => { const k = low(c.name), [a, b] = k.length > n.length ? [k, n] : [n, k]; return /\p{L}{3,}$/u.test(b) && a.startsWith(b) && /^[a-z]/.test(a.slice(b.length)) && lab(k) === lab(n); }) : [];
-  return hit.length === 1 ? hit[0] : null;
-}
+const low = (s: string) => s.trim().toLowerCase();
+export { classOfName };
 export const gradeOfName = (name: string, grades: { name: string; grade: number | null }[]): number | null => classOfName(name, grades.map((g) => ({ ...g, id: g.name })))?.grade ?? null;
 
 /** What they typed for their school, as its D2L address: "TCU", or the address itself. null: neither. */
@@ -33,7 +22,7 @@ export function feedOfPortal(feed: string, portal: string): boolean {
 
 /** Why the due dates can't be read, or "". Never mixed with a count: "all caught up" is not said when nobody could look. */
 export const dueTrouble = (err: string | null): string =>
-  err === "signin" ? "Your D2L sign-in ran out. Sign in to D2L in Chrome and I'll pick it up." : err === "setup" ? "Connect your school's D2L and I'll keep track of everything due." : err ? "I couldn't reach D2L just now." : "";
+  err === "signin" ? "Your D2L sign-in ran out. Sign in to D2L in Chrome and I'll pick it up." : err === "setup" ? "Connect your school's D2L and I'll keep track of everything due." : err === "old" ? "I haven't read your school in over a day." : err ? "I couldn't reach D2L just now." : "";
 /** The line under the greeting. `n`: due in seven days; `first`: when the first one is. */
 export function dueLine(d: { err: string | null; loaded: boolean; pending: number; n: number; first: string }): string {
   const bad = dueTrouble(d.err), some = `${d.n} thing${d.n > 1 ? "s" : ""} due this week`;

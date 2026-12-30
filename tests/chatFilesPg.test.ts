@@ -305,7 +305,7 @@ describe.runIf(!!pgBin())("files in a chat, on every device", () => {
   }, 60_000);
 
   it("the undo note in the migration really undoes it", async () => {
-    const p2 = await startSync();
+    const p2 = await startSync(true, false);
     try {
       const { MIGRATION } = await import("./helpers/syncPg"), text = fs.readFileSync(MIGRATION, "utf8");
       const notes = text.split(/-- To undo/).slice(1).map((t) => t.split("\n").slice(1).filter((l, i, all) => l.startsWith("--") && all.slice(0, i).every((x) => x.startsWith("--"))).map((l) => l.replace(/^--\s*/, "")).filter((l) => /;$/.test(l) || /^(?:drop|alter|delete)/.test(l)).join("\n"));

@@ -14,7 +14,15 @@ import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { chatFiles } from "./chatFiles";
 import { makeFileSync } from "./chatFileSync";
 import { askFrom, makeChatSync, type ChatAsk, type ChatSay } from "./chatSync";
+import { classNamed } from "./classOf";
+import { dueBook, followDates, nowThere, onDueChange } from "./dueStore";
+import { makeDueSync } from "./dueSync";
+import { allNotes, onNotesChange, takeNotes, type Note } from "./kitipc";
+import { cleanNote, makeNoteSync, type NoteBook, type NoteDoc } from "./noteSync";
+import { onVoiceChange, voiceBook } from "./ownVoiceIpc";
+import type { RowHost } from "./rowSync";
 import { readSafe, writeSafe } from "./safeFile";
+import { makeVoiceSync } from "./voiceSync";
 import { MAX_ITEMS, onWorkChange, work, workGone, workGoneOk } from "./work";
 import { makeWorkSync } from "./workSync";
 import { applyStudyRows, onStudyChange, studyAka, studySyncRows } from "./studyStore";
@@ -118,6 +126,38 @@ export const chats = makeChatSync({ ahead: () => clockAhead(), who: whoNow, rest
 /** Homework Milo brought home. */
 export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("work-sync.json"), log: (what, d) => bb("sync", what, d), work: { list: () => work.list(), take: (put, drop, join) => work.take(put, drop, join), gone: workGone, goneOk: workGoneOk, most: MAX_ITEMS } });
 
+// ---- dates, notes and Write Like Me (docs/phone.md, section 3) ----
+const rowHost = (name: string): RowHost => ({ who: whoNow, rest: (p, i) => restAs(p, i), ...note(name), now: nowThere, log: (what, d) => bb("sync", what, d) });
+export const syncDue = makeDueSync({ ...rowHost("due-sync.json"), mac: true, book: dueBook });
+const syncVoice = makeVoiceSync({ ...rowHost("voice-sync.json"), book: voiceBook });
+/** The notes file as the account's rows. What a note's class was when it was written goes along (`meta`): a class that only got
+ *  another name is no change of the note, or two Macs would write over each other for ever. */
+const noteGone = note("notes-gone.json"), noteMeta = note("notes-meta.json");
+type Meta = Record<string, { at: number; classId: string | null; course: string }>;
+const notesBook = {
+  get(): NoteBook {
+    const classes = loadClasses().classes, meta = (noteMeta.load() as Meta | null) ?? {};
+    let news = false;
+    const docs = allNotes().map((n) => {
+      if (meta[n.id]?.at !== n.updated) (meta[n.id] = { at: n.updated, classId: classNamed(n.course, classes), course: n.course }), (news = true);
+      const m = meta[n.id];
+      return [n.id, cleanNote({ v: 1, title: n.title, classId: m.classId, course: m.course, body: n.body, at: n.updated, created: n.created, kind: n.kind, doc: n.doc })] as const;
+    });
+    if (news) noteMeta.save(meta);
+    return { v: 1, notes: Object.fromEntries(docs.filter((x): x is [string, NoteDoc] => !!x[1])), gone: (noteGone.load() as Record<string, number> | null) ?? {} };
+  },
+  set(b: NoteBook): boolean {
+    const was = this.get(), classes = loadClasses().classes;
+    const put = Object.entries(b.notes).filter(([id, n]) => JSON.stringify(n) !== JSON.stringify(was.notes[id])), drop = Object.keys(was.notes).filter((id) => !b.notes[id]);
+    const l = put.map(([id, n]): Note => ({ id, title: n.title, course: classes.find((c) => c.id === n.classId)?.name ?? n.course, body: n.body, created: n.created, updated: n.at, ...(n.doc ? { doc: n.doc } : {}), ...(n.kind ? { kind: n.kind } : {}) }));
+    if ((l.length || drop.length) && !takeNotes(l, drop)) return false;
+    noteMeta.save({ ...((noteMeta.load() as Meta | null) ?? {}), ...Object.fromEntries(put.map(([id, n]) => [id, { at: n.at, classId: n.classId, course: n.course }])) });
+    noteGone.save(b.gone);
+    return true;
+  },
+};
+const syncNotes = makeNoteSync({ ...rowHost("notes-sync.json"), book: notesBook });
+
 /** Their chats first; then, in the background, the files in them. */
 export async function syncChats(a: ChatAsk): Promise<ChatSay> {
   const r = await chats.exchange(a);
@@ -155,6 +195,7 @@ function moveAlong(): boolean {
   for (const id of Object.keys(aka)) (n += moveClass(id, nowId(aka, id))), work.moveClass(id, nowId(aka, id));
   // a class removed on any device: its things here are unfiled, as they are there. Exactly those: one Milo doesn't know yet may be on its way
   if (off.length) (n += unfileClasses(off)), work.unfile(off);
+  followDates(aka, off, (id) => nowId(aka, id));
   return n > 0;
 }
 
@@ -176,9 +217,12 @@ export async function syncNow(reason: string) {
     if ((await classesNow()) === "changed") changed.push("classes");
     if (moveAlong() && !changed.includes("library")) changed.push("library");
     if (lib === null) bb("sync", "offline", { reason });
+    if ((await syncNotes()).changed && !changed.includes("library")) changed.push("library"); // (the lists of what they have are read again)
     home()?.webContents.send("milo:sync-now", changed); // (Aevos: something Milo made on another device can be shown now)
     win?.webContents.send("milo:sync-now", changed); // the window syncs its game plans, and refreshes what changed
     await syncWork();
+    await syncDue();
+    await syncVoice();
   } catch (e) {
     bb("sync", "error", { reason, error: (e as Error).message });
   } finally {
@@ -203,6 +247,12 @@ export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | nu
   onStudyChange(() => soon("study_change"));
   onWorkChange(() => soon("work_change"));
   onClassesChange(() => soon("classes_change"));
+  onDueChange(() => soon("due_change"));
+  onVoiceChange(() => soon("voice_change"));
+  onNotesChange((gone) => {
+    if (gone) noteGone.save({ ...((noteGone.load() as Record<string, number> | null) ?? {}), [gone]: nowThere() });
+    soon("notes_change");
+  });
   onAccountChange(() => account().signedIn && void syncNow("signed_in"));
   setTimeout(() => void syncNow("startup"), 6000);
   setInterval(() => void syncNow("every_5_min"), 5 * 60e3);
