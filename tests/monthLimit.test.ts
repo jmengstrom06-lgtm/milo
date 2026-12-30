@@ -98,12 +98,16 @@ describe("a month_limit", () => {
     await ask(m);
     expect(h.sent).toHaveLength(2);
   });
-  it("too big for what is left: a small question still goes; with more room (Settings looked) everything does", async () => {
+  it("too big for what is left: only that very ask is not sent again, longer and shorter ones go; with more room (Settings looked) everything does", async () => {
     const m = await load();
     h.reply = no(97);
-    await ask(m, "x".repeat(5000));
-    await ask(m, "x".repeat(6000));
+    const a = await ask(m, "x".repeat(50));
+    expect((await ask(m, "x".repeat(50))).status).toBe(429);
+    expect(await m.limitText(a)).toBe("There isn't enough left of this month's AI for that. It starts again January 1.");
     expect(h.sent).toHaveLength(1);
+    h.reply = () => new Response('{"content":[]}', { headers: { "x-milo-month": head(97, "small") } });
+    expect((await ask(m, "x".repeat(6000))).status).toBe(200);
+    h.sent.pop();
     h.reply = () => new Response('{"content":[]}', { headers: { "x-milo-month": head(97, "small") } });
     expect((await ask(m)).status).toBe(200);
     h.reply = no(100);
@@ -113,6 +117,36 @@ describe("a month_limit", () => {
     m.noteUsage("me", { percent: 50, level: "ok", resets: "2027-01-01" });
     h.reply = () => new Response('{"content":[]}');
     expect((await ask(m)).status).toBe(200);
+  });
+  it("busy (his other calls hold the rest): waits as long as the server says, then the same call runs; Stop ends the wait", async () => {
+    const m = await load();
+    const busy = () => new Response('{"error":"busy","text":"I\'m doing a lot at once. Give me a second."}', { status: 429, headers: { "retry-after": "3" } });
+    h.reply = () => (h.sent.length < 3 ? busy() : new Response('{"content":[]}'));
+    const r = ask(m);
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(h.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await r).status).toBe(200);
+    expect(new Set(h.sent).size).toBe(1);
+    expect(h.sent).toHaveLength(3);
+    h.reply = busy;
+    const stop = new AbortController(), s = m.anthropic({ messages: [{ role: "user", content: "x" }] }, stop.signal).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(1000);
+    stop.abort();
+    expect(await s).toBe("Stopped.");
+    const late = ask(m); // never free: it is said after two minutes
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(await m.limitText(await late)).toMatch(/Give me a second/);
+    // the AI service's own "too many requests" is not this
+    h.sent = [];
+    h.reply = () => new Response('{"error":{"type":"rate_limit_error"}}', { status: 429, headers: { "retry-after": "3" } });
+    expect((await ask(m)).status).toBe(429);
+    expect(h.sent).toHaveLength(1);
+  });
+  it("a PDF the server couldn't read, or too much at once: said in its words", async () => {
+    const m = await load();
+    expect(await m.limitText(new Response('{"error":"pdf_not_counted","text":"I couldn\'t read that PDF just now."}', { status: 422 }))).toBe("I couldn't read that PDF just now.");
+    expect(await m.limitText(new Response('{"error":{"message":"x"}}', { status: 422 }))).toBeNull();
   });
   it("today's server, which says nothing about months, works as before", async () => {
     const m = await load();

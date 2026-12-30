@@ -32,6 +32,9 @@ async function viaBackend(audio: ArrayBuffer | Uint8Array): Promise<Heard> {
   try {
     const res = await backend("stt", { body: new Uint8Array(Buffer.from(audio as ArrayBuffer)), contentType: "audio/wav" });
     if (!res) return local();
+    const month = res.status === 429 ? ((await res.clone().json().catch(() => null)) as { error?: string; text?: string } | null) : null;
+    if (month?.error === "month_limit" && month.text) return { ok: false, text: month.text };
+    if (month?.error === "busy") return { ok: false, text: "I'm doing a lot at once. Say that again in a second." };
     if (res.status === 429) return { ok: false, text: `You've hit today's listening limit. Type to me instead, it resets at ${resetsAt()}.` };
     if (!res.ok) {
       bb("ears", "backend_error", { status: res.status });

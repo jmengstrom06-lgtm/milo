@@ -1,6 +1,7 @@
 // This month's AI, as the server counts it (backend/milo/spendCore.ts decides; here it is only shown). Every answer of the AI door
 // says where the month stands in a header; an older server says nothing, and then nothing is shown.
 import { app } from "electron";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { monthDay } from "./limitWords";
@@ -25,9 +26,11 @@ export const monthLine = (m: Month): string =>
 
 const file = () => path.join(app.getPath("userData"), "month.json");
 let kept: Kept | null = null, loaded = false;
-/** Refused by the server: a request this long, or longer, isn't sent again for a while (0: none is). In case Jake gives them more. */
-let refused: { who: string; from: number; until: number; text: string; resets: string } | null = null;
+/** Refused by the server: `all` when the whole month is used up, else only these very requests (by their hash). For a while: Jake
+ *  may give them more. */
+let refused: { who: string; all: boolean; asks: Set<string>; until: number; text: string; resets: string } | null = null;
 const HOLD_OFF_MS = 5 * 60_000;
+const hashOf = (ask: string) => createHash("sha256").update(ask).digest("base64");
 const SHOW_MS = 12_000; // (a line shown while his answer comes would be gone at once)
 let show: ((line: string) => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined;
 export const onMonthLine = (fn: (line: string) => void) => void (show = fn);
@@ -74,21 +77,21 @@ export function noteMonth(who: string | null, v: unknown): void {
   }, SHOW_MS);
   timer.unref?.();
 }
-/** The server refused a request this long: the month has no room for it. */
-export function noteRefused(who: string | null, size: number, d: { text?: unknown; resets?: unknown }, now = Date.now()): void {
+/** The server refused this request: the month has no room for it. */
+export function noteRefused(who: string | null, ask: string, d: { text?: unknown; resets?: unknown }, now = Date.now()): void {
   if (!who) return;
-  const at100 = monthNow(who, now)?.level === "paused", resets = typeof d.resets === "string" ? d.resets : "";
-  refused = { who, from: at100 ? 0 : Math.min(size, refused && refused.who === who && refused.until > now ? refused.from : size), until: now + HOLD_OFF_MS, text: typeof d.text === "string" ? d.text : "You've used all of this month's AI.", resets };
-  bb("usage", "month_limit", { all: at100 });
+  const all = monthNow(who, now)?.level === "paused", before = refused?.who === who && refused.until > now ? refused.asks : [];
+  refused = { who, all, asks: new Set([...before, hashOf(ask)]), until: now + HOLD_OFF_MS, text: typeof d.text === "string" ? d.text : "You've used all of this month's AI.", resets: typeof d.resets === "string" ? d.resets : "" };
+  bb("usage", "month_limit", { all });
 }
 /** Is it known already that this request would be refused? Then these are the server's words for it, and nothing is sent. */
-export function stillRefused(who: string | null, size: number, now = Date.now()): { text: string; resets: string } | null {
-  if (!refused || refused.who !== who || refused.until <= now || size < refused.from || (refused.resets && over(refused.resets, now))) return null;
+export function stillRefused(who: string | null, ask: string, now = Date.now()): { text: string; resets: string } | null {
+  if (!refused || refused.who !== who || refused.until <= now || (refused.resets && over(refused.resets, now)) || !(refused.all || refused.asks.has(hashOf(ask)))) return null;
   return { text: refused.text, resets: refused.resets };
 }
 /** What /usage said is newer than any refusal: with room again, nothing is held back. */
 export function noteUsage(who: string | null, v: unknown): void {
   const m = readMonth(v);
-  if (m && m.level !== "paused" && refused?.who === who && refused?.from === 0) refused = null;
+  if (m && m.level !== "paused" && refused?.who === who && refused.all) refused = null;
   noteMonth(who, v);
 }

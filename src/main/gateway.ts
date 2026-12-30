@@ -159,6 +159,15 @@ function kept(body: ReadableStream<Uint8Array>, stop: AbortController, ms: numbe
   });
 }
 
+/** How long a call waits at most for his other calls to end. */
+export const BUSY_MS = 120_000;
+/** The server says "busy": how long to wait before asking again. 0: it said something else. */
+async function busyFor(res: Response): Promise<number> {
+  if (res.status !== 429 || !res.headers.has("retry-after")) return 0;
+  const d = (await res.clone().json().catch(() => null)) as { error?: unknown } | null; // (the AI's own 429 has an object there)
+  return d?.error === "busy" ? Math.min(10, Math.max(1, Number(res.headers.get("retry-after")) || 3)) * 1000 + Math.random() * 500 : 0;
+}
+
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
   const asked = withCache(safeToolChoice({ model: models.smart(), ...body }));
@@ -174,17 +183,34 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     payload = JSON.stringify(full);
   }
   // the server said this month has no room for it: it is never asked again and again
-  const noRoom = stillRefused(userId(), payload.length);
+  const noRoom = stillRefused(userId(), payload);
   if (noRoom) return new Response(JSON.stringify({ error: "month_limit", ...noRoom }), { status: 429, headers: { "content-type": "application/json" } });
-  const stop = new AbortController();
-  const limit = setTimeout(() => stop.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
-  limit.unref?.();
-  let res: Response;
-  try {
-    res = await send(payload, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
-  } catch (e) {
+  let stop: AbortController, limit: ReturnType<typeof setTimeout>, res: Response;
+  for (const from = Date.now(); ; ) {
+    const s = (stop = new AbortController());
+    limit = setTimeout(() => s.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
+    limit.unref?.();
+    try {
+      res = await send(payload, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+    } catch (e) {
+      clearTimeout(limit);
+      throw e;
+    }
+    // his other calls are still running and hold what is left this month: this one waits for them, then runs as it is
+    const wait = Date.now() - from < BUSY_MS ? await busyFor(res) : 0;
+    if (!wait) break;
     clearTimeout(limit);
-    throw e;
+    bb("gateway", "waits_its_turn", { ms: wait });
+    await new Promise<void>((go) => {
+      const t = setTimeout(done, wait);
+      function done() {
+        clearTimeout(t);
+        signal?.removeEventListener("abort", done);
+        go();
+      }
+      signal?.addEventListener("abort", done);
+    });
+    if (signal?.aborted) throw new NoBrainError("Stopped.");
   }
   if (full.stream) clearTimeout(limit); // (a whole answer is still being read: its clock runs on until it is there)
   // Meter what it cost. Non-streaming answers carry their token counts; a stream carries them in its
@@ -257,7 +283,7 @@ async function send(payload: string, signal?: AbortSignal): Promise<Response> {
     // Server not set up yet (no key stored there): fall back to the local key if there is one.
     if (viaBackend.status === 429) {
       const d = (await viaBackend.clone().json().catch(() => null)) as { error?: unknown; text?: unknown; resets?: unknown } | null;
-      if (d?.error === "month_limit") noteRefused(userId(), payload.length, d);
+      if (d?.error === "month_limit") noteRefused(userId(), payload, d);
     }
     if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
@@ -271,8 +297,12 @@ async function send(payload: string, signal?: AbortSignal): Promise<Response> {
   });
 }
 
-/** Turn a backend 429 into words Milo can say. */
+/** Turn a refusal of our server into words Milo can say. */
 export async function limitText(res: Response): Promise<string | null> {
+  if (res.status === 413 || res.status === 422) {
+    const d = (await res.clone().json().catch(() => null)) as { error?: unknown; text?: unknown } | null; // (our server's own words: too big, a PDF it can't read)
+    return typeof d?.error === "string" && typeof d.text === "string" ? d.text : null;
+  }
   if (res.status !== 429) return null;
   try {
     const d = (await res.clone().json()) as { error?: string; text?: string };

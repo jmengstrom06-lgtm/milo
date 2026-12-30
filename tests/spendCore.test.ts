@@ -2,8 +2,9 @@
 import { describe, expect, it } from "vitest";
 import * as C from "../backend/milo/spendCore";
 import { costOf } from "../src/main/usage";
+import { wav } from "./helpers/spendPg";
 
-const SONNET = "claude-sonnet-5-5", HAIKU = "claude-haiku-5-5", OPUS = "claude-opus-5-5";
+const SONNET = "claude-sonnet-5-5", HAIKU = "claude-haiku-5-5";
 const ask = (o: object = {}) => ({ model: SONNET, max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
 const body = (o: object = {}) => {
   const r = C.cleanBody(ask(o));
@@ -19,7 +20,7 @@ const Z: C.Size = { base: 2000, cache: "", searches: 0, maxTokens: 5000 };
 
 describe("prices", () => {
   it("are the app's own, for every kind of token, short and long", () => {
-    for (const m of [SONNET, HAIKU, OPUS])
+    for (const m of [SONNET, HAIKU])
       for (const [i, o, r, w] of [[1000, 0, 0, 0], [0, 1000, 0, 0], [0, 0, 1000, 0], [0, 0, 0, 1000], [1234, 567, 89000, 4321], [100_000, 10, 0, 0], [100_001, 10, 0, 0], [50_000, 10, 30_000, 30_000]]) {
         const app = costOf(m, { input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: w }) * 1e6;
         const server = C.costMicros(m, { ...C.NONE, in: i, out: o, read: r, write: w });
@@ -37,7 +38,7 @@ describe("prices", () => {
 
 describe("what may be asked", () => {
   it("only known models and tools; no files from somewhere else", () => {
-    for (const m of ["claude-haiku-5-5x", "claude-fable-5-2", "gpt", "", null, "constructor", "__proto__"]) expect(C.cleanBody(ask({ model: m })), String(m)).toEqual({ ok: false, error: "bad_model" });
+    for (const m of ["claude-haiku-5-5x", "claude-fable-5-2", "claude-opus-5-5", "gpt", "", null, "constructor", "__proto__"]) expect(C.cleanBody(ask({ model: m })), String(m)).toEqual({ ok: false, error: "bad_model" });
     for (const m of [[], "x", null, [1], Array(61).fill({ role: "user", content: "x" })]) expect(C.cleanBody(ask({ messages: m }))).toMatchObject({ ok: false });
     const web = { type: "web_search_20250305", name: "web_search" };
     for (const t of [[{ type: "code_execution_20250825", name: "x" }], [{ type: "web_fetch_20250910", name: "x" }], [web, web], "x", [null]]) expect(C.cleanBody(ask({ tools: t }))).toMatchObject({ ok: false, error: "bad_tools" });
@@ -79,9 +80,10 @@ describe("the most it can cost", () => {
     const one = C.sizeOf(body({ messages: [{ role: "user", content: [pic] }] }));
     expect(one.base).toBeGreaterThan(4800);
     expect(one.base).toBeLessThan(5000);
-    expect(one.exact).toBe(false);
-    expect(C.sizeOf(body({ messages: [{ role: "user", content: [{ ...pic, type: "document" }] }] })).exact).toBe(true);
-    expect(C.sizeOf(body({ system: "word ".repeat(30_000) })).exact).toBe(true);
+    expect([one.exact, one.pictures]).toEqual(["try", true]);
+    expect(C.sizeOf(body({ messages: [{ role: "user", content: [{ ...pic, type: "document" }] }] })).exact).toBe("must");
+    const long = (n: number, o = {}) => C.sizeOf(body({ system: "word ".repeat(n), ...o })).exact;
+    expect([long(500), long(2000), long(2000, { stream: true }), long(30_000, { stream: true })]).toEqual(["", "try", "", "try"]); // (a short chat, or a streamed answer, never waits for a count)
     expect(C.sizeOf(body({ system: [{ type: "text", text: "x", cache_control: { type: "ephemeral" } }] })).cache).toBe("5m");
     expect(C.sizeOf(body({ tools: [{ name: "x", cache_control: { type: "ephemeral", ttl: "1h" } }] })).cache).toBe("1h");
     expect(C.worst(SONNET, { ...Z, cache: "1h" })).toBe(58_000);
@@ -93,6 +95,39 @@ describe("the most it can cost", () => {
     expect(research).toBeGreaterThan(150_000);
     expect(research).toBeLessThan(450_000);
     expect(C.worst(HAIKU, C.sizeOf(body({ max_tokens: 12_000 })))).toBeLessThan(10_000);
+  });
+});
+
+describe("the small model's rules, a running call, voice", () => {
+  it("a forced tool becomes a rule in words; thinking blocks and the rest stay as they are; the request given is not changed", () => {
+    const messages = [{ role: "assistant", content: [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: "a" }] }, { role: "user", content: "go on" }];
+    const b = body({ system: "You are Milo.", messages, tool_choice: { type: "tool", name: "plan" }, tools: [{ name: "plan", input_schema: {} }], output_config: { effort: "high" } });
+    const s = C.forSmall(b);
+    expect(s).toMatchObject({ model: HAIKU, tool_choice: { type: "auto" }, output_config: { effort: "high" }, messages });
+    expect(JSON.stringify(s.system)).toContain("calling the plan tool exactly once");
+    expect(b).toMatchObject({ model: SONNET, system: "You are Milo.", tool_choice: { type: "tool" } });
+    expect(C.forSmall(body({ tool_choice: { type: "auto" } })).system).toBeUndefined();
+  });
+  it("what a running call can have cost grows with time, never above what is held", () => {
+    const z = { ...Z, maxTokens: 20_000, searches: 5 }, all = C.worst(SONNET, z);
+    const at = [0, 20_000, 60_000, 400_000].map((ms) => C.soFar(SONNET, z, ms, all));
+    expect(at[0]).toBeGreaterThan(4000);
+    expect(at[1]).toBeGreaterThanOrEqual(at[0]);
+    expect(at[2]).toBeGreaterThan(at[1]);
+    expect(at[3]).toBe(all);
+    expect(C.soFar(SONNET, { ...Z, maxTokens: 20_000 }, 0, 9e9)).toBe(4000 + 24_000); // (20 s ahead: it may be killed just before the next one)
+  });
+  it("voice settings keep to their range; seconds come from a real WAV only", () => {
+    expect(C.voiceSettings({ stability: 0.4, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed: 1.05 })).toEqual(C.voiceSettings(null));
+    expect(C.voiceSettings({ stability: 9, speed: 50, style: "x", model: "big", use_speaker_boost: false })).toEqual({ stability: 1, similarity_boost: 0.8, style: 0.35, use_speaker_boost: false, speed: 1.2 });
+    const w = wav(3);
+    expect(C.wavSeconds(w)).toBeCloseTo(3, 2);
+    const odd = (at: number, v: number) => {
+      const c = w.slice();
+      new DataView(c.buffer).setUint16(at, v, true);
+      return C.wavSeconds(c);
+    };
+    expect([odd(20, 85), odd(34, 8), odd(22, 9), C.wavSeconds(new Uint8Array(5000)), C.wavSeconds(new Uint8Array(3))]).toEqual([null, null, null, null, null]);
   });
 });
 
@@ -134,6 +169,9 @@ it("what the student is told: percent and a date, never dollars or a long dash",
   expect([0, 74, 75, 89, 90, 99, 100].map(C.levelOf)).toEqual(["ok", "ok", "warn", "warn", "small", "small", "paused"]);
   expect(C.monthOf({ percent: 250.7, resets: "2027-01-01" })).toEqual({ percent: 100, level: "paused", resets: "2027-01-01" });
   for (const x of [null, {}, { percent: "5", resets: "2027-01-01" }, { percent: 5, resets: "soon\r\nx: y" }]) expect(C.monthOf(x)).toBeNull();
+  const guest = C.monthText(C.monthOf({ percent: 100, resets: "2027-01-01", guest: true })!);
+  expect(guest).toMatch(/Sign in with your email/);
+  expect(guest).not.toMatch(/[$\u2014]/);
   for (const percent of [95, 100]) {
     const t = C.monthText({ percent, level: C.levelOf(percent), resets: "2027-01-01" });
     expect(t).toContain("January 1");

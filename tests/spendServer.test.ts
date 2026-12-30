@@ -8,7 +8,7 @@ import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
 import * as spendCore from "../backend/milo/spendCore";
 import { pgBin } from "./helpers/roomsPg";
-import { id, startSpend } from "./helpers/spendPg";
+import { id, startSpend, wav } from "./helpers/spendPg";
 
 const enc = new TextEncoder();
 const ev = (e: object) => enc.encode(`event: x\ndata: ${JSON.stringify(e)}\n\n`);
@@ -20,13 +20,13 @@ const tick = (ms = 20) => new Promise((go) => setTimeout(go, ms));
 describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   let pg: ReturnType<typeof startSpend>, handler: (r: Request) => Promise<Response>;
   type Sent = { url: string; body: Record<string, unknown> & { model: string }; signal?: AbortSignal };
-  let sent: Sent[], ai: (s: Sent) => Promise<Response> | Response, down: string, after: Promise<unknown>[], count: () => Response;
+  let sent: Sent[], ai: (s: Sent) => Promise<Response> | Response, down: string, after: Promise<unknown>[], count: () => Response, voice: { url: string; body: unknown }[], speaks: number;
   const answer = (usage?: object) => () => new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], ...(usage ? { usage } : {}) }), { headers: { "content-type": "application/json" } });
   beforeAll(() => {
     pg = startSpend();
     const src = readFileSync(new URL("../backend/milo/index.ts", import.meta.url), "utf8");
     const js = transformSync(src.replace(/^import [^\n]*\n/gm, ""), { loader: "ts" }).code;
-    const env: Record<string, string> = { SUPABASE_URL: "x", SUPABASE_SERVICE_ROLE_KEY: "service", SUPABASE_ANON_KEY: "anon", ANTHROPIC_API_KEY: "test" };
+    const env: Record<string, string> = { SUPABASE_URL: "x", SUPABASE_SERVICE_ROLE_KEY: "service", SUPABASE_ANON_KEY: "anon", ANTHROPIC_API_KEY: "test", ELEVENLABS_API_KEY: "test", DEEPGRAM_API_KEY: "test" };
     const eq = { eq: () => eq, then: (ok: (r: unknown) => unknown) => ok({ data: [] }) };
     const createClient = () => ({
       rpc: async (name: string, a: Record<string, unknown>) => {
@@ -41,6 +41,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)) } }, error: null } : { data: null, error: { message: "bad" } }) },
     });
     const fetchAi = async (url: string, i: { body: string; signal?: AbortSignal }) => {
+      if (/elevenlabs|deepgram/.test(url)) return voice.push({ url, body: typeof i.body === "string" ? JSON.parse(i.body) : null }), new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] }, access_token: "t" }), { status: speaks });
       const s = { url, body: JSON.parse(i.body), signal: i.signal };
       if (url.endsWith("/count_tokens")) return count();
       sent.push(s);
@@ -51,13 +52,13 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   }, 60_000);
   afterAll(() => pg?.stop());
   beforeEach(async () => {
-    [sent, down, after] = [[], "", []];
+    [sent, down, after, voice, speaks] = [[], "", [], [], 200];
     ai = answer({ input_tokens: 1000, output_tokens: 100 });
     count = () => new Response(JSON.stringify({ input_tokens: 5000 }));
     await pg.clear();
   });
-  const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal } = {}) =>
-    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}` }, body: typeof b === "string" ? b : JSON.stringify(b) }));
+  const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal; old?: boolean } = {}) =>
+    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }), ...(typeof b === "string" || b instanceof Uint8Array ? {} : { "content-length": String(JSON.stringify(b).length) }) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
   const ask = (o: object = {}) => ({ model: "claude-sonnet-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
   const settled = async () => (await Promise.all(after), await pg.month("a"));
   const calls = async () => JSON.parse(await pg.sql("select coalesce(json_agg(c order by at), '[]') from public.spend_calls c")) as Record<string, unknown>[];
@@ -105,10 +106,9 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect((await settled())[0].spent - m.spent).toBe(4000);
   });
 
-  it("the student goes away before the first word, and during a whole answer: stopped, and counted for what it can have cost", async () => {
-    for (const streaming of [true, false]) {
-      await pg.clear();
-      after = [];
+  it("the student goes away before the first word of a stream: stopped, and counted for what it can have cost", async () => {
+    {
+      const streaming = true;
       const gone = new AbortController();
       ai = (s) => new Promise((_, no) => s.signal!.addEventListener("abort", () => no(new Error("aborted"))));
       const res = post(ask({ stream: streaming }), { signal: gone.signal });
@@ -118,8 +118,30 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       const [m] = await settled();
       expect(m.held).toBe(0);
       expect(m.spent).toBeGreaterThan(0);
-      sent = [];
     }
+  });
+
+  it("the student goes away from a whole answer: it is finished, and its true count settled", async () => {
+    const gone = new AbortController();
+    ai = async () => (await tick(200), answer({ input_tokens: 1000, output_tokens: 900 })());
+    void post(ask(), { signal: gone.signal }).catch(() => {});
+    while (!sent.length) await tick(5);
+    gone.abort();
+    expect(sent[0].signal!.aborted).toBe(false);
+    await tick(300);
+    expect(await settled()).toMatchObject([{ spent: 11_000, held: 0 }]);
+    expect(await calls()).toMatchObject([{ status: "done", out_tokens: 900 }]);
+  });
+
+  it("a call that is killed: what it can have cost so far is written down from the start", async () => {
+    ai = () => new Promise<Response>(() => {});
+    void post(ask({ max_tokens: 20_000 }));
+    while (!Number((await calls())[0]?.running_micros)) await tick();
+    const [c] = await calls();
+    expect(Number(c.running_micros)).toBeLessThan(Number(c.held_micros) / 4);
+    await pg.sql("update public.spend_calls set at = now() - interval '16 minutes'");
+    await post({}, { route: "usage" });
+    expect(await pg.month("a")).toMatchObject([{ spent: c.running_micros, held: 0 }]);
   });
 
   it("the AI says no, can't be reached, or drops it before a word: nothing is charged; a drop after words is", async () => {
@@ -150,9 +172,6 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     down = "spend_hold";
     const res = await post(ask());
     expect([res.status, (await res.json()).error]).toEqual([500, "limit_check_failed"]);
-    down = "bump";
-    expect((await post(ask())).status).toBe(429);
-    expect(sent).toEqual([]);
     down = "spend_settle";
     expect((await post(ask())).status).toBe(200);
     expect((await settled())[0].held).toBeGreaterThan(10_000);
@@ -161,8 +180,8 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   }, 15_000);
 
   it("giant bodies, unknown models, broken requests: refused before anything is held", async () => {
-    expect((await post("x".repeat(33_000_000))).status).toBe(413);
-    for (const b of ["{", "null", "[]", ask({ model: "claude-opus-9" }), ask({ messages: [] })]) expect((await post(b)).status).toBe(400);
+    expect((await post("x".repeat(24_000_001))).status).toBe(413);
+    for (const b of ["{", "null", "[]", ask({ model: "claude-opus-5-5" }), ask({ messages: JSON.parse("[".repeat(3000) + "]".repeat(3000)) }), ask({ messages: [] })]) expect((await post(b)).status).toBe(400);
     expect((await post(ask(), { who: "x" })).status).toBe(401);
     expect(sent).toEqual([]);
     expect(await pg.month("a")).toEqual([]);
@@ -170,9 +189,9 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
 
   it("from 90% the small model runs, at its own price; at 100% nothing does, with words and a date", async () => {
     await spend(5_400_000);
-    const res = await post(ask({ temperature: 1, output_config: { effort: "low" } }));
+    const res = await post(ask({ temperature: 1, output_config: { effort: "low" }, tool_choice: { type: "any" }, tools: [{ name: "x", input_schema: {} }] }));
     expect(res.headers.get("x-milo-month")).toContain("percent=90; level=small");
-    expect(sent[0].body).toMatchObject({ model: "claude-haiku-5-5", output_config: { effort: "low" } });
+    expect(sent[0].body).toMatchObject({ model: "claude-haiku-5-5", output_config: { effort: "low" }, tool_choice: { type: "auto" } });
     expect(sent[0].body.temperature).toBeUndefined();
     expect((await settled())[0].spent).toBe(5_400_150);
     await spend(6_000_000);
@@ -188,7 +207,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     ai = async () => {
       most = Math.max(most, ++open);
       expect((await pg.month("a"))[0].held).toBeLessThanOrEqual(6_000_000);
-      await tick(9000);
+      await tick(14_000);
       open--;
       return answer({ input_tokens: 10, output_tokens: 1 })();
     };
@@ -199,14 +218,91 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect((await settled())[0].held).toBe(0);
   }, 40_000);
 
-  it("a PDF is counted exactly first (free); when that fails it is held as a long one, and still goes", async () => {
+  it("ten parts side by side at 83%: all on the big model, the last ones after a short wait", async () => {
+    await spend(4_980_000);
+    const part = ask({ max_tokens: 12_000, system: "word ".repeat(1500) });
+    ai = async () => (await tick(1500), answer({ input_tokens: 5000, output_tokens: 3000 })());
+    const all = await Promise.all(Array.from({ length: 10 }, () => post(part)));
+    expect(all.map((r) => r.status)).toEqual(Array(10).fill(200));
+    expect(new Set(sent.map((s) => s.body.model))).toEqual(new Set(["claude-sonnet-5-5"]));
+    expect(await settled()).toMatchObject([{ spent: 5_380_000, held: 0 }]);
+  }, 30_000);
+
+  it("pictures stay on the big model from 90%, count, and stop at the end of the month", async () => {
+    const pic = ask({ messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }] }] });
+    await spend(5_500_000);
+    expect((await post(pic)).status).toBe(200);
+    expect(sent[0].body.model).toBe("claude-sonnet-5-5");
+    await spend(6_000_000);
+    expect((await post(pic)).status).toBe(429);
+  });
+
+  it("an app from before all this gets a word it knows, with ours; a refused ask uses up nothing of today", async () => {
+    await spend(6_000_000);
+    expect(await (await post(ask(), { old: true })).json()).toMatchObject({ error: "limit", text: expect.stringContaining("It starts again") });
+    expect(await pg.sql("select coalesce(sum(amount), 0) from public.usage")).toBe("0");
+    await spend(0);
+    await post(ask());
+    await pg.sql("update public.usage set amount = 400");
+    expect(await (await post(ask())).json()).toEqual({ error: "limit", text: "You've hit today's limit. It resets at midnight." });
+  });
+
+  it("a guest: half a dollar, then asked to sign in; the app has no say in who is one", async () => {
+    await pg.guest("a");
+    await spend(500_000);
+    const no = await post({ ...ask(), is_anonymous: false, guest: false });
+    expect(await no.json()).toMatchObject({ error: "month_limit", text: expect.stringContaining("Sign in with your email") });
+    await pg.guest("a", false);
+    expect((await post(ask())).status).toBe(200);
+  });
+
+  it("speaking and hearing count in the month, with our model and settings; what fails costs nothing", async () => {
+    const say = { text: "a".repeat(100), voice: "bIHbv24MWmeRgasZH58o", model_id: "eleven_v3", voice_settings: { speed: 9 } };
+    expect((await post(say, { route: "tts" })).status).toBe(200);
+    expect(voice[0].body).toMatchObject({ model_id: "eleven_flash_v2_5", voice_settings: { speed: 1.2 } });
+    expect(await settled()).toMatchObject([{ spent: 4000, held: 0 }]);
+    expect(await (await post(wav(10), { route: "stt" })).json()).toEqual({ ok: true, text: "hi" });
+    expect(await settled()).toMatchObject([{ spent: 5200, held: 0 }]);
+    speaks = 500;
+    expect((await post(say, { route: "tts" })).status).toBe(500);
+    expect((await post(wav(10), { route: "stt" })).status).toBe(500);
+    expect(await settled()).toMatchObject([{ spent: 5200, held: 0 }]);
+    expect((await post(new Uint8Array(9000), { route: "stt" })).status).toBe(400);
+    await spend(6_000_000);
+    voice = [];
+    const no = await post(say, { route: "tts" });
+    expect([no.status, (await no.json()).error]).toEqual([403, "limit"]); // (a 429 is asked again four times by the app)
+    expect(await (await post(wav(1), { route: "stt" })).json()).toMatchObject({ error: "month_limit" });
+    expect(voice).toEqual([]);
+  });
+
+  it("two big requests at once, not three; the place is free again after", async () => {
+    let go = () => {};
+    const open = new Promise<void>((ok) => (go = ok));
+    ai = async () => (await open, answer({ input_tokens: 10, output_tokens: 1 })());
+    const big = ask({ messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(4_100_000) } }] }] });
+    const two = [post(big), post(big)];
+    while (sent.length < 2) await tick();
+    const third = await post(big);
+    expect([third.status, third.headers.get("retry-after"), (await third.json()).error]).toEqual([429, "3", "busy"]);
+    expect((await Promise.race([post(ask()), tick(300)]))).toBeUndefined(); // (a small one is taken: it waits for the AI only)
+    expect(sent).toHaveLength(3);
+    go();
+    await Promise.all(two);
+    expect((await post(big)).status).toBe(200);
+  });
+
+  it("a PDF is counted exactly first (free); when that fails it is refused, in plain words, and a text goes on", async () => {
     const pdf = ask({ messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: "AAAA" } }] }] });
     await post(pdf);
     count = () => new Response("no", { status: 500 });
-    await post(pdf);
+    const no = await post(pdf);
+    expect([no.status, (await no.json()).text]).toEqual([422, "I couldn't read that PDF just now. Try again in a minute, or send me fewer pages."]);
+    expect((await post(ask({ system: "word ".repeat(3000) }))).status).toBe(200);
     await settled();
-    const [a, b] = (await calls()).map((c) => Number(c.held_micros));
-    expect(a).toBe(5500 * 2 + 10_000);
-    expect(b).toBeGreaterThan(500_000);
+    const held = (await calls()).map((c) => Number(c.held_micros));
+    expect(held).toHaveLength(2);
+    expect(held[0]).toBe(5500 * 2 + 10_000);
+    expect(held[1]).toBeGreaterThan(20_000);
   });
 });

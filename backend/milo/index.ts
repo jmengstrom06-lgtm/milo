@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { cleanBody, costMicros, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, StreamMeter, stoppedCost, tokensOf, worst, type Month, type Size, type Tokens } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, costMicros, forSmall, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, worst, type Month, type Size, type Tokens } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -31,25 +31,28 @@ async function allow(uid: string, kind: string, amount: number): Promise<boolean
 }
 
 // ---- the monthly limit (spendCore.ts, supabase/migrations/20261230000000_spend_limits.sql) ----
-// Every AI call: hold the most it can cost, make it, settle what it did cost. No hold, no call. Not counted yet: tts, stt and
-// deepgram-token have only their daily counts, so a student's voice is not part of the monthly limit.
+// Every AI call, and every line spoken or heard here: hold the most it can cost, make it, settle what it did cost. No hold, no
+// call. Not counted: what goes to Deepgram straight from the Mac with a pass from deepgram-token (his ears, and class recordings).
+// A pass lasts 10 minutes but a line opened with it can stay open longer, and nobody tells us how long: only the daily count of
+// passes holds that. To close it, the sound would have to go through a server of ours, or Deepgram's own usage be read back.
 type Call = { id: string; model: string; size: Size; held: number; month: Month | null; at: number };
 type Body = Record<string, unknown> & { model: string };
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
-/** Goes on after the answer has ended. */
+/** Goes on after the answer has ended, or the student has left. */
 const later = (p: Promise<unknown>) => {
   if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(p);
+  else void p.catch(() => {});
 };
 const wait = (ms: number) => new Promise((go) => setTimeout(go, ms));
 const AI = "https://api.anthropic.com/v1/messages";
 const aiHeaders = () => ({ "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" });
 const withMonth = (res: Response, m: Month | null) => (m && res.headers.set(MONTH_HEADER, monthHeader(m)), res);
 
-/** The AI service's own count of a long request (free, and it makes no answer). null: it couldn't say. */
-async function counted(body: Body): Promise<number | null> {
-  const { model, messages, system, tools, tool_choice } = body;
+/** The AI service's own count of a request (free, and it makes no answer). null: it couldn't say. */
+async function counted(body: Body, ms: number): Promise<number | null> {
+  const { model, messages, system, tools, tool_choice } = forSmall(body); // (the same count for both models; a forced tool is refused here too)
   try {
-    const res = await fetch(`${AI}/count_tokens`, { method: "POST", headers: aiHeaders(), body: JSON.stringify({ model, messages, system, tools, tool_choice }), signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(`${AI}/count_tokens`, { method: "POST", headers: aiHeaders(), body: JSON.stringify({ model, messages, system, tools, tool_choice }), signal: AbortSignal.timeout(ms) });
     const n = res.ok ? (await res.json())?.input_tokens : null;
     return typeof n === "number" && n > 0 ? n : null;
   } catch {
@@ -57,32 +60,50 @@ async function counted(body: Body): Promise<number | null> {
   }
 }
 
-/** Counts it for today and holds its most for this month. The body comes back with the model that really runs. */
-async function hold(uid: string, feature: string, asked: Body): Promise<{ no: Response } | { call: Call; body: Body }> {
-  if (!(await allow(uid, "claude", asked.model.includes("opus") ? 5 : 1))) return { no: json(429, { error: "limit", text: LIMIT_TEXT }) };
-  const { exact, ...size } = sizeOf(asked);
-  if (exact) {
-    const n = await counted(asked);
-    if (n) size.base = n + 500;
-  }
-  const small = asked.model === SMALL ? null : SMALL;
-  const most = worst(asked.model, size), smallMost = small ? worst(small, size) : null;
-  for (let i = 0; ; i++) {
-    const { data, error } = await admin.rpc("spend_hold", { p_user: uid, p_feature: feature, p_model: asked.model, p_held: most, p_small_model: small, p_small_held: smallMost, p_most_open: MOST.open });
+/** A refusal for this month. An app from before the monthly limit knows only "limit", and then says our words; any other word
+ *  there made it say "give me a second". The new one says who it is. */
+const noMonth = (req: Request, m: Month) => withMonth(json(429, { error: req.headers.has(MONTH_HEADER) ? "month_limit" : "limit", why: "month_limit", text: monthText(m), resets: m.resets }), m);
+const busy = (m: Month | null) => {
+  const res = withMonth(json(429, { error: "busy", text: "I'm doing a lot at once. Give me a second." }), m);
+  res.headers.set("retry-after", "3");
+  return res;
+};
+type Ask = { feature: string; model: string; most: number; small?: string | null; smallMost?: number | null; kind: string; amount: number };
+/** Holds this much, and counts it for today, in one step. Waits a little while calls that are still running are in the way. */
+async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Response } | { id: string; model: string; held: number; month: Month }> {
+  for (const from = Date.now(); ; ) {
+    const { data, error } = await admin.rpc("spend_hold", { p_user: uid, p_feature: a.feature, p_model: a.model, p_held: a.most, p_small_model: a.small ?? null, p_small_held: a.smallMost ?? null, p_most_open: MOST.open, p_kind: a.kind, p_amount: a.amount });
     const d = data as { state?: string; id?: string; model?: string } | null, month = monthOf(data);
     if (error || !month) {
       console.error("spend_hold", error?.message ?? "no answer");
       return { no: json(500, { error: "limit_check_failed", text: "I couldn't check your account just now. Try again in a moment." }) };
     }
-    if (d?.state === "ok" && d.id && (d.model === asked.model || d.model === small)) {
-      const model = d.model as string;
-      return { call: { id: d.id, model, size, held: model === asked.model ? most : (smallMost as number), month, at: Date.now() }, body: { ...asked, model } };
-    }
-    if (d?.state === "month_limit") return { no: withMonth(json(429, { error: "month_limit", text: monthText(month), resets: month.resets }), month) };
-    // busy: other calls of theirs are still running. They usually end soon.
-    if (i >= 3) return { no: withMonth(json(429, { error: "busy", text: "I'm doing a lot at once. Give me a second." }), month) };
+    if (d?.state === "ok" && d.id) return { id: d.id, model: d.model ?? a.model, held: d.model === a.small && a.small ? (a.smallMost as number) : a.most, month };
+    if (d?.state === "month_limit") return { no: noMonth(req, month) };
+    if (d?.state === "day_limit") return { no: withMonth(json(429, { error: "limit", text: LIMIT_TEXT }), month) };
+    if (Date.now() - from > 9000 || req.signal.aborted) return { no: busy(month) }; // (the app waits and asks again)
     await wait(1500);
   }
+}
+/** Holds an AI call. The body comes back as it goes to the model that really runs. */
+async function hold(req: Request, uid: string, feature: string, asked: Body): Promise<{ no: Response } | { call: Call; body: Body }> {
+  const { exact, pictures, ...size } = sizeOf(asked);
+  if (exact) {
+    const n = await counted(asked, exact === "must" ? 20_000 : 3000);
+    if (n) size.base = n + 500;
+    else if (exact === "must") return { no: json(422, { error: "pdf_not_counted", text: "I couldn't read that PDF just now. Try again in a minute, or send me fewer pages." }) };
+  }
+  const small = asked.model === SMALL || pictures ? null : SMALL; // (pictures stay on the big one, as in the app's own guard)
+  const r = await reserve(req, uid, { feature, model: asked.model, most: worst(asked.model, size), small, smallMost: small ? worst(small, size) : null, kind: "claude", amount: 1 });
+  if ("no" in r) return r;
+  return { call: { ...r, size, at: Date.now() }, body: r.model === asked.model ? asked : forSmall(asked) };
+}
+/** While it runs, what it can have cost so far is written down: that is charged if this function is killed. Ends by itself. */
+function beating(c: Call, now: () => number = () => soFar(c.model, c.size, Date.now() - c.at, c.held)): () => void {
+  const beat = () => later(Promise.resolve(admin.rpc("spend_beat", { p_id: c.id, p_micros: now() })).then(() => {}, () => {}));
+  beat();
+  const t = setInterval(beat, BEAT_MS);
+  return () => clearInterval(t);
 }
 /** Never throws. If it can't be written down, the hold stays and is charged in full after 15 minutes. */
 async function settle(id: string, status: "done" | "cut" | "released", cost: number, t: Tokens = NONE): Promise<void> {
@@ -103,138 +124,186 @@ const settleWhole = (c: Call, d: unknown) => {
   return settle(c.id, "done", t ? costMicros(c.model, t) : c.held, t ?? NONE);
 };
 
+let bigOpen = 0; // (big requests held in this function's memory right now)
 async function claude(req: Request, uid: string) {
   if (!ANTHROPIC()) return json(503, { error: "not_configured", text: "Milo's brain isn't set up on the server yet." });
-  const big = () => json(413, { error: "too_big", text: "That's too much for me to read at once. Send me a smaller piece." });
-  if (Number(req.headers.get("content-length") ?? 0) > MOST.body) return big();
-  let raw = await readCapped(req.body, MOST.body);
-  if (raw === null) return big();
-  let given: unknown = null;
+  const long = req.headers.get("content-length");
+  if (Number(long ?? 0) > MOST.body) return tooBig();
+  const big = long === null || !(Number(long) <= MOST.big); // (no length said: it can be anything)
+  if (!big) return await claudeBody(req, uid, MOST.big, () => {});
+  if (bigOpen >= MOST.bigAtOnce) return busy(null);
+  bigOpen++;
+  let open = true;
+  const sent = () => (open && bigOpen--, (open = false)); // once
   try {
-    given = JSON.parse(raw);
-  } catch {
-    /* refused below */
+    return await claudeBody(req, uid, MOST.body, sent);
+  } finally {
+    sent();
   }
-  raw = "";
-  const clean = cleanBody(given);
-  if (!clean.ok) return json(400, { error: clean.error });
-  const h = await hold(uid, "claude", clean.body);
-  if ("no" in h) return h.no;
-  const { call, body } = h, ms = () => Date.now() - call.at;
+}
+const tooBig = () => json(413, { error: "too_big", text: "That's too much for me to read at once. Send me a smaller piece." });
 
-  const stop = new AbortController();
+async function claudeBody(req: Request, uid: string, most: number, sent: () => void) {
+  let clean: ReturnType<typeof cleanBody>;
+  {
+    const raw = await readCapped(req.body, most);
+    if (raw === null) return tooBig();
+    try {
+      clean = cleanBody(JSON.parse(raw));
+    } catch {
+      return json(400, { error: "bad_messages" });
+    }
+  }
+  if (!clean.ok) return json(400, { error: clean.error });
+  const h = await hold(req, uid, "claude", clean.body);
+  if ("no" in h) return h.no;
+  const { call } = h, ms = () => Date.now() - call.at, streamed = h.body.stream === true;
+  const payload = JSON.stringify(h.body);
+
+  const stop = new AbortController(), still = beating(call);
   let over = false; // (settled, or about to be: only the first one counts)
   const once = (go: () => Promise<void>) => {
     if (over) return;
     over = true;
+    still();
     later(go());
   };
-  let gone = () => once(() => settle(call.id, "cut", stoppedCost(call.model, call.size, ms(), call.held)));
-  const left = () => (gone(), stop.abort());
-  req.signal.addEventListener("abort", left);
-  if (req.signal.aborted) return (once(() => settle(call.id, "released", 0)), json(499, { error: "stopped" }));
-
-  let res: Response;
-  try {
-    res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: JSON.stringify(body), signal: stop.signal });
-  } catch (e) {
-    once(() => settle(call.id, "released", 0)); // (nothing came back; when the student left, that was settled already)
-    throw e;
-  }
-  const type = res.headers.get("content-type") ?? "application/json";
-  if (!res.ok) {
-    once(() => settle(call.id, "released", 0));
-    // Anthropic said no: keep its reason in the function logs (no key, no prompt text) so a failing CI is explainable.
-    const text = await res.text();
-    console.error("anthropic_error", res.status, body.model, text.slice(0, 400));
-    return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
-  }
-  if (!body.stream || !res.body) {
-    const text = await res.text().catch((e) => (gone(), Promise.reject(e))); // (dropped halfway: what it may have cost)
-    let d: unknown = null;
-    try {
-      d = JSON.parse(text);
-    } catch {
-      /* no count in it: all that was held */
-    }
-    once(() => settleWhole(call, d));
-    return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
-  }
-  // Every piece goes on the moment it comes, as it came; the counts are read on the side.
-  const meter = new StreamMeter(), reader = res.body.getReader();
+  const meter = new StreamMeter();
   const end = (how: "end" | "cut" | "broke") =>
     once(() => {
       const s = meter.settle(how, call.model, call.size, ms(), call.held);
       return settle(call.id, s.status, s.cost, s.tokens);
     });
-  gone = () => end("cut");
-  const out = new ReadableStream<Uint8Array>(
-    {
-      async pull(c) {
-        try {
-          const { done, value } = await reader.read();
-          if (done) return (end("end"), c.close());
-          c.enqueue(value);
-          meter.feed(value);
-        } catch (e) {
-          end("broke");
-          c.error(e);
-        }
+  const left = () => (end("cut"), stop.abort());
+  // A streamed answer stops when the student does. A whole one can't be stopped at the AI's side for sure, and its price is only
+  // known at its end: it is finished, and its true count settled, whether anyone still waits or not.
+  if (streamed) req.signal.addEventListener("abort", left);
+  if (req.signal.aborted) return (once(() => settle(call.id, "released", 0)), json(499, { error: "stopped" }));
+
+  const ask = async (): Promise<Response> => {
+    let res: Response;
+    try {
+      res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: payload, signal: stop.signal });
+    } catch (e) {
+      once(() => settle(call.id, "released", 0)); // (nothing came back; when the student left, that was settled already)
+      throw e;
+    } finally {
+      sent();
+    }
+    const type = res.headers.get("content-type") ?? "application/json";
+    if (!res.ok) {
+      once(() => settle(call.id, "released", 0));
+      // Anthropic said no: keep its reason in the function logs (no key, no prompt text) so a failing CI is explainable.
+      const text = await res.text();
+      console.error("anthropic_error", res.status, call.model, text.slice(0, 400));
+      return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
+    }
+    if (!streamed || !res.body) {
+      // (dropped halfway: what it can have cost by now)
+      const text = await res.text().catch((e) => (once(() => settle(call.id, "cut", soFar(call.model, call.size, ms(), call.held))), Promise.reject(e)));
+      let d: unknown = null;
+      try {
+        d = JSON.parse(text);
+      } catch {
+        /* no count in it: all that was held */
+      }
+      once(() => settleWhole(call, d));
+      return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
+    }
+    // Every piece goes on the moment it comes, as it came; the counts are read on the side.
+    const reader = res.body.getReader();
+    const out = new ReadableStream<Uint8Array>(
+      {
+        async pull(c) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) return (end("end"), c.close());
+            c.enqueue(value);
+            meter.feed(value);
+          } catch (e) {
+            end("broke");
+            c.error(e);
+          }
+        },
+        cancel: left,
       },
-      cancel: left,
-    },
-    { highWaterMark: 0 },
-  );
-  return withMonth(new Response(out, { status: res.status, headers: { "content-type": type } }), call.month);
+      { highWaterMark: 0 },
+    );
+    return withMonth(new Response(out, { status: res.status, headers: { "content-type": type } }), call.month);
+  };
+  const work = ask();
+  if (!streamed) later(work.catch(() => {}));
+  return await work;
+}
+
+/** Voice: the price is known before the call. Held, then paid when it worked. */
+async function voiceHold(req: Request, uid: string, feature: string, micros: number, amount: number) {
+  const r = await reserve(req, uid, { feature, model: feature, most: Math.ceil(micros), kind: feature === "tts" ? "tts_chars" : feature, amount });
+  return "no" in r ? r : { ok: (worked: boolean) => later(settle(r.id, worked ? "done" : "released", worked ? r.held : 0)) };
 }
 
 async function tts(req: Request, uid: string) {
   if (!ELEVEN()) return json(503, { error: "not_configured" });
-  const b = await req.json().catch(() => null);
+  const raw = await readCapped(req.body, 100_000);
+  let b: Record<string, unknown> | null = null;
+  try {
+    b = raw ? JSON.parse(raw) : null;
+  } catch {
+    /* refused below */
+  }
   const text = typeof b?.text === "string" ? b.text.trim() : "";
-  if (!text || text.length > 2500) return json(400, { error: "bad_text" });
-  if (!(await allow(uid, "tts_chars", text.length))) return json(429, { error: "limit", text: LIMIT_TEXT });
+  if (!b || !text || text.length > 2500) return json(400, { error: "bad_text" });
+  const h = await voiceHold(req, uid, "tts", text.length * VOICE.letter, text.length);
+  // (not a 429: the app asks again and again on those, and this one stays. It reads the word "limit" and falls silent.)
+  if ("no" in h) return h.no.status !== 429 || h.no.headers.has("retry-after") ? h.no : json(403, { ...(await h.no.json()), error: "limit" });
   const voice = typeof b.voice === "string" && /^[A-Za-z0-9]{10,40}$/.test(b.voice) ? b.voice : DEFAULT_VOICE;
-  const payload: Record<string, unknown> = {
-    text,
-    model_id: typeof b.model_id === "string" ? b.model_id : "eleven_flash_v2_5",
-    voice_settings: b.voice_settings ?? undefined,
-  };
+  // the model and the settings are ours: another model can cost several times as much
+  const payload: Record<string, unknown> = { text, model_id: VOICE_MODEL, voice_settings: voiceSettings(b.voice_settings) };
   if (typeof b.previous_text === "string") payload.previous_text = b.previous_text.slice(0, 1000);
   if (typeof b.next_text === "string") payload.next_text = b.next_text.slice(0, 1000);
   const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
     method: "POST",
     headers: { "xi-api-key": ELEVEN(), "content-type": "application/json", accept: "audio/mpeg" },
     body: JSON.stringify(payload),
-  });
+  }).catch(() => null);
+  h.ok(!!res?.ok);
+  if (!res) return json(502, { error: "tts_failed" });
   return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "audio/mpeg" } });
 }
 
 async function stt(req: Request, uid: string) {
+  if (!DEEPGRAM() && !ELEVEN()) return json(503, { error: "not_configured" });
+  if (Number(req.headers.get("content-length") ?? 0) > 15_000_000) return json(400, { error: "bad_audio" });
   const audio = new Uint8Array(await req.arrayBuffer());
-  if (!audio.length || audio.length > 15_000_000) return json(400, { error: "bad_audio" });
-  if (!(await allow(uid, "stt", 1))) return json(429, { error: "limit", text: LIMIT_TEXT });
-  if (DEEPGRAM()) {
-    const res = await fetch("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&keyterm=Milo", {
-      method: "POST",
-      headers: { Authorization: `Token ${DEEPGRAM()}`, "content-type": "audio/wav" },
-      body: audio,
-    });
-    if (res.ok) {
-      const d = await res.json();
-      return json(200, { ok: true, text: (d?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "").trim() });
+  const seconds = audio.length > 15_000_000 ? null : wavSeconds(audio);
+  if (seconds === null) return json(400, { error: "bad_audio" });
+  const h = await voiceHold(req, uid, "stt", seconds * VOICE.second, 1);
+  if ("no" in h) return h.no;
+  let text: string | null = null, status = 502;
+  try {
+    if (DEEPGRAM()) {
+      const res = await fetch("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&keyterm=Milo", {
+        method: "POST",
+        headers: { Authorization: `Token ${DEEPGRAM()}`, "content-type": "audio/wav" },
+        body: audio,
+      });
+      if (res.ok) text = ((await res.json())?.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? "").trim();
     }
+    if (text === null && ELEVEN()) {
+      const form = new FormData();
+      form.append("model_id", "scribe_v1");
+      form.append("language_code", "en");
+      form.append("tag_audio_events", "false");
+      form.append("file", new Blob([audio], { type: "audio/wav" }), "speech.wav");
+      const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": ELEVEN() }, body: form });
+      if (res.ok) text = ((await res.json())?.text ?? "").trim();
+      else status = res.status;
+    }
+  } catch (e) {
+    console.error("stt", (e as Error).message);
   }
-  if (!ELEVEN()) return json(503, { error: "not_configured" });
-  const form = new FormData();
-  form.append("model_id", "scribe_v1");
-  form.append("language_code", "en");
-  form.append("tag_audio_events", "false");
-  form.append("file", new Blob([audio], { type: "audio/wav" }), "speech.wav");
-  const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": ELEVEN() }, body: form });
-  if (!res.ok) return json(res.status, { ok: false, error: "stt_failed" });
-  const d = await res.json();
-  return json(200, { ok: true, text: (d?.text ?? "").trim() });
+  h.ok(text !== null);
+  return text === null ? json(status, { ok: false, error: "stt_failed" }) : json(200, { ok: true, text });
 }
 
 async function deepgramToken(uid: string) {
@@ -345,12 +414,13 @@ async function room(req: Request, token: string, uid: string) {
     things: things.map((t) => ({ id: t.id, by: t.added_by_name, kind: t.kind, title: t.title, data: t.data })),
     answers: answers.data.map((a) => ({ by: nameOf(a.user_id), answer: a.answer })),
   };
-  const h = await hold(uid, "room", { model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) });
+  const h = await hold(req, uid, "room", { model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) });
   if ("no" in h) return h.no;
-  const { call, body } = h;
+  const { call, body } = h, still = beating(call);
   const res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: JSON.stringify(body) }).catch(() => null);
-  if (!res?.ok) return (later(settle(call.id, "released", 0)), console.error("room", res?.status), withMonth(json(502, { error: "ai_failed" }), call.month));
+  if (!res?.ok) return (still(), later(settle(call.id, "released", 0)), console.error("room", res?.status), withMonth(json(502, { error: "ai_failed" }), call.month));
   const answer = await res.json().catch(() => null);
+  still();
   later(settleWhole(call, answer));
   if (!answer) return withMonth(json(502, { error: "ai_failed" }), call.month);
   const did = fromMilo(answer.content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet", ...(how === "over" ? { over: item } : {}) });

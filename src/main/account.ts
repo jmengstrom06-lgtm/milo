@@ -413,7 +413,7 @@ export async function backend(route: string, init: { body: BodyInit; contentType
   const res = await fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
     method: "POST",
     signal: init.signal ?? AbortSignal.timeout(60_000), // (a server that never answers is never waited on for good)
-    headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json" },
+    headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json", "x-milo-month": "1" }, // (this app knows a month_limit)
     body: init.body,
   });
   noteMonth(who, res.headers?.get("x-milo-month"));

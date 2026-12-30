@@ -95,7 +95,7 @@ export function guestDoor(at: { url: string; anon: string }, kept: Kept, fetchFn
     },
     backend: async (route, init) => {
       const t = await token();
-      return t ? fetchFn(`${at.url}/functions/v1/milo/${route}`, { method: "POST", signal: init.signal, headers: { Authorization: `Bearer ${t}`, apikey: at.anon, "content-type": "application/json" }, body: init.body }) : null;
+      return t ? fetchFn(`${at.url}/functions/v1/milo/${route}`, { method: "POST", signal: init.signal, headers: { Authorization: `Bearer ${t}`, apikey: at.anon, "content-type": "application/json", "x-milo-month": "1" }, body: init.body }) : null;
     },
   };
 }

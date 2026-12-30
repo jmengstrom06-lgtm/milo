@@ -50,9 +50,9 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     return {
       from: query,
       rpc: async (name: string, a: unknown) => {
-        if (name === "bump_usage") return used.push(a), { data: allowed, error: null };
         const m = { percent: left === "ok" ? 42 : 100, resets: "2027-01-01" }, x = a as Record<string, unknown>; // (the real ones: tests/spendServer.test.ts)
-        if (name === "spend_hold") return holds.push(x), { data: { ...m, state: left, id: "call-1", model: x.p_model }, error: null };
+        if (name === "spend_hold") return holds.push(x), used.push([x.p_user, x.p_kind, x.p_amount]), { data: { ...m, state: allowed ? left : "day_limit", id: "call-1", model: x.p_model }, error: null };
+        if (name === "spend_beat") return { data: null, error: null };
         if (name === "spend_settle") return settled.push(x), { data: true, error: null };
         return { data: null, error: { message: "no" } };
       },
@@ -86,7 +86,7 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     await ann.letIn(room, uid("b"), true);
   });
   const ask = async (who: string, b: object) => {
-    const r = await handler(new Request("https://x/functions/v1/milo/room", { method: "POST", headers: { Authorization: `Bearer token-${who}` }, body: JSON.stringify({ room_id: room, how: "ask", ...b }) }));
+    const r = await handler(new Request("https://x/functions/v1/milo/room", { method: "POST", headers: { Authorization: `Bearer token-${who}`, "x-milo-month": "1" }, body: JSON.stringify({ room_id: room, how: "ask", ...b }) }));
     return { status: r.status, ...(await r.json()) } as { status: number; ok?: boolean; error?: string };
   };
   const see = async (f: Friends) => ((await f.room(room)) as { room: RoomView } & { ok: true }).room;
@@ -103,7 +103,7 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     expect(c).toContain('<room class="Micro" topic="Supply" asked_by="Ben">');
     expect(c.indexOf("what is a shortage?")).toBeLessThan(c.indexOf("Milo, help"));
     expect(c).toContain("Part one");
-    expect(used).toEqual([{ p_user: uid("b"), p_kind: "claude", p_amount: 1 }]);
+    expect(used).toEqual([[uid("b"), "claude", 1]]);
   });
   it("shows things on the open screen as Milo, for both, off the students' work, and reads the screen first", async () => {
     await ann.board(room, 0, [{ id: "n1", data: { t: "note", x: 60, y: 100, w: 200, h: 140, c: 2, text: "Demand slopes up" } }]);
