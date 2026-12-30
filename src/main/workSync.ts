@@ -1,0 +1,99 @@
+// Saved homework on every device (sync_items, kind "work"). The same rules as the chats, smaller: this Mac's file (work.ts) is
+// what is shown, two copies of one piece are joined (every answer is kept; for the same question the newer one counts), a row
+// is written only over the version that was read, and a deleted one is deleted everywhere and stays so. One that is only
+// missing here because the list is full stays in the account. No email: nothing is sent. Shapes: docs/sync-shapes.md.
+import { cleanItem, type WorkItem } from "./work";
+
+type Res = { status: number; data: unknown };
+export type WorkState = { v: 1; uid: string; seen: Record<string, number>; sent: Record<string, string> };
+export type WorkSyncDeps = {
+  who: () => { id: string; guest: boolean } | null;
+  rest: (path: string, init?: { method?: string; body?: unknown; prefer?: string }) => Promise<Res>;
+  load: () => unknown;
+  save: (s: WorkState) => void;
+  work: { list: () => WorkItem[]; /** false: it couldn't be written down */ take: (put: WorkItem[], drop: string[]) => boolean; gone: () => string[]; goneOk: (ids: string[]) => void; most: number };
+  now?: () => number;
+  log?: (what: string, d: Record<string, unknown>) => void;
+};
+const MOST_LINES = 200, ID = /^[A-Za-z0-9_-]{1,60}$/;
+type Row = { item_id: string; rev: number | string; updated: number | string; deleted: boolean; data?: unknown };
+
+/** What travels: not the address it came from (a page of their school, or a file on this Mac). */
+const wire = (x: WorkItem) => ({ ...cleanItem(x)!, of: "" });
+/** Two copies of one piece of homework, as one. The same whichever comes first. (pure) */
+export function joinWork(a: WorkItem, b: WorkItem): WorkItem {
+  const [n, o] = a.updated > b.updated || (a.updated === b.updated && JSON.stringify(wire(a)) >= JSON.stringify(wire(b))) ? [a, b] : [b, a], has = new Set(n.lines.map((l) => l.label));
+  return { ...n, of: n.of || o.of, at: Math.min(a.at, b.at), lines: [...o.lines.filter((l) => !has.has(l.label)), ...n.lines].slice(-MOST_LINES) };
+}
+const stamp = (x: WorkItem) => `${x.updated}|${x.lines.length}|${JSON.stringify(wire(x)).length}`;
+
+export function makeWorkSync(d: WorkSyncDeps) {
+  const now = d.now ?? Date.now, log = d.log ?? (() => {});
+  let oldAt = 0;
+  const refused = new Map<string, string>();
+  return async function sync(): Promise<"ok" | "off" | "old" | "guest"> {
+    const me = d.who();
+    if (!me) return "off";
+    if (me.guest) return "guest";
+    if (oldAt && now() - oldAt < 6 * 3600e3) return "old";
+    const had = d.load() as WorkState | null, s: WorkState = had?.v === 1 && had.uid === me.id && had.seen && had.sent ? had : { v: 1, uid: me.id, seen: {}, sent: {} };
+    const own = `user_id=eq.${me.id}&kind=eq.work`, before = JSON.stringify(s);
+    const rest: WorkSyncDeps["rest"] = async (p, i) => {
+      const r = d.who()?.id === me.id ? await d.rest(p, i) : { status: 0, data: null };
+      return d.who()?.id === me.id ? r : { status: 0, data: null };
+    };
+    const ok = (r: Res) => r.status >= 200 && r.status < 300, done = (x: "ok" | "off") => (d.who()?.id === me.id && JSON.stringify(s) !== before && d.save(s), x);
+    for (let round = 0; round < 4; round++) {
+      const r = await rest(`sync_items?select=item_id,rev,updated,deleted&${own}&order=updated.desc&limit=1000`);
+      if (r.status === 400) return (oldAt = now()), "old";
+      if (!ok(r) || !Array.isArray(r.data)) return done("off");
+      const rows = (r.data as Row[]).filter((x) => ID.test(x.item_id)), there = new Map(rows.map((x) => [x.item_id, x]));
+      // deleted here
+      const gone = d.work.gone();
+      for (const id of gone) {
+        const x = there.get(id);
+        if (!x || x.deleted) continue;
+        const p = await rest(`sync_items?${own}&item_id=eq.${id}&deleted=eq.false&select=rev`, { method: "PATCH", body: { deleted: true, data: null, updated: now() }, prefer: "return=representation" });
+        if (!ok(p)) return done("off");
+        x.deleted = true;
+      }
+      if (gone.length) d.work.goneOk(gone);
+      // from another device
+      const local = new Map(d.work.list().map((x) => [x.id, x])), full = local.size >= d.work.most, oldest = Math.min(...[...local.values()].map((x) => x.updated));
+      const drop = rows.filter((x) => x.deleted && local.has(x.item_id)).map((x) => x.item_id), news = rows.filter((x) => !x.deleted && s.seen[x.item_id] !== Number(x.rev) && (local.has(x.item_id) || !full || Number(x.updated) > oldest));
+      const put: WorkItem[] = [], seen: Record<string, number> = {}, same: Record<string, string> = {};
+      for (let i = 0; i < news.length; i += 25) {
+        const g = await rest(`sync_items?select=item_id,rev,deleted,data&${own}&item_id=in.(${encodeURIComponent(news.slice(i, i + 25).map((x) => `"${x.item_id}"`).join(","))})`);
+        if (!ok(g) || !Array.isArray(g.data)) return done("off");
+        for (const x of g.data as Row[]) {
+          const c = x.deleted ? null : cleanItem(x.data, x.item_id);
+          if (!c) continue;
+          seen[x.item_id] = Number(x.rev);
+          same[x.item_id] = stamp(c);
+          put.push(c);
+        }
+      }
+      // (joined with what is here at this very moment: he may have finished one while this was coming)
+      if ((put.length || drop.length) && !d.work.take(put, drop)) return done("off");
+      Object.assign(s.seen, seen), Object.assign(s.sent, same);
+      for (const id of drop) delete s.seen[id], delete s.sent[id];
+      // up
+      let lost = false, up = 0;
+      for (const x of d.work.list()) {
+        if (!ID.test(x.id) || there.get(x.id)?.deleted || s.sent[x.id] === stamp(x) || refused.get(x.id) === stamp(x)) continue;
+        const { of: _of, ...rest1 } = wire(x), data = { v: 1, ...rest1 }, rev = s.seen[x.id];
+        const w = rev === undefined || !there.has(x.id)
+          ? await rest("sync_items?on_conflict=user_id,kind,item_id&select=item_id,rev", { method: "POST", body: [{ user_id: me.id, kind: "work", item_id: x.id, updated: x.updated, deleted: false, data }], prefer: "resolution=ignore-duplicates,return=representation" })
+          : await rest(`sync_items?${own}&item_id=eq.${x.id}&rev=eq.${rev}&select=item_id,rev`, { method: "PATCH", body: { updated: x.updated, data }, prefer: "return=representation" });
+        if ([400, 403, 413].includes(w.status)) { refused.set(x.id, stamp(x)); log("work_refused", { status: w.status }); continue; }
+        if (!ok(w)) return done("off");
+        const got = (w.data as Row[] | null)?.[0];
+        if (got) (s.seen[x.id] = Number(got.rev)), (s.sent[x.id] = stamp(x)), up++;
+        else lost = true; // (another device was first: look again)
+      }
+      if (up || put.length || drop.length) log("work", { up, down: put.length, deleted: drop.length });
+      if (!lost) return done("ok");
+    }
+    return done("ok");
+  };
+}

@@ -28,7 +28,7 @@ export const noteGone = (ids: string[]) => ids.length && setGone([...new Set([..
 export const ROOM_LINE = "Your account is full, so new files stay on this Mac. Delete old chats with files to make room.";
 /** Settings: where their chats are, as it is right now. */
 export const keptLine = (s: ChatSay["state"]): string =>
-  s === "old" || s === "guest" ? "Your chats and files are kept on this Mac." : "Your chats and files are kept in your account, so they're on every device. Only you can open them. Delete a chat and it's gone everywhere.";
+  s === "old" || s === "guest" ? "Your chats and files are kept on this Mac." : "Your chats, files and saved homework are kept in your account, so they're on every device. Only you can open them. Delete a chat and it's gone everywhere.";
 
 export type Driver = { now: () => Promise<void>; changed: () => void; stop: () => void };
 export function chatDriver(o: {

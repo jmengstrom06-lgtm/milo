@@ -13,6 +13,8 @@ import { chatFiles } from "./chatFiles";
 import { makeFileSync } from "./chatFileSync";
 import { askFrom, makeChatSync, type ChatAsk, type ChatSay } from "./chatSync";
 import { readSafe, writeSafe } from "./safeFile";
+import { MAX_ITEMS, onWorkChange, work, workGone, workGoneOk } from "./work";
+import { joinWork, makeWorkSync } from "./workSync";
 import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
 
 type Kind = "library" | "classes" | "gameplan";
@@ -92,6 +94,9 @@ export const chatFileSync = makeFileSync({ who: whoNow, rest: (p, i) => restAs(p
 /** The student's chats. The window that has them asks (chatSync.ts); what was sent and seen is written down beside them. */
 export const chats = makeChatSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("chat-sync.json"), log: (what, d) => bb("sync", what, d) });
 
+/** Homework Milo brought home. */
+export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("work-sync.json"), log: (what, d) => bb("sync", what, d), work: { list: () => work.list(), take: (put, drop) => work.take(put, drop, joinWork), gone: workGone, goneOk: workGoneOk, most: MAX_ITEMS } });
+
 /** Their chats first; then, in the background, the files in them. */
 async function syncChats(a: ChatAsk): Promise<ChatSay> {
   const r = await chats.exchange(a);
@@ -131,6 +136,7 @@ export async function syncNow(reason: string) {
     if (lib === null) bb("sync", "offline", { reason });
     home()?.webContents.send("milo:sync-now", changed); // (Aevos: something Milo made on another device can be shown now)
     win?.webContents.send("milo:sync-now", changed); // the window syncs its game plans, and refreshes what changed
+    await syncWork();
   } catch (e) {
     bb("sync", "error", { reason, error: (e as Error).message });
   } finally {
@@ -152,6 +158,7 @@ export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | nu
   };
   onLibraryChange(() => soon("library_change"));
   onStudyChange(() => soon("study_change"));
+  onWorkChange(() => soon("work_change"));
   onClassesChange(() => soon("classes_change"));
   onAccountChange(() => account().signedIn && void syncNow("signed_in"));
   setTimeout(() => void syncNow("startup"), 6000);

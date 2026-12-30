@@ -69,6 +69,17 @@ A chat an app only stops showing (its own list is full) is not deleted here.
 `select=item_id,rev,updated,deleted,synced_at&kind=eq.chat&synced_at=gte.<last seen, minus 10 minutes>&order=synced_at,item_id`,
 then `data` only for the rows whose `rev` is new. A 400 means the server isn't up to date: keep chats on the device, ask again much later.
 
+## Saved homework: `kind = 'work'`, `item_id` = its id
+
+```json
+{ "v": 1, "id": "w1x...", "title": "Problem set 4", "course": "Physics", "classId": null,
+  "said": "what the student asked for", "at": 1798600000000, "updated": 1798600000000, "solved": true,
+  "lines": [{ "label": "Problem 1", "answer": "4 N", "filled": true, "check": true }] }
+```
+
+Same reading, writing (`rev`) and deleting as a chat. Joining two copies: the one with the later `updated` counts, plus the lines
+only the other has, put before them. 200 lines at most. `at`: the earlier. `check`: the student should look at this one.
+
 ## "Forget everything": `kind = 'chat'`, `item_id = '~forgot'`
 
 `updated` is the moment. Milo never looks back, in any chat, at what was said before it (the chats themselves stay). Only ever move it forward.
@@ -107,4 +118,4 @@ the list is empty, and only then delete the user.
 
 ## What doesn't travel yet
 
-Notes (`made.app = "note"`), saved homework (`work`), and the student's own Word file behind a paper that was changed from it.
+Notes (`made.app = "note"`), and the student's own Word file behind a paper that was changed from it.

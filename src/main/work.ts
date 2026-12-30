@@ -1,10 +1,12 @@
 // The work Milo brings home: every homework he answers is saved on this Mac first, whether Home base is open or not, and
 // Home base reads it from here. (Before Dec 25 2026 the answers lived only on the card on screen: closed, they were gone.)
-// Never synced and never sent anywhere: unlike the library, this file holds homework answers.
+// It holds homework answers: with an email it is in the student's own account too, so it is on every device (workSync.ts), and
+// it goes nowhere else.
 import { app, BrowserWindow, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { readSafe, writeSafe } from "./safeFile";
 
 export type WorkLine = { label: string; answer: string; filled: boolean; /** he wants the student to look at this one */ check?: boolean };
 export type WorkItem = {
@@ -24,7 +26,7 @@ export type WorkItem = {
 };
 export type WorkSaid = { title?: string; course?: string; classId?: string | null; of?: string; said?: string; lines?: unknown; check?: unknown; solved?: boolean };
 
-const MAX_ITEMS = 200;
+export const MAX_ITEMS = 200;
 const MAX_LINES = 200;
 /** the same homework, asked about again within this time, is the same piece of work */
 const SAME_MS = 12 * 3600e3;
@@ -43,9 +45,17 @@ export function cleanLines(raw: unknown, check: unknown = []): WorkLine[] {
   return [...out.values()].slice(0, MAX_LINES);
 }
 
+/** One piece as it is kept and sent, whoever it comes from. Null: it isn't one. */
+export function cleanItem(v: unknown, id?: string): WorkItem | null {
+  const x = v as Partial<WorkItem> | null, num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
+  if (!x || typeof x !== "object" || typeof (id ?? x.id) !== "string" || !Array.isArray(x.lines)) return null;
+  const lines = cleanLines(x.lines, x.lines.flatMap((l) => (l?.check ? [l.label] : [])));
+  return lines.length ? { id: id ?? x.id!, title: text(x.title, 160) || "Homework", course: text(x.course, 120), classId: typeof x.classId === "string" ? x.classId : null, of: text(x.of, 500), said: text(x.said, 400), lines, at: num(x.at) || num(x.updated), updated: num(x.updated), ...(x.solved ? { solved: true } : {}) } : null;
+}
+
 type Disk = { load: () => WorkItem[]; save: (all: WorkItem[]) => boolean };
 /** The store itself, without Electron, so its rules can be tested. */
-export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => void } = {}) {
+export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => void; /** one was deleted, by the student */ onRemove?: (id: string) => void } = {}) {
   const now = o.now ?? Date.now;
   let all: WorkItem[] | null = null;
   const items = () => (all ??= disk.load().filter((x) => x && typeof x.id === "string" && Array.isArray(x.lines)));
@@ -82,12 +92,31 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
     },
     remove(id: string): boolean {
       const left = items().filter((x) => x.id !== id);
-      return left.length === items().length ? false : keep(left);
+      return left.length === items().length ? false : (o.onRemove?.(id), keep(left));
+    },
+    /** From the student's other devices: joined with what is here. False: it isn't on the disk. */
+    take(put: WorkItem[], drop: string[], join: (a: WorkItem, b: WorkItem) => WorkItem): boolean {
+      const by = new Map(items().filter((x) => !drop.includes(x.id)).map((x) => [x.id, x]));
+      for (const x of put) by.set(x.id, by.has(x.id) ? join(by.get(x.id)!, x) : x);
+      return keep([...by.values()].sort((a, b) => b.updated - a.updated).slice(0, MAX_ITEMS));
     },
   };
 }
 
 const file = () => path.join(app.getPath("userData"), "work.json");
+/** The ones they deleted that their account hasn't been told about yet. */
+const goneFile = () => path.join(app.getPath("userData"), "work-deleted.json");
+export const workGone = (): string[] => (readSafe<string[]>(goneFile(), Array.isArray) ?? []).filter((x) => typeof x === "string");
+const setGone = (l: string[]) => {
+  try {
+    writeSafe(goneFile(), JSON.stringify(l.slice(-1000)));
+  } catch (e) {
+    bb("work", "gone_failed", { error: (e as Error).message });
+  }
+};
+export const workGoneOk = (ids: string[]) => setGone(workGone().filter((x) => !ids.includes(x)));
+const listeners: (() => void)[] = [];
+export const onWorkChange = (fn: () => void) => listeners.push(fn);
 export const work = makeWork(
   {
     load: () => {
@@ -111,7 +140,9 @@ export const work = makeWork(
     },
   },
   {
+    onRemove: (id) => setGone([...workGone(), id]),
     onChange: () => {
+      for (const fn of listeners) fn();
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:work");
     },
   }

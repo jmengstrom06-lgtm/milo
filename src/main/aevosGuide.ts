@@ -222,7 +222,7 @@ export const GUIDE: readonly GuideEntry[] = [
   },
   {
     id: "privacy", name: "Pausing and privacy",
-    what: "I only look at your screen when you ask or while a job you started runs. Homework and your own screens are saved only on this Mac. When you're signed in, your chats and the files in them are kept in your account, so you have them on every device. What you ask me about goes to my AI so it can answer.",
+    what: "I only look at your screen when you ask or while a job you started runs. Your own screens are saved only on this Mac. When you're signed in, your chats, the files in them and the homework I bring home are kept in your account, so you have them on every device. What you ask me about goes to my AI so it can answer.",
     how: "Settings has the pause switch, quiet hours, what I'm allowed to use, and what I know about you, with Forget everything.",
     clicks: ["Settings", "Forget everything"], names: ["pause (?:you|milo)", "quiet hours", "what (?:do )?you know about me", "forget (?:everything|me)"], words: ["privacy", "private"], place: "settings",
   },

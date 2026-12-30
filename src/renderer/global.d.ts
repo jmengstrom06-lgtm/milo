@@ -481,7 +481,7 @@ declare global {
         ask: <T = { state: import("../main/ownVoice").VoiceState; problems: { name: string; why: string }[] }>(a: { do: "ears" | "get" | "files" | "paste" | "talk" | "remove" | "set" | "forget" | "learn" | "rewrite"; id?: string; text?: string; title?: string; card?: string[]; on?: boolean }) => Promise<T>;
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;
       };
-      /** the homework Milo brought home (src/main/work.ts): saved on this Mac, never synced */
+      /** the homework Milo brought home (src/main/work.ts): saved on this Mac, and in the student's account (src/main/workSync.ts) */
       work: {
         list: () => Promise<import("../main/work").WorkItem[]>;
         save: (w: { lines: { label: string; answer: string; filled: boolean }[]; check: string[]; said: string; whole: boolean } | { solved: true; lines: import("../main/work").WorkLine[]; said: string; title: string; course: string; classId: string | null }) => Promise<string | boolean>;
