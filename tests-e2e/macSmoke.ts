@@ -83,6 +83,8 @@ async function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<
 
 let stop = false; // an interactive flow failed: the rest can't run on a broken app
 /** For working on one flow: MILO_SMOKE_ONLY=phone (the ones that start the app themselves). */
+/** A slow or shared machine away from a Mac: MILO_SMOKE_SLOW=2 gives every flow twice its time. Never set on GitHub's Mac. */
+const SLOW = Number(process.env.MILO_SMOKE_SLOW || 1);
 const ONLY = (process.env.MILO_SMOKE_ONLY || "").split(",").filter(Boolean);
 async function flow(name: string, limitMs: number, fn: () => Promise<string | void>) {
   if (ONLY.length && !ONLY.includes(name)) return;
@@ -93,7 +95,7 @@ async function flow(name: string, limitMs: number, fn: () => Promise<string | vo
   }
   const start = Date.now();
   try {
-    const detail = (await withTimeout(fn(), limitMs, name)) || "";
+    const detail = (await withTimeout(fn(), limitMs * SLOW, name)) || "";
     if (exit && !quitting) throw new Error(`Milo exited (code ${exit.code}, signal ${exit.signal})`);
     const ms = Date.now() - start;
     results.push({ name, ok: true, ms, detail });

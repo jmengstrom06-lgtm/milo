@@ -17,8 +17,10 @@ export type Now = {
   now: number;
 };
 export const KEEP = "Keep going", STOP = "Stop", SIGNED_IN = "I'm signed in";
-const TEST = IS_IT_REAL.split(". ")[1], SETTLE = 3000, NO_ANSWER = 15 * 60e3;
+const TEST = IS_IT_REAL.split(". ")[1], SETTLE = 3000, NO_ANSWER = 15 * 60e3, NO_WORD = 25 * 60e3;
 export const UNHEARD = "I asked you something and didn't hear back, so I stopped there. Answer in the chat when you're ready.";
+/** Nothing at all happened for a long time: never "working" for ever, and never "done". */
+export const LOST = "I lost track of this one. Look on your Mac to see how far I got.";
 /** What he is asking, and what they can tap. null: he isn't asking anything. */
 export function askOf(text: string, job: Now["job"]): { text: string; choices: string[] } | null {
   const t = text.trim(), last = t.split(/(?<=[.!?])\s+/).at(-1) ?? "";
@@ -52,6 +54,7 @@ export function sayOf(r: Run, now: Now): SaysBody {
   if (r.held) return at("asks", { question: { id: r.held.id, text: r.held.text, choices: [KEEP, STOP] } });
   const his = n.msgs.filter((m) => m.role === "milo" && !r.before.has(idOf(m)) && m.at >= r.from - 50), last = his.at(-1);
   if (r.stopped) return n.busy && n.quiet < 10_000 ? at("working") : end("stopped", last && STOPPED.test(last.text) ? last.text : "Okay, I stopped.");
+  if (n.quiet > NO_WORD) return end("failed", LOST);
   if (n.busy || n.quiet < SETTLE || !last) return (r.asked = null), at("working");
   const q = askOf(last.text, n.job);
   if (q) {

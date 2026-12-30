@@ -37,6 +37,7 @@ Tests and nightly runs use a separate free Supabase project, never live.
    | `milo` | on | NOT in the repo: download from live (`supabase functions download milo --project-ref ptfvptkhzxnpvdhgnfcp`) |
    | `milo-auth` | off | NOT in the repo: download the same way |
    | `milo-google` | on | `backend/milo-google/` |
+   | `milo-account` | on | `backend/milo-account/` (two files; migration `20270101000000_phone.sql` first) |
    | `milo-research` | off | `backend/milo-research/` |
 
    Deploy: `supabase functions deploy <name> --project-ref vtzzoadknvgwgqbnwxkm` (add `--no-verify-jwt` for

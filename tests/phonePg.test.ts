@@ -179,11 +179,12 @@ describe.runIf(!!pgBin())("Aevos on iPhone, the account", () => {
     const old = await startSync(true, false);
     try {
       let asked = 0;
-      let book = addDate(emptyDue(), { title: "x", due: new Date(clock).toISOString() }, randomUUID(), clock)!.book;
+      let book = emptyDue();
+      for (let i = 0; i < 9; i++) book = addDate(book, { title: "x", due: new Date(clock).toISOString() }, randomUUID(), clock)!.book;
       const sync = makeDueSync({ mac: true, who: () => ({ id: id("a"), guest: false }), now: () => clock, rest: (p, i) => (asked++, restOn(old, () => "a")(p, i)), load: () => null, save: () => {}, book: { get: () => book, set: (b) => ((book = b), true) } });
       await sync(), await sync(), await sync();
-      expect(asked).toBeLessThan(6);
-      expect(dueItems(book)).toHaveLength(1);
+      expect(asked).toBeLessThan(4);
+      expect(dueItems(book)).toHaveLength(9);
     } finally {
       old.stop();
     }

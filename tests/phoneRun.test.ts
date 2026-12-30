@@ -1,7 +1,7 @@
 // Work from the student's phone, as Aevos tells it: his steps, his questions, how it ended. And the square code.
 import { describe, expect, it } from "vitest";
 import { IS_IT_REAL, testWord } from "../src/main/testWord";
-import { answerWords, askOf, KEEP, moreSteps, newRun, sayOf, SIGNED_IN, UNHEARD, type Now } from "../src/renderer/home/base/phoneRun";
+import { answerWords, askOf, KEEP, LOST, moreSteps, newRun, sayOf, SIGNED_IN, UNHEARD, type Now } from "../src/renderer/home/base/phoneRun";
 import { qrOf } from "../src/renderer/home/base/qr";
 import type { ChatMsg } from "../src/renderer/home/base/chats";
 
@@ -62,6 +62,10 @@ describe("what the phone is told", () => {
     r.held = { id: "h1", text: "You're using your Mac, so I stopped." };
     expect(sayOf(r, now({ msgs: [milo("Okay, I stopped.", T + 5)] }))).toMatchObject({ state: "asks", question: { id: "h1", choices: [KEEP, "Stop"] } });
     expect(r.over).toBe(false);
+  });
+  it("nothing at all for a long time: said as it is", () => {
+    expect(sayOf(run(), now({ busy: true, quiet: 20 * 60e3 })).state).toBe("working");
+    expect(sayOf(run(), now({ busy: true, quiet: 26 * 60e3 }))).toMatchObject({ state: "failed", end: LOST });
   });
   it("a long task from before this one has nothing to do with it", () => {
     expect(sayOf(run(), now({ msgs: [milo("Done.", T + 5)], job: { status: "needs_you", question: "Send?", at: T - 1000 } })).state).toBe("done");

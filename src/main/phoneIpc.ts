@@ -66,7 +66,7 @@ export const phone = makePhoneLink({
     answer: (id, to, text) => toHome("milo:phone-do", { do: "answer", id, to, text }),
     stop: (id) => (start?.id === id && start.ready("Stopped."), toHome("milo:phone-do", { do: "stop", id })),
   },
-  changed: () => { const s = phone.said(); awake(!!s.job); if (!s.job) onScreen = false; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:phone-do", { do: "now", said: s }); },
+  changed: () => { const s = phone.said(); awake(!!s.job); homeWin()?.webContents.setBackgroundThrottling(!s.job); /* (Aevos can be behind the page he works on: it still has to tell the phone) */ if (!s.job) onScreen = false; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:phone-do", { do: "now", said: s }); },
   log: (what, d) => bb("phone", what, d),
 });
 let blocker: number | null = null;
