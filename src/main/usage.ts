@@ -52,7 +52,7 @@ function load() {
   const d = readSafe<{ date?: string; t?: Tally; v?: number }>(file);
   if (d?.date === today() && d.t && d.v === 2) day = { date: d.date, t: { ...blank(), ...d.t } };
 }
-let saveTimer: NodeJS.Timeout | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
 function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {

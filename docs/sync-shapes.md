@@ -139,10 +139,15 @@ then `rpc/chat_file_gone { p_ids }`. Never delete one the list doesn't name: ano
 ## Deleting an account
 
 Deleting the row in `auth.users` takes `sync_items` and `chat_files` along. **The files in the bucket stay**, and then nobody can
-reach them. There is no "delete my account" in the app today. Whatever does it (a server function with the service role) must, in
-this order: end the student's sign-ins, list everything under `<user id>/` in `chat-files`, delete it through the Storage API until
+reach them. `backend/milo-account` does it ("Delete my account" in Settings), in
+this order: end the student's other sign-ins, list everything under `<user id>/` in `chat-files`, delete it through the Storage API until
 the list is empty, and only then delete the user.
+
+## What is due, notes, Write Like Me
+
+Kinds `due`, `note`, `voice`: shapes in `docs/phone.md`, section 3; the rules are `src/main/rowSync.ts` and the three files beside it. Needs migration
+`20270101000000_phone.sql`; without it the server answers 400 and they stay on the device.
 
 ## What doesn't travel yet
 
-Notes (`made.app = "note"`), and the student's own Word file behind a paper that was changed from it.
+The student's own Word file behind a paper that was changed from it.

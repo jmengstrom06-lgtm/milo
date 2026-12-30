@@ -280,3 +280,9 @@ export function wavSeconds(b: Uint8Array): number | null {
   if (v.getUint32(16, true) < 16 || v.getUint16(20, true) !== 1 || v.getUint16(34, true) !== 16 || channels < 1 || channels > 2 || rate < 8000 || rate > 48_000) return null;
   return (b.length - 44) / (rate * channels * 2);
 }
+/** What is kept of a deleted account's email for the rest of the month: a mark nobody can turn back, made with the key the server's
+ *  functions have anyway (nothing new to set). The same in backend/milo and backend/milo-account (a test checks). */
+export async function emailMark(key: string, email: string): Promise<string> {
+  const e = new TextEncoder(), k = await crypto.subtle.importKey("raw", e.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, e.encode(`aevos month ${email.trim().toLowerCase()}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

@@ -25,7 +25,7 @@ const split = (s: string) => {
 };
 const bare = (s: string) => (s.startsWith('"') ? s.slice(1, -1) : s);
 const cond = (col: string, op: string, v: string): string =>
-  op === "in" ? `${col} in (${split(v.slice(1, -1)).map((x) => lit(bare(x))).join(",")})` : op === "like" ? `${col} like ${lit(bare(v).replace(/\*/g, "%"))}` : `${col} ${{ eq: "=", gt: ">", gte: ">=", lt: "<" }[op]} ${lit(bare(v))}`;
+  op === "is" ? `${col} is ${v === "null" ? "null" : "not null"}` : op === "neq" ? `${col} <> ${lit(bare(v))}` : op === "in" ? `${col} in (${split(v.slice(1, -1)).map((x) => lit(bare(x))).join(",")})` : op === "like" ? `${col} like ${lit(bare(v).replace(/\*/g, "%"))}` : `${col} ${{ eq: "=", gt: ">", gte: ">=", lt: "<" }[op]} ${lit(bare(v))}`;
 const tree = (s: string): string => {
   const m = /^(and|or)\((.*)\)$/s.exec(s);
   if (m) return `(${split(m[2]).map(tree).join(` ${m[1]} `)})`;
@@ -172,9 +172,12 @@ export function storeOn(pg: Pg, who: () => string | null, blobs: Map<string, Buf
     return { status: 200, body: Buffer.from("{}") };
   };
 }
-export async function startSync(migrate = true): Promise<Pg> {
+export const PHONE = path.join(__dirname, "../../supabase/migrations/20270101000000_phone.sql");
+/** `phone` false: as it was before Aevos on iPhone. */
+export async function startSync(migrate = true, phone = migrate): Promise<Pg> {
   const pg = startSpend();
   await pg.sql(STORAGE);
   if (migrate) await pg.sql(fs.readFileSync(MIGRATION, "utf8"));
+  if (phone) await pg.sql(fs.readFileSync(PHONE, "utf8"));
   return pg;
 }

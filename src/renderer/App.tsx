@@ -41,8 +41,10 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { keepsChanges, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail, yesTo } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, withoutSource, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, withMine, withoutSource, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
+import type { PhoneSaid } from "../main/phoneLink";
+import { FromPhone } from "./home/base/PhoneCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
@@ -3895,6 +3897,18 @@ export default function App() {
       /* ignore */
     }
   };
+  /** The dates they typed (here or on their phone) and what they ticked off, put into what he watches. */
+  const [ownDates, setOwnDates] = useState(false);
+  useEffect(() => {
+    const read = () => void window.milo.due.do({ do: "list" }).then(({ said }) => {
+      const mine = said.rows.filter((x) => x.typed && !x.done), next = withMine(radarRef.current, mine, said.ticked, Date.now());
+      setOwnDates(mine.length > 0);
+      if (next !== radarRef.current) setRadar(next);
+    }, () => {});
+    read();
+    return window.milo.due.onChange(read);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [radarView, setRadarView] = useState<RadarView | null>(null);
   const radarViewRef = useRef<RadarView | null>(null);
   radarViewRef.current = radarView;
@@ -4234,7 +4248,11 @@ export default function App() {
   };
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
   useEffect(() => {
-    if (!portal && !feed) return;
+    if (!portal && !feed) {
+      // (only dates they typed: nothing to read, still warned about)
+      const t = ownDates ? window.setInterval(() => checkAlerts(), 60e3) : 0;
+      return () => window.clearInterval(t);
+    }
     // unsure items (status still being read at the last scan) are re-read every 10 min, but only 3 times in a row:
     // then every 30 min, so a status D2L can't give never means a D2L read every 10 min forever
     let unsureReReads = 0;
@@ -4258,7 +4276,7 @@ export default function App() {
       window.clearInterval(alerts);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [portal, feed]);
+  }, [portal, feed, ownDates]);
 
   // During setup Milo stands to the left of the card, so he can talk you through it.
   useEffect(() => {
@@ -7103,6 +7121,14 @@ export default function App() {
     const t = window.setInterval(() => Date.now() < homeQuietUntil.current && (homeQuietUntil.current = Math.max(homeQuietUntil.current, Date.now() + 60e3)), 15e3);
     return () => window.clearInterval(t);
   }, [working, busy]);
+  const atIt = busy || working || sweepOn || !!pending;
+  useEffect(() => window.milo.home.echo("at_it", { on: atIt }), [atIt]); // (work from their phone waits for this, and is over when it is)
+  /** What their iPhone sent, while it is going: shown here too, since Home can be behind the page he works on. */
+  const [phoneSaid, setPhoneSaid] = useState<PhoneSaid | null>(null);
+  useEffect(() => {
+    void window.milo.phone({ do: "said" }).then((r) => setPhoneSaid(r.said), () => {});
+    return window.milo.onPhone((a) => a.do === "now" && setPhoneSaid(a.said));
+  }, []);
   const { on: newBase, known: lookKnown } = useBaseSaid();
   newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
@@ -9486,6 +9512,11 @@ export default function App() {
         />
       )}
 
+      {phoneSaid?.job && !homeNow.front && (
+        <div className="from-phone" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <FromPhone M={window.milo} said={phoneSaid} />
+        </div>
+      )}
       {schoolPage && !signIn && <SignInPanel url={schoolPage} style={{ right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 }} hover={hover} onDone={() => (setSchoolPage(""), hover(false), window.milo.home.echo("school_closed", null))} />}
       {quiz && (
         <QuizPanel

@@ -3,12 +3,13 @@
 // design; it can only do what row-level security allows a signed-in student to do.
 
 import { app } from "electron";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { isSomeoneElse, othersHere, ownedBy, ownerIn, putAway, settleOwner, takeOver, type Who } from "./owner";
 import { readSafe, writeSafe } from "./safeFile";
-import { resolveSupabaseTarget } from "./supabaseTarget";
+import { onTestServer, resolveSupabaseTarget } from "./supabaseTarget";
 import { noteMonth } from "./monthLimit";
 
 // Which project: live for students, the test copy in any test run (throws if a test run points at live).
@@ -31,14 +32,19 @@ export const OFFLINE = "I can't reach the internet right now. Check your connect
 // Test runs keep their own sign-in, so a test-copy token never replaces (or signs out) the real one.
 const file = () => path.join(app.getPath("userData"), TARGET.mode === "test" ? "account-test.json" : "account.json");
 
+/** The place the sign-in is kept in can't be read just now (the phone's Keychain before the first unlock). Never on a Mac. */
+let unread = () => false;
+export const mayBeUnread = (f: () => boolean) => void (unread = f);
 function load() {
   if (loaded) return;
+  if (unread()) return; // (that isn't "signed out": it is read again next time)
   loaded = true;
   const s = readSafe<Session & { lapsed?: string }>(file);
   if (typeof s?.lapsed === "string") lapsed = s.lapsed;
   else session = s?.refresh_token ? s : null;
 }
 function save() {
+  loaded = true; // (what is here now is what counts)
   try {
     if (session || lapsed) writeSafe(file(), JSON.stringify(session ?? { lapsed }));
     else fs.rmSync(file(), { force: true });
@@ -49,7 +55,7 @@ function save() {
 
 // ---- whose things are on this Mac (owner.ts) ----
 // (a test run signs in to the test copy: it never says whose the things here are, and never moves them)
-const OWNED = TARGET.mode !== "test";
+const OWNED = TARGET.mode !== "test" || onTestServer(); // (`npm run dev:test` has a folder of its own, and works there like the real one)
 const dir = () => app.getPath("userData");
 const whoIs = (s: Session): Who => ({ id: s.user_id, guest: !!s.guest || !s.email });
 /** First thing at startup, before any file of the student's is read. False: someone's things could not be put away or brought
@@ -226,7 +232,7 @@ async function verifyHash(tokenHash: string, type: string, email?: string): Prom
 
 export const PAIR_URL = `${SUPABASE_URL}/functions/v1/milo-auth`;
 const b64url = (b: Buffer) => b.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-let waiting: { email: string; pair: string; verifier: string; until: number; timer: NodeJS.Timeout | null } | null = null;
+let waiting: { email: string; pair: string; verifier: string; until: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
 function stopWaiting() {
   if (waiting?.timer) clearTimeout(waiting.timer);
@@ -256,14 +262,29 @@ async function pollPair() {
   if (waiting === w) w.timer = setTimeout(pollPair, 2000);
 }
 
+/** The sign-in that waits for its email, to be kept by an app that can be closed meanwhile (the phone). The verifier is a secret. */
+export const signInWaits = () => (waiting && Date.now() < waiting.until ? { email: waiting.email, pair: waiting.pair, verifier: waiting.verifier, until: waiting.until } : null);
+/** It goes on after the app was opened again. */
+export function signInGoesOn(w: { email: string; pair: string; verifier: string; until: number }): void {
+  if (waiting || Date.now() > w.until) return;
+  waiting = { ...w, timer: null };
+  void pollPair();
+}
+/** The email's link, opened in this app itself. Only while a sign-in that was started here waits, and only for that email. */
+export async function signInLink(tokenHash: string, type: string): Promise<{ ok: boolean; text: string }> {
+  if (!signInWaits()) return { ok: false, text: "Send yourself a new sign-in email first." };
+  const r = await verifyHash(tokenHash, type || "magiclink", waiting!.email).catch(() => ({ ok: false, text: OFFLINE }));
+  if (r.ok) (stopWaiting(), onChange());
+  return r;
+}
+
 /** Step 1: email the student a sign-in link. Tapping it on any device signs Milo in here. */
 export async function sendCode(email: string): Promise<{ ok: boolean; text: string }> {
   const e = email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return { ok: false, text: "That doesn't look like an email." };
-  const crypto = await import("node:crypto");
-  const verifier = b64url(crypto.randomBytes(48));
-  const challenge = b64url(crypto.createHash("sha256").update(verifier).digest());
-  const pair = crypto.randomBytes(24).toString("hex");
+  const verifier = b64url(randomBytes(48));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const pair = randomBytes(24).toString("hex");
   const redirect = `${PAIR_URL}?pair=${pair}`;
   const r = await auth(`otp?redirect_to=${encodeURIComponent(redirect)}`, {
     email: e,
@@ -313,6 +334,7 @@ let guestTry: Promise<boolean> | null = null;
 export function ensureAccount(): Promise<boolean> {
   load();
   if (session) return Promise.resolve(true);
+  if (!loaded && ownerIn(dir())) return Promise.resolve(false); // (somebody's things are here, and their sign-in can't be read yet: never a new guest)
   if (lapsed || leaving) return Promise.resolve(false); // (they have an account: they sign in to it again)
   return (guestTry ??= (async () => {
     try {
@@ -340,11 +362,11 @@ export function ensureAccount(): Promise<boolean> {
 
 /** They pressed Sign out. Their things are put away first, whole, which takes a restart (owner.ts). False: this Mac couldn't
  *  write that down (it may be full), and they are still signed in. */
-export function signOut(): boolean {
+export function signOut(/** the account is deleted: what is here goes too, instead of being put away */ forget = false): boolean {
   load();
   let away = false;
   try {
-    away = OWNED && !!session && putAway(dir(), whoIs(session));
+    away = OWNED && !!session && putAway(dir(), whoIs(session), forget);
   } catch (e) {
     bb("account", "put_away_failed", { error: (e as Error).message });
     return false;
@@ -355,6 +377,21 @@ export function signOut(): boolean {
   if (away) onSwitch();
   return true;
 }
+/** Delete the account, on the server (backend/milo-account), and then what is on this Mac. Nothing is taken away here until the
+ *  server says it is done; when it isn't, it says why, and asking again goes on where it stopped. */
+export async function deleteAccount(confirm: string, before: () => Promise<void>): Promise<{ ok: boolean; text: string }> {
+  const token = await accessToken().catch(() => null);
+  if (!token || !session || session.guest || !session.email) return { ok: false, text: session ? "There is no account to delete: you're not signed in with an email." : noPassText() };
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-account`, { method: "POST", signal: AbortSignal.timeout(170_000), headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" }, body: JSON.stringify({ do: "delete", confirm }) }).catch(() => null);
+  const r = (await res?.json().catch(() => null)) as { ok?: boolean; text?: string } | null;
+  if (!res || !r) return { ok: false, text: "I couldn't reach Aevos's server, so I don't know if it's done. Check your internet and try again." };
+  if (!r.ok) return { ok: false, text: r.text || "That didn't work. Try again in a minute." };
+  await before().catch(() => {});
+  bb("account", "deleted", {});
+  if (signOut(true)) return { ok: true, text: "Your account is deleted. Aevos is starting fresh." };
+  dropSession();
+  return { ok: true, text: "Your account is deleted. I couldn't clear everything on this Mac: it may be full." };
+}
 function dropSession() {
   session = null;
   lapsed = "";
@@ -363,14 +400,15 @@ function dropSession() {
 
 /** again: the email of an account whose sign-in ran out ("sign in again"). restarting: signed out or in as someone else, and
  *  about to start again. others: another student's things are kept on this Mac. */
-export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string; restarting?: true; others?: true } {
+export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string; restarting?: true; others?: true; /** `npm run dev:test` */ test?: true } {
   load();
-  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}), ...(leaving ? { restarting: true as const } : {}), ...(OWNED && othersHere(dir()) ? { others: true as const } : {}) };
+  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}), ...(leaving ? { restarting: true as const } : {}), ...(OWNED && othersHere(dir()) ? { others: true as const } : {}), ...(onTestServer() ? { test: true as const } : {}) };
 }
 /** Why Milo has no pass to his server right now, in words for the student. */
 export function noPassText(): string {
   if (lapsed) return "Your sign-in ran out. Sign in again in Aevos: Settings, Account.";
   if (leaving) return "Milo is restarting. Try again in a moment.";
+  if (!loaded && !session) return "Your iPhone hasn't let me open your sign-in yet. Unlock it, open Aevos again and try once more.";
   if (why === "offline") return OFFLINE;
   if (session || why === "server") return "My server is having a hiccup. Try again in a moment.";
   return "Sign in to Milo to wake up my brain.";

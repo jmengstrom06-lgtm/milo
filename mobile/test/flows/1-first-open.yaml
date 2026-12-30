@@ -1,0 +1,30 @@
+appId: com.aevos.app
+---
+- launchApp: { clearState: true, clearKeychain: true }
+- extendedWaitUntil: { visible: { id: "name" }, timeout: 40000 }
+- takeScreenshot: 01-hello
+- tapOn: { id: "name" }
+- inputText: "maya"
+- tapOn: { id: "name-go" }
+- extendedWaitUntil: { visible: { id: "safe-go" }, timeout: 8000 }
+- takeScreenshot: 02-promises
+- tapOn: { id: "safe-go" }
+- extendedWaitUntil: { visible: { id: "ai-yes" }, timeout: 8000 }
+- takeScreenshot: 03-ai
+- tapOn: { id: "ai-yes" }
+- extendedWaitUntil: { visible: { id: "email" }, timeout: 8000 }
+- tapOn: { id: "email" }
+- inputText: "maya@tcu.edu"
+- tapOn: { id: "email-go" }
+- extendedWaitUntil: { visible: { id: "code" }, timeout: 8000 }
+- takeScreenshot: 04-code
+- tapOn: { id: "code" }
+- inputText: "123456"
+- extendedWaitUntil: { visible: { id: "class-name" }, timeout: 12000 }
+- tapOn: { id: "class-name" }
+- inputText: "Statistics"
+- tapOn: { id: "class-add" }
+- takeScreenshot: 05-classes
+- tapOn: { id: "classes-go" }
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 8000 }
+- takeScreenshot: 06-home

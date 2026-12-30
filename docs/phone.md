@@ -47,19 +47,21 @@ Same table, rules and joining as `docs/sync-shapes.md`. New kinds, email account
 
 **`voice` / `mine`**: Write Like Me (`VoiceState` of `ownVoice.ts` plus `at`). Samples are joined by id minus `cut`; the rest from the later `at`.
 
-**`note` / its id**: `{ "v": 1, "title": "", "classId": "k1", "course": "Biology", "body": "...", "at": 1798600000000 }`. Newest `at` wins, written over `rev`; deleted stays deleted.
+**`note` / its id**: `{ "v": 1, "title": "", "classId": "k1", "course": "Biology", "body": "...", "at": 1798600000000, "created": 1798600000000 }`, and for a study guide `"kind": "guide"`, `"doc"` (its Google Doc). Newest `at` wins, written over `rev`; deleted stays deleted.
+
+The rules are files both apps run: `src/main/rowSync.ts` (reading and writing), `dueSync.ts` (also the one list the student sees, `dueItems`), `voiceSync.ts`, `noteSync.ts`.
 
 ## 4. Work on my Mac
-**Linking, once.** In Aevos on the Mac: Settings, "Your iPhone", Connect. The Mac makes a random 32-byte secret and shows it as a square code and as letters (52, base32, in groups of four). The phone reads it with the camera or
+**Linking, once.** In Aevos on the Mac: Settings, "Your iPhone", Connect. The Mac makes a random 32-byte secret and shows it as a square code and as letters (56, base32 without I, L, O and U, in groups of four; the last ones catch a typo; the link's id is made from the secret, so it comes along). The phone reads it with the camera or
 the student types it. The secret is in the Mac's safe storage and the phone's Keychain, and **never goes to a server**. The code is good for 5 minutes and one phone. Connecting ends the one before.
 
 Tables (migration `20270101000000_phone.sql`), own rows only by row-level security, email accounts only:
-- `mac_links`: `user_id, link_id (uuid), mac_name, phone_name, created_at, linked_at, seen_at, ended_at`. The Mac sets `seen_at` about once a minute while it is awake and Milo isn't paused. "On" = seen in the last 2.5 minutes.
-- `mac_jobs`: `user_id, id (uuid), link_id, chat_id, created_at, expires_at, ask jsonb, says jsonb, state, rev, updated_at`.
+- `mac_links`: `user_id, link_id (uuid), mac_name, phone_name, claim, created_at, linked_at, seen_at, ended_at`. The phone connects by writing `phone_name` and `claim` (its name, signed: `signLink`) once; the server sets `linked_at`. The Mac connects only when that signature is right, and only then ends the phone before (a claim by itself ends nobody). The Mac sets `seen_at` about once a minute (`rpc/mac_look`, its one look for everything) while it is awake and Milo isn't paused. The phone sets `phone_at` now and then while it is open, and the Mac looks every 5 seconds for 10 minutes instead of every 25. "On" = seen in the last 2.5 minutes.
+- `mac_jobs` (rules for both sides: `src/main/phoneJobs.ts`, the signature: `phoneSeal.ts`): `user_id, id (uuid), link_id, chat_id, created_at, expires_at, ask jsonb, says jsonb, state, rev, updated_at`.
 
 **Every order is signed.** `ask` is a list of envelopes, only ever added to: `{ "v": 1, "k": "start" | "answer" | "stop", "n": 0, "at": <ms, server clock>, "body": { ... }, "sig": "<hex>" }`.
 `sig = HMAC-SHA256(secret, canonical)` where canonical is the UTF-8 of `JSON.stringify(["aevos-phone", 1, link_id, job_id, k, n, at, body])` and body's keys are sorted. `n` counts up from 0. Bodies: start `{ chatId, text, classId, files: [ids], until }`, answer `{ to: "<question id>", text }`, stop `{}`.
-What the Mac says is signed the same way with `"aevos-mac"` first: `says` = `{ "v": 1, "n": 4, "at": ..., "body": { "state": "...", "steps": [{ "text": "...", "state": "doing|done|failed" }], "question": { "id": "...", "text": "...", "choices": ["Yes", "No"] } | null, "end": "..." }, "sig": "..." }`. A bad signature is never shown and never obeyed.
+What the Mac says is signed the same way with `"aevos-mac"` first and `k` = `"says"`: `says` = `{ "v": 1, "k": "says", "n": 4, "at": ..., "body": { "state": "...", "steps": [{ "text": "...", "state": "doing|done|failed" }], "question": { "id": "...", "text": "...", "choices": ["Yes", "No"] } | null, "end": "..." }, "sig": "..." }`. A bad signature is never shown and never obeyed.
 
 The Mac refuses: a wrong signature, another link, an id it has done before (kept 60 days, on disk, before starting), past `until` (12 hours at most), more than 1 at a time (the rest wait) or 20 a day. A job is only ever words typed in Home: it goes the same road (`milo:home-route`) in that chat, with the same rules,
 limits, quiz question and "never hands in" guard. What needs a yes on the Mac asks on the phone. While it runs the Mac shows "From your iPhone" with Stop, and touching the mouse or keyboard pauses it.
@@ -68,8 +70,10 @@ States: `waiting` (the Mac hasn't got it) → `got` → `working` ⇄ `asks` →
 
 **A job only starts from the student's own tap** on a card that shows the exact words. Milo can offer it; no file, web page, friend or message can start one. Turned off on either device: at once, both ways. Signing out ends it.
 
+**In the chat.** The student's words are one message there with the id `job-<job id>` on both devices; the phone puts the chat (and its files) on the account first, then the job. Their answers are put in the chat by the Mac. `got` can carry an `end`: why it waits (locked, paused, busy). Touched, or locked, while he works on its screen: he stops and asks "Keep going" or "Stop". No answer in 15 minutes: the job ends and says so. The Mac signs only lines its own Milo wrote during the job, never what came into the chat by sync. A Stop that no longer fits in `ask`: the phone sets `state` to `stopped`; the Mac stops and signs its last word. A sign-in that runs out or changes on the Mac stops the job.
+
 ## 5. Delete my account
-Function `milo-account` (JWT on), `POST {"do":"delete","confirm":"delete my account"}`: ends sign-ins, deletes everything under `<user id>/` in `chat-files` through the Storage API until the list is empty, then deletes the user (rows cascade). Any step fails: says so, nothing half told as done, safe to ask again. In the phone's and the Mac's Settings.
+Function `milo-account` (JWT on), `POST {"do":"delete","confirm":"delete my account"}`: ends the other sign-ins (this one stays until the end, so asking again works), deletes everything under `<user id>/` in `chat-files` through the Storage API until the list is empty, then deletes the user (rows cascade). Until the month ends one thing stays (`spend_left`): how much AI was used, under a mark of the email (HMAC with the service key), so signing up again is not a new month. Any step fails: says so, nothing half told as done, safe to ask again. In the phone's and the Mac's Settings.
 
 ## 6. How it is proven
 1. `npm run typecheck`, unit tests of every new rule, `cd mobile && npm run typecheck`.

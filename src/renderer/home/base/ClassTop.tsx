@@ -4,13 +4,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ClassMemory } from "../../../main/classMemory";
 import type { ExamMap } from "../../../main/examMap";
 import { onlyTeach } from "./data";
+import type { Due } from "./dueList";
 import Drop from "./Drop";
 import { findRows, type Row } from "./madeList";
 import ShelfList from "./Shelf";
 import { Icon } from "./Shell";
 
 type Milo = Window["milo"];
-type Due = { title: string; course: string; due: string; due_iso?: string; kind?: string };
 /** "Today, 11:59 PM", "Thursday, 9:00 AM", "Jan 9", "Past due". (pure) */
 export function whenDue(iso: string | undefined, now: number, plain = ""): string {
   if (!iso || !Number.isFinite(Date.parse(iso))) return plain;
@@ -34,6 +34,8 @@ type Props = {
   trouble: string;
   /** the dots by its name: rename, remove */
   menu?: ReactNode;
+  /** "+ Add a date", in this class */
+  add?: ReactNode;
   /** what puts that right */
   fix: { label: string; go: () => void } | null;
   /** how many of its dates the school is still being asked about */
@@ -110,7 +112,7 @@ function InClass({ rows, chatHits, onRow, onAll, onScreen, close }: Props & { cl
   );
 }
 
-function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onAsk, about, map, onOpen, close }: Props & { onOpen: () => void; list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
+function DueIn({ M, cls, add, list, now, trouble, fix, checking, choice, rules, onAsk, about, map, onOpen, close }: Props & { onOpen: () => void; list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
   const [pick, setPick] = useState<Due | null>(null), [part, setPart] = useState<"" | "test" | "know" | "rules">("");
   useEffect(() => onOpen(), [onOpen]); // (a quiz in the chat may have changed it)
   const top = list[0], rest = list.slice(1);
@@ -149,6 +151,7 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onAsk
           {pick === d && choice(d, close)}
         </div>
       ))}
+      {add}
       <hr />
       {(exam || topics.length > 0) && line("test", "What's on the test")}
       {part === "test" && (

@@ -4,6 +4,7 @@
 import type { WorkItem } from "../../../main/work";
 import type { LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "../../kit/types";
 import { docCount, docWords, deckWords, readDeck, readDoc, type Deck, type Doc } from "../../../main/docShape";
+import { classNamed } from "../../../main/classOf";
 import { classIn, classOfChat, has, type PastChat } from "./chats";
 import { workLine } from "./data";
 
@@ -29,16 +30,7 @@ export type Shelf = { chats: PastChat[]; work: WorkItem[]; notes: Note[]; items:
 /** A room with no topic goes by its class. One made for no class was called "My screen", and still is on the disk. */
 export const roomName = (className: string) => (className === "My screen" ? "My room" : `${className} room`);
 const low = (s: string) => s.trim().toLowerCase();
-/** The class a name belongs to. "Stats 101" is Stats, "Stats 2" and "Stats Lab" are other classes. */
-export function classNamed(course: string, classes: Cls[]): string | null {
-  const c = low(course);
-  if (!c || c === "general") return null;
-  const same = classes.find((k) => low(k.name) === c);
-  if (same) return same.id;
-  const more = (long: string, short: string) => long.startsWith(`${short} `) && !/^(?:\d{1,2}|i{1,3}|iv|v|(?:.* )?lab)(?!\w)/.test(long.slice(short.length + 1));
-  const hit = classes.filter((k) => more(c, low(k.name)) || more(low(k.name), c));
-  return hit.length === 1 ? hit[0].id : null;
-}
+export { classNamed };
 const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 export const setOf = (data: unknown): StudySet | null => {
   const d = data as ({ set?: StudySet } & Partial<StudySet>) | null, s = d?.set ?? (d as StudySet | null);
