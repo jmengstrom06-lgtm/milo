@@ -25,7 +25,7 @@ import type { Moment as MiloMoment } from "../newmilo/moments";
 import { chatDriver, dueLook, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
 import { newChatId, putRight, settle, takeIn, tidy } from "../../main/chatShape";
 import type { ChatSay } from "../../main/chatSync";
-import { nowId } from "../../main/classMerge";
+import { nowId, removedIds } from "../../main/classMerge";
 import { answersTest, asksTest, clockAhead, classIn, classOfChat, findChats, followClasses, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
@@ -600,20 +600,21 @@ export default function HomeApp() {
   const [kept, setKept] = useState<ChatSay["state"] | "">(""), [noRoom, setNoRoom] = useState(false);
   const stay = useRef<{ id: string; n: number } | null>(null); // something came in from another device while they were reading further up: the page stays where it is
   /** The class list as it is in all of their devices now, and what goes along with a class that got another id (src/main/classMerge.ts). */
-  const [classAka, setClassAka] = useState<Record<string, string>>({});
-  const followAka = (aka: Record<string, string>) =>
+  const [classAka, setClassAka] = useState<Record<string, string>>({}), [classOff, setClassOff] = useState<string[]>([]);
+  const followAka = (aka: Record<string, string>, off: string[]) =>
     setChats((all) => {
-      const next = followClasses(all, aka);
+      const next = followClasses(all, aka, off);
       if (next !== all) saveChats(next);
       return next;
     });
   const lineUpClasses = async () => {
     const s = await M.kit.classes().catch(() => null);
     if (!s) return;
-    const aka = s.aka ?? {};
+    const aka = s.aka ?? {}, off = removedIds(s);
     setClasses(s.classes);
     setClassAka(aka);
-    followAka(aka);
+    setClassOff(off);
+    followAka(aka, off);
     setClassId((id) => (id ? nowId(aka, id) : id));
     if (onClass.current && !s.classes.some((c) => c.id === nowId(aka, onClass.current!))) setView("home"); // (removed on another device)
   };
@@ -667,8 +668,8 @@ export default function HomeApp() {
   }, [base]);
   // (something changed, here or there: look often again for a while)
   useEffect(() => {
-    if (chats.some((c) => c.classId && classAka[c.classId])) followAka(classAka); // (one that came in just now, from a device that hasn't heard yet)
-  }, [chats, classAka]);
+    if (chats.some((c) => c.classId && (classAka[c.classId] || classOff.includes(c.classId)))) followAka(classAka, classOff); // (one that came in just now, from a device that hasn't heard yet)
+  }, [chats, classAka, classOff]);
   useEffect(() => ((looks.current.used = Date.now()), driver.current?.changed()), [chats]);
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */

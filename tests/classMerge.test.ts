@@ -132,6 +132,23 @@ describe.runIf(!!pgBin())("the class list is joined, on the account", () => {
       expect(at("late")).toBe("k1");
       await a.sync();
       expect(a.names()).toEqual(["Biology", "World History"]);
+      // Biology is removed on the other Mac: here all of it is unfiled, and nothing else
+      const { addNote, allNotes } = await import("../src/main/kitipc"), { rowsOf } = await import("../src/renderer/home/base/madeList");
+      addNote({ title: "Cells", course: "Biology", body: "b" }), addNote({ title: "Rome", course: "World History", body: "b" });
+      a.remove("k1");
+      await a.sync();
+      await pg.sql(`${lib("early", "k77")}; ${lib("late2", "y1")}`); // (its class isn't here yet; and one under the old id of the removed one)
+      await sync.syncNow("removed there");
+      const l = classes.loadClasses(), { removedIds } = await import("../src/main/classMerge");
+      expect(l.classes.map((c) => c.id)).toEqual(["k2"]);
+      const talk = (id: string, classId: string) => ({ id, title: "t", classId, at: 1, messages: [{ role: "user" as const, text: "hi", at: 1 }] });
+      const chats = followClasses([talk("c1", "k1"), talk("c2", "k2"), talk("c3", "k77"), talk("c4", "y1")], l.aka!, removedIds(l as Here));
+      expect(chats.map((c) => c.classId)).toEqual([null, "k2", "k77", null]);
+      const rows = rowsOf({ chats, work: work.work.list(), notes: allNotes(), items: library.listItems({}) as never, screens: [], acts: [], classes: l.classes });
+      expect(rows.filter((r) => r.classId !== null).map((r) => `${r.id === allNotes()[0].id ? "Rome" : r.id} ${r.classId}`).sort()).toEqual(["Rome k2", "c2 k2", "early k77", "hist k2"].sort());
+      expect([at(made.id), at("mine"), at("late"), at("late2"), work.work.list().find((x) => x.id === hw.item.id)?.classId]).toEqual([null, null, null, null, null]);
+      await sync.syncNow("again");
+      expect(await pg.sql("select string_agg(distinct coalesce(data->>'classId', '-'), ',' order by coalesce(data->>'classId', '-')) from public.sync_items where kind in ('library', 'work')")).toBe("-,k2,k77");
     } finally {
       globalThis.fetch = real;
     }

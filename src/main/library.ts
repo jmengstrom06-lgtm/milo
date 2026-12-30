@@ -203,12 +203,12 @@ export function counts(): Record<string, Record<LibApp, number>> {
   return out;
 }
 
-/** These classes were removed: their things become unfiled instead of disappearing. */
-export function unfileClasses(classIds: string[]) {
-  const off = new Set(classIds);
-  let changed = false;
-  for (const it of all()) if (it.classId && off.has(it.classId)) (it.classId = null), it.updated++, (changed = true); // (one more, so the other devices hear of it, and anything changed there since still counts)
-  if (changed) persist();
+/** These classes were removed: their things become unfiled instead of disappearing. How many. */
+export function unfileClasses(classIds: string[]): number {
+  const off = new Set(classIds), l = all().filter((x) => x.classId && off.has(x.classId));
+  for (const it of l) (it.classId = null), it.updated++; // (one more, so the other devices hear of it, and anything changed there since still counts)
+  if (l.length) persist();
+  return l.length;
 }
 /** This class goes by another id now (classMerge.ts): what is filed under it goes along. How many. */
 export function moveClass(from: string, to: string): number {

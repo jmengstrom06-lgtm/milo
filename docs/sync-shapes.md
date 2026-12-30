@@ -37,7 +37,7 @@ A guest account (no email) can't write `chat` or `work` rows (403), and keeps it
   "gone": { "k0": 1798600000000 }, "aka": { "y1": "k1" } }
 ```
 
-Join, never replace (`src/main/classMerge.ts`, word for word): the later `at` has the name; one in `gone` never comes back; a class with a new
+Join, never replace (`src/main/classMerge.ts`, word for word): the later `at` has the name; one in `gone` never comes back, and what is filed under exactly that id is unfiled (never under an id that is only unknown); a class with a new
 id and the same name (and no other code) is the same class, so its id goes in `aka` and everything filed under it is read as, and moved to,
 the id it points to. Write each row only over the `updated` that was read, with a higher one; `all` in `list` is the `updated` of the `all` row
 written with it. When they differ, an older Aevos wrote: read its list in, and keep a class it doesn't have unless it surely knew it.
@@ -102,7 +102,7 @@ then `data` only for the rows whose `rev` is new. A 400 means the server isn't u
   "lines": [{ "label": "Problem 1", "answer": "4 N", "filled": true, "check": true, "at": 1798600000000 }] }
 ```
 
-Same reading, writing (`rev`) and deleting as a chat. A line's `at`: when it was answered (none: the homework's `updated`).
+Same reading, writing (`rev`) and deleting as a chat. A line's `at`: when it was answered (0 or none: older than any that has one; two of those, the one in the copy changed last).
 Joining two copies: title and the rest from the one with the later `updated`; for each question the line with the later `at`. A line only
 one copy has stays, unless both had it at the last sync, the other copy was changed since, and the line wasn't: then it was taken out there.
 Shared lines keep the newer copy's order; what only one has goes between them, by question number. 200 lines at most. `at`: the earlier. `check`: the student should look at this one.

@@ -52,13 +52,24 @@ describe.runIf(!!pgBin())("saved homework on every device", () => {
     const j = joinWork(x, y);
     for (const again of [joinWork(j, x), joinWork(y, j), joinWork(j, j)]) expect(again).toEqual(j);
     expect(joinWork(item(30, line("Q3", "c")), item(20, line("Q1", "a"), line("Q2", "b"), line("Q10", "d"))).lines.map((l) => l.label)).toEqual(["Q1", "Q2", "Q3", "Q10"]);
-    // from before lines had a time: the homework's own
+    // from before lines had a time: older than any that has one, whenever the homework itself was changed
     expect(joinWork(item(20, line("Q1", "old")), item(30, line("Q1", "new"))).lines[0].answer).toBe("new");
-    expect(joinWork(item(20, line("Q1", "old")), item(30, line("Q1", "older still", 5), line("Q2", "b", 30))).lines[0].answer).toBe("old");
+    expect(joinWork(item(20, line("Q1", "old")), item(30, line("Q1", "older still", 5), line("Q2", "b", 30))).lines[0].answer).toBe("older still");
+    expect(joinWork(item(90, line("Q1", "old, never touched"), line("Q2", "b", 90)), item(50, line("Q1", "newer", 50))).lines.map((l) => l.answer)).toEqual(["newer", "b"]);
     // taken out on the newer copy, after both had it: stays out. Answered again elsewhere since: stays
     const base = { u: 20, l: { Q1: 10, Q2: 10 } }, had = item(20, line("Q1", "a", 10), line("Q2", "b", 10)), less = item(30, line("Q1", "a", 10));
     for (const k of [joinWork(had, less, base), joinWork(less, had, base)]) expect(k.lines.map((l) => l.label)).toEqual(["Q1"]);
     expect(joinWork(item(25, line("Q1", "a", 10), line("Q2", "again", 25)), less, base).lines.map((l) => l.label)).toEqual(["Q1", "Q2"]);
+  });
+
+  it("an old homework that gets a new line, or another class: its untouched answers still don't beat a newer one", () => {
+    const old: WorkItem = { id: "w1", title: "HW", course: "", classId: "k1", of: "hw", said: "", at: 1, updated: clock, lines: [{ label: "Q1", answer: "old", filled: false }] };
+    const newer = { ...old, updated: clock + 10, lines: [{ label: "Q1", answer: "newer", filled: false, at: clock + 10 }] };
+    for (const touch of [(w: ReturnType<typeof makeWork>) => void w.save({ of: "hw", lines: [{ label: "Q2", answer: "b" }] }), (w: ReturnType<typeof makeWork>) => w.moveClass("k1", "k2"), (w: ReturnType<typeof makeWork>) => w.unfile(["k1"])]) {
+      const w = makeWork({ load: () => [structuredClone(old)], save: () => true }, { now: () => (clock += 1000) });
+      touch(w);
+      for (const j of [joinWork(w.list()[0], newer), joinWork(newer, w.list()[0])]) expect(j.lines[0]).toMatchObject({ label: "Q1", answer: "newer" });
+    }
   });
 
   it("a line taken out on one device is gone on the other, also when that one adds something meanwhile", async () => {

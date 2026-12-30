@@ -13,7 +13,7 @@ import type { Klass } from "./classes";
 export type Entry = Klass & { /** when it was last changed */ at: number; /** the writing of the list it came with */ seq: number; /** it came from an older Aevos */ old?: 1; /** what it was called before */ was?: string[] };
 export type Doc = { v: 1; seq: number; classes: Entry[]; gone: Record<string, number>; aka: Record<string, string>; /** the "all" row that says the same */ all: number };
 /** The list on this Mac: when each was changed here, and what was removed here and isn't on the account yet. */
-export type Here = { classes: Klass[]; active: string | null; updated?: number; edited?: Record<string, number>; gone?: Record<string, number>; aka?: Record<string, string> };
+export type Here = { classes: Klass[]; active: string | null; updated?: number; edited?: Record<string, number>; gone?: Record<string, number>; aka?: Record<string, string>; /** every id that was removed on purpose, here or on another device: what is filed under exactly these is unfiled */ off?: string[] };
 /** Aevos from before kept this many classes, and let the rest go without a word. */
 const OLD_MOST = 8;
 
@@ -24,6 +24,9 @@ export function nowId(aka: Record<string, string> | undefined, id: string): stri
   for (let i = 0; i < 20; i++) { const to = own(aka, id); if (!to || to === id) return id; id = to; }
   return id;
 }
+const offIds = (d: Doc) => [...Object.keys(d.gone), ...Object.keys(d.aka).filter((id) => own(d.gone, nowId(d.aka, id)) !== undefined)].filter((id, i, l) => l.indexOf(id) === i).sort();
+/** The removed classes as this Mac knows them now: from the account, and what was removed here and isn't told yet. */
+export const removedIds = (h: Here): string[] => [...new Set([...(h.off ?? []), ...Object.keys(h.gone ?? {})])].filter((id) => !h.classes.some((c) => c.id === id));
 export const signOf = (c: Klass) => JSON.stringify([c.name, c.code, c.subject, c.color]);
 const plain = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** The same class under another id: the same name, and no two different codes. */
@@ -119,8 +122,8 @@ export async function syncClasses(d: ClassDeps): Promise<"ok" | "changed" | "off
     // what is here in its own order, then what is new
     const by = new Map(doc.classes.map((c) => [c.id, c])), order = [...new Set([...here.classes.map((c) => nowId(doc.aka, c.id)), ...doc.classes.map((c) => c.id)])].flatMap((id) => by.get(id) ?? []);
     const renamed = here.classes.flatMap((c): [string, string][] => { const n = by.get(nowId(doc.aka, c.id)); return n && n.name !== c.name ? [[c.name, n.name]] : []; });
-    const next: Here = { classes: order.map(only), active: here.active && nowId(doc.aka, here.active), updated: doc.all, edited: Object.fromEntries(order.map((c) => [c.id, c.at])), gone: {}, aka: doc.aka };
-    const same = JSON.stringify(next.classes) === JSON.stringify(here.classes.map(only)), quiet = same && JSON.stringify([next.edited, next.aka, {}]) === JSON.stringify([here.edited ?? {}, here.aka ?? {}, here.gone ?? {}]);
+    const next: Here = { classes: order.map(only), active: here.active && nowId(doc.aka, here.active), updated: doc.all, edited: Object.fromEntries(order.map((c) => [c.id, c.at])), gone: {}, aka: doc.aka, off: offIds(doc) };
+    const same = JSON.stringify(next.classes) === JSON.stringify(here.classes.map(only)), quiet = same && JSON.stringify([next.edited, next.aka, {}, next.off]) === JSON.stringify([here.edited ?? {}, here.aka ?? {}, here.gone ?? {}, here.off ?? []]);
     if (!quiet) d.keep(next, Object.fromEntries(Object.keys(doc.aka).map((id) => [id, nowId(doc.aka, id)])), renamed);
     return same ? "ok" : "changed";
   }

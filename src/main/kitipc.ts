@@ -8,6 +8,7 @@ import { log as bb } from "./blackbox";
 import { bridgeConnected, call as ext } from "./bridge";
 import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileClasses } from "./library";
+import { work } from "./work";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, plainNote, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { aboutProblem, buildClassGuide, type GuideFocus, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
@@ -308,7 +309,8 @@ export function registerKit(d: Deps) {
   ipcMain.handle("kit:classes-save", (_e, classes: Klass[], active: string | null) => {
     const before = loadClasses().classes, saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
     // a removed class's work stays, just unfiled. (Only that one's: what came from another device can be ahead of its class)
-    unfileClasses(before.filter((c) => !saved.classes.some((x) => x.id === c.id)).map((c) => c.id));
+    const off = before.filter((c) => !saved.classes.some((x) => x.id === c.id)).map((c) => c.id);
+    unfileClasses(off), work.unfile(off);
     return saved;
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {

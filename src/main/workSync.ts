@@ -40,11 +40,12 @@ function woven(n: WorkLine[], o: WorkLine[]): WorkLine[] {
   weave();
   return out;
 }
-/** Two copies of one piece of homework, as one. The same whichever comes first. For each question the answer given last counts.
+/** Two copies of one piece of homework, as one. The same whichever comes first. For each question the answer given last counts
+ *  (at the same time, or from before answers had one: the one in the copy changed last).
  *  `base`: what `a` (here) and the account last agreed on. A line that was there then and is in one copy only was taken out of
  *  the other: it stays out, unless it was answered again since. Without a base nothing can be told to be taken out, so it stays. (pure) */
 export function joinWork(a: WorkItem, b: WorkItem, base?: Base): WorkItem {
-  const timed = (x: WorkItem) => ({ ...x, lines: x.lines.map((l) => ({ ...l, at: l.at ?? x.updated })) }), A = timed(a), B = timed(b);
+  const timed = (x: WorkItem) => ({ ...x, lines: x.lines.map((l) => ({ ...l, at: l.at ?? 0 })) }), A = timed(a), B = timed(b);
   const [n, o] = A.updated > B.updated || (A.updated === B.updated && JSON.stringify(wire(A)) >= JSON.stringify(wire(B))) ? [A, B] : [B, A];
   const out = (x: WorkItem, other: WorkItem, changed: boolean) => {
     const has = new Set(other.lines.map((l) => l.label));
@@ -52,11 +53,11 @@ export function joinWork(a: WorkItem, b: WorkItem, base?: Base): WorkItem {
   };
   const nn = n === A ? out(A, B, B.updated > base!?.u) : out(B, A, A.updated > base!?.u), oo = o === A ? out(A, B, B.updated > base!?.u) : out(B, A, A.updated > base!?.u);
   const other = new Map([...nn.lines, ...oo.lines].map((l) => [l.label, l]));
-  for (const l of nn.lines) { const x = other.get(l.label)!; if (l.at! > x.at! || (l.at === x.at && JSON.stringify(l) > JSON.stringify(x))) other.set(l.label, l); }
+  for (const l of nn.lines) { const x = other.get(l.label)!; if (l.at! >= x.at!) other.set(l.label, l); }
   return { ...n, of: n.of || o.of, at: Math.min(a.at, b.at), lines: woven(nn.lines, oo.lines).map((l) => other.get(l.label)!).slice(-MOST_LINES) };
 }
 const stamp = (x: WorkItem) => createHash("sha1").update(JSON.stringify(wire(x))).digest("hex");
-const baseOf = (x: WorkItem, u: number): Base => ({ u, l: Object.fromEntries(x.lines.map((l) => [l.label, l.at ?? x.updated])) });
+const baseOf = (x: WorkItem, u: number): Base => ({ u, l: Object.fromEntries(x.lines.map((l) => [l.label, l.at ?? 0])) });
 
 export function makeWorkSync(d: WorkSyncDeps) {
   const now = d.now ?? Date.now, log = d.log ?? (() => {});

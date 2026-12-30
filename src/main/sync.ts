@@ -7,9 +7,9 @@ import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
 import path from "node:path";
 import { account, accountFull, clockAhead, mine, onAccountChange, rest, restAs, roomAgain, storageAs, userId } from "./account";
-import { nowId, syncClasses } from "./classMerge";
+import { nowId, removedIds, syncClasses } from "./classMerge";
 import { moveClassFiles, renameNotes } from "./classMove";
-import { applyLibraryRows, librarySyncRows, moveClass, onLibraryChange, type SyncRow } from "./library";
+import { applyLibraryRows, librarySyncRows, moveClass, onLibraryChange, unfileClasses, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { chatFiles } from "./chatFiles";
 import { makeFileSync } from "./chatFileSync";
@@ -149,10 +149,12 @@ export const classesNow = () =>
   });
 /** What is filed under an id that is another class's now goes along, also what a device that was offline sends later. */
 function moveAlong(): boolean {
-  const aka = loadClasses().aka ?? {};
+  const l = loadClasses(), aka = l.aka ?? {}, off = removedIds(l);
   let n = 0;
   if (Object.keys(aka).length) studyAka(aka);
   for (const id of Object.keys(aka)) (n += moveClass(id, nowId(aka, id))), work.moveClass(id, nowId(aka, id));
+  // a class removed on any device: its things here are unfiled, as they are there. Exactly those: one Milo doesn't know yet may be on its way
+  if (off.length) (n += unfileClasses(off)), work.unfile(off);
   return n > 0;
 }
 
@@ -191,7 +193,7 @@ export async function syncNow(reason: string) {
 export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | null = () => null) {
   win = w;
   home = homeWindow;
-  if (Object.keys(loadClasses().aka ?? {}).length) moveAlong();
+  moveAlong();
   let debounce: ReturnType<typeof setTimeout> | null = null;
   const soon = (reason: string) => {
     if (debounce) clearTimeout(debounce);

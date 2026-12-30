@@ -11,8 +11,8 @@ import { COLORS, SUBJECT_WORDS, type Subject } from "./subjects";
 export { COLORS, SUBJECT_WORDS, type Subject };
 
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
-/** edited, gone: when each class was last changed here, and what was removed here; aka: ids that are another class's now (classMerge.ts). */
-type Store = { classes: Klass[]; active: string | null; updated?: number; edited?: Record<string, number>; gone?: Record<string, number>; aka?: Record<string, string> };
+/** edited, gone: when each class was last changed here, and what was removed here; off: every removed one; aka: ids that are another class's now (classMerge.ts). */
+type Store = { classes: Klass[]; active: string | null; updated?: number; edited?: Record<string, number>; gone?: Record<string, number>; aka?: Record<string, string>; off?: string[] };
 /** The most a list ever holds. MAX_CLASSES is for adding: two devices' lists together can be longer, and nothing is let go for that. */
 const KEPT = 100;
 /** The time, by the server's clock when it is known (main.ts): the last rename wins, whatever a Mac's own clock says. */
@@ -30,7 +30,7 @@ export const SUBJECTS: Subject[] = ["math", "stats", "science", "english", "hist
 const file = () => path.join(app.getPath("userData"), "classes.json");
 export function loadClasses(): Store {
   const s = readSafe<Store>(file);
-  return s ? { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0, ...(s.edited ? { edited: s.edited } : {}), ...(s.gone ? { gone: s.gone } : {}), ...(s.aka ? { aka: s.aka } : {}) } : { classes: [], active: null };
+  return s ? { classes: Array.isArray(s.classes) ? s.classes : [], active: s.active ?? null, updated: Number(s.updated) || 0, ...(s.edited ? { edited: s.edited } : {}), ...(s.gone ? { gone: s.gone } : {}), ...(s.aka ? { aka: s.aka } : {}), ...(Array.isArray(s.off) ? { off: s.off } : {}) } : { classes: [], active: null };
 }
 export function saveClasses(s: Store, fromSync?: number) {
   const before = loadClasses(), had = new Set<string>();
@@ -48,7 +48,7 @@ export function saveClasses(s: Store, fromSync?: number) {
   // the list itself changed (not just which class is on): stamp it, so the newest list wins across your Macs
   const changed = JSON.stringify(before.classes) !== JSON.stringify(clean.classes);
   clean.updated = fromSync ?? (changed ? Date.now() : before.updated ?? 0);
-  if (fromSync !== undefined) Object.assign(clean, { edited: s.edited ?? {}, gone: s.gone ?? {}, aka: s.aka ?? before.aka ?? {} });
+  if (fromSync !== undefined) Object.assign(clean, { edited: s.edited ?? {}, gone: s.gone ?? {}, aka: s.aka ?? before.aka ?? {}, off: s.off ?? before.off ?? [] });
   else {
     // when each was changed, and what was taken off, so another device can tell (classMerge.ts)
     const was = new Map(before.classes.map((c) => [c.id, c])), at = clock();
@@ -56,6 +56,7 @@ export function saveClasses(s: Store, fromSync?: number) {
     clean.gone = { ...before.gone, ...Object.fromEntries(before.classes.filter((c) => !had.has(c.id)).map((c) => [c.id, at])) };
     for (const id of had) delete clean.gone[id];
     clean.aka = before.aka ?? {};
+    clean.off = before.off ?? [];
   }
   try {
     writeSafe(file(), JSON.stringify(clean, null, 1));

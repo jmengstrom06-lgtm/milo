@@ -20,12 +20,13 @@ export function classIn(text: string, classes: Cls[]): string | null {
   const hit = classes.filter((c) => [...words(c)].some((w) => t.includes(` ${w} `) && classes.every((o) => o === c || !words(o).has(w))));
   return hit.length === 1 ? hit[0].id : null;
 }
-/** Two ids turned out to be one class: its chats go along to the one that stays. A class they chose for a chat later still counts. (pure) */
-export function followClasses(l: PastChat[], aka: Record<string, string>): PastChat[] {
+/** Two ids turned out to be one class: its chats go along to the one that stays. And a class was removed (`off`,
+ *  exactly those: one that isn't in the list yet may be on its way): its chats stay, with no class. A class they chose for a chat later still counts. (pure) */
+export function followClasses(l: PastChat[], aka: Record<string, string>, off: string[] = []): PastChat[] {
   let same = true;
   const out = l.map((c) => {
-    const to = c.classId ? nowId(aka, c.classId) : null;
-    return to === c.classId ? c : ((same = false), { ...c, classId: to, classAt: (c.classAt ?? 0) + 1 });
+    const id = c.classId ? nowId(aka, c.classId) : null, to = id && (off.includes(id) || off.includes(c.classId!)) ? null : id;
+    return to === c.classId ? c : ((same = false), { ...c, classId: to, ...(to ? {} : { set: true as const }), classAt: (c.classAt ?? 0) + 1 });
   });
   return same ? l : out;
 }

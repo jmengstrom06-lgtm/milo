@@ -8,7 +8,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { readSafe, writeSafe } from "./safeFile";
 
-export type WorkLine = { label: string; answer: string; filled: boolean; /** he wants the student to look at this one */ check?: boolean; /** when it was answered (not there: when the homework was last changed) */ at?: number };
+export type WorkLine = { label: string; answer: string; filled: boolean; /** he wants the student to look at this one */ check?: boolean; /** when it was answered (0 or not there: from before that was kept, so older than any that has a time) */ at?: number };
 export type WorkItem = {
   id: string;
   title: string;
@@ -50,7 +50,7 @@ export function cleanLines(raw: unknown, check: unknown = []): WorkLine[] {
 export function cleanItem(v: unknown, id?: string): WorkItem | null {
   const x = v as Partial<WorkItem> | null, num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
   if (!x || typeof x !== "object" || typeof (id ?? x.id) !== "string" || !Array.isArray(x.lines)) return null;
-  const lines = cleanLines(x.lines, x.lines.flatMap((l) => (l?.check ? [l.label] : []))).map((l) => ({ ...l, at: l.at ?? num(x.updated) }));
+  const lines = cleanLines(x.lines, x.lines.flatMap((l) => (l?.check ? [l.label] : []))).map((l) => ({ ...l, at: l.at ?? 0 }));
   return lines.length ? { id: id ?? x.id!, title: text(x.title, 160) || "Homework", course: text(x.course, 120), classId: typeof x.classId === "string" ? x.classId : null, of: text(x.of, 500), said: text(x.said, 400), lines, at: num(x.at) || num(x.updated), updated: num(x.updated), ...(x.solved ? { solved: true } : {}) } : null;
 }
 
@@ -86,7 +86,7 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
         said: text(s.said, 400),
         ...(s.solved ? { solved: true } : {}),
         // "only problem 16", then "now do the rest": both are there, in the order he did them
-        lines: [...(old?.lines ?? []).filter((l) => !labels.has(l.label)).map((l) => ({ ...l, at: l.at ?? old!.updated })), ...lines.map((l) => ({ ...l, at: t }))].slice(-MAX_LINES),
+        lines: [...(old?.lines ?? []).filter((l) => !labels.has(l.label)), ...lines.map((l) => ({ ...l, at: t }))].slice(-MAX_LINES),
         at: old?.at ?? t,
         updated: t,
       };
@@ -98,7 +98,12 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
     },
     /** This class goes by another id now: its homework goes along. */
     moveClass(from: string, to: string): void {
-      if (items().some((x) => x.classId === from)) keep(items().map((x) => (x.classId === from ? { ...x, classId: to, updated: x.updated + 1, lines: x.lines.map((l) => ({ ...l, at: l.at ?? x.updated })) } : x)));
+      if (items().some((x) => x.classId === from)) keep(items().map((x) => (x.classId === from ? { ...x, classId: to, updated: x.updated + 1 } : x)));
+    },
+    /** These classes were removed: their homework stays, unfiled. */
+    unfile(classIds: string[]): void {
+      const off = new Set(classIds), is = (x: WorkItem) => !!x.classId && off.has(x.classId);
+      if (items().some(is)) keep(items().map((x) => (is(x) ? { ...x, classId: null, updated: x.updated + 1 } : x)));
     },
     /** From the student's other devices: joined with what is here. False: it isn't on the disk. */
     take(put: WorkItem[], drop: string[], join: (a: WorkItem, b: WorkItem) => WorkItem): boolean {
