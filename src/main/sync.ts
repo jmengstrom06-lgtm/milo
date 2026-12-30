@@ -6,7 +6,7 @@
 import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
 import path from "node:path";
-import { account, clockAhead, mine, onAccountChange, rest, restAs, storageAs, userId } from "./account";
+import { account, accountFull, clockAhead, mine, onAccountChange, rest, restAs, roomAgain, storageAs, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { chatFiles } from "./chatFiles";
@@ -37,7 +37,7 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
   // up: anything new or edited here
   const up = local.filter((l) => !there.has(l.id) || l.updated > (there.get(l.id) ?? 0));
   let batch: unknown[] = [];
-  let bytes = 0;
+  let bytes = 0, stuck = false;
   const flush = async () => {
     if (!batch.length) return true;
     const ok = await rest("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: batch, prefer: "resolution=merge-duplicates,return=minimal" });
@@ -50,14 +50,14 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
     const size = JSON.stringify(row).length, as = `${uid} ${kind} ${l.id} ${l.updated}`;
     if (tooBig.has(as)) continue;
     if (size > 350_000) {
-      if ((await restAs("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: [row], prefer: "resolution=merge-duplicates,return=minimal" })).status === 400) tooBig.add(as), bb("sync", "too_big", { kind, size });
+      if ((await restAs("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: [row], prefer: "resolution=merge-duplicates,return=minimal" })).status >= 400) tooBig.add(as), bb("sync", "too_big", { kind, size });
       continue;
     }
-    if (bytes + size > 1_500_000 || batch.length >= 40) if (!(await flush())) return null;
+    if (bytes + size > 1_500_000 || batch.length >= 40) if (!(await flush())) stuck = true;
     batch.push(row);
     bytes += size;
   }
-  if (!(await flush())) return null;
+  if (!(await flush())) stuck = true; // (no room, or no internet: what is new elsewhere still comes down)
 
   // down: anything new or edited on another Mac
   const down = remote.filter((r) => !here.has(r.item_id) || Number(r.updated) > (here.get(r.item_id) ?? 0)).map((r) => r.item_id);
@@ -68,6 +68,7 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
     if (!Array.isArray(rows)) return null;
     for (const r of rows) got.push({ id: r.item_id, updated: Number(r.updated), deleted: r.deleted, data: r.data });
   }
+  if (stuck && !got.length) return null;
   if (up.length || got.length) bb("sync", "exchanged", { kind, up: up.length, down: got.length });
   return got;
 }
@@ -101,7 +102,8 @@ export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i)
 async function syncChats(a: ChatAsk): Promise<ChatSay> {
   const r = await chats.exchange(a);
   if (r.state === "ok" && !r.want.length && !r.down.length && !r.more) void chatFileSync.look(a.files); // (the window and the account have the same chats now)
-  return { ...r, ...(chatFileSync.isFull() ? { full: true as const } : {}) };
+  if (r.goneOk.length) roomAgain();
+  return { ...r, ...(chatFileSync.isFull() || accountFull() ? { full: true as const } : {}) };
 }
 
 let win: BrowserWindow | null = null;

@@ -444,6 +444,10 @@ export async function googleBackend(route: "config" | "token" | "refresh", body?
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
 
+/** The server said there is no room for more of the student's things. Until they delete something, or the next start. */
+let full = false;
+export const accountFull = () => full;
+export const roomAgain = () => void (full = false);
 /** Read/write the student's own rows (row-level security keeps it to them). */
 export async function rest(pathAndQuery: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<any> {
   const token = await accessToken();
@@ -460,6 +464,7 @@ export async function rest(pathAndQuery: string, init: { method?: string; body?:
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!res.ok) {
+    if (res.status === 413) full = true;
     bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
     return null;
   }
@@ -503,6 +508,7 @@ export async function restAs(pathAndQuery: string, init: { method?: string; body
     } catch {
       /* not JSON (a proxy's page): the status says enough */
     }
+    if (res.status === 413) full = true;
     if (!res.ok) bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
     return { status: res.status, data };
   } catch {

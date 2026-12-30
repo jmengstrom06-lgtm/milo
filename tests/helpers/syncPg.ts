@@ -51,6 +51,7 @@ export function restOn(pg: Pg, who: () => string | null) {
       const out = await pg.asUser(n, sql);
       return { status: 200, data: init.method && !rows && !t.startsWith("rpc/") ? null : JSON.parse(out || "null") };
     } catch (e) {
+      if (/ERROR:\s+full/.test((e as Error).message)) return { status: 413, data: { message: "full" } };
       return { status: /42501|row-level security|permission denied/.test((e as Error).message) || /ERROR:\s+guest/.test((e as Error).message) ? 403 : 400, data: { message: (e as Error).message } };
     }
   };

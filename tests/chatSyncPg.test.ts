@@ -1,6 +1,7 @@
 // The student's chats on two devices, over the real tables and rules on a throwaway Postgres (tests/helpers/syncPg.ts).
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { device, id, restOn, startSync, type Pg } from "./helpers/syncPg";
+import fs from "node:fs";
+import { device, id, MIGRATION, restOn, startSync, type Pg } from "./helpers/syncPg";
 import { pgBin } from "./helpers/roomsPg";
 import { stamp, type Chat } from "../src/main/chatShape";
 
@@ -450,6 +451,44 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     await c.sync(), await b.sync();
     expect(at(b)).toBeLessThanOrEqual(Date.now());
     expect(at(c)).toBe(at(b));
+  });
+
+  it("room is counted by the server: a guest's rows stay small, a pile of rows or of bytes stops, deleting always works, and nothing is lost here", async () => {
+    const put = (n: string, kind: string, item: string, data: string, more = "") => pg.asUser(n, `insert into public.sync_items (user_id, kind, item_id, updated, data) select '${id(n)}', '${kind}', ${item}, 1, ${data} ${more}`).then(() => "ok", (e: Error) => (/full/.test(e.message) ? "full" : /guest/.test(e.message) ? "guest" : e.message));
+    const noise = (chars: number) => `to_jsonb((select string_agg(md5(random()::text), '') from generate_series(1, ${Math.ceil(chars / 32)})))`;
+    await pg.guest("b");
+    expect(await put("b", "library", "'big'", noise(700_000))).toBe("full");
+    expect(await put("b", "library", "'fine'", noise(500_000))).toBe("ok");
+    for (const k of ["chat", "work"]) expect(await put("b", k, "'x1'", "'{}'")).toBe("guest");
+    expect(await put("b", "gameplan", "'g' || i", "'{}'", "from generate_series(1, 2001) i")).toBe("full");
+    expect(await put("b", "gameplan", "'g' || i", "'{}'", "from generate_series(1, 2000) i")).toBe("ok");
+    expect(await put("a", "library", "'big'", noise(1_400_000))).toBe("ok");
+    // a real account near its end (made small, so the test is quick), and forty requests at the same moment
+    await pg.sql("create or replace function public.sync_most(p_kind text, p_guest boolean, out most_rows bigint, out most_bytes bigint) language sql immutable set search_path to '' as $$ select 200::bigint, 400000::bigint $$");
+    try {
+      const said = await Promise.all(Array.from({ length: 40 }, (_, i) => put("a", "chat", `'junk${i}'`, noise(60_000))));
+      expect(said.filter((x) => x === "ok").length).toBeLessThanOrEqual(6);
+      expect(said.filter((x) => x === "full").length).toBeGreaterThan(20);
+      const a = device(pg, "a");
+      a.say("mine", "x".repeat(60_000).replace(/x/g, () => String.fromCharCode(97 + Math.random() * 26)));
+      await a.sync(), await a.sync();
+      expect(a.chat("mine")).toBeDefined();
+      expect((await rows("a")).some((r) => r.id === "mine")).toBe(false);
+      const n = a.asked.length;
+      await a.sync();
+      expect(a.asked.length - n).toBeLessThan(3); // (not tried again every time)
+      for (let i = 0; i < 40; i++) await a.drop(`junk${i}`);
+      await a.sync(), await a.sync();
+      expect((await rows("a")).find((r) => r.id === "mine")?.gone).toBe(false);
+    } finally {
+      await pg.sql(/create function public\.sync_most[^]*?\n\$\$;/.exec(fs.readFileSync(MIGRATION, "utf8"))![0].replace("create function", "create or replace function"));
+    }
+  }, 60_000);
+
+  it("Settings says where the chats are only when it is so", async () => {
+    const { keptLine } = await import("../src/renderer/home/base/chatDriver");
+    for (const s of ["", "guest", "old", "off"] as const) expect(keptLine(s)).toBe("");
+    expect(keptLine("ok")).toMatch(/kept in your account.*on every device.*go to the AI/);
   });
 
   it("an account that is deleted takes its chats along; an older app's own kinds work as before", async () => {

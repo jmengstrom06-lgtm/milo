@@ -118,9 +118,10 @@ export function makeChatSync(d: ChatDeps) {
         // its own row isn't there. Pieces of it may be, or be on their way still: a deleted row clears them and keeps them out
         if (!got) {
           const w = await rest("sync_items?on_conflict=user_id,kind,item_id&select=rev", { method: "POST", body: [{ user_id: uid, kind: "chat", item_id: id, updated: now(), deleted: true, data: null }], prefer: "resolution=ignore-duplicates,return=representation" });
-          if (!ok(w)) throw new Off(String(w.status));
+          if (!ok(w) && w.status !== 413) throw new Off(String(w.status));
         }
         dead(id, Number(got?.rev) || 1);
+        refused.clear(); // (there may be room again)
       }
       goneOk.push(id);
     }

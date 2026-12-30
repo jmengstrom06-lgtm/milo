@@ -1,18 +1,25 @@
 -- Chats, their files and saved homework follow the student's account (approved by Jake, Dec 29 and 30 2026).
 -- The rows an app reads and writes are described in docs/sync-shapes.md.
 --
+-- ORDER: 20261230000000_spend_limits.sql first (this one uses its is_guest, and stops at once without it), then this one, then
+-- an app that sends chats.
+--
 -- Safe to run while older apps are in use: library, classes and game plans work exactly as before. Run it BEFORE an app that
 -- sends chats is given out (that app works without it too: it sees there is no "rev" column and keeps chats on the computer).
 --
 -- To undo (chats stay on every computer that has them; what is in the account is gone):
 --   delete from public.sync_items where kind in ('chat', 'work');
 --   drop trigger sync_items_write on public.sync_items; drop function public.sync_items_write();
---   drop trigger sync_items_after on public.sync_items; drop function public.sync_items_after();
+--   drop trigger sync_items_after on public.sync_items; drop function public.sync_items_after(); drop function public.sync_most(text, boolean);
 --   drop index public.sync_items_user_synced;
 --   alter table public.sync_items drop column rev, drop constraint sync_items_kind_check, drop constraint sync_items_data_check;
 --   alter table public.sync_items add constraint sync_items_kind_check check (kind = any (array['library', 'classes', 'gameplan']));
 --   alter table public.sync_items add constraint sync_items_data_check check (data is null or pg_column_size(data) < 600000) not valid;
 --   (Leave the foreign key: an account that is deleted should take its rows with it.)
+
+do $$ begin
+  if to_regprocedure('public.is_guest(uuid)') is null then raise exception 'run 20261230000000_spend_limits.sql first'; end if;
+end $$;
 
 -- The two checks are found by what they say: their names on the live project were never written down.
 do $$
@@ -45,11 +52,19 @@ alter table public.sync_items add constraint sync_items_user_id_fkey foreign key
 alter table public.sync_items add column rev bigint not null default 1;
 create index sync_items_user_synced on public.sync_items (user_id, kind, synced_at);
 
+-- How much one student may keep, for each kind: far more than anyone needs, so an account is never free storage for something
+-- else. (rows, bytes as they are stored; deleted rows may be twice as many, so deleting always works.)
+create function public.sync_most(p_kind text, p_guest boolean, out most_rows bigint, out most_bytes bigint)
+language sql immutable set search_path to '' as $$
+  select case when p_guest then 2000 when p_kind = 'classes' then 200 else 20000 end::bigint,
+    case when p_guest then 30000000 when p_kind = 'classes' then 5000000 when p_kind = 'gameplan' then 30000000 else 200000000 end::bigint
+$$;
+
 -- What the server itself makes sure of, whatever an app does. Something it won't do changes no row (the app sees "0 rows",
 -- the same as when another device was first, and looks again).
 create function public.sync_items_write() returns trigger
 language plpgsql security definer set search_path to '' as $$
-declare head text; gone boolean;
+declare head text; gone boolean; guest boolean; most record; n bigint; b bigint; size bigint := coalesce(pg_column_size(new.data), 0); was bigint := 0;
 begin
   new.synced_at := clock_timestamp();
   if tg_op = 'UPDATE' then
@@ -57,12 +72,14 @@ begin
     if old.kind in ('chat', 'work') and ((old.deleted and not new.deleted) or (new.user_id, new.kind, new.item_id) is distinct from (old.user_id, old.kind, old.item_id)) then return null; end if;
     if new.kind in ('chat', 'work') and old.kind not in ('chat', 'work') then return null; end if;
     new.rev := old.rev + 1;
+    was := coalesce(pg_column_size(old.data), 0);
   else
     new.rev := 1;
   end if;
+  guest := public.is_guest(new.user_id);
   if new.kind in ('chat', 'work') then
     -- no email, no storage: nobody else could ever open it, and a guest account is free to make
-    if public.is_guest(new.user_id) then raise exception 'guest' using errcode = '42501'; end if;
+    if guest then raise exception 'guest' using errcode = '42501'; end if;
     if new.deleted then new.data := null; end if;
     -- "forget everything" is never a moment that hasn't been yet (a device with a wrong clock would make Milo forget the days to come)
     if new.item_id = '~forgot' then new.updated := least(new.updated, (extract(epoch from clock_timestamp()) * 1000)::bigint); end if;
@@ -72,6 +89,17 @@ begin
       select s.deleted into gone from public.sync_items s where s.user_id = new.user_id and s.kind = 'chat' and s.item_id = head for share;
       if gone then return null; end if;
     end if;
+  end if;
+  -- room (the app hears 413, keeps everything on the computer and says one line). Deleting, and making smaller, always works
+  -- one at a time for one student and kind, so many at the same moment don't slip through together
+  if tg_op = 'INSERT' or size > was then perform pg_advisory_xact_lock(hashtextextended('sync ' || new.kind || new.user_id::text, 0)); end if;
+  if tg_op = 'INSERT' and exists (select 1 from public.sync_items s where s.user_id = new.user_id and s.kind = new.kind and s.item_id = new.item_id) then return new; end if; -- (there already: it is looked at as a change)
+  if tg_op = 'INSERT' or (not new.deleted and size > was) then
+    if guest and size >= 600000 then raise exception 'full' using errcode = 'PT413', detail = 'one thing'; end if;
+    select * into most from public.sync_most(new.kind, guest);
+    select count(*), coalesce(sum(pg_column_size(s.data)), 0) into n, b from public.sync_items s where s.user_id = new.user_id and s.kind = new.kind;
+    b := b + size - was;
+    if (tg_op = 'INSERT' and n >= most.most_rows * case when new.deleted then 2 else 1 end) or (not new.deleted and b > most.most_bytes) then raise exception 'full' using errcode = 'PT413', detail = new.kind; end if;
   end if;
   return new;
 end $$;
@@ -86,7 +114,7 @@ begin
   return null;
 end $$;
 create trigger sync_items_after after insert or update on public.sync_items for each row when (new.kind = 'chat' and new.deleted) execute function public.sync_items_after();
-revoke all on function public.sync_items_write(), public.sync_items_after() from public, anon, authenticated;
+revoke all on function public.sync_items_write(), public.sync_items_after(), public.sync_most(text, boolean) from public, anon, authenticated;
 
 -- ================= Files in a chat =================
 -- A private bucket. Every file has a folder of its own: <the student's id>/<the file's id>/original (the file itself) and
