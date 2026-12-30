@@ -1066,7 +1066,7 @@ export default function App() {
       /* preload not ready */
     }
     // In class, or answering something typed in Home base: on screen only.
-    if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current || (newBaseRef.current && Date.now() < unaskedUntil.current)) {
+    if ((inClassRef.current && !opts.loud) || (newBaseRef.current && Date.now() < unaskedUntil.current) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)

@@ -315,6 +315,10 @@ function Desk(p: Stage) {
     setSent(true);
     setEyes((await canSee(M)) ? "yes" : "ask");
   };
+  // the Mac restarted him for the permission: on from there
+  useEffect(() => {
+    if (first.f?.out) void bring();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // they turned it on in System Settings and came back
   useEffect(() => {
     if (eyes !== "wait") return;
