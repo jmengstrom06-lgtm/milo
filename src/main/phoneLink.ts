@@ -4,8 +4,8 @@
 // - Only what the phone signed with the secret of this link is obeyed. The secret is in the Mac's safe storage, nowhere else.
 // - A job's id is on the disk before it starts, so it is never done twice, whatever crashes.
 // - What can't be done now is said as it is (paused, locked), and tried again until its time is up.
-import { cleanSays, emptyLog, JOB, logged, macSays, mayStart, NO_WORDS, orders, OVER, type JobRow, type MacLog, type SaysBody, type StartBody } from "./phoneJobs";
-import { CODE_GOOD_MS, linkedName, newCode, verify, type Envelope, type Link } from "./phoneSeal";
+import { cleanSays, emptyLog, JOB, logged, macSays, mayStart, NO_WORDS, orders, OVER, saidN, type JobRow, type MacLog, type SaysBody, type StartBody } from "./phoneJobs";
+import { CODE_GOOD_MS, linkedName, newCode, type Envelope, type Link } from "./phoneSeal";
 
 type Res = { status: number; data: unknown };
 export type PhoneKept = { v: 1; uid: string; link: (Link & { name: string; since: number }) | null; /** ids the account still has to be told are over: a code nobody used, a link that was turned off without internet */ ends?: string[]; log: MacLog };
@@ -48,9 +48,6 @@ export const WHY = {
 };
 export const CUT = "Aevos was closed in the middle of this, so I stopped. Send it again if you still want it.";
 const NEXT = { code: 2000, soon: 5000, idle: 25_000 }, SAY_EVERY = 1500;
-
-/** How often this Mac has spoken in a job, by its own signature. -1: not yet. null: something that isn't its word stands there. */
-const saidN = (l: Link, r: JobRow): number | null => (r.says === null || r.says === undefined ? -1 : verify("aevos-mac", { secret: l.secret, linkId: l.linkId, jobId: r.id }, r.says) && r.says.k === "says" ? r.says.n : null);
 
 export function makePhoneLink(d: PhoneDeps) {
   const log = d.log ?? (() => {});
