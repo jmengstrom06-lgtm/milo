@@ -64,6 +64,8 @@ begin
     -- no email, no storage: nobody else could ever open it, and a guest account is free to make
     if public.is_guest(new.user_id) then raise exception 'guest' using errcode = '42501'; end if;
     if new.deleted then new.data := null; end if;
+    -- "forget everything" is never a moment that hasn't been yet (a device with a wrong clock would make Milo forget the days to come)
+    if new.item_id = '~forgot' then new.updated := least(new.updated, (extract(epoch from clock_timestamp()) * 1000)::bigint); end if;
     -- "c1/2" is a piece of the long chat "c1": never written once that chat is deleted (and the delete waits for it)
     head := split_part(new.item_id, '/', 1);
     if new.kind = 'chat' and head <> new.item_id then

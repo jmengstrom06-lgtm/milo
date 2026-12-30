@@ -23,9 +23,9 @@ import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
 import { chatDriver, dueLook, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
-import { newChatId, settle, takeIn, tidy } from "../../main/chatShape";
+import { newChatId, putRight, settle, takeIn, tidy } from "../../main/chatShape";
 import type { ChatSay } from "../../main/chatSync";
-import { answersTest, asksTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { answersTest, asksTest, clockAhead, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
@@ -575,7 +575,7 @@ export default function HomeApp() {
     const target = id;
     setChats((all) => {
       const list = fresh && !all.some((c) => c.id === target) ? [fresh, ...all] : all;
-      const next = list.map((c) => (c.id === target ? settle(c === fresh ? undefined : c, { ...c, at: Date.now(), messages: [...c.messages, m] }) : c));
+      const next = list.map((c) => (c.id === target ? settle(c === fresh ? undefined : c, { ...c, at: Date.now(), messages: [...c.messages, m] }, Date.now(), clockAhead()) : c));
       saveChats(next);
       return next;
     });
@@ -583,7 +583,7 @@ export default function HomeApp() {
   /** Every change they make to their chats goes through here: it is written down so the other devices can follow (chatShape.ts). */
   const editChats = (f: (all: Chat[]) => Chat[]) =>
     setChats((all) => {
-      const was = new Map(all.map((c) => [c.id, c])), next = f(all).map((c) => settle(was.get(c.id), c)), left = new Set(next.map((c) => c.id));
+      const was = new Map(all.map((c) => [c.id, c])), next = f(all).map((c) => settle(was.get(c.id), c, Date.now(), clockAhead())), left = new Set(next.map((c) => c.id));
       noteGone(all.filter((c) => !left.has(c.id)).map((c) => c.id));
       saveChats(next);
       return next;
@@ -599,6 +599,12 @@ export default function HomeApp() {
       chats: () => chatsRef.current,
       room: () => ({ most: KEEP, oldest: chatsRef.current.length >= KEEP ? [...chatsRef.current].sort((a, b) => b.at - a.at)[KEEP - 1].at : 0 }),
       state: (s, full) => (setKept(s), setNoRoom(full)),
+      clock: (ahead) =>
+        setChats((all) => {
+          const next = putRight(all, Date.now() + ahead, ahead);
+          if (next !== all) saveChats(next);
+          return next;
+        }),
       take: (down, gone, done) => {
         const end = endRef.current?.getBoundingClientRect().top, open = chatIdRef.current;
         if (open && down.some((c) => c.id === open) && end !== undefined && end > window.innerHeight + 80) (stay.current = true), window.setTimeout(() => (stay.current = false), 400);
@@ -720,7 +726,7 @@ export default function HomeApp() {
     if (had.length + list.length > 10) void M.friends({ do: "file_drop", ids: [...had, ...list].slice(0, -10).map((f) => f.id) }).catch(() => {});
     const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();
     const fresh: Chat | null = here ? null : { id, filesAt: at, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all };
-    const put = (l: Chat[]): Chat[] => (fresh ? (l.some((c) => c.id === id) ? l : [fresh, ...l]) : l.map((c) => (c.id === id ? settle(c, { ...c, files: all, filesAt: at }) : c)));
+    const put = (l: Chat[]): Chat[] => (fresh ? (l.some((c) => c.id === id) ? l : [fresh, ...l]) : l.map((c) => (c.id === id ? settle(c, { ...c, files: all, filesAt: at }, Date.now(), clockAhead()) : c)));
     saveChats(put(l)); // (written down now: the next lines read it there)
     setChats((now) => {
       const next = put(now);

@@ -3,8 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { makeChatSync, type ChatState } from "../../src/main/chatSync";
-import { settle, takeIn, tidy, type Chat, type Msg } from "../../src/main/chatShape";
+import { putRight, settle, takeIn, tidy, type Chat, type Msg } from "../../src/main/chatShape";
 import { chatDriver } from "../../src/renderer/home/base/chatDriver";
+import { forgotNow } from "../../src/renderer/home/base/chats";
 import { id, startSpend } from "./spendPg";
 
 export { id };
@@ -67,7 +68,7 @@ export type Device = ReturnType<typeof device>;
 /** One computer: its chats, its clock, its internet, and the app's own two halves of the sync. */
 export function device(pg: Pg, student: string, o: { clock?: number; most?: number; chats?: Chat[]; rest?: ReturnType<typeof restOn> } = {}) {
   const disk = new Disk(), d = {
-    student: student as string | null, online: true, guest: false, list: (o.chats ?? []).map(tidy) as Chat[], state: null as string | null, saves: 0, asked: [] as string[], sent: 0, said: "" as string,
+    student: student as string | null, online: true, guest: false, list: (o.chats ?? []).map(tidy) as Chat[], state: null as string | null, saves: 0, /** the server has answered */ heard: false, asked: [] as string[], sent: 0, said: "" as string,
     /** something that happens in the middle of the n-th request from here */ during: null as null | ((path: string, method: string) => Promise<void> | void),
     /** the window closed before it could write down what came in */ deaf: false,
   };
@@ -77,12 +78,14 @@ export function device(pg: Pg, student: string, o: { clock?: number; most?: numb
     return makeChatSync({
       who: () => (d.student ? { id: id(d.student), guest: d.guest } : null),
       now,
+      ahead: () => (d.online && d.heard ? -(o.clock ?? 0) : undefined),
       load: () => (d.state ? JSON.parse(d.state) : null),
       save: (s: ChatState) => ((d.state = JSON.stringify(s)), d.saves++),
       rest: async (p, i) => {
         d.asked.push(`${i?.method ?? "GET"} ${p}`);
         d.sent += i?.body ? JSON.stringify(i.body).length : 0;
         await d.during?.(p, i?.method ?? "GET");
+        d.heard ||= d.online;
         return d.online ? rest(p, i) : { status: 0, data: null };
       },
     });
@@ -102,6 +105,7 @@ export function device(pg: Pg, student: string, o: { clock?: number; most?: numb
       chats: () => d.list,
       room: () => ({ most, oldest: d.list.length >= most ? [...d.list].sort((a, b) => b.at - a.at)[most - 1].at : 0 }),
       state: (s) => void (d.said = s),
+      clock: (x) => void (d.list = putRight(d.list, now() + x, x)),
       take: (down, gone, done) => {
         if (d.deaf) return;
         d.list = takeIn(d.list, down, gone);
@@ -109,13 +113,13 @@ export function device(pg: Pg, student: string, o: { clock?: number; most?: numb
         done();
       },
     });
-  const edit = (cid: string, f: (c: Chat) => Chat) => void (d.list = d.list.map((c) => (c.id === cid ? settle(c, f(c), now()) : c)));
+  const edit = (cid: string, f: (c: Chat) => Chat) => void (d.list = d.list.map((c) => (c.id === cid ? settle(c, f(c), now(), Number(disk.getItem("milo.clock.ahead")) || 0) : c)));
   return Object.assign(d, {
     disk,
     edit,
     say: (cid: string, text: string, role: Msg["role"] = "user") => {
       const at = now();
-      if (!d.list.some((c) => c.id === cid)) d.list = [settle(undefined, { id: cid, title: text.slice(0, 60), classId: null, at, messages: [{ role, text, at }] }, at), ...d.list];
+      if (!d.list.some((c) => c.id === cid)) d.list = [settle(undefined, { id: cid, title: text.slice(0, 60), classId: null, at, messages: [{ role, text, at }] }, at, Number(disk.getItem("milo.clock.ahead")) || 0), ...d.list];
       else edit(cid, (c) => ({ ...c, at, messages: [...c.messages, { role, text, at }] }));
     },
     drop: (cid: string) =>
@@ -125,6 +129,8 @@ export function device(pg: Pg, student: string, o: { clock?: number; most?: numb
         noteGone([cid]);
       }),
     own,
+    /** "Forget everything", pressed on this device. */
+    forget: () => own(() => void forgotNow(now())),
     sync: () => own(() => driver().now()),
     /** Milo is started again: only what is on the disk is left. */
     restart: () => void ((sync = make()), (d.list = JSON.parse(JSON.stringify(d.list)))),

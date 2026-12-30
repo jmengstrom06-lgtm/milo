@@ -22,6 +22,8 @@ export type ChatSay = {
   /** there is more to bring down: ask again right away */
   more: boolean;
   forgot: number;
+  /** how far the server's clock is ahead of this one's */
+  ahead?: number;
   ack: number;
   /** no room in the account for more files */
   full?: true;
@@ -36,6 +38,8 @@ export type ChatDeps = {
   load: () => unknown;
   save: (s: ChatState) => void;
   now?: () => number;
+  /** how far the server's clock is ahead of this one's. Undefined: not known yet */
+  ahead?: () => number | undefined;
   log?: (what: string, d: Record<string, unknown>) => void;
 };
 type Row = { item_id: string; rev: number; updated: number; deleted: boolean; synced_at: string; data: unknown };
@@ -122,9 +126,10 @@ export function makeChatSync(d: ChatDeps) {
     }
     if (a.forgot > s.forgot) {
       const body = { user_id: uid, kind: "chat", item_id: FORGOT_ROW, updated: a.forgot, deleted: false, data: { v: 1, at: a.forgot } };
-      const had = f || s.forgot ? await rest(`sync_items?${mineOnly}&item_id=eq.${encodeURIComponent(FORGOT_ROW)}&updated=lt.${a.forgot}&select=rev`, { method: "PATCH", body: { updated: a.forgot, data: body.data }, prefer: "return=representation" }) : null;
-      const r = had ?? (await rest("sync_items?on_conflict=user_id,kind,item_id&select=rev", { method: "POST", body: [body], prefer: "resolution=ignore-duplicates,return=representation" }));
-      if (ok(r) && ((r.data as unknown[] | null)?.length || had)) s.forgot = a.forgot;
+      const had = f || s.forgot ? await rest(`sync_items?${mineOnly}&item_id=eq.${encodeURIComponent(FORGOT_ROW)}&updated=lt.${a.forgot}&select=updated`, { method: "PATCH", body: { updated: a.forgot, data: body.data }, prefer: "return=representation" }) : null;
+      const r = had ?? (await rest("sync_items?on_conflict=user_id,kind,item_id&select=updated", { method: "POST", body: [body], prefer: "resolution=ignore-duplicates,return=representation" }));
+      const got = ok(r) ? (r.data as Row[] | null)?.[0] : undefined;
+      if (got) s.forgot = Number(got.updated); // (the server never takes a moment that hasn't been yet)
       // (another device was first and this one hasn't seen it: the next look brings it, and then it is written over)
     }
     keep(s);
@@ -264,7 +269,7 @@ export function makeChatSync(d: ChatDeps) {
   return {
     /** One at a time, in the order they were asked. Never throws. */
     exchange(a: ChatAsk): Promise<ChatSay> {
-      const mine = line.then(() => run(a)).catch((e) => (e instanceof Off || log("error", { error: (e as Error).message.slice(0, 120) }), say("off")));
+      const mine = line.then(() => run(a)).then((r) => { const x = d.ahead?.(); return x === undefined ? r : { ...r, ahead: x }; }).catch((e) => (e instanceof Off || log("error", { error: (e as Error).message.slice(0, 120) }), say("off")));
       line = mine;
       return mine;
     },

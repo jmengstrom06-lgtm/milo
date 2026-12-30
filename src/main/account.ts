@@ -69,8 +69,18 @@ let onSwitch: () => void = () => {};
 /** Someone else signed in: Milo has to start again, with their own things. */
 export const onOtherStudent = (fn: () => void) => void (onSwitch = fn);
 
+/** How far the server's clock is ahead of this Mac's (ms), from the Date on its answers. Undefined until one came. Under 5 seconds is none. */
+let ahead: number | undefined;
+export const clockAhead = () => ahead;
+/** fetch, to Milo's server. */
+async function ask(url: string, init: RequestInit): Promise<Response> {
+  const t = Date.now(), res = await fetch(url, init), at = Date.parse(res.headers?.get("date") ?? ""), now = Date.now();
+  if (at && now - t < 20_000) ahead = Math.abs(at + 500 - (t + now) / 2) < 5000 ? 0 : Math.round(at + 500 - (t + now) / 2);
+  return res;
+}
+
 async function auth(pathname: string, body: unknown) {
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/${pathname}`, {
+  const res = await ask(`${SUPABASE_URL}/auth/v1/${pathname}`, {
     method: "POST",
     signal: AbortSignal.timeout(15_000),
     headers: { apikey: SUPABASE_ANON, "content-type": "application/json" },
@@ -438,7 +448,7 @@ export async function googleBackend(route: "config" | "token" | "refresh", body?
 export async function rest(pathAndQuery: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<any> {
   const token = await accessToken();
   if (!token) return null;
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+  const res = await ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
     method: init.method ?? "GET",
     signal: AbortSignal.timeout(30_000),
     headers: {
@@ -480,7 +490,7 @@ export async function restAs(pathAndQuery: string, init: { method?: string; body
   const token = await accessToken().catch(() => null);
   if (!token) return { status: session ? 0 : 401, data: null };
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+    const res = await ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
       method: init.method ?? "GET",
       signal: AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json", ...(init.prefer ? { Prefer: init.prefer } : {}) },

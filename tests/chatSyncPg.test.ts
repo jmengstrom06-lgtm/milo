@@ -408,18 +408,48 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     await expect(pg.asUser("a", "select * from public.sync_items", "anon")).resolves.toBe("");
   });
 
-  it("forget everything counts on the other device too, and only ever moves forward", async () => {
+  it("forget everything is the server's moment, whatever this device's clock says: what was before it is forgotten everywhere, what comes after isn't", async () => {
+    const { elsewhere } = await import("../src/renderer/home/base/chats"), DAY = 24 * HOUR, at = (d: ReturnType<typeof device>) => Number(d.disk.getItem("milo.forgot.at"));
+    const knows = (d: ReturnType<typeof device>) => elsewhere(d.list, null, "what was my plan about zebras and lions", () => "", 5000, at(d));
+    for (const clock of [-DAY, DAY, 0]) {
+      await pg.sql("delete from public.sync_items");
+      const a = device(pg, "a", { clock }), b = device(pg, "a");
+      a.say("c1", "zebras before"), b.say("c2", "lions before"); // (a's before it ever heard from the server)
+      await b.sync();
+      await a.forget();
+      await a.sync(), await b.sync(), await a.sync();
+      expect(Math.abs(at(b) - Date.now()), `clock ${clock / HOUR} h`).toBeLessThan(20_000);
+      expect(at(a)).toBe(at(b));
+      expect([knows(a), knows(b)]).toEqual(["", ""]);
+      await new Promise((r) => setTimeout(r, 1100));
+      a.say("c3", "zebras after"), b.say("c4", "lions after");
+      await a.sync(), await b.sync(), await a.sync();
+      for (const d of [a, b]) {
+        expect(knows(d)).toContain("zebras after");
+        expect(knows(d)).toContain("lions after");
+        expect(knows(d)).not.toContain("before");
+      }
+      same(a, b, "c1"), same(a, b, "c3");
+    }
+  });
+
+  it("forgotten without internet: told when it is back; a later one counts, an older one never undoes it, and one from a time to come isn't taken", async () => {
     const a = device(pg, "a"), b = device(pg, "a"), at = (d: typeof a) => Number(d.disk.getItem("milo.forgot.at"));
-    a.disk.setItem("milo.forgot.at", "5000");
+    a.online = false;
+    await a.forget();
+    await a.sync();
+    expect(at(a)).toBeGreaterThan(0);
+    a.online = true;
     await a.sync(), await b.sync();
-    expect(at(b)).toBe(5000);
-    b.disk.setItem("milo.forgot.at", "7000");
-    await b.sync(), await a.sync();
-    expect(at(a)).toBe(7000);
+    expect(at(b)).toBe(at(a));
     const c = device(pg, "a");
     c.disk.setItem("milo.forgot.at", "6000");
     await c.sync(), await a.sync();
-    expect([at(c), at(a)]).toEqual([7000, 7000]);
+    expect([at(c), at(a)]).toEqual([at(b), at(b)]);
+    c.disk.setItem("milo.forgot.at", String(Date.now() + 9e9));
+    await c.sync(), await b.sync();
+    expect(at(b)).toBeLessThanOrEqual(Date.now());
+    expect(at(c)).toBe(at(b));
   });
 
   it("an account that is deleted takes its chats along; an older app's own kinds work as before", async () => {

@@ -3,7 +3,7 @@
 // Pure (tests/chatShape.test.ts).
 /** Something Milo made with a message, shown under it (madeList.ts `Made`). */
 type MadeMark = { id: string; app: "sketch" | "sheet" | "study" | "planner" | "doc" | "slides" | "note"; title: string; classId: string | null };
-export type Msg = { /** its name on every device */ id?: string; role: "user" | "milo" | "work"; text: string; at: number; /** where it stands in the chat, when that isn't `at` */ t?: number; made?: MadeMark };
+export type Msg = { /** its name on every device */ id?: string; role: "user" | "milo" | "work"; text: string; at: number; /** where it stands in the chat, and when it was by the server's clock, when that isn't `at` */ t?: number; made?: MadeMark };
 export type Chat = {
   id: string;
   title: string;
@@ -48,20 +48,20 @@ function hash(s: string): string {
 }
 /** A message's own name: what it was given, else made from who said it, when, and the words. */
 export const idOf = (m: Msg): string => m.id ?? `m${hash(`${m.role}|${m.at}|${m.text}`)}`;
-/** Where a message stands in its chat: its time, or a later one when the clock of the device it was written on was behind. */
+/** Where a message stands in its chat: its time by the server's clock (a device's own can be wrong), and after the one before it. */
 export const placeOf = (m: Msg): number => m.t ?? m.at;
 const byPlace = (a: Msg, b: Msg) => placeOf(a) - placeOf(b) || (idOf(a) < idOf(b) ? -1 : idOf(a) > idOf(b) ? 1 : 0);
 
 /** Every message named, and placed after the one it was written under. */
-function named(l: Msg[], before: ReadonlySet<string> | null): Msg[] {
+function named(l: Msg[], before: ReadonlySet<string> | null, ahead = 0): Msg[] {
   let last = -Infinity, same = true;
   const seen = new Set<string>();
   const out = l.flatMap((m) => {
     const id = idOf(m);
     if (seen.has(id)) return (same = false), []; // (the very same line, twice)
     seen.add(id);
-    const move = (!m.id || (before && !before.has(id))) && placeOf(m) <= last;
-    const x: Msg = m.id && !move ? m : { ...m, id, ...(move ? { t: last + 1 } : {}) };
+    const fresh = !!before && !before.has(id), place = fresh && ahead ? m.at + ahead : placeOf(m), move = (!m.id || fresh) && place <= last;
+    const x: Msg = m.id && !move && place === placeOf(m) ? m : { ...m, id, ...(move ? { t: last + 1 } : place !== placeOf(m) ? { t: place } : {}) };
     if (x !== m) same = false;
     last = Math.max(last, placeOf(x));
     return [x];
@@ -74,12 +74,13 @@ export function tidy(c: Chat): Chat {
   return messages === c.messages ? c : { ...c, messages };
 }
 /** What they (or Milo) just did to a chat, written down so it can travel: new messages get a name and a place, the title and the
- *  class get the time they were chosen, and what was taken out is remembered as taken out. `was`: the same chat before. */
-export function settle(was: Chat | undefined, c: Chat, now = Date.now()): Chat {
+ *  class get the time they were chosen, and what was taken out is remembered as taken out. `was`: the same chat before.
+ *  `ahead`: how far the server's clock is ahead of this device's. */
+export function settle(was: Chat | undefined, c: Chat, now = Date.now(), ahead = 0): Chat {
   if (was === c) return c;
-  const old = new Set((was?.messages ?? []).map(idOf)), messages = named(c.messages, old), here = new Set(messages.map(idOf)), files = new Set((c.files ?? []).map((f) => f.id));
+  const old = new Set((was?.messages ?? []).map(idOf)), messages = named(c.messages, old, ahead), here = new Set(messages.map(idOf)), files = new Set((c.files ?? []).map((f) => f.id));
   const out = [...[...old].filter((id) => !here.has(id)), ...(was?.files ?? []).filter((f) => !files.has(f.id)).map((f) => f.id)];
-  const next = (t?: number) => Math.max(now, (t ?? 0) + 1);
+  const next = (t?: number) => Math.max(now + ahead, (t ?? 0) + 1);
   return {
     ...c,
     messages,
@@ -97,7 +98,10 @@ export function join(a: Chat, b: Chat): Chat {
     const id = idOf(m), had = all.get(id);
     if (cut.has(id)) continue;
     // (one of them can be a shortened copy: the whole one is kept)
-    if (!had || m.text.length > had.text.length || (m.text.length === had.text.length && JSON.stringify(wireMsg(m)) > JSON.stringify(wireMsg(had)))) all.set(id, m.id ? m : { ...m, id });
+    const pick = !had || m.text.length > had.text.length || (m.text.length === had.text.length && JSON.stringify(wireMsg(m)) > JSON.stringify(wireMsg(had))) ? m : had;
+    // (and the earlier place: one that stood in a time that hasn't been yet was put right on one of them)
+    const place = had ? Math.min(placeOf(had), placeOf(m)) : placeOf(m);
+    all.set(id, pick.id && placeOf(pick) === place ? pick : { ...pick, id, t: place });
   }
   for (const f of [...(a.files ?? []), ...(b.files ?? [])]) if (!cut.has(f.id) && JSON.stringify([f.at ?? 0, f.title]) > (files.has(f.id) ? JSON.stringify([files.get(f.id)!.at ?? 0, files.get(f.id)!.title]) : "")) files.set(f.id, f);
   const newer = (x?: number, y?: number, tieA = "", tieB = "") => (x ?? 0) > (y ?? 0) || ((x ?? 0) === (y ?? 0) && tieA >= tieB);
@@ -119,7 +123,25 @@ export function join(a: Chat, b: Chat): Chat {
 }
 /** Everything about a chat that travels, in a few letters: the same on two devices when they have the same chat. */
 export const stamp = (c: Chat): string =>
-  hash(JSON.stringify([c.title, c.titleAt ?? 0, c.classId ?? null, !!c.set, c.classAt ?? 0, c.at, c.filesAt ?? 0, (c.files ?? []).map((f) => f.id), c.cut ?? [], c.messages.map(idOf)]));
+  hash(JSON.stringify([c.title, c.titleAt ?? 0, c.classId ?? null, !!c.set, c.classAt ?? 0, c.at, c.filesAt ?? 0, (c.files ?? []).map((f) => f.id), c.cut ?? [], c.messages.map(idOf), c.messages.filter((m) => m.t !== undefined).map((m) => m.t)]));
+
+/** Lines from a time that hasn't been yet (this device's clock was ahead when they were written, and nobody knew): put where they
+ *  belong, so "forget everything" counts for them too. `now`: by the server's clock. The same list when there are none. (pure) */
+export function putRight(l: Chat[], now: number, ahead: number): Chat[] {
+  let same = true;
+  const out = l.map((c) => {
+    const end = c.messages.at(-1);
+    if (!end || placeOf(end) <= now + 60e3) return c;
+    same = false;
+    let last = -Infinity;
+    return { ...c, messages: c.messages.map((m) => {
+      const p = placeOf(m) > now + 60e3 || last >= placeOf(m) ? Math.max(last + 1, Math.min(now, m.at + ahead)) : placeOf(m);
+      last = p;
+      return p === placeOf(m) ? m : { ...m, id: idOf(m), t: p };
+    }) };
+  });
+  return same ? l : out;
+}
 
 /** What comes in from another device, put into the chats here. A chat that says the same stays the same object. */
 export function takeIn(here: Chat[], down: Chat[], gone: string[]): Chat[] {
@@ -130,7 +152,7 @@ export function takeIn(here: Chat[], down: Chat[], gone: string[]): Chat[] {
     const d = by.get(c.id);
     by.delete(c.id);
     const j = d ? join(c, d) : c;
-    if (!d || (stamp(j) === stamp(c) && j.messages.every((m, i) => m.text === c.messages[i].text))) out.push(c);
+    if (!d || (stamp(j) === stamp(c) && j.messages.every((m, i) => m.text === c.messages[i].text && m.t === c.messages[i].t))) out.push(c);
     else out.push(j), (same = false);
   }
   return same && !by.size ? here : [...by.values(), ...out];

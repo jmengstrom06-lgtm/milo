@@ -6,7 +6,7 @@
 import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
 import path from "node:path";
-import { account, mine, onAccountChange, rest, restAs, storageAs, userId } from "./account";
+import { account, clockAhead, mine, onAccountChange, rest, restAs, storageAs, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { chatFiles } from "./chatFiles";
@@ -92,7 +92,7 @@ export const chatFileStore = chatFiles(() => path.join(app.getPath("userData"), 
 export const chatFileSync = makeFileSync({ who: whoNow, rest: (p, i) => restAs(p, i), store: (p, i) => storageAs(p, i), files: chatFileStore, ...note("chat-files-sync.json"), log: (what, d) => bb("sync", what, d) });
 
 /** The student's chats. The window that has them asks (chatSync.ts); what was sent and seen is written down beside them. */
-export const chats = makeChatSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("chat-sync.json"), log: (what, d) => bb("sync", what, d) });
+export const chats = makeChatSync({ ahead: () => clockAhead(), who: whoNow, rest: (p, i) => restAs(p, i), ...note("chat-sync.json"), log: (what, d) => bb("sync", what, d) });
 
 /** Homework Milo brought home. */
 export const syncWork = makeWorkSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("work-sync.json"), log: (what, d) => bb("sync", what, d), work: { list: () => work.list(), take: (put, drop) => work.take(put, drop, joinWork), gone: workGone, goneOk: workGoneOk, most: MAX_ITEMS } });

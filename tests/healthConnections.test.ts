@@ -807,3 +807,20 @@ describe("7. a discussion post nobody confirmed", () => {
   }, 20_000);
   it("main.ts tells them to look first", () => expect(src("src/main/main.ts")).toMatch(/main === "unsure"[\s\S]{0,200}check if it's there first/));
 });
+
+describe("the server's clock", () => {
+  it("is read from the Date on its answers, both ways, and a second or two is no difference", async () => {
+    const a = await import("../src/main/account");
+    let off = 86400e3;
+    globalThis.fetch = (async (u: string) => new Response(JSON.stringify(String(u).includes("/signup") ? { access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "g", is_anonymous: true } } : []), { status: 200, headers: { date: new Date(Date.now() + off).toUTCString() } })) as typeof fetch;
+    expect(a.clockAhead()).toBeUndefined();
+    for (const x of [86400e3, -86400e3]) {
+      off = x;
+      await a.restAs("sync_items?select=item_id");
+      expect(Math.abs(a.clockAhead()! - x)).toBeLessThan(2000);
+    }
+    off = 1500;
+    await a.restAs("sync_items?select=item_id");
+    expect(a.clockAhead()).toBe(0);
+  });
+});

@@ -1,6 +1,6 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
 import { IS_IT_REAL, testReply } from "../../../main/testWord";
-import type { Chat, Msg } from "../../../main/chatShape";
+import { placeOf, type Chat, type Msg } from "../../../main/chatShape";
 // (what a chat is, on every device: src/main/chatShape.ts)
 export type ChatMsg = Msg;
 export type PastChat = Chat;
@@ -65,23 +65,37 @@ export const answersTest = (l: ChatMsg[], text: string): boolean =>
  *  after it), and only as long as he still waits for it (App.tsx testAsked: 3 minutes; `now` here can be half a minute old). */
 export const asksTest = (l: ChatMsg[], i: number, now: number): boolean =>
   l[i]?.role === "milo" && l[i].text.includes(IS_IT_REAL.split(". ")[1]) && now - l[i].at < 2.5 * 60e3 && l.slice(i + 1).every((m) => m.role === "work");
-/** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it.
- *  The moment travels with the chats, so it counts on every device. */
-const FORGOT = "milo.forgot.at";
-export const forgotNow = (at = Date.now()) => {
+/** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it. The moment travels
+ *  with the chats, so it counts on every device: it is the server's time, never this Mac's own (which can be wrong). */
+const FORGOT = "milo.forgot.at", RAW = "milo.forgot.raw", AHEAD = "milo.clock.ahead";
+const numAt = (k: string): number => {
   try {
-    localStorage.setItem(FORGOT, String(at));
-  } catch {
-    /* (nothing to write to) */
-  }
-};
-export const forgotAt = (): number => {
-  try {
-    return Number(localStorage.getItem(FORGOT)) || 0;
+    return Number(localStorage.getItem(k)) || 0;
   } catch {
     return 0;
   }
 };
+const put = (k: string, n: number | null) => {
+  try {
+    if (n === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, String(n));
+  } catch {
+    /* (nothing to write to) */
+  }
+};
+/** How far the server's clock is ahead of this Mac's, as last seen. */
+export const clockAhead = (): number => numAt(AHEAD);
+export const setForgot = (at: number) => put(FORGOT, at);
+export const forgotNow = (now = Date.now()) => (put(FORGOT, now + clockAhead()), put(RAW, now)); // (put right by the server's next answer)
+/** The server has answered: this is how its clock stands to this one. */
+export const setClock = (ahead: number) => {
+  const raw = numAt(RAW);
+  put(AHEAD, ahead || null);
+  if (raw) put(FORGOT, raw + ahead), put(RAW, null);
+};
+/** Said, and not put right yet: it isn't told to anyone until then. */
+export const forgotWaits = () => numAt(RAW) > 0;
+export const forgotAt = (): number => numAt(FORGOT);
 /** What they talked about in their other chats, for a question asked in this one: the ones that share its words first, then the
  *  newest. Short (about 1,000 words at most), so it costs next to nothing. "" when there is nothing. (pure) */
 export function elsewhere(chats: PastChat[], here: string | null, asked: string, nameOf: (id: string | null) => string = () => "", most = 5000, since = forgotAt()): string {
@@ -89,7 +103,7 @@ export function elsewhere(chats: PastChat[], here: string | null, asked: string,
   const short = (t: string, n: number) => ((s) => (s.length > n ? `${s.slice(0, n)}…` : s))(t.replace(/\s+/g, " ").trim());
   const l = chats
     .filter((c) => c.id !== here)
-    .map((c) => ({ c, said: c.messages.filter((m) => m.role !== "work" && m.text.trim() && m.at > since) }))
+    .map((c) => ({ c, said: c.messages.filter((m) => m.role !== "work" && m.text.trim() && placeOf(m) > since) }))
     .filter((x) => x.said.length)
     .map((x) => ({ ...x, hits: words.filter((w) => plain([x.c.title, nameOf(x.c.classId), ...x.said.map((m) => m.text)].join(" ")).includes(` ${w} `)).length }))
     .sort((a, b) => b.hits - a.hits || b.c.at - a.c.at)
@@ -100,7 +114,7 @@ export function elsewhere(chats: PastChat[], here: string | null, asked: string,
     const near = hits ? said.map((m, i) => ({ i, n: words.filter((w) => plain(m.text).includes(` ${w} `)).length })).sort((a, b) => b.n - a.n || b.i - a.i)[0].i : said.length - 1;
     const from = said[near].role === "user" ? near : Math.max(0, near - 1), part = said.slice(from, from + (hits ? 4 : 2));
     const cls = nameOf(c.classId);
-    const title = c.messages[0]?.at > since ? `"${short(c.title, 80)}"` : "a chat"; // (a chat is named by its first words: forgotten ones aren't told again)
+    const title = c.messages[0] && placeOf(c.messages[0]) > since ? `"${short(c.title, 80)}"` : "a chat"; // (a chat is named by its first words: forgotten ones aren't told again)
     const block = `\n- ${title}${cls ? ` (${cls})` : ""}: ${part.map((m) => `${m.role === "user" ? "student" : "you"}: ${short(m.text, hits ? 400 : 200)}`).join(" | ")}`;
     if (out.length + block.length > most) break;
     out += block;

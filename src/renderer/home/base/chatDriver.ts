@@ -2,7 +2,7 @@
 // has, sends the ones it is asked for, and puts what comes in into the list. (tests/chatSyncPg.test.ts runs both halves.)
 import type { ChatAsk, ChatSay } from "../../../main/chatSync";
 import { stamp } from "../../../main/chatShape";
-import { forgotAt, forgotNow, type PastChat } from "./chats";
+import { forgotAt, forgotWaits, setClock, setForgot, type PastChat } from "./chats";
 
 const GONE = "milo.home.chats.gone";
 /** The chats they deleted here that the account hasn't been told about yet. */
@@ -43,6 +43,8 @@ export function chatDriver(o: {
   /** put these in and take those out, write the list down, and then call `done` */
   take: (down: PastChat[], gone: string[], done: () => void) => void;
   state?: (s: ChatSay["state"], full: boolean) => void;
+  /** how far the server's clock is ahead of this one's, at every answer */
+  clock?: (ahead: number) => void;
   wait?: number;
 }): Driver {
   const stamps = new WeakMap<PastChat, string>();
@@ -51,10 +53,11 @@ export function chatDriver(o: {
   const round = async () => {
     let want: string[] = [], ack = 0;
     for (let i = 0; i < 60 && !off; i++) {
-      const l = o.chats(), asked = new Set(l.map((c) => c.id)), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, files: [...new Set(l.flatMap((c) => c.files?.map((f) => f.id) ?? []))], forgot: forgotAt(), ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
+      const l = o.chats(), asked = new Set(l.map((c) => c.id)), waits = forgotWaits(), told = waits ? 0 : forgotAt(), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, files: [...new Set(l.flatMap((c) => c.files?.map((f) => f.id) ?? []))], forgot: told, ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
       if (!r || off) return;
       o.state?.(r.state, !!r.full);
-      if (r.forgot > forgotAt()) forgotNow(r.forgot);
+      if (r.ahead !== undefined) setClock(r.ahead), o.clock?.(r.ahead);
+      if (r.forgot > forgotAt() || (r.state === "ok" && told && forgotAt() === told && r.forgot)) setForgot(r.forgot);
       if (r.goneOk.length) setGone(goneChats().filter((id) => !r.goneOk.includes(id)));
       ack = 0;
       if (r.down.length || r.gone.length) {
@@ -69,7 +72,7 @@ export function chatDriver(o: {
       }
       want = r.want;
       if (r.state !== "ok" && !ack) return;
-      if (!want.length && !r.more && !ack) return;
+      if (!want.length && !r.more && !ack && !(waits && !forgotWaits() && r.state === "ok")) return;
     }
   };
   const now = async () => {
