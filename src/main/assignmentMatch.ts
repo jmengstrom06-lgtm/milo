@@ -127,15 +127,17 @@ export function fresh(hit: { at: number; v: AssignmentBrief | null }, now: numbe
   return now - hit.at < (hit.v?.syllabus === "missing" ? 2 : 30) * 60e3;
 }
 
-/** The assignment this paper is for, as a brief the doc agent works from (null if none matches). */
+/** The assignment this paper is for, as a brief the doc agent works from (null if none matches, or if the lookup
+ *  failed). Only a finished lookup is kept, so after a failed one the next ask looks again. */
 export async function findAssignment(portal: string, paper: { key: string; title: string; text: string }, ask: string): Promise<AssignmentBrief | null> {
   if (!portal) return null;
   const hit = cache.get(paper.key);
   if (hit && fresh(hit, Date.now())) return hit.v;
   const t0 = Date.now();
-  const v = await withTimeout(
+  // null = looked, nothing matches; undefined = couldn't look (D2L or the AI failed, or time ran out)
+  const v = await withTimeout<AssignmentBrief | null | undefined>(
     (async () => {
-      const cs = await courses(portal).catch(() => []);
+      const cs = await courses(portal);
       if (!cs.length) return null;
       const all = (await Promise.all(cs.map((c) => assignmentsFor(portal, c).catch(() => [] as DAssignment[])))).flat();
       const now = Date.now();
@@ -156,16 +158,20 @@ export async function findAssignment(portal: string, paper: { key: string; title
         },
         PICK.name
       );
-      const a = r.ok && r.data.pick >= 0 ? open[r.data.pick] : undefined;
+      if (!r.ok) return undefined;
+      const a = r.data.pick >= 0 ? open[r.data.pick] : undefined;
       if (!a) return null;
       const [file, syl] = await Promise.all([attachmentText(portal, a).catch(() => ""), syllabusForBrief(portal, a.course, a.name)]);
       return { label: `${a.name} · ${a.course.short}`, brief: assignmentBrief(a, file, syl), course: a.course.short, name: a.name, due: a.due, syllabus: syl.status };
-    })().catch(() => null),
+    })().catch(() => undefined),
     20000, // the pick (up to ~9s) and then the prompt file and the syllabus, read side by side (at most 10s)
-    null
+    undefined
   );
   bb("paper", "assignment", { found: !!v, name: v?.name ?? null, syllabus: v?.syllabus ?? null, ms: Date.now() - t0 });
-  cache.set(paper.key, { at: Date.now(), v });
+  if (v === undefined) return null;
+  const at = Date.now();
+  for (const [k, old] of cache) if (!fresh(old, at)) cache.delete(k); // every new paper is a new key: drop the expired ones
+  cache.set(paper.key, { at, v });
   return v;
 }
 

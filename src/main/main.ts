@@ -20,6 +20,7 @@ import {
 import path from "node:path";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import dotenv from "dotenv";
 import { speak } from "./voice";
@@ -1465,7 +1466,9 @@ async function paperPropose(ask: string, read: () => Promise<{ title: string; co
     // which D2L assignment is this paper for? (its instructions and rubric guide the work)
     const text = firstLook(first.content).map((r) => r.text).join("\n");
     toOverlay("milo:writing-live", { stage: "reading", text: "Finding your assignment in D2L…" });
-    const assignment = await findAssignment(portal || lastPortal, { key: source.type === "gdoc" ? source.docId : first.title, title: first.title, text }, String(ask ?? "")).catch(() => null);
+    // its match is remembered by the doc, the file's full path, or a digest of the pasted text: titles repeat
+    const key = source.type === "gdoc" ? source.docId : source.file ?? createHash("sha256").update(text).digest("hex");
+    const assignment = await findAssignment(portal || lastPortal, { key, title: first.title, text }, String(ask ?? "")).catch(() => null);
     if (assignment) toOverlay("milo:writing-live", { stage: "reading", text: `Checking it against “${assignment.name}”…` });
     const r = await propose(async () => first, String(ask ?? ""), source, {
       assignment,
