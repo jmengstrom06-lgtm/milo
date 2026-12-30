@@ -15,7 +15,7 @@ const rpc = (who, f, body) => go(`/rest/v1/rpc/${f}`, who.t, body);
 const rows = (who, q) => go(`/rest/v1/sync_items?${q}`, who.t, undefined, { method: "GET" });
 const put = (who, l) => go("/rest/v1/sync_items?on_conflict=user_id,kind,item_id&select=item_id,rev", who.t, l, { headers: { Prefer: "resolution=ignore-duplicates,return=representation" } });
 const patch = (who, q, body) => go(`/rest/v1/sync_items?${q}&select=item_id,rev`, who.t, body, { method: "PATCH", headers: { Prefer: "return=representation" } });
-const file = (who, name, type, bytes, headers = {}) => raw(`/storage/v1/object/chat-files/${name}`, who.t, { type, body: bytes, headers });
+const file = (who, name, type, bytes, headers = {}) => raw(`/storage/v1/object/chat-files/${name}`, who.t, { type, body: bytes, headers: { "cache-control": "no-store", ...headers } }); // (as the app does)
 const down = (who, name) => raw(`/storage/v1/object/authenticated/chat-files/${name}`, who.t, { method: "GET" });
 const drop = (who, l) => go("/storage/v1/object/chat-files", who.t, { prefixes: l }, { method: "DELETE" });
 

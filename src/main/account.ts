@@ -481,7 +481,7 @@ export async function storageAs(pathname: string, init: { method: "GET" | "POST"
     const res = await fetch(`${SUPABASE_URL}/storage/v1/${pathname}`, {
       method: init.method,
       signal: AbortSignal.timeout(5 * 60_000),
-      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, ...(init.body ? { "content-type": raw ? init.type ?? "application/octet-stream" : "application/json" } : {}) },
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, ...(init.body ? { "content-type": raw ? init.type ?? "application/octet-stream" : "application/json" } : {}), ...(raw ? { "cache-control": "no-store" } : {}) }, // (never kept on the way: a deleted file is gone at once)
       body: init.body === undefined ? undefined : raw ? new Uint8Array(init.body as Buffer) : JSON.stringify(init.body),
     });
     return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
