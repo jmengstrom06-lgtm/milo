@@ -398,7 +398,7 @@ declare global {
         check: (act: "plan" | "study" | "check" | "write" | "fill", said: string) => Promise<{ ok: boolean; text?: string }>;
       };
       d2lOpenClass: (portal: string, course: string, page: string) => Promise<{ ok: boolean; text: string; url?: string }>;
-      setContext: (c: { portal?: string; classes?: { name: string; grade: number | null }[]; /** their word on the quiz in front (testWord.ts) */ testWord?: "ok" | "no" }) => void;
+      setContext: (c: { portal?: string; classes?: { name: string; grade: number | null }[]; /** their word on the quiz in front (testWord.ts) */ testWord?: "ok" | "no" | "over" }) => void;
       checkup: (portal?: string) => Promise<MiloCheckItem[]>;
       areaSet: (box: MiloRect | null) => Promise<{ ok: boolean }>;
       onAreaFlash: (fn: (a: { box: MiloRect; label?: string }) => void) => () => void;

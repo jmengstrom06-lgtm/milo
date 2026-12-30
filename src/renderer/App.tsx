@@ -2540,34 +2540,48 @@ export default function App() {
   const stopLoadingRef = useRef(() => {});
   const stopHereRef = useRef(() => {});
   /** He asked "is it practice, or does your teacher allow AI on it?" (src/main/testWord.ts): what he does once they say yes. */
-  const testAsk = useRef<{ at: number; again: () => void } | null>(null);
-  const testOk = useRef(0); // their word, for the next few minutes
+  const testAsk = useRef<{ at: number; again: () => void; text: string; item: string } | null>(null);
+  /** Their word, for the next few minutes, and what it was about: a line of theirs, or one thing that is due. */
+  const testOk = useRef<{ at: number; text: string; item: string } | null>(null);
+  const dueKey = (i: { title: string; course: string }) => `${i.course}|${i.title}`.toLowerCase();
   const testAsked = () => (testAsk.current && Date.now() - testAsk.current.at < 3 * 60e3 ? testAsk.current : null);
-  const takesWord = () => Date.now() - testOk.current < 10 * 60e3;
+  const takesWord = (item?: { title: string; course: string }) => {
+    const w = testOk.current;
+    if (!w || Date.now() - w.at >= 10 * 60e3) return false;
+    if (item) w.item ||= dueKey(item); // (said about "my quiz": the first one it opens is that one)
+    return !item || w.item === dueKey(item);
+  };
+  /** "Do my stats quiz 2" after their word on quiz 1, or on another class's: that one is asked about too. */
+  const otherTest = (text: string) => {
+    const was = testOk.current?.text ?? "", n = (t: string) => (t.match(/\d+/g) ?? []).join(), c = (t: string) => classIn(t, aevosClasses.current);
+    return (!!n(text) && n(text) !== n(was)) || (!!c(text) && !!c(was) && c(text) !== c(was));
+  };
   const answerTest = (w: "ok" | "no", spoken: boolean) => {
     const ask = testAsk.current;
     testAsk.current = null;
     setOffer(null);
     bb("their_test_answer", { ok: w === "ok" });
     window.milo.setContext?.({ testWord: w });
-    testOk.current = w === "ok" ? Date.now() : 0;
+    testOk.current = w === "ok" ? { at: Date.now(), text: ask?.text ?? "", item: ask?.item ?? "" } : null;
     if (w === "no" || !ask) return theirsAlone(THEIR_TEST);
     routeCache.current.clear(); // (what the router made of it before they said so)
-    const run = stopRun.current, home = Date.now() < homeQuietUntil.current;
-    void say(YOUR_WORD).then(() => {
+    const run = stopRun.current, home = Date.now() < homeQuietUntil.current, line = lastAsk.current;
+    // (read, not heard: he starts right away instead of waiting for the line to be read)
+    const said = say(YOUR_WORD).catch(() => {}); // (his voice failing never loses what they asked for)
+    void (voiceRef.current && !home ? said : Promise.race([said, sleep(1200)])).then(() => {
+      if (stopRun.current !== run || lastAsk.current !== line) return; // ("stop", or something new, while he said it)
       setBubble(null);
-      if (stopRun.current !== run) return; // ("stop", or something new, while he said it)
       if (home && !spoken) homeQuietUntil.current = Date.now() + 120e3;
       ask.again();
     });
   };
   /** It looks like a real quiz or exam (src/main/theirTest.ts): he asks once and takes their word. One they said is real and not
    *  allowed is theirs alone: one kind line, and a button to get ready for it. */
-  const theirsAlone = (line = THEIR_TEST, again?: () => void) => {
+  const theirsAlone = (line = THEIR_TEST, again?: () => void, item?: { title: string; course: string }) => {
     progress.current.answered();
     if (line === IS_IT_REAL) {
       const text = lastAsk.current, sure = turnTrusted.current, typed = typedAsk.current;
-      testAsk.current = { at: Date.now(), again: again ?? (() => routeAgain(text, !typed, sure)) };
+      testAsk.current = { at: Date.now(), again: again ?? (() => routeAgain(text, !typed, sure)), text, item: item ? dueKey(item) : "" };
       setMood("thinking");
       const b = (label: string, w: "ok" | "no") => ({ label, say: "", run: () => answerTest(w, false) });
       setOffer({ seen: "", options: [b("It's practice", "ok"), b("My teacher allows it", "ok"), b("It's a real test", "no")] });
@@ -2655,7 +2669,7 @@ export default function App() {
     setGp(null);
   };
   const startHomework = async (text: string, byVoice: boolean, hw: { target: string; here: boolean }, preset?: { title: string; course: string; due: string }) => {
-    if (preset && onlyTeach(preset) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void startHomework(text, byVoice, hw, preset)); // (it looks like a real test: he asks)
+    if (preset && onlyTeach(preset) && !takesWord(preset)) return theirsAlone(IS_IT_REAL, () => void startHomework(text, byVoice, hw, preset), preset); // (it looks like a real test: he asks)
     const id = ++hwRun.current;
     hush();
     setChatOpen(false);
@@ -2671,7 +2685,7 @@ export default function App() {
       const cls = hw.target && !preset ? await window.milo.kit.classFor(hw.target).catch(() => null) : null;
       const words = [hw.target, cls?.name, cls?.code].filter(Boolean).map((w) => String(w).toLowerCase());
       const item = preset ?? items.find((it) => (!words.length && !onlyTeach(it)) || words.some((w) => `${it.course} ${it.title}`.toLowerCase().includes(w)));
-      if (item && onlyTeach(item)) return void readyFor(item);
+      if (item && onlyTeach(item) && !takesWord(item)) return theirsAlone(IS_IT_REAL, () => void startHomework(text, byVoice, hw, item), item); // (he asks here too)
       const course = item?.course || cls?.name || hw.target;
       // The fast, sure way: read the assignment straight from D2L and open its page for them. Clicking through
       // Chrome is only the fallback (it stalls on sign-in pages and slow loads).
@@ -3689,7 +3703,7 @@ export default function App() {
     setTimeout(() => !done && ((done = true), off()), 10 * 60e3);
   };
   const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" } = {}) => {
-    if (onlyTeach(item) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt)); // (it looks like a real test: he asks)
+    if (onlyTeach(item) && !takesWord(item)) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt), item); // (it looks like a real test: he asks)
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
@@ -3777,7 +3791,7 @@ export default function App() {
     if (r.route === "quiz") {
       setWork(null);
       // (D2L says it is a quiz: he asks, unless its name says homework or practice, or they told him already)
-      if (theirTest({ title: r.name || item.title, quiz: true }) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt));
+      if (theirTest({ title: r.name || item.title, quiz: true }) && !takesWord(item)) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt), item);
       setMood("happy");
       await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
       return setBubble(null);
@@ -4803,7 +4817,7 @@ export default function App() {
     if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
-    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text);
+    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text, () => void runPreflight()); // (a button too: the last line they said is another thing)
     if (!r.ok) return say(r.text || "I couldn't check right now.").then(() => setBubble(null));
     const fix = r.items.filter((i) => i.status === "confirmed").length;
     const look = r.items.filter((i) => i.status === "possible").length;
@@ -5323,6 +5337,8 @@ export default function App() {
       ...talkThatFits([...msgs.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content }]),
     ];
   };
+  /** The talk itself, without the note on their other chats: Home writes a spoken line down meanwhile, which changes that note. */
+  const talkKey = (h: { content: string }[]) => JSON.stringify(h[0]?.content.startsWith(FROM_ELSEWHERE) ? h.slice(2) : h);
   const chat = async (text: string, spoken = false, o: { inLesson?: boolean; /** his whole answer, only when he really gave one */ onAnswer?: (t: string) => void } = {}) => {
     // (typed in Aevos too: without their own line, the next thing they typed went out with his last answer cut off the front)
     const typedThere = !spoken && newBaseRef.current && Date.now() < homeQuietUntil.current;
@@ -5338,7 +5354,7 @@ export default function App() {
     const e = earlyChat.current;
     earlyChat.current = null;
     let s: ChatStream;
-    if (e && e.history === JSON.stringify(history) && Date.now() - e.at < 30_000) {
+    if (e && e.history === talkKey(history) && Date.now() - e.at < 30_000) {
       s = e.s;
       window.milo.askUsed(s.id);
       bb("chat_early_used", {});
@@ -5710,11 +5726,13 @@ export default function App() {
       const w = testReply(text.replace(/ \(for [^()]+\)$/, ""));
       if (w && !sureTurn) return void say("Tap one of the buttons for me.").then(() => setBubble(null));
       if (w) return answerTest(w, spoken);
-      testAsk.current = null; // (they went on to something else)
+      if (sureTurn) testAsk.current = null; // (they went on to something else. Talk in the room is not them going on)
     }
+    // Their word was for that quiz. Something else asked meanwhile, and one he never got to work on is asked about again.
+    if (testOk.current && sureTurn && text !== testOk.current.text && !asksToTake(text) && !/\b(?:fill|answers?|solve|finish|complete|do (?:it|this|these|them|the rest|all|number|questions?)|go on|go ahead|keep going|next|continue|started?|ready)\b/i.test(text)) (testOk.current = null), window.milo.setContext?.({ testWord: "over" });
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
-    const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
+    const openAnswer = opening.current.route(text, Date.now(), sureTurn);
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
@@ -5762,8 +5780,8 @@ export default function App() {
     // can be in the line itself: "do this quiz, it's practice"
     if (asksToTake(text)) {
       const w = testWord(text);
-      if (w === "ok" && sureTurn) (window.milo.setContext?.({ testWord: "ok" }), (testOk.current = Date.now()));
-      else if (w === "no" || !takesWord()) return bb("route_instant", { kind: "their_test" }), w === "no" ? answerTest("no", spoken) : theirsAlone(IS_IT_REAL);
+      if (w === "ok" && sureTurn) (window.milo.setContext?.({ testWord: "ok" }), (testOk.current = { at: Date.now(), text, item: "" }));
+      else if (w === "no" || !takesWord() || otherTest(text)) return bb("route_instant", { kind: "their_test" }), w === "no" ? answerTest("no", spoken) : (window.milo.setContext?.({ testWord: "over" }), theirsAlone(IS_IT_REAL));
     }
     // His last answer ran out of room and said so: "go on" is the rest of it
     if (!lessonRef.current && asksForRest(text, lastReply.current)) return bb("route_instant", { kind: "rest_of_answer" }), void chat("Go on: write the rest, from exactly where you stopped.", spoken);
@@ -7165,7 +7183,7 @@ export default function App() {
     setBubble("Reading your screen…");
     const r = await window.milo.screenAsk(question);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
-    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text);
+    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text, () => void askAboutScreen(question, spoken));
     const asked = Date.now();
     setMessages((m) => [...m, { role: "user", content: question, at: asked }, { role: "assistant", content: r.text, at: Date.now(), feature: "screen_question" }]);
     setMood(r.ok ? "happy" : "thinking");
@@ -8521,7 +8539,7 @@ export default function App() {
       const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: openAsk() }).kind;
       if (kind === "chat" && QUICK_Q.test(said.trim()) && !isFinishPaper(said)) {
         const history = chatHistory(said, messagesRef.current);
-        earlyChat.current = { key: said, history: JSON.stringify(history), s: startChatStream(history, false), at: Date.now() };
+        earlyChat.current = { key: said, history: talkKey(history), s: startChatStream(history, false), at: Date.now() };
         bb("chat_early", {});
       }
     }

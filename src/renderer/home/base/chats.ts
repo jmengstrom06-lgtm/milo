@@ -1,4 +1,5 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
+import { IS_IT_REAL, testReply } from "../../../main/testWord";
 import type { Made } from "./madeList";
 export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number; /** something he made with it, shown under it */ made?: Made };
 export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true; /** files from the Mac this chat uses (kept in main: chatFiles.ts) */ /** when the last of them was added */ filesAt?: number; files?: { id: string; title: string }[] };
@@ -55,6 +56,10 @@ export function whole(l: ChatMsg[], text: string, at: number): ChatMsg[] {
   if (!from) return l;
   return [...l.filter((m, i) => i < from || m.role !== "milo" || !!m.made || !text.includes(m.text.trim())), { role: "milo", text, at }];
 }
+/** Do these words answer "Is it practice, or does your teacher allow AI on it?", asked just above them? Then they are for him, also
+ *  in a chat with files (they went to the file reader, and he never heard the answer). (pure) */
+export const answersTest = (l: ChatMsg[], text: string): boolean =>
+  !!testReply(text) && l.filter((m) => m.role !== "work").slice(-2).some((m) => m.role === "milo" && m.text.includes(IS_IT_REAL.split(". ")[1]));
 /** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it. */
 const FORGOT = "milo.forgot.at";
 export const forgotNow = () => {
@@ -89,7 +94,8 @@ export function elsewhere(chats: PastChat[], here: string | null, asked: string,
     const near = hits ? said.map((m, i) => ({ i, n: words.filter((w) => plain(m.text).includes(` ${w} `)).length })).sort((a, b) => b.n - a.n || b.i - a.i)[0].i : said.length - 1;
     const from = said[near].role === "user" ? near : Math.max(0, near - 1), part = said.slice(from, from + (hits ? 4 : 2));
     const cls = nameOf(c.classId);
-    const block = `\n- "${short(c.title, 80)}"${cls ? ` (${cls})` : ""}: ${part.map((m) => `${m.role === "user" ? "student" : "you"}: ${short(m.text, hits ? 400 : 200)}`).join(" | ")}`;
+    const title = c.messages[0]?.at > since ? `"${short(c.title, 80)}"` : "a chat"; // (a chat is named by its first words: forgotten ones aren't told again)
+    const block = `\n- ${title}${cls ? ` (${cls})` : ""}: ${part.map((m) => `${m.role === "user" ? "student" : "you"}: ${short(m.text, hits ? 400 : 200)}`).join(" | ")}`;
     if (out.length + block.length > most) break;
     out += block;
   }

@@ -144,7 +144,7 @@ import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, 
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow, windowsOnScreen } from "./focus";
 import { asksToTake, liveAttempt, onlyHomework, onlyPractice, THEIR_TEST } from "./theirTest";
-import { IS_IT_REAL, takeWord, testWord, wordFor, wordGiven } from "./testWord";
+import { IS_IT_REAL, takeWord, testWord, wordFor, wordGiven, wordIn } from "./testWord";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setNewHome, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -941,9 +941,9 @@ type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { la
 /** A real quiz or exam (theirTest.ts): every door that would answer, fill in or check what is on the screen asks here first.
  *  He asks the student once, and their word that it is practice or allowed is enough, for that one quiz (testWord.ts). The page in front is an attempt that is going on, or their own words ask him to take it. The page
  *  can't be read (another kind of app, no permission): only the words count. */
-async function theirTestNow(said = ""): Promise<{ ok: false; text: string; theirs: true } | null> {
-  const w = testWord(said);
-  if (w) takeWord(w);
+async function theirTestNow(said = "", quiet = false): Promise<{ ok: false; text: string; theirs: true } | null> {
+  const w = testWord(said), asked = wordIn(said);
+  if (asked) takeWord(asked);
   const no = (why: string) => (bb("their_test", "held", { why }), { ok: false as const, text: w === "no" ? THEIR_TEST : IS_IT_REAL, theirs: true as const });
   if (asksToTake(said) && !wordGiven()) return no("words");
   if (isPaused() || smokeOn()) return null;
@@ -957,7 +957,8 @@ async function theirTestNow(said = ""): Promise<{ ok: false; text: string; their
     const page = chrome ? ((await ext("snapshot", {}, 3000).catch(() => null)) as { url?: string; text?: string } | null) : null;
     const top = page?.url === tab.url ? String(page.text ?? "").trim().split("\n")[0].slice(0, 80) : "";
     if (onlyPractice(top) || onlyHomework(top)) return null;
-    return wordFor(tab.url) ? (bb("their_test", "their_word", {}), null) : no("page");
+    if (w && !asked) takeWord(w); // (they said it with this quiz in front)
+    return wordFor(tab.url, Date.now(), quiet) ? (bb("their_test", "their_word", {}), null) : no("page");
   };
   let late: NodeJS.Timeout | undefined;
   try {
@@ -2389,7 +2390,7 @@ async function doTask(task: string) {
     for (let i = 0; i < 40 && taskRunning; i++) await new Promise((r) => setTimeout(r, 100));
     if (taskRunning) return { ok: false, text: "I'm still finishing the last thing. Try again in a second." };
   }
-  const word = testWord(task);
+  const word = wordIn(task);
   if (word) takeWord(word);
   if (asksToTake(task) && !wordGiven()) return { ok: true, status: "done", text: word === "no" ? THEIR_TEST : IS_IT_REAL, theirs: true };
   taskRunning = true;
@@ -3263,7 +3264,7 @@ function changed(a: Buffer | null, b: Buffer) {
 }
 
 ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
-  const theirs = await theirTestNow();
+  const theirs = await theirTestNow("", true);
   if (theirs) return theirs;
   const cap = await captureScreen();
   if (!cap.ok) return cap;
@@ -3320,7 +3321,7 @@ ipcMain.handle("milo:preflight", async () => {
 });
 // ---------- Optional: follow a class's syllabus AI rules (off unless the student turns it on) ----------
 ipcMain.on("milo:context-set", (_e, c: Partial<StudentContext> & { /** what they said about the quiz in front (testWord.ts) */ testWord?: unknown }) => {
-  if (c?.testWord === "ok" || c?.testWord === "no") return takeWord(c.testWord);
+  if (c?.testWord === "ok" || c?.testWord === "no" || c?.testWord === "over") return takeWord(c.testWord);
   setStudentContext(c ?? {});
 });
 ipcMain.handle("milo:rules-get", () => loadRules());

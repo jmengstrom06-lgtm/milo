@@ -299,7 +299,7 @@ contextBridge.exposeInMainWorld("milo", {
   d2lCheck: (portal: string) => ipcRenderer.invoke("milo:d2l-check", portal),
   classesSync: (portal: string) => ipcRenderer.invoke("milo:classes-sync", portal),
   suggest: (said: string) => ipcRenderer.invoke("milo:suggest", said),
-  setContext: (c: { portal?: string; classes?: { name: string; grade: number | null }[]; testWord?: "ok" | "no" }) => ipcRenderer.send("milo:context-set", c),
+  setContext: (c: { portal?: string; classes?: { name: string; grade: number | null }[]; testWord?: "ok" | "no" | "over" }) => ipcRenderer.send("milo:context-set", c),
   d2lOpenClass: (portal: string, course: string, page: string) => ipcRenderer.invoke("milo:d2l-open-class", portal, course, page),
   rules: {
     get: () => ipcRenderer.invoke("milo:rules-get"),

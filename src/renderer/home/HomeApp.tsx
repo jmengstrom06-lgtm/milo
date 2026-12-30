@@ -22,7 +22,7 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { answersTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
@@ -586,7 +586,10 @@ export default function HomeApp() {
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
   const send = (raw: string, tool?: unknown) => {
-    const text = raw.trim(), toHim = base && notAboutFiles(text, files.list.length > 0); // (the screen, the lecture, what's due: never a question about a file)
+    const text = raw.trim();
+    // "Is it practice, or does your teacher allow AI on it?" answered right under it: his, never the file reader's, and no page to open
+    const toAsk = base && view === "chat" && answersTest(chatsRef.current.find((c) => c.id === chatIdRef.current)?.messages ?? [], text);
+    const toHim = toAsk || (base && notAboutFiles(text, files.list.length > 0)); // (the screen, the lecture, what's due: never a question about a file)
     if (base && files.list.length && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
     // "Want me to open it?" answered right under it: a yes opens it, a no is the end of it
@@ -595,10 +598,10 @@ export default function HomeApp() {
     if (page && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|open it)(?: please)?[\s.!]*$/i.test(text)) return setDraft(""), goTo({ place: page });
     if (page && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text)) return setDraft(""), appendToChat({ role: "user", text, at: Date.now() }), appendToChat({ role: "milo", text: "Okay.", at: Date.now() + 1 });
     // "open my library", "start a new chat in stats": he goes there, and no chat is made of it. (Two classes that fit: he asks, below)
-    const go = base && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
+    const go = base && !toAsk && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
     if (trip?.ok) return setDraft(""), goTo(trip.to);
-    const makes = base && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
+    const makes = base && !toAsk && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
     const using = !go && !makes && !toHim && tool !== true && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
     if (using?.length) return void askFiles(chatIdRef.current!, text, using);
     startIn.current = base && view === "class" ? classId : null;

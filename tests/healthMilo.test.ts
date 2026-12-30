@@ -294,7 +294,7 @@ describe("after the merge", () => {
   });
   it("a question typed in one chat in Aevos takes that chat along whole, the others in short, and stays bounded", async () => {
     const { talkBefore, talkThatFits } = await import("../src/main/limitWords");
-    const body = cut("const chatHistory = (text: string", "const chat = async").split("\n").slice(1).join("\n").replace(/ as const/g, "").replace(/\};\s*(const chat = async)?$/, "");
+    const body = cut("const chatHistory = (text: string", "/** The talk itself, without the note").replace(/\/\*\* The talk itself[^\n]*$/, "").split("\n").slice(1).join("\n").replace(/ as const/g, "").replace(/\};\s*$/, "");
     const pick = /const history = (chatHistory\(text, .*\));/.exec(cut("const chat = async (text: string", "setBusy(true);"))![1];
     type M = { role: string; content: string };
     const ask = new Function("talkBefore", "talkThatFits", "lessonRef", "typedThere", "messages", "chatNow", "text", "elsewhere", "FROM_ELSEWHERE", "newBaseRef", "savedChats", "aevosClasses", `const chatHistory = (text, msgs) => {${body}}; return ${pick};`) as (...a: unknown[]) => M[];

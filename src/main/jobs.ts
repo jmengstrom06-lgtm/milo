@@ -12,7 +12,7 @@ import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
 import { asksToTake, THEIR_TEST } from "./theirTest";
-import { IS_IT_REAL, takeWord, testWord, wordGiven } from "./testWord";
+import { IS_IT_REAL, takeWord, wordGiven, wordIn } from "./testWord";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -262,7 +262,7 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     save(j, deps);
     return j;
   }
-  const said = testWord(j.goal);
+  const said = wordIn(j.goal);
   if (said) takeWord(said);
   if (asksToTake(j.goal) && !wordGiven()) {
     // (a real quiz or exam: he asks first)
