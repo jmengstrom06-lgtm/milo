@@ -1,0 +1,63 @@
+# The iPhone app, built and used in the simulator on GitHub's Mac, against a stand-in server. No accounts, keys, real AI or signing.
+name: phone
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feat/phone", "ci/phone", "team/block-milo"]
+    paths: ["mobile/**", "src/main/**", ".github/workflows/phone.yml"]
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: macos-26 # (xcode-27 has too few free Macs; Expo 58 needs Xcode 26.4 or newer)
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      MAESTRO_CLI_NO_ANALYTICS: "1"
+      EXPO_PUBLIC_AEVOS_SERVER: http://127.0.0.1:8787 # the stand-in (mobile/test/serve.mjs)
+      EXPO_PUBLIC_AEVOS_TRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci && npm install --no-save --no-audit --no-fund esbuild
+        working-directory: mobile
+      # The app's native half takes 25 minutes to build and rarely changes: kept, and only our own code is put in again.
+      - id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: mobile/app-built
+          key: phone-app-1-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json', 'mobile/plugins/**', 'mobile/assets/**') }}
+      - name: Build for the simulator
+        if: steps.app.outputs.cache-hit != 'true'
+        working-directory: mobile
+        run: |
+          set -o pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)"; xcodebuild -version
+          npx expo prebuild --platform ios --no-install && cd ios && pod install
+          W=$(ls -d *.xcworkspace); S=${W%.xcworkspace}
+          xcodebuild -workspace "$W" -scheme "$S" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO > xcode.log || { grep -nE "error" xcode.log | head -40; exit 1; }
+          rm -rf ../app-built && mkdir ../app-built && cp -R build/Build/Products/Release-iphonesimulator/*.app ../app-built/
+      - uses: actions/cache/save@v4 # (now: a flow that fails later must not cost another 25 minutes)
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: mobile/app-built
+          key: ${{ steps.app.outputs.cache-primary-key }}
+      - name: Put in the code of this commit
+        working-directory: mobile
+        run: |
+          A=$(ls -d app-built/*.app); rm -rf "$A/main.jsbundle" "$A/assets"
+          npx expo export:embed --platform ios --dev false --bytecode --entry-file node_modules/expo-router/entry.js --bundle-output "$A/main.jsbundle" --assets-dest "$A" --reset-cache
+          codesign --force --deep --sign - "$A"; ls -la "$A/main.jsbundle"
+      - name: Use it
+        run: bash mobile/test/simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone
+          path: |
+            test-results/phone
+          if-no-files-found: ignore
