@@ -143,6 +143,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - if: matrix.suite == 'unit' # (the phone app's tests are among the unit tests)
+        run: npm ci
+        working-directory: mobile
       - if: contains(fromJSON('["sweep","area","guide","student","crowd"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
       # This suite's mode tonight, from the gate's plan within the budget. A re-run (run_attempt > 1) checks the
