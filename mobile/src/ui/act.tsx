@@ -9,7 +9,7 @@ import * as Sharing from "expo-sharing";
 import { core, type Chat, type How, type Klass, type LibItem, type NewFile } from "@/core";
 import { stripMath } from "../../../src/renderer/MathText";
 import { ask, askText, Btn, menu, say, sheet, Txt } from "./kit";
-import { Icon, type IconName } from "./Icon";
+import type { IconName } from "./Icon";
 import { C } from "./look";
 
 export const MOST_FILES = 5;
@@ -55,17 +55,10 @@ export const clearFail = (id: string) => failed[id] && fail(id, null);
 
 /** Apple's rule and ours: nothing goes to the AI service before they said yes to that, once. */
 export const CONSENT = "When you ask Milo something, your words and the files you add go to an AI service (Anthropic's Claude) that writes the answer. It isn't used to train AI, and nothing is sent until you ask.";
-export function useSend() {
+/** Runs it, once they said yes. Everything that asks the AI goes through here. */
+export function useYes() {
   const yes = core.account.useConsent();
-  const go = (a: { chatId?: string; classId?: string | null; text: string; files?: NewFile[]; how?: How }, stay?: boolean) => {
-    const { chatId, done } = core.chats.send(a);
-    fail(chatId, null);
-    void done.then((r) => !r.ok && r.text !== "Stopped." && fail(chatId, r.text), () => fail(chatId, "That didn't go through."));
-    if (!stay) router.push({ pathname: "/chat/[id]", params: { id: chatId } });
-    return chatId;
-  };
-  return (a: Parameters<typeof go>[0], o: { stay?: boolean; sent?: (chatId: string) => void } = {}) => {
-    const run = () => { const id = go(a, o.stay); o.sent?.(id); };
+  return (run: () => void) => {
     if (yes) return run();
     sheet("Before your first question", (close) => (
       <View style={{ gap: 14 }}>
@@ -75,6 +68,20 @@ export function useSend() {
       </View>
     ));
   };
+}
+export const follow = (chatId: string, done: ReturnType<typeof core.chats.send>["done"]) => {
+  fail(chatId, null);
+  void done.then((r) => !r.ok && r.text !== "Stopped." && fail(chatId, r.text), () => fail(chatId, "That didn't go through."));
+};
+export function useSend() {
+  const yes = useYes();
+  return (a: { chatId?: string; classId?: string | null; text: string; files?: NewFile[]; how?: How }, o: { /** stay on this screen */ stay?: boolean; sent?: (chatId: string) => void } = {}) =>
+    yes(() => {
+      const { chatId, done } = core.chats.send(a);
+      follow(chatId, done);
+      if (!o.stay) router.push({ pathname: "/chat/[id]", params: { id: chatId } });
+      o.sent?.(chatId);
+    });
 }
 
 // ---------- a chat ----------
@@ -113,4 +120,3 @@ export const itemMenu = (it: LibItem, classes: Klass[], gone?: () => void) =>
     { id: "item-move", icon: "folder", label: "Move to a class", go: () => pickClass("Move to", classes, it.classId, (id) => (core.library.move(it.id, id), say("Moved"))) },
     { id: "item-delete", icon: "trash", label: "Delete", bad: true, go: () => void ask({ id: "delete", title: `Delete “${it.title}”?`, text: "It goes from your computer too.", yes: "Delete", bad: true }).then((y) => y && (gone?.(), core.library.remove(it.id), say("Deleted"))) },
   ]);
-export const Note = ({ icon, children }: { icon: IconName; children: string }) => <View style={{ flexDirection: "row", gap: 9, alignItems: "flex-start" }}><View style={{ paddingTop: 2 }}><Icon k={icon} size={16} c={C.muted} /></View><Txt s={14} c={C.text2} style={{ flex: 1 }}>{children}</Txt></View>;

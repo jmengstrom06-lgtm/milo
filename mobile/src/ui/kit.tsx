@@ -176,6 +176,8 @@ export const Bar = ({ id, icon, text, act, go, tone = "plain" }: { id: string; i
   </View>
 );
 
+export const Note = ({ icon, children }: { icon: IconName; children: string }) => <View style={{ flexDirection: "row", gap: 9, alignItems: "flex-start" }}><View style={{ paddingTop: 2 }}><Icon k={icon} size={16} c={C.muted} /></View><Txt s={14} c={C.text2} style={{ flex: 1 }}>{children}</Txt></View>;
+
 // ---------- what comes up from the bottom, and the short line that says a thing is done ----------
 export type MenuItem = { id: string; label: string; icon?: IconName; sub?: string; bad?: boolean; on?: boolean; go: () => void };
 type Up = { n: number; title?: string; text?: string; items?: MenuItem[]; body?: (close: () => void) => ReactNode; onGone?: () => void };

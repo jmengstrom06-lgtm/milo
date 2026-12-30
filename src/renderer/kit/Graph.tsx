@@ -238,7 +238,7 @@ export default function Graph({ spec, animate = true, interactive = false, svgRe
   );
 }
 
-function render(spec: GraphSpec, scope: Record<string, number> = {}): JSX.Element | null {
+export function render(spec: GraphSpec, scope: Record<string, number> = {}): JSX.Element | null {
   try {
     switch (spec.type) {
       case "normal": {
