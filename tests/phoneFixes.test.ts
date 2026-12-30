@@ -427,3 +427,84 @@ describe("the way in for Apple's reviewer, and a Keychain that says no", () => {
     expect(p.core.net.use().online).toBe(true);
   });
 });
+
+describe("the second review", () => {
+  it("N1: signed out everywhere: asked to sign in again at once, never called offline; a pass that can be renewed is, and nobody notices", async () => {
+    const p = await maya(), m = await macApp(S.url, "maya@tcu.edu");
+    macs.push(m);
+    const c = p.core.chats.send({ text: "What is marginal cost?" });
+    await c.done;
+    const renewals = () => S.hits.filter((h: any) => h.path.includes("grant_type=refresh_token")).length;
+    S.dropPasses("maya@tcu.edu"); // (only the passes: they can be renewed)
+    expect(await p.core.chats.send({ chatId: c.chatId, text: "more" }).done).toEqual({ ok: true });
+    await Promise.all([p.core.net.syncNow(), m.sync()]);
+    expect(p.core.net.use().online).toBe(true);
+    expect(renewals()).toBe(2); // (one for each)
+    S.expire("maya@tcu.edu"); // (signed out everywhere)
+    await p.core.net.syncNow(), await m.sync();
+    expect(p.core.account.use()).toMatchObject({ state: "again", email: "maya@tcu.edu" });
+    expect(m.x.account()).toMatchObject({ signedIn: false, again: "maya@tcu.edu" });
+    expect(texts(p, c.chatId)).toHaveLength(4);
+    expect(await p.core.chats.send({ chatId: c.chatId, text: "and?" }).done).toMatchObject({ ok: false, text: expect.stringMatching(/Sign in again/) });
+    await signIn(p, "maya@tcu.edu");
+    await p.core.net.syncNow();
+    expect(p.core.net.use().online).toBe(true);
+  });
+  it("N1: asking him is where it shows first, and a server that says no to everything isn't asked for a new pass again and again", async () => {
+    const p = await maya();
+    await p.core.net.syncNow();
+    S.expire("maya@tcu.edu");
+    expect(await p.core.chats.send({ text: "hi" }).done).toMatchObject({ ok: false, text: expect.stringMatching(/sign-in ran out|Sign in again/i) });
+    expect(p.core.account.use().state).toBe("again");
+    const q = await maya(newWorld("Second"), "sam@tcu.edu"), n = () => S.hits.filter((h: any) => h.path.includes("grant_type=refresh_token")).length, was = n();
+    S.inTheWay = (_m: string, path: string) => (path.startsWith("/rest/") ? 401 : undefined);
+    for (let i = 0; i < 3; i++) await q.core.net.syncNow();
+    expect(n() - was).toBeLessThanOrEqual(2);
+    expect(q.core.account.use().state).toBe("in");
+  });
+  it("N2: Try again answered with words only, or with another kind of thing: the first one stays", async () => {
+    const p = await maya(), r = p.core.chats.send({ text: "Write me a short letter report on sleep" }), docs = () => p.core.library.use().filter((x) => x.app === "doc");
+    await r.done;
+    const first = docs()[0].id, was = S.ai;
+    S.ai = () => [{ type: "text", text: "What should the essay argue?" }];
+    p.core.chats.again(r.chatId);
+    await until(() => texts(p, r.chatId).at(-1) === "What should the essay argue?");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(docs().map((x) => x.id)).toEqual([first]);
+    S.ai = was;
+  });
+  it("N5: a Keychain that keeps nothing, and someone else signs in on her phone: told to unlock it, and nothing of hers is shown as theirs", async () => {
+    let p = await maya();
+    await p.core.chats.send({ text: "my secret question" }).done;
+    await p.core.net.syncNow();
+    S.expire("maya@tcu.edu");
+    await p.core.net.syncNow();
+    p.w.keychain.set = () => { throw new Error("no"); };
+    for (const r of [await p.core.account.sendCode("sam@tcu.edu"), await p.core.account.verify("sam@tcu.edu", "123456")]) expect(r).toMatchObject({ ok: false, text: expect.stringMatching(/Unlock your iPhone and try again/) });
+    expect(p.core.account.use()).toMatchObject({ state: "again", email: "maya@tcu.edu" });
+    expect(p.w.reloads).toBe(0);
+    await signIn(p, "maya@tcu.edu"); // (she can: nothing has to be put away)
+    expect(p.core.account.use().state).toBe("in");
+    delete (p.w.keychain as any).set;
+    await signIn(p, "sam@tcu.edu");
+    await until(() => p.w.reloads === 1);
+    p = await again(p);
+    expect(p.core.account.use().email).toBe("sam@tcu.edu");
+  });
+  it("N7: a bare ok adds it only right under his question, and he still answers; a clear yes is enough by itself", async () => {
+    const p = await maya(), l = () => p.core.due.use().items.map((x) => x.title), ask = async () => { tries("Here is the summary.", ["add_due_date", { title: "Midterm", date: "2027-03-02" }]); const r = p.core.chats.send({ text: "what's in my syllabus this week" }); await r.done; return r.chatId; };
+    const a = await ask(), n = S.bodies.length;
+    S.ai = () => [{ type: "text", text: "You're set. Anything else?" }];
+    await p.core.chats.send({ chatId: a, text: "ok thanks" }).done;
+    expect(l()).toEqual(["Midterm"]);
+    expect(texts(p, a).at(-1)).toMatch(/^Added: Midterm, Tuesday, March 2[\s\S]*You're set\. Anything else\?$/);
+    expect(S.bodies).toHaveLength(n + 1);
+    p.core.due.remove(p.core.due.use().items[0].key);
+    const b = await ask();
+    S.ai = () => [{ type: "text", text: "Sure thing." }];
+    await p.core.chats.send({ chatId: b, text: "what is osmosis?" }).done;
+    await p.core.chats.send({ chatId: b, text: "ok" }).done;
+    expect(l()).toEqual([]);
+    expect(texts(p, b).at(-1)).toBe("Sure thing.");
+  });
+});

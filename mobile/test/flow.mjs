@@ -45,6 +45,13 @@ try {
   const { orders } = await pretendMac(S, { email: "maya@tcu.edu", do: "orders" });
   if (orders?.[0]?.text !== "Use my sheet") throw new Error(`the Mac heard ${JSON.stringify(orders)}`);
   await pretendMac(S, { email: "maya@tcu.edu", do: "say", state: "done", end: "5 answered. Nothing is handed in." }), await see("5 answered", 9000), await pic("done");
+  did("an address that is no page"), await p.goto(`${url}/nowhere/at/all`), await see("This page isn't here"), await tap("nowhere-home"), await at("box").waitFor({ timeout: 8000 });
+  did("the reviewer's way in, the email typed once");
+  const fresh = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  p = await fresh.newPage(), watch(p);
+  await p.goto(url), await tap("been"), await tap("safe-go"), await tap("ai-yes"), await type("email", "review@aevos.app"), await tap("email-go"), await at("code").waitFor(), await type("code", "123456");
+  await at("box").waitFor({ timeout: 15000 }), await p.goto(`${url}/settings`), await at("set-mac").waitFor(), await see("Leave the demo");
+  await fresh.close();
   console.log(bad.length ? `errors in the page:\n${bad.join("\n")}` : "all of it worked, no errors in the page");
 } catch (e) {
   await pic("broke").catch(() => {});

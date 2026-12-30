@@ -4,8 +4,11 @@
 // An account with an email needs an inbox, so it makes guests and waits up to 3 minutes for whoever runs it to make them students, on the
 // TEST project only:
 //   update auth.users set is_anonymous = false where raw_user_meta_data ->> 'via' = 'milo-phone-full' and created_at > now() - interval '10 minutes';
-// Nobody did: it says so and stops, without failing. The phone's tables aren't on that server: "PHONE NOT THERE YET", and that fails,
-// because then nothing was proved. (tests/phoneLive.test.ts runs all of this over the real migration on a throwaway Postgres.)
+// and, so that "delete my account" also has to take away what only the AI writes (left out: it says that wasn't checked):
+//   insert into public.usage (user_id, kind, amount) select id, 'tts', 1 from auth.users where raw_user_meta_data ->> 'via' = 'milo-phone-full' and created_at > now() - interval '10 minutes' on conflict do nothing;
+//   insert into public.spend_months (user_id, month, spent_micros) select id, date_trunc('month', now() at time zone 'America/Chicago')::date, 1 from auth.users where raw_user_meta_data ->> 'via' = 'milo-phone-full' and created_at > now() - interval '10 minutes' on conflict do nothing;
+// Nobody did (exit 2), or the phone's tables aren't on that server (exit 1): it says so, and it is never green, because nothing was
+// proved. It takes about 7 minutes: a code has to be older than 5 to be refused. (tests/phoneLive.test.ts runs all of this over the real migration on a throwaway Postgres.)
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -56,8 +59,13 @@ if (missing.length) {
 check("asked without the words, milo-account deletes nothing", (await go("/auth/v1/user", c.t, undefined, { method: "GET" })).s === 200);
 const a = await guest("milo-phone-full"), b = await guest("milo-phone-full");
 for (const w of [a, b]) for (const from = Date.now(); !w.in && Date.now() - from < WAIT; ) { const r = await rpc(w, "chat_file_start", { p_id: randomUUID(), p_bytes: 10 }); if (r.s === 200 && r.d !== "guest") w.in = true; else await sleep(Math.min(5000, WAIT / 10)); }
-if (!a.in || !b.in) { console.log("PHONE SKIPPED: nobody made the accounts students"); await tidy(); process.exit(0); }
+if (!a.in || !b.in) { console.log("PHONE SKIPPED: nobody made the accounts students. Nothing was checked."); await tidy(); process.exit(2); }
 await sleep(Math.min(2000, WAIT / 10));
+// (another student's code, never used: it is tried again at the end, when it is too old)
+const OLD = Number(process.env.PHONE_LIVE_CODE_MS) || 310_000, stale = randomUUID(), staleAt = Date.now(), aClaim = { v: 1, k: "link", n: 0, at: Date.now(), body: { name: "x" }, sig: "0".repeat(64) };
+const showCode = (id) => post(b, "mac_links?select=link_id", [{ user_id: b.id, link_id: id, mac_name: "Old Mac" }]), useCode = (id) => patch(b, `mac_links?link_id=eq.${id}&select=link_id`, { claim: aClaim, phone_name: "Old iPhone" });
+check("(another student's Mac shows a code, and nobody uses it)", (await showCode(stale)).d?.length === 1);
+const unchecked = ["a month of AI that goes on after deleting and signing up again with the same email (these accounts have none)"];
 
 // ---------- the two apps ----------
 const out = path.join(root, "node_modules/.cache/phone-live", `${randomUUID()}.mjs`), from = path.join(root, "mobile/test/phone.ts");
@@ -83,6 +91,7 @@ try {
   await tidy();
 }
 check("the accounts made for this check are deleted again", people.every((w) => w.gone), people.filter((w) => !w.gone).length);
+for (const u of unchecked) console.log(`NOT CHECKED: ${u}`);
 console.log(bad ? `PHONE FAILED ${bad} (${good} passed)` : `PHONE OK (${good} checks)`);
 process.exit(bad ? 1 : 0);
 
@@ -241,18 +250,38 @@ async function run(x) {
   // ---- delete my account, pressed on the phone ----
   await post(b, "sync_items?select=item_id", [{ user_id: b.id, kind: "note", item_id: "b1", updated: 1, deleted: false, data: { v: 1, title: "B", body: "still here", at: 1 } }]);
   check("the file is there before", (await down(a)).s === 200);
+  // something of theirs in every old table too: one of those could keep the account from being deleted
+  await p.inside.memory.remember("Likes a worked example first.");
+  await post(a, "focus_sessions?select=id", [{ topic: "stats", planned_minutes: 25, focused_seconds: 60, started_at: new Date(Date.now() - 60e3).toISOString() }]);
+  await patch(a, `profiles?id=eq.${a.id}&select=id`, { name: "Phone check" });
+  const OLD_TABLES = [["memories", "fact", "user_id"], ["focus_sessions", "topic", "user_id"], ["profiles", "name", "id"], ["usage", "kind", "user_id"], ["spend_months", "month", "user_id"]], full = [];
+  for (const [t, col, who] of OLD_TABLES) {
+    r = await get(a, `${t}?select=${col}&${who}=eq.${a.id}`);
+    if (r.d?.length) full.push([t, col, who]);
+    else if (["usage", "spend_months"].includes(t)) unchecked.push(`deleting an account with rows in ${t} (only the AI writes those; the SQL at the top of this file adds one)`);
+    else check(`there is a row of theirs in ${t}`, false, r);
+  }
   r = await core.account.remove();
   check("Delete my account, with files there, says it is done", r.ok, r);
   if (r.ok) a.gone = true;
   check("and the phone started again", world().reloads > 0 && p.core.account.use().state === "none", p.core.account.use());
   check("the user is gone", (await go("/auth/v1/user", a.t, undefined, { method: "GET" })).s >= 400);
   // (their old pass still opens the tables for up to an hour: it shows what is really left)
-  for (const [t, id] of [["sync_items", "item_id"], ["mac_links", "link_id"], ["mac_jobs", "id"], ["memories", "fact"]]) { r = await get(a, `${t}?select=${id}&${mine}`); check(`every row of theirs in ${t} is gone`, empty(r) || r.s === 401, r); }
+  for (const [t, id, own] of [["sync_items", "item_id"], ["mac_links", "link_id"], ["mac_jobs", "id"], ...full]) { r = await get(a, `${t}?select=${id}&${own ?? "user_id"}=eq.${a.id}`); check(`every row of theirs in ${t} is gone`, empty(r) || r.s === 401, r); }
   r = await go("/storage/v1/object/list/chat-files", a.t, { prefix: a.id, limit: 10 });
   check("their folder of files is empty", none(r), r);
   check("and the files don't open any more", (await down(a, `?at=${Date.now()}`)).s >= 400);
   await x.sync().catch(() => {});
   check("their Mac, still open, can't put anything back", none(await get(a, `sync_items?select=item_id&${mine}`)));
   check("another student's things are as they were", (await get(b, `sync_items?select=data&user_id=eq.${b.id}&kind=eq.note`)).d?.[0]?.data?.body === "still here");
+
+  // ---- a code that is too old ----
+  await sleep(Math.max(0, OLD - (Date.now() - staleAt)));
+  const was = async () => (await get(b, `mac_links?select=linked_at,ended_at&link_id=eq.${stale}`)).d?.[0];
+  r = await useCode(stale);
+  check("a code nobody used for 5 minutes is refused", empty(r) && (await was())?.linked_at === null && (await was())?.ended_at === null, [r, await was()]);
+  const fresh = randomUUID();
+  await showCode(fresh);
+  check("(and a fresh one is taken, asked in just the same way)", (await useCode(fresh)).d?.length === 1);
 }
 function world() { return p.w; }

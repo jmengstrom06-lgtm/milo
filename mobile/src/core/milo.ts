@@ -147,17 +147,21 @@ export function again(id: string): void {
   if (c.messages.length > at + 1) editChats((l) => l.map((x) => (x.id === id ? { ...x, messages: x.messages.slice(0, at + 1) } : x)));
   // what the old answer made goes when the new one is there: only a thing of its own (not one that was there before it, and not one
   // that was opened and changed since)
-  const old = c.messages.slice(at + 1).flatMap((m) => (m.made && !c.messages.slice(0, at + 1).some((x) => x.made?.id === m.made!.id) ? [{ id: m.made.id, at: m.at }] : []));
+  const old = c.messages.slice(at + 1).flatMap((m) => (m.made && !c.messages.slice(0, at + 1).some((x) => x.made?.id === m.made!.id) ? [{ id: m.made.id, app: m.made.app, at: m.at }] : []));
   replaced.set(id, [...(replaced.get(id) ?? []), ...old]);
   void start(id, [], (keys.get(`how ${id}`) as How | null) ?? undefined).then((r) => {
     if (!r.ok) return;
     const l = replaced.get(id) ?? [];
     replaced.delete(id);
-    for (const x of l) if ((library.get().find((i) => i.id === x.id)?.updated ?? Infinity) <= x.at + 2000 && !chats.get().some((k) => k.messages.some((m) => m.made?.id === x.id))) deleteItem(x.id);
+    // (he answered with words only, or made something else: then the one that is there stays)
+    const now1 = new Set<string>((chatOf(id)?.messages ?? []).slice(at + 1).flatMap((m) => (m.made ? [m.made.app] : [])));
+    for (const x of l) if (now1.has(x.app) && (library.get().find((i) => i.id === x.id)?.updated ?? Infinity) <= x.at + 2000 && !chats.get().some((k) => k.messages.some((m) => m.made?.id === x.id))) deleteItem(x.id);
   });
 }
-const replaced = new Map<string, { id: string; at: number }[]>();
-/** The dates he asked about, "Want me to add ...?", and their plain yes to it: added without asking the AI again. */
+const replaced = new Map<string, { id: string; app: string; at: number }[]>();
+/** The dates he asked about, "Want me to add ...?", and their plain yes to it: added without asking the AI again. A bare "ok" is a yes to
+ *  it too, but it is also how a chat ends: he answers that as well. */
+const BARE = /^\W*(?:sure|ok(?:ay)?|k|fine|cool|please)(?:[\s,.!]+(?:thanks|thank you|thx|cool|great))*\W*$/i;
 const YES = /^\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|go ahead|do it|add (?:it|them|that|those|both|all))(?:[\s,.!]+(?:yes|please|do|add|it|them|that|those|both|all|sure|go ahead|thanks|thank you))*\W*$/i;
 function yesToDates(id: string, before: Msg[], said: string): string | null {
   const kept = keys.get(`add ${id}`);
@@ -165,7 +169,7 @@ function yesToDates(id: string, before: Msg[], said: string): string | null {
   keys.set(`add ${id}`, null); // (their answer is to this one question, once)
   try {
     const w = JSON.parse(kept) as { ask: string; dates: DateIn[] };
-    return before.at(-1)?.role === "milo" && before.at(-1)!.text.endsWith(w.ask) && YES.test(said) ? putDates(w.dates) : null;
+    return before.at(-1)?.role === "milo" && before.at(-1)!.text.endsWith(w.ask) && (YES.test(said) || BARE.test(said)) ? putDates(w.dates) : null;
   } catch { return null; }
 }
 
@@ -195,7 +199,7 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   let word: "ok" | "" = "", ask = said;
   const before = c.messages.slice(0, c.messages.map((m) => m.role).lastIndexOf("user"));
   const added = yesToDates(id, before, said);
-  if (added) return add(id, { role: "milo", text: added, at: Date.now() }), { ok: true };
+  if (added && !BARE.test(said)) return add(id, { role: "milo", text: added, at: Date.now() }), { ok: true };
   if (answersTest(before, said)) {
     if (testReply(said) !== "ok") return add(id, { role: "milo", text: THEIR_TEST, at: Date.now() }), { ok: true };
     word = "ok";
@@ -228,11 +232,11 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   ];
   const withFiles = files.length ? filesPrompt(files, before.filter((m) => m.role !== "work"), text, account.get().name) : null;
   const tier = chatTier(talk), deep = !!files.length || !!how || tier === "smart" || WRITES.test(ask) || LOOKS_UP.test(ask) || /\b(?:make|give me|list|summar|outline|ideas?|examples?|translate|flash ?cards?|practice|graph|draw|slides|spreadsheet|change|homework|mac)\b/i.test(ask) || asksForRest(said, before.at(-1)?.text ?? "");
-  const system = `${persona()}\n${PHONE}${withFiles ? `\n\nABOUT THE FILES IN THIS CHAT:\n${withFiles.system.split("\n").slice(1).filter((l) => !(how === "do" || word === "ok") || !l.startsWith("- Explain and practice.")).join("\n")}` : ""}${CACHE_BREAK}${now(c, ask, how, word)}${page()}`;
+  const system = `${persona()}\n${PHONE}${withFiles ? `\n\nABOUT THE FILES IN THIS CHAT:\n${withFiles.system.split("\n").slice(1).filter((l) => !(how === "do" || word === "ok") || !l.startsWith("- Explain and practice.")).join("\n")}` : ""}${CACHE_BREAK}${now(c, ask, how, word)}${added ? "\nTheir answer was a yes to the question about their Week, and the app has added it and told them so just now. Answer them in a line, and don't add it again." : ""}${page()}`;
   const messages: { role: string; content: unknown }[] = talk.map((m) => ({ ...m }));
   if (withFiles) messages[messages.length - 1] = withFiles.messages.at(-1)!;
 
-  let words = word === "ok" && ask !== said ? `${YOUR_WORD}\n\n` : "", ends: string[] = [], offer: Offer | null = null;
+  let words = added ? `${added}\n\n` : word === "ok" && ask !== said ? `${YOUR_WORD}\n\n` : "", ends: string[] = [], offer: Offer | null = null;
   const dates: DateIn[] = [], made: Made[] = [], all: Block[] = [], put = (t: string) => { words += t; show(id, (x) => ({ ...x, words })); };
   if (words) put("");
   const finish = (ok: Say): Say => {

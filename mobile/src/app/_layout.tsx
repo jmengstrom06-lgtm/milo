@@ -17,11 +17,12 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 /** Where they belong: a new person at the first page, someone with something to share in a new chat. */
 function Way() {
-  const { state } = core.account.use(), shared = core.shared.use(), at = usePathname(), router = useRouter();
+  const { state } = core.account.use(), demo = core.demo?.use(), shared = core.shared.use(), at = usePathname(), router = useRouter();
   useEffect(() => {
-    if (state === "none" && at !== "/first" && at !== "/signin" && at !== "/privacy") router.replace("/first");
+    if (demo && (at === "/first" || at === "/signin")) router.replace("/"); // (the reviewer's email restarted the app on the page it was typed on)
+    else if (state === "none" && at !== "/first" && at !== "/signin" && at !== "/privacy") router.replace("/first");
     else if (state !== "none" && shared && at !== "/shared" && at !== "/first") router.push("/shared");
-  }, [state, shared, at, router]);
+  }, [state, demo, shared, at, router]);
   return null;
 }
 /** Something broke in a screen: say so, with a way on. What they have is on the phone and on their account. */

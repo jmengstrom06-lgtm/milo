@@ -72,6 +72,20 @@ describe.runIf(!!pgBin())("the Mac and the student's iPhone", () => {
     expect(await pg.sql("select count(*) from public.mac_links l full join public.mac_jobs j on true where coalesce(l::text, '') || coalesce(j::text, '') like '%" + p.l.secret + "%'")).toBe("0");
   }, 30_000);
 
+  it("ended on the account after Aevos was closed in the middle of it: never said to have been stopped before it started", async () => {
+    const m = mac(), p = await phone(m), j = await p.send("Read chapter 3");
+    await m.link.tick();
+    expect(m.started).toHaveLength(1);
+    m.again(); // (closed, and opened again)
+    await as()(`mac_jobs?id=eq.${j}&select=rev`, { method: "PATCH", body: { state: "stopped" }, prefer: "return=representation" });
+    await m.link.tick();
+    expect(await p.see(j)).toMatchObject({ state: "stopped", end: CUT });
+    const k = await p.send("Read chapter 4");
+    await as()(`mac_jobs?id=eq.${k}&select=rev`, { method: "PATCH", body: { state: "stopped" }, prefer: "return=representation" });
+    await m.link.tick();
+    expect((await p.see(k)).end).toBe("Stopped before I started.");
+  });
+
   it("one at a time; Stop is Stop, also before it started", async () => {
     const m = mac(), p = await phone(m), one = await p.send("first"), two = await p.send("second"), three = await p.send("third");
     await p.stop(three);

@@ -421,9 +421,29 @@ export async function accessToken(): Promise<string | null> {
   if (!session && !(await ensureAccount())) return null;
   if (!session || leaving) return null;
   if (session.expires_at - 60 > Date.now() / 1000) return session.access_token;
-  const was: Session = session;
+  return renewOnce(session);
+}
+function renewOnce(was: Session): Promise<string | null> {
   if (renewing?.of !== was) renewing = { of: was, done: renew(was).finally(() => (renewing = null)) };
   return renewing.done;
+}
+let refusals: number[] = []; // (when a 401 made him renew: twice in 5 minutes at most, or a server that says no to everything would be asked for ever)
+/** The server said 401 to a pass whose hour isn't over (signed out everywhere, or the account is deleted). That isn't "no internet": the
+ *  pass is renewed once, and when that is refused too they are asked to sign in again. The new pass, or null. */
+export async function passRefused(pass: string): Promise<string | null> {
+  if (!session || leaving) return null;
+  if (session.access_token !== pass) return session.access_token; // (renewed meanwhile)
+  if (renewing?.of !== session) {
+    refusals = refusals.filter((t) => Date.now() - t < 5 * 60e3);
+    if (refusals.length >= 2) return null; // (new ones, and still no: it isn't the pass)
+    refusals.push(Date.now());
+  }
+  return renewOnce(session).catch(() => null);
+}
+/** One request with their pass, and once more with a new one after a 401. */
+async function withPass(token: string, ask1: (token: string) => Promise<Response>): Promise<Response> {
+  const res = await ask1(token), next = res.status === 401 ? await passRefused(token) : null;
+  return next ? ask1(next) : res;
 }
 /** One at a time: a pass can be renewed only once, and everyone who asks waits for that one. */
 let renewing: { of: Session; done: Promise<string | null> } | null = null;
@@ -458,12 +478,13 @@ export async function backend(route: string, init: { body: BodyInit; contentType
   const token = await accessToken();
   if (!token) return null;
   const who = userId();
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
+  const res = await withPass(token, (pass) => fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
     method: "POST",
     signal: init.signal ?? AbortSignal.timeout(60_000), // (a server that never answers is never waited on for good)
-    headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json", "x-milo-month": "1" }, // (this app knows a month_limit)
+    headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json", "x-milo-month": "1" }, // (this app knows a month_limit)
     body: init.body,
-  });
+  }));
+  if (res.status === 401 && !session) return null; // (their sign-in is over: noPassText says so)
   noteMonth(who, res.headers?.get("x-milo-month"));
   return res;
 }
@@ -472,12 +493,12 @@ export async function backend(route: string, init: { body: BodyInit; contentType
 export async function googleBackend(route: "config" | "token" | "refresh", body?: unknown): Promise<{ status: number; data: any } | null> {
   const token = await accessToken();
   if (!token) return null;
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/milo-google/${route}`, {
+  const res = await withPass(token, (pass) => fetch(`${SUPABASE_URL}/functions/v1/milo-google/${route}`, {
     method: body === undefined ? "GET" : "POST",
     signal: AbortSignal.timeout(20_000),
-    headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" },
+    headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch(() => null);
+  })).catch(() => null);
   if (!res) return null;
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
@@ -492,17 +513,17 @@ export const roomAgain = () => void (full = false);
 export async function rest(pathAndQuery: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<any> {
   const token = await accessToken();
   if (!token) return null;
-  const res = await ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+  const res = await withPass(token, (pass) => ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
     method: init.method ?? "GET",
     signal: AbortSignal.timeout(30_000),
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${pass}`,
       apikey: SUPABASE_ANON,
       "content-type": "application/json",
       ...(init.prefer ? { Prefer: init.prefer } : {}),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
+  }));
   if (!res.ok) {
     if (res.status === 413) noteFull(413, await res.json().catch(() => null));
     bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
@@ -518,12 +539,12 @@ export async function storageAs(pathname: string, init: { method: "GET" | "POST"
   if (!token) return { status: session ? 0 : 401, body: Buffer.alloc(0) };
   try {
     const raw = Buffer.isBuffer(init.body);
-    const res = await fetch(`${SUPABASE_URL}/storage/v1/${pathname}`, {
+    const res = await withPass(token, (pass) => fetch(`${SUPABASE_URL}/storage/v1/${pathname}`, {
       method: init.method,
       signal: AbortSignal.timeout(5 * 60_000),
-      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, ...(init.body ? { "content-type": raw ? init.type ?? "application/octet-stream" : "application/json" } : {}), ...(raw ? { "cache-control": "no-store" } : {}) }, // (never kept on the way: a deleted file is gone at once)
+      headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, ...(init.body ? { "content-type": raw ? init.type ?? "application/octet-stream" : "application/json" } : {}), ...(raw ? { "cache-control": "no-store" } : {}) }, // (never kept on the way: a deleted file is gone at once)
       body: init.body === undefined ? undefined : raw ? new Uint8Array(init.body as Buffer) : JSON.stringify(init.body),
-    });
+    }));
     return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
   } catch {
     return { status: 0, body: Buffer.alloc(0) };
@@ -535,12 +556,12 @@ export async function restAs(pathAndQuery: string, init: { method?: string; body
   const token = await accessToken().catch(() => null);
   if (!token) return { status: session ? 0 : 401, data: null };
   try {
-    const res = await ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
+    const res = await withPass(token, (pass) => ask(`${SUPABASE_URL}/rest/v1/${pathAndQuery}`, {
       method: init.method ?? "GET",
       signal: AbortSignal.timeout(15_000),
-      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json", ...(init.prefer ? { Prefer: init.prefer } : {}) },
+      headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, "content-type": "application/json", ...(init.prefer ? { Prefer: init.prefer } : {}) },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    });
+    }));
     const text = await res.text();
     let data: unknown = null;
     try {

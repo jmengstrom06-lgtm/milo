@@ -131,12 +131,21 @@ export async function guest(): Promise<Say> {
   look();
   return ok ? { ok: true } : { ok: false, text: noPassText() };
 }
+/** A Keychain that keeps nothing, and another student's things here: a sign-in as someone else needs a restart, and would be lost in it. */
+const cantSwitch = (email: string): Say | null => {
+  const o = ownerIn("/data");
+  return o && !o.guest && email.trim().toLowerCase() !== (keys.get("email") ?? "").toLowerCase() && !secrets.works() ? { ok: false, text: "Your iPhone isn't letting me keep a sign-in right now. Unlock your iPhone and try again." } : null;
+};
 export async function send(email: string): Promise<Say> {
+  const no = cantSwitch(email);
+  if (no) return no;
   const r = await sendCode(email), w = signInWaits();
   if (r.ok && w) secrets.set("signin", JSON.stringify(w)); // (the app may be closed while they look for the email)
   return r.ok ? { ok: true } : { ok: false, text: r.text };
 }
 export async function verify(email: string, code: string): Promise<Say> {
+  const no = cantSwitch(email);
+  if (no) return no;
   const r = await verifyCode(email, code);
   look();
   return r.ok ? { ok: true } : { ok: false, text: r.text };

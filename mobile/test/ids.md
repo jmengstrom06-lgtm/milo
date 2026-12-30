@@ -67,6 +67,10 @@ Questions with two buttons are `<name>-yes` and `<name>-no`; one with words has 
 - `week-mac`
 - `week-none`
 
+## app/+not-found.tsx
+- `nowhere`
+- `nowhere-home`
+
 ## app/_layout.tsx
 - `broke`
 - `broke-again`

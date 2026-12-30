@@ -42,6 +42,8 @@ export const secrets = {
   cut: (k: string): void => put(k, null),
   /** The Keychain didn't let it be read: nobody knows if it is there. */
   unread: (k: string): boolean => (secrets.get(k), unread.has(k)),
+  /** Does it keep things right now? */
+  works(): boolean { try { write("try", "1"); return read("try") === "1"; } catch { return false; } },
   /** Something isn't written down yet, or couldn't be read. */
   behind: (): boolean => waits.size > 0 || unread.size > 0,
   /** Try all of it once more. True: nothing is behind now. */

@@ -134,7 +134,7 @@ export function makePhoneLink(d: PhoneDeps) {
   async function waiting(l: Link, jobs: JobRow[]) {
     for (const r of jobs) {
       if (job?.row.id === r.id) continue;
-      if (OVER.has(r.state)) { await tell(l, r, bare("stopped", NO_WORDS.stopped)); continue; } // (stopped on the phone before he saw it)
+      if (OVER.has(r.state)) { await tell(l, r, bare("stopped", Object.prototype.hasOwnProperty.call(mine()?.log.ids ?? {}, r.id) ? CUT : NO_WORDS.stopped)); continue; } // (stopped on the phone before he saw it; or in the middle, and Aevos was closed since)
       if (saidN(l, r) === null) { log("job_no", { why: "not_his_word" }); await patch(`mac_jobs?id=eq.${r.id}&select=rev`, { state: "refused" }); continue; }
       const g = mine()?.log ?? emptyLog(), may = mayStart(l, r, g, d.now(), !!job);
       if (may.do === "wait") continue;

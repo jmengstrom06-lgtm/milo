@@ -1,4 +1,4 @@
-// The way in for Apple's reviewer, who gets no email and has no Mac: this address on the sign-in page, with any code, shows the made-up
+// The way in for Apple's reviewer, who gets no email and has no Mac: this address on the sign-in page, with any 6 numbers, shows the made-up
 // student (demo.ts) on this phone until they leave. Nothing is asked of a server and nothing goes to the AI: the real engine isn't even
 // started. What was on the phone before stays as it is, unseen, and is there again after.
 import { disk } from "../mac/disk";

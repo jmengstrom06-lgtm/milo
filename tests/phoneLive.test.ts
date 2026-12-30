@@ -12,11 +12,12 @@ let pg: Pg | null = null, server: http.Server | null = null;
 afterEach(() => { server?.closeAllConnections(); server?.close(); pg?.stop(); (pg = null), (server = null); });
 
 /** `students`: someone runs the SQL while it waits. */
-async function supabase(o: { phone: boolean; students?: boolean; leaky?: string }) {
+async function supabase(o: { phone: boolean; students?: boolean; leaky?: string; /** the two extra lines of SQL weren't run */ bare?: true }) {
   pg = await startSync(true, o.phone);
   const db = pg, blobs = new Map<string, Buffer>(), via = new Map<string, string>(), gone = new Set<string>(), ai: string[] = [], names = ["a", "b", "c"];
   await db.sql("update auth.users set is_anonymous = true");
-  if (o.leaky) await db.sql(o.leaky);
+  let aged = false;
+  if (o.leaky && o.leaky !== "young") await db.sql(o.leaky);
   server = http.createServer(async (req, res) => {
     const parts: Buffer[] = [];
     for await (const x of req) parts.push(x as Buffer);
@@ -27,7 +28,7 @@ async function supabase(o: { phone: boolean; students?: boolean; leaky?: string 
       if (p === "/auth/v1/signup") {
         const n = names.shift()!;
         via.set(n, json().data.via);
-        if (o.students && json().data.via === "milo-phone-full") setTimeout(() => void db.sql(`update auth.users set is_anonymous = false where id = '${id(n)}'`), 300);
+        if (o.students && json().data.via === "milo-phone-full") setTimeout(() => void db.sql(`update auth.users set is_anonymous = false where id = '${id(n)}'; ${o.bare ? "" : `insert into public.usage (user_id, kind, amount) values ('${id(n)}', 'tts', 1); insert into public.spend_months (user_id, month, spent_micros) values ('${id(n)}', date_trunc('month', now())::date, 1) on conflict do nothing;`}`), 300);
         return send(200, { access_token: `pass-${n}`, refresh_token: "r", expires_in: 3600, user: { id: id(n) } });
       }
       if (p === "/auth/v1/user") return me ? send(200, { id: id(me) }) : send(403, { code: 403, error_code: "user_not_found" });
@@ -46,6 +47,8 @@ async function supabase(o: { phone: boolean; students?: boolean; leaky?: string 
       if (p.startsWith("/functions/v1/milo/")) return p.endsWith("/usage") ? send(200, { usage: [] }) : (ai.push(p), send(500, {}));
       if (p.startsWith("/rest/v1/")) {
         const body = raw.length ? json() : undefined, r = await restOn(db, () => who)(p.slice(9) + u.search, { method, body: method === "POST" && !p.includes("/rpc/") && !Array.isArray(body) ? [body] : body, prefer: String(req.headers.prefer ?? "") });
+        // (five minutes go by: the first code of the other student gets old)
+        if (method === "POST" && p.endsWith("/mac_links") && who === "c" && !aged) (aged = true), await db.sql(`update public.mac_links set created_at = now() - interval '${o.leaky === "young" ? 1 : 6} minutes' where user_id = '${id("c")}'`);
         const text = JSON.stringify(r.data ?? "");
         return send(/does not exist/.test(text) && r.status === 400 ? 404 : r.status, r.data);
       }
@@ -62,7 +65,7 @@ async function supabase(o: { phone: boolean; students?: boolean; leaky?: string 
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, ai, left: () => db.sql("select count(*) from auth.users"), db };
 }
 const tool = (env: Record<string, string>) => new Promise<{ code: number | null; out: string }>((done) => {
-  const { VITEST: _v, NODE_ENV: _n, ...rest } = process.env, c = spawn(process.execPath, [path.join(__dirname, "../tools/phone-live.mjs")], { env: { ...rest, MILO_SUPABASE_ANON: "anon", MILO_SUPABASE_TEST_REF: "127", ...env } });
+  const { VITEST: _v, NODE_ENV: _n, ...rest } = process.env, c = spawn(process.execPath, [path.join(__dirname, "../tools/phone-live.mjs")], { env: { ...rest, PHONE_LIVE_CODE_MS: "1", MILO_SUPABASE_ANON: "anon", MILO_SUPABASE_TEST_REF: "127", ...env } });
   let out = "";
   c.stdout.on("data", (d) => (out += d)), c.stderr.on("data", (d) => (out += d));
   c.on("close", (code) => done({ code, out }));
@@ -77,6 +80,16 @@ describe.runIf(!!pgBin())("the check of the phone on the test server", () => {
     expect(s.ai).toEqual([]);
     if (process.env.PHONE_LIVE_SHOW) console.log(r.out);
     expect(await s.left()).toBe("0");
+    expect(r.out.match(/NOT CHECKED/g)).toHaveLength(1);
+  }, 240_000);
+  it("an old table that keeps a student from being deleted, and a code that never gets old: it notices both", async () => {
+    const s = await supabase({ phone: true, students: true, leaky: "do $$ declare c text; begin select conname into c from pg_constraint where conrelid = 'public.usage'::regclass and contype = 'f'; execute format('alter table public.usage drop constraint %I, add constraint %I foreign key (user_id) references auth.users (id)', c, c); end $$;" }), r = await tool({ MILO_SUPABASE_URL: s.url });
+    expect(r.out).toMatch(/FAIL Delete my account, with files there, says it is done/);
+    expect(r.code).toBe(1);
+    server!.closeAllConnections(), server!.close(), pg!.stop();
+    const y = await supabase({ phone: true, students: true, bare: true, leaky: "young" }), q = await tool({ MILO_SUPABASE_URL: y.url });
+    expect(q.out).toMatch(/FAIL a code nobody used for 5 minutes is refused/);
+    expect(q.out).toMatch(/NOT CHECKED: deleting an account with rows in usage/);
   }, 240_000);
   it("the migration isn't there: it says so plainly, and that is no pass", async () => {
     const s = await supabase({ phone: false }), r = await tool({ MILO_SUPABASE_URL: s.url });
@@ -87,7 +100,7 @@ describe.runIf(!!pgBin())("the check of the phone on the test server", () => {
   it("nobody made them students: it says so, and takes its accounts away again", async () => {
     const s = await supabase({ phone: true }), r = await tool({ MILO_SUPABASE_URL: s.url, PHONE_LIVE_WAIT_MS: "1000" });
     expect(r.out).toMatch(/PHONE SKIPPED/);
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(2); // (never green: nothing was proved)
     expect(await s.left()).toBe("0");
   }, 120_000);
   it("it notices when a rule is gone", async () => {

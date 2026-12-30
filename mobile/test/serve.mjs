@@ -74,6 +74,8 @@ export async function serve(o = {}) {
   const session = (u) => { const a = randomUUID(), r = randomUUID(); tokens.set(a, u.id); refresh.set(r, u.id); return { access_token: a, refresh_token: r, expires_in: o.expires ?? 3600, token_type: "bearer", user: u }; };
   S.userOf = userOf;
   S.expire = (email) => { const u = userOf(email); for (const m of [tokens, refresh]) for (const [k, id] of m) if (id === u.id) m.delete(k); };
+  /** their passes stop working, but can be renewed */
+  S.dropPasses = (email) => { const u = userOf(email); for (const [k, id] of tokens) if (id === u.id) tokens.delete(k); };
   S.click = (email) => { const p = otps.get(email.toLowerCase()); if (!p) return false; const code = randomUUID(); pairs.set(p.pair, { code, email: email.toLowerCase(), challenge: p.challenge }); return true; };
   const of = (table) => (table === "sync_items" ? [...rows.values()] : table === "mac_links" ? links : table === "mac_jobs" ? jobs : table === "memories" ? memories : null);
 
