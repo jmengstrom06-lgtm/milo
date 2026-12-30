@@ -1,28 +1,52 @@
-// Files a student added to a chat with Milo in Home. The words (and a small picture of each photo) are kept on this Mac so
-// the next question can use them too, and go when the chat does. They leave the Mac only inside a question to Milo.
+// Files a student added to a chat with Milo in Home. The file itself, its words and a small picture of each photo are kept on
+// this Mac so the next question can use them too, and go when the chat does. They leave the Mac inside a question to Milo, and
+// (with an email) to the student's own account, so the chat has them on every device (chatFileSync.ts).
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import type { Part } from "./fileWords";
 
-export type KeptFile = { id: string; title: string; kind: string; parts: Part[]; /** pictures of it, as small JPEGs */ pics: string[]; at: number };
+export type KeptFile = { id: string; title: string; kind: string; parts: Part[]; /** pictures of it, as small JPEGs */ pics: string[]; at: number; /** what kind of file the original is ("pdf"). None: only the words were kept (added before Dec 30 2026, or over 20 MB) */ ext?: string };
+/** The kinds of file that are kept as what they are; anything else they can add is words, and kept as those. The type each has in the account. */
+export const TYPES: Record<string, string> = {
+  pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", rtf: "application/rtf", odt: "application/vnd.oasis.opendocument.text",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", csv: "text/csv", txt: "text/plain", md: "text/plain",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp",
+};
+const known = (ext: string) => Object.prototype.hasOwnProperty.call(TYPES, ext);
+export const isFileId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
 const ID = /^[0-9a-f-]{36}$/, PIC = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const TEXT_MAX = 120_000, PICS_MAX = 12, RAW_MAX = 20 * 1024 * 1024;
+const ENDS = ["json", "docx", "sheet", "orig"];
 
 export function chatFiles(dir: () => string) {
-  const at = (id: string) => path.join(dir(), `${id}.json`);
+  const at = (id: string) => path.join(dir(), `${id}.json`), openAt = (id: string) => path.join(dir(), "open", id);
+  const read = (id: string, end: string): Buffer | null => {
+    try {
+      return fs.readFileSync(path.join(dir(), `${id}.${end}`));
+    } catch {
+      return null;
+    }
+  };
+  /** Where the original is kept: Word files and spreadsheets have a name of their own, they can be changed as what they are. */
+  const zip = (b: Buffer) => b.length > 1 && b.readUInt16BE(0) === 0x504b;
+  const endOf = (kind: string, ext: string | undefined, raw: Buffer) => (kind === "sheet" ? "sheet" : ext === "docx" && zip(raw) ? "docx" : "orig");
+  const write = (f: string, b: string | Buffer) => {
+    fs.writeFileSync(`${f}.tmp`, b, { mode: 0o600 });
+    fs.renameSync(`${f}.tmp`, f); // (never half of one)
+  };
   return {
-    put(f: { title: unknown; kind: unknown; parts: unknown; pics: unknown; /** a Word file or a spreadsheet itself, so it can be changed as what it is */ raw?: Buffer | null }): string | null {
+    put(f: { title: unknown; kind: unknown; parts: unknown; pics: unknown; /** the file itself, and what it was called */ raw?: Buffer | null; name?: unknown }): string | null {
       const parts = (Array.isArray(f.parts) ? f.parts : []).flatMap((p) => (typeof p?.text === "string" ? [{ label: String(p.label ?? "").slice(0, 80), text: p.text.slice(0, 60_000) }] : [])).slice(0, 600);
       const pics = (Array.isArray(f.pics) ? f.pics : []).filter((p): p is string => typeof p === "string" && p.length < 2_000_000 && PIC.test(p)).slice(0, PICS_MAX);
       if (!parts.length && !pics.length) return null;
-      const id = randomUUID(), kept: KeptFile = { id, title: String(f.title ?? "").slice(0, 200) || "A file", kind: String(f.kind ?? "").slice(0, 20), parts, pics, at: Date.now() };
+      const raw = f.raw && f.raw.length && f.raw.length <= RAW_MAX ? f.raw : null, end = /\.([a-z0-9]{1,5})$/i.exec(String(f.name ?? ""))?.[1].toLowerCase() ?? "";
+      const id = randomUUID(), kept: KeptFile = { id, title: String(f.title ?? "").slice(0, 200) || "A file", kind: String(f.kind ?? "").slice(0, 20), parts, pics, at: Date.now(), ...(raw ? { ext: known(end) ? end : zip(raw) && f.kind === "word" && !end ? "docx" : zip(raw) && f.kind === "sheet" ? "xlsx" : "txt" } : {}) };
       try {
         fs.mkdirSync(dir(), { recursive: true });
-        fs.writeFileSync(at(id), JSON.stringify(kept), { mode: 0o600 });
-        const sheet = kept.kind === "sheet";
-        if (f.raw && f.raw.length > 1 && f.raw.length <= RAW_MAX && (sheet || f.raw.readUInt16BE(0) === 0x504b)) fs.writeFileSync(path.join(dir(), `${id}.${sheet ? "sheet" : "docx"}`), f.raw, { mode: 0o600 });
+        if (raw) write(path.join(dir(), `${id}.${endOf(kept.kind, kept.ext, raw)}`), raw);
+        write(at(id), JSON.stringify(kept));
         return id;
       } catch {
         return bb("file", "keep_failed", {}), null;
@@ -44,8 +68,49 @@ export function chatFiles(dir: () => string) {
         return null;
       }
     },
+    /** The file itself, with what kind it is. Null: only its words are here. */
+    original(id: unknown): { bytes: Buffer; ext: string } | null {
+      const f = this.get(id);
+      if (!f) return null;
+      for (const end of ENDS.slice(1)) {
+        const bytes = read(f.id, end);
+        // (Word files and spreadsheets from before every original was kept)
+        if (bytes) return { bytes, ext: f.ext ?? (end === "docx" ? "docx" : zip(bytes) ? "xlsx" : "csv") };
+      }
+      return null;
+    },
+    /** One that came from the student's account, looked at like any other. False: it isn't one. */
+    bring(id: string, v: unknown): boolean {
+      const o = v as Partial<KeptFile> | null;
+      if (!ID.test(id) || !o || typeof o !== "object") return false;
+      const parts = (Array.isArray(o.parts) ? o.parts : []).flatMap((p) => (typeof p?.text === "string" ? [{ label: String(p.label ?? "").slice(0, 80), text: p.text.slice(0, 60_000) }] : [])).slice(0, 600);
+      const pics = (Array.isArray(o.pics) ? o.pics : []).filter((p): p is string => typeof p === "string" && p.length < 2_000_000 && PIC.test(p)).slice(0, PICS_MAX);
+      const kept: KeptFile = { id, title: String(o.title ?? "").slice(0, 200) || "A file", kind: String(o.kind ?? "").slice(0, 20), parts, pics, at: Number(o.at) || Date.now(), ...(typeof o.ext === "string" && known(o.ext) ? { ext: o.ext } : {}) };
+      fs.mkdirSync(dir(), { recursive: true });
+      write(at(id), JSON.stringify(kept));
+      return true;
+    },
+    bringOriginal(id: string, bytes: Buffer): boolean {
+      const f = this.get(id);
+      if (!f || !bytes.length || bytes.length > RAW_MAX) return false;
+      write(path.join(dir(), `${id}.${endOf(f.kind, f.ext, bytes)}`), bytes);
+      return true;
+    },
+    /** A copy to open, under its own name: what they do to it changes nothing here. Null: only its words are here. */
+    copyToOpen(id: string): string | null {
+      const f = this.get(id), o = this.original(id);
+      if (!f || !o) return null;
+      const name = f.title.replace(/[/\\:\u0000-\u001f]/g, " ").replace(/^\.+/, "").trim().slice(0, 100) || "File", to = path.join(openAt(id), name.toLowerCase().endsWith(`.${o.ext}`) ? name : `${name}.${o.ext}`);
+      fs.rmSync(openAt(id), { recursive: true, force: true });
+      fs.mkdirSync(openAt(id), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(to, o.bytes, { mode: 0o600 });
+      return to;
+    },
     drop(ids: unknown): void {
-      for (const id of Array.isArray(ids) ? ids : []) if (typeof id === "string" && ID.test(id)) for (const f of [at(id), path.join(dir(), `${id}.docx`), path.join(dir(), `${id}.sheet`)]) fs.rmSync(f, { force: true });
+      for (const id of Array.isArray(ids) ? ids : []) if (typeof id === "string" && ID.test(id)) {
+        for (const end of ENDS) fs.rmSync(path.join(dir(), `${id}.${end}`), { force: true });
+        fs.rmSync(openAt(id), { recursive: true, force: true });
+      }
     },
   };
 }

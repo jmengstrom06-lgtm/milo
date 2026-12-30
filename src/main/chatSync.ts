@@ -10,7 +10,7 @@
 import { CHAT_ID, chatFrom, FORGOT_ROW, join, rowsOf, stamp, type Chat } from "./chatShape";
 
 /** What the window says: the chats it has (id and stamp), the ones it was asked for or knows changed, and what they deleted. */
-export type ChatAsk = { have: Record<string, string>; chats: Chat[]; gone: string[]; forgot: number; /** the last answer it has taken in */ ack?: number; /** how many chats it keeps at most, and the time of its oldest when it is full (0: there is room) */ most: number; oldest: number };
+export type ChatAsk = { have: Record<string, string>; chats: Chat[]; gone: string[]; forgot: number; /** the last answer it has taken in */ ack?: number; /** how many chats it keeps at most, and the time of its oldest when it is full (0: there is room) */ most: number; oldest: number; /** the files its chats use */ files: string[] };
 export type ChatSay = {
   /** guest: no email yet, so nothing is sent. old: the server doesn't keep chats yet. off: no connection just now */
   state: "ok" | "guest" | "old" | "off";
@@ -23,6 +23,8 @@ export type ChatSay = {
   more: boolean;
   forgot: number;
   ack: number;
+  /** no room in the account for more files */
+  full?: true;
 };
 type Seen = { rev: number; gone?: 1; /** a piece of a long chat: the messages in it */ ids?: string[] };
 export type ChatState = { v: 1; uid: string; cursor: string; forgot: number; rows: Record<string, Seen>; sent: Record<string, string> };
@@ -254,5 +256,5 @@ export function makeChatSync(d: ChatDeps) {
 export function askFrom(v: unknown): ChatAsk {
   const o = (v && typeof v === "object" ? v : {}) as Partial<ChatAsk>, n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
   const chats = (Array.isArray(o.chats) ? o.chats : []).filter((c) => c && typeof c.id === "string" && typeof c.title === "string" && Array.isArray(c.messages) && Number.isFinite(c.at));
-  return { have: o.have && typeof o.have === "object" ? o.have : {}, chats, gone: (Array.isArray(o.gone) ? o.gone : []).filter((x) => typeof x === "string"), forgot: n(o.forgot), ...(o.ack ? { ack: n(o.ack) } : {}), most: n(o.most) || 400, oldest: n(o.oldest) };
+  return { have: o.have && typeof o.have === "object" ? o.have : {}, chats, gone: (Array.isArray(o.gone) ? o.gone : []).filter((x) => typeof x === "string"), forgot: n(o.forgot), ...(o.ack ? { ack: n(o.ack) } : {}), most: n(o.most) || 400, oldest: n(o.oldest), files: (Array.isArray(o.files) ? o.files : []).filter((x) => typeof x === "string") };
 }

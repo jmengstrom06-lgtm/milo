@@ -53,7 +53,7 @@ export function useAttach(M: Milo): Attached {
         p?.close();
         if (!pics.length) return setNote(`${f.title}: ${NO_SCAN}`), null;
       }
-      const r = await M.friends<{ id: string }>({ do: "file_put", title: f.title, kind: f.kind as never, parts: f.parts, pics, ...((f.kind === "word" && /\.docx$/i.test(f.file.name)) || f.kind === "sheet" ? { bytes: await f.file.arrayBuffer().catch(() => undefined) } : {}) }).catch(() => null);
+      const r = await M.friends<{ id: string }>({ do: "file_put", title: f.title, kind: f.kind as never, parts: f.parts, pics, name: f.file.name, bytes: await f.file.arrayBuffer().catch(() => undefined) }).catch(() => null);
       if (!r?.ok && out.length) void M.friends({ do: "file_drop", ids: out.map((x) => x.id) }).catch(() => {});
       if (!r?.ok) return setNote(`${f.title}: ${r?.text ?? "I couldn't keep that file."}`), null;
       out.push({ id: r.id, title: f.title });
@@ -75,16 +75,24 @@ export function useAttach(M: Milo): Attached {
   };
 }
 /** What is attached, and what this chat already uses. */
-export function Tags({ a, using, onDrop }: { a: Attached; using: ChatFile[]; onDrop: (id: string) => void }) {
+export function Tags({ a, using, onDrop, onOpen }: { a: Attached; using: ChatFile[]; onDrop: (id: string) => void; /** open the file itself. Words: why it couldn't be */ onOpen?: (id: string) => Promise<string> }) {
+  const [at, setAt] = useState<{ id: string; say: string; busy?: true } | null>(null);
+  const open = async (id: string) => {
+    if (at?.busy || !onOpen) return;
+    setAt({ id, say: "Getting your file", busy: true });
+    const why = await onOpen(id).catch(() => "Couldn't get your file. Try again.");
+    setAt(why ? { id, say: why } : null);
+  };
   if (!a.list.length && !a.reading && !a.note && !using.length) return null;
   return (
     <div className="bx-files">
       {using.map((f) => (
-        <span key={f.id} data-kept=""><Icon k="file" size={15} /> <b>{f.title}</b><button aria-label={`Stop using ${f.title}`} title="Stop using it in this chat" onClick={() => onDrop(f.id)}><Icon k="x" size={13} /></button></span>
+        <span key={f.id} data-kept=""><Icon k="file" size={15} /> <b role={onOpen ? "button" : undefined} tabIndex={onOpen ? 0 : undefined} title={onOpen ? `Open ${f.title}` : undefined} data-open={onOpen ? "" : undefined} onClick={() => void open(f.id)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), void open(f.id))}>{f.title}</b><button aria-label={`Stop using ${f.title}`} title="Stop using it in this chat" onClick={() => onDrop(f.id)}><Icon k="x" size={13} /></button></span>
       ))}
       {a.list.map((f) => (
         <span key={f.key}>{f.pic ? <img src={f.pic.src} alt="" /> : <Icon k="file" size={15} />} <b>{f.title}</b><button aria-label={`Take out ${f.title}`} onClick={() => a.remove(f.key)}><Icon k="x" size={13} /></button></span>
       ))}
+      {at && using.some((f) => f.id === at.id) && (at.busy ? <em role="status">{at.say}</em> : <p role="alert">{at.say}</p>)}
       {a.reading > 0 && <em role="status">{a.reading > 1 ? `Reading ${a.reading} files` : "Reading it"}</em>}
       {a.note && <p role="alert">{a.note}</p>}
     </div>

@@ -40,7 +40,7 @@ export function restOn(pg: Pg, who: () => string | null) {
     const u = new URL(`http://x/${p}`), t = u.pathname.slice(1), get = (k: string) => u.searchParams.get(k), rows = (init.prefer ?? "").includes("representation");
     const where = [...u.searchParams].flatMap(([k, v]) => (["select", "order", "limit", "on_conflict"].includes(k) ? [] : k === "or" ? [tree(`or${v}`)] : [cond(k, v.slice(0, v.indexOf(".")), v.slice(v.indexOf(".") + 1))])).join(" and ") || "true";
     let sql: string;
-    if (t.startsWith("rpc/")) sql = `select coalesce(to_json(x), 'null'::json) from (select public.${t.slice(4)}(${Object.entries((init.body ?? {}) as object).map(([k, v]) => `${k} => ${Array.isArray(v) ? `array[${v.map(lit).join(",")}]::text[]` : lit(v)}`).join(", ")}) as x) s`;
+    if (t.startsWith("rpc/")) sql = `select coalesce(to_json(x), 'null'::json) from (select public.${t.slice(4)}(${Object.entries((init.body ?? {}) as object).map(([k, v]) => `${k} => ${Array.isArray(v) ? lit(`{${v.join(",")}}`) : lit(v)}`).join(", ")}) as x) s`;
     else if (init.method === "POST") {
       const l = init.body as Record<string, unknown>[], cols = Object.keys(l[0]);
       sql = `with d as (insert into public.${t} (${cols}) select ${cols} from json_populate_recordset(null::public.${t}, ${lit(l)}) on conflict (${get("on_conflict")}) do ${init.prefer?.includes("ignore") ? "nothing" : `update set ${cols.map((c) => `${c} = excluded.${c}`)}`} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
@@ -132,8 +132,41 @@ export function device(pg: Pg, student: string, o: { clock?: number; most?: numb
     chat: (cid: string) => d.list.find((c) => c.id === cid),
   });
 }
+/** What Supabase Storage gives a project: its two tables, and who may do what with them until a rule says so. */
+const STORAGE = `create schema storage; grant usage on schema storage to anon, authenticated, service_role;
+create table storage.buckets (id text primary key, name text, public boolean default false, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text, owner_id text, metadata jsonb, created_at timestamptz default now(), unique (bucket_id, name));
+alter table storage.objects enable row level security; alter table storage.buckets enable row level security;
+grant all on storage.objects, storage.buckets to anon, authenticated, service_role;`;
+/** The Storage API over it: every request asks the database as the student first, then keeps or gives the bytes. */
+export function storeOn(pg: Pg, who: () => string | null, blobs: Map<string, Buffer>) {
+  const no = (code: number, message: string) => ({ status: code >= 500 ? code : 400, body: Buffer.from(JSON.stringify({ statusCode: String(code), message })) });
+  return async (p: string, init: { method: string; body?: Buffer | object; type?: string; over?: boolean }): Promise<{ status: number; body: Buffer }> => {
+    const n = who(), as = <T,>(q: string) => pg.asUser(n ?? "a", `with d as (${q}) select coalesce(json_agg(d), '[]') from d`, n ? "authenticated" : "anon").then((x) => JSON.parse(x) as T[]);
+    if (init.method === "DELETE") {
+      const gone = await as<{ name: string }>(`delete from storage.objects where bucket_id = ${lit(p.split("/")[1])} and name in (${(init.body as { prefixes: string[] }).prefixes.map(lit)}) returning name`);
+      for (const g of gone) blobs.delete(g.name);
+      return { status: 200, body: Buffer.from(JSON.stringify(gone)) };
+    }
+    const m = /^object\/(?:authenticated\/)?([^/]+)\/(.+)$/.exec(p)!, name = decodeURIComponent(m[2]);
+    if (init.method === "GET") return (await as(`select name from storage.objects where bucket_id = ${lit(m[1])} and name = ${lit(name)}`)).length && blobs.has(name) ? { status: 200, body: blobs.get(name)! } : no(404, "Object not found");
+    const b = init.body as Buffer, [k] = JSON.parse(await pg.sql(`select coalesce(json_agg(b), '[]') from storage.buckets b where id = ${lit(m[1])}`)) as { file_size_limit: number; allowed_mime_types: string[] }[];
+    if (!k) return no(404, "Bucket not found");
+    if (!k.allowed_mime_types.includes(init.type ?? "")) return no(415, "mime type not supported");
+    if (b.length > k.file_size_limit) return no(413, "too large");
+    try {
+      await as(`insert into storage.objects (bucket_id, name, owner_id) values (${lit(m[1])}, ${lit(name)}, ${lit(id(n ?? "a"))})${init.over ? " on conflict (bucket_id, name) do update set owner_id = excluded.owner_id" : ""} returning name`);
+    } catch (e) {
+      return /duplicate key/.test((e as Error).message) ? no(409, "Duplicate") : no(403, "row-level security");
+    }
+    blobs.set(name, b);
+    await pg.sql(`update storage.objects set metadata = ${lit({ size: b.length, mimetype: init.type })} where bucket_id = ${lit(m[1])} and name = ${lit(name)}`);
+    return { status: 200, body: Buffer.from("{}") };
+  };
+}
 export async function startSync(migrate = true): Promise<Pg> {
   const pg = startSpend();
+  await pg.sql(STORAGE);
   if (migrate) await pg.sql(fs.readFileSync(MIGRATION, "utf8"));
   return pg;
 }

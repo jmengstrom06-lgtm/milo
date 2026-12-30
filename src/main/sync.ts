@@ -6,10 +6,12 @@
 import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
 import path from "node:path";
-import { account, mine, onAccountChange, rest, restAs, userId } from "./account";
+import { account, mine, onAccountChange, rest, restAs, storageAs, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
-import { askFrom, makeChatSync } from "./chatSync";
+import { chatFiles } from "./chatFiles";
+import { makeFileSync } from "./chatFileSync";
+import { askFrom, makeChatSync, type ChatAsk, type ChatSay } from "./chatSync";
 import { readSafe, writeSafe } from "./safeFile";
 import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
 
@@ -68,23 +70,34 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
   return got;
 }
 
-/** The student's chats. The window that has them asks (chatSync.ts); what was sent and seen is written down beside them. */
-export const chats = makeChatSync({
-  who: () => {
-    const id = userId();
-    return id && mine() ? { id, guest: account().guest || !account().email } : null;
-  },
-  rest: (p, i) => restAs(p, i),
-  load: () => readSafe(path.join(app.getPath("userData"), "chat-sync.json")),
-  save: (s) => {
+const whoNow = () => {
+  const id = userId();
+  return id && mine() ? { id, guest: account().guest || !account().email } : null;
+};
+/** Written down beside the student's other things. Not written: it is looked at again next time, and nothing is lost. */
+const note = (name: string) => ({
+  load: () => readSafe(path.join(app.getPath("userData"), name)),
+  save: (s: object) => {
     try {
-      writeSafe(path.join(app.getPath("userData"), "chat-sync.json"), JSON.stringify(s));
+      writeSafe(path.join(app.getPath("userData"), name), JSON.stringify(s));
     } catch (e) {
-      bb("sync", "chat_state_failed", { error: (e as Error).message }); // (then it is looked at again next time: nothing is lost)
+      bb("sync", "state_failed", { name, error: (e as Error).message });
     }
   },
-  log: (what, d) => bb("sync", what, d),
 });
+/** The files in those chats. */
+export const chatFileStore = chatFiles(() => path.join(app.getPath("userData"), "chat-files"));
+export const chatFileSync = makeFileSync({ who: whoNow, rest: (p, i) => restAs(p, i), store: (p, i) => storageAs(p, i), files: chatFileStore, ...note("chat-files-sync.json"), log: (what, d) => bb("sync", what, d) });
+
+/** The student's chats. The window that has them asks (chatSync.ts); what was sent and seen is written down beside them. */
+export const chats = makeChatSync({ who: whoNow, rest: (p, i) => restAs(p, i), ...note("chat-sync.json"), log: (what, d) => bb("sync", what, d) });
+
+/** Their chats first; then, in the background, the files in them. */
+async function syncChats(a: ChatAsk): Promise<ChatSay> {
+  const r = await chats.exchange(a);
+  if (r.state === "ok" && !r.want.length && !r.down.length && !r.more) void chatFileSync.look(a.files); // (the window and the account have the same chats now)
+  return { ...r, ...(chatFileSync.isFull() ? { full: true as const } : {}) };
+}
 
 let win: BrowserWindow | null = null;
 let home: () => BrowserWindow | null = () => null;
@@ -145,6 +158,6 @@ export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | nu
   setInterval(() => void syncNow("every_5_min"), 5 * 60e3);
   // the window's own kinds (game plans) go through the same exchange
   ipcMain.handle("milo:sync-exchange", (_e, kind: Kind | "chat", rows: SyncRow[]) =>
-    kind === "chat" ? chats.exchange(askFrom(rows)) : kind === "gameplan" && Array.isArray(rows) ? exchange(kind, rows.slice(0, 200)) : null
+    kind === "chat" ? syncChats(askFrom(rows)) : kind === "gameplan" && Array.isArray(rows) ? exchange(kind, rows.slice(0, 200)) : null
   );
 }

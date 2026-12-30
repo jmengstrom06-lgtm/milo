@@ -533,6 +533,9 @@
 .bx-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px 0; }
 .bx-files span { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; min-height: 34px; padding: 0 5px 0 10px; border-radius: 5px; background: #2b2050; color: #e4d9ff; font-size: 14.5px; }
 .bx-files span[data-kept] { background: #211a30; box-shadow: inset 0 0 0 1px var(--line2); }
+.bx-files b[data-open] { cursor: pointer; }
+.bx-files b[data-open]:hover { text-decoration: underline; }
+.bx-files b[data-open]:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 3px; }
 .bx-files b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bx-files img { width: 26px; height: 26px; margin-left: -4px; object-fit: cover; border-radius: 4px; }
 .hb--base .bx-files button { width: 24px; height: 24px; min-height: 24px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--text2); }

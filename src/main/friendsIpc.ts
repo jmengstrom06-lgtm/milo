@@ -2,7 +2,7 @@
 // the topic and the name the student typed, what they write, and what they put on the table with their own click.
 import fs from "node:fs";
 import path from "node:path";
-import { app, ipcMain } from "electron";
+import { app, ipcMain, shell } from "electron";
 import { log as bb } from "./blackbox";
 import { callClaude, callTool } from "./brain";
 import { builtFor } from "./friendBuild";
@@ -17,7 +17,9 @@ import { isPaused } from "./pause";
 import { makePracticeRoom } from "./practiceRoom";
 import { work } from "./work";
 import { roomPrompt, type RoomHow, type RoomSeen } from "./roomMilo";
-import { chatFiles, filesPrompt } from "./chatFiles";
+import { filesPrompt, isFileId, type KeptFile } from "./chatFiles";
+import { NO_GET, NOT_YET, WORDS_ONLY, type Got } from "./chatFileSync";
+import { chatFileStore as files, chatFileSync } from "./sync";
 import { deckWords, docFromWords, docWords, readDeck, readDoc, undoOnce } from "./docShape";
 import { docxBlocks } from "./docxPatch";
 import { keepRaw, sweepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
@@ -125,7 +127,13 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
   };
   const practice = makePracticeRoom({ milo });
   const own = () => (screens ??= ownScreens({ dir: () => path.join(app.getPath("userData"), "screens"), milo }));
-  const files = chatFiles(() => path.join(app.getPath("userData"), "chat-files"));
+  /** These files, brought here from the student's account when they were added on another device. A Word file or a spreadsheet
+   *  comes with the file itself when it may be changed. `why`: what to say when one can't be had. */
+  const bring = async (v: unknown, change = false): Promise<{ got: KeptFile[]; why: string }> => {
+    const ids = (Array.isArray(v) ? v : []).filter(isFileId).slice(-10), how: Got[] = [];
+    for (const id of ids) how.push(await chatFileSync.get(id).then((r) => (r === "ok" && change && /^(?:word|sheet)$/.test(files.get(id)?.kind ?? "") ? chatFileSync.get(id, true).then((o) => (o === "words" ? "ok" : o)) : r)));
+    return { got: ids.flatMap((id) => files.get(id) ?? []), why: how.includes("off") ? NO_GET : how.includes("missing") ? NOT_YET : "" };
+  };
   /** What Search looks through: every file's words, read from the disk at most every 20 seconds, not at every letter. */
   let looked: { at: number; key: string; l: Parameters<typeof findFiles>[0] } = { at: 0, key: "", l: [] };
   const searchable = (ids: string[]) => {
@@ -161,6 +169,19 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
     }
     if (a.do === "file_drop") return files.drop(a.ids), { ok: true };
     if (a.do === "file_save") return saveMade(text(a.id, 80), text(a.kind, 20), a.as, bytesOf(a.bytes));
+    // the files of a chat: are they all here, and bring the ones that aren't
+    if (a.do === "file_here") return { ok: true, away: (Array.isArray(a.ids) ? a.ids : []).filter((id) => isFileId(id) && !files.get(id)) };
+    if (a.do === "file_get") {
+      const { why } = await bring(a.ids);
+      return why ? say(why) : { ok: true };
+    }
+    if (a.do === "file_look") {
+      const r = await chatFileSync.get(a.id, true), at = r === "ok" ? files.copyToOpen(String(a.id)) : null;
+      if (!at) return say(r === "off" ? NO_GET : r === "missing" ? NOT_YET : WORDS_ONLY);
+      const bad = await shell.openPath(at);
+      if (bad) shell.showItemInFolder(at);
+      return { ok: true };
+    }
     if (a.do === "file_open") return openSaved(a.id, a.show === true);
     if (a.do === "file_google") return toGoogle(text(a.id, 80), text(a.kind, 20));
     if (a.do === "file_undo") {
@@ -187,7 +208,8 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
         const no = free ? "" : need.held(!change && /study guide|review sheet|cheat|practice/i.test(kind) ? "study" : "write", ...about);
         if (no) return say(no);
       }
-      const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), from = a.from ? listItems({}).find((x) => x.id === a.from) ?? null : null, note = a.from && !from ? allNotes().find((n) => n.id === a.from) ?? null : null;
+      const { got, why } = await bring(a.ids, change), from = a.from ? listItems({}).find((x) => x.id === a.from) ?? null : null, note = a.from && !from ? allNotes().find((n) => n.id === a.from) ?? null : null;
+      if (why && !from && !note) return say(why);
       const who = need.self(), label = change ? "Changing it" : what === "slides" ? "Making slides" : what === "sheet" ? "Building a spreadsheet" : what === "code" ? "Writing code" : "Writing it";
       const talk = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
       const c: MakeCtx = { name: who.name || text(a.name, 80), school: who.school, facts: who.facts, course: text(a.className, 120), files: got, talk, signal: ctl.signal, step: (t) => need.step(label, t), ...(!change && (from || note) ? { from: { title: (from ?? note)!.title, words: from ? wordsOfItem(from) : note!.body } } : !change && text(a.said, 40_000) ? { from: { title: "What Milo just said in the chat", words: text(a.said, 40_000) } } : {}) };
@@ -244,12 +266,13 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       }
     }
     if (a.do === "file_put") {
-      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics, raw: ["word", "sheet"].includes(a.kind as string) ? bytesOf(a.bytes) : null });
+      const id = files.put({ title: a.title, kind: a.kind, parts: a.parts, pics: a.pics, raw: bytesOf(a.bytes), name: a.name });
       return id ? { ok: true, id } : say("I couldn't keep that file on this Mac.");
     }
     if (a.do === "file_ask") {
       if (isPaused()) return no("paused");
-      const got = (Array.isArray(a.ids) ? a.ids : []).slice(0, 10).flatMap((id) => files.get(id) ?? []), question = text(a.text, 20_000);
+      const { got, why } = await bring(a.ids), question = text(a.text, 20_000);
+      if (why) return say(why); // (never an answer about some of them as if it were all)
       if (!got.length) return say("I don't have those files any more. Add them again.");
       const history = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
       const ctl = new AbortController();

@@ -24,9 +24,11 @@ const setGone = (l: string[]) => {
 };
 export const noteGone = (ids: string[]) => ids.length && setGone([...new Set([...goneChats(), ...ids])]);
 
+/** Over the total for files: the chat works as it did. */
+export const ROOM_LINE = "Your account is full, so new files stay on this Mac. Delete old chats with files to make room.";
 /** Settings: where their chats are, as it is right now. */
 export const keptLine = (s: ChatSay["state"]): string =>
-  s === "guest" ? "Sign in to see your chats on every device." : s === "old" ? "Your chats are kept on this Mac." : "Your chats are kept in your account, so they're on every device. Only you can open them. Delete a chat and it's gone everywhere.";
+  s === "guest" ? "Sign in to see your chats on every device." : s === "old" ? "Your chats and files are kept on this Mac." : "Your chats and files are kept in your account, so they're on every device. Only you can open them. Delete a chat and it's gone everywhere.";
 
 export type Driver = { now: () => Promise<void>; changed: () => void; stop: () => void };
 export function chatDriver(o: {
@@ -36,7 +38,7 @@ export function chatDriver(o: {
   room: () => { most: number; oldest: number };
   /** put these in and take those out, write the list down, and then call `done` */
   take: (down: PastChat[], gone: string[], done: () => void) => void;
-  state?: (s: ChatSay["state"]) => void;
+  state?: (s: ChatSay["state"], full: boolean) => void;
   wait?: number;
 }): Driver {
   const stamps = new WeakMap<PastChat, string>();
@@ -45,9 +47,9 @@ export function chatDriver(o: {
   const round = async () => {
     let want: string[] = [], ack = 0;
     for (let i = 0; i < 60 && !off; i++) {
-      const l = o.chats(), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, forgot: forgotAt(), ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
+      const l = o.chats(), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, files: [...new Set(l.flatMap((c) => c.files?.map((f) => f.id) ?? []))], forgot: forgotAt(), ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
       if (!r || off) return;
-      o.state?.(r.state);
+      o.state?.(r.state, !!r.full);
       if (r.forgot > forgotAt()) forgotNow(r.forgot);
       if (r.goneOk.length) setGone(goneChats().filter((id) => !r.goneOk.includes(id)));
       ack = 0;

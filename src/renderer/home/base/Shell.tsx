@@ -356,6 +356,7 @@ export function AskBox(p: {
   files: Attached;
   using: ChatFile[];
   onUnuse: (id: string) => void;
+  onOpenFile: (id: string) => Promise<string>;
   onScreen: () => void;
   onVoice: () => void;
   M: Window["milo"];
@@ -440,7 +441,7 @@ export function AskBox(p: {
   return (
     <section className="bx-box" ref={(el) => void (p.boxRef.current = el)} aria-label={p.deploy ? "Send Milo to do something" : "Message Milo"}>
       <div className="bx-in">
-      {!p.deploy && <Tags a={p.files} using={p.using} onDrop={p.onUnuse} />}
+      {!p.deploy && <Tags a={p.files} using={p.using} onDrop={p.onUnuse} onOpen={p.onOpenFile} />}
       {p.files.input}
       <label htmlFor="bx-ask" className="hb-sr">
         Message Milo

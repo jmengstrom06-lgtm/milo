@@ -22,7 +22,7 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { chatDriver, keptLine, noteGone, type Driver } from "./base/chatDriver";
+import { chatDriver, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
 import { settle, takeIn, tidy } from "../../main/chatShape";
 import type { ChatSay } from "../../main/chatSync";
 import { answersTest, asksTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
@@ -589,7 +589,7 @@ export default function HomeApp() {
       return next;
     });
   // ---- the same chats on every device they sign in on (base/chatDriver.ts, src/main/chatSync.ts) ----
-  const [kept, setKept] = useState<ChatSay["state"] | "">("");
+  const [kept, setKept] = useState<ChatSay["state"] | "">(""), [noRoom, setNoRoom] = useState(false);
   const stay = useRef(false); // something came in from another device while they were reading further up: the page stays where it is
   const driver = useRef<Driver | null>(null);
   useEffect(() => {
@@ -598,7 +598,7 @@ export default function HomeApp() {
       ask: (a) => M.syncExchange("chat", a),
       chats: () => chatsRef.current,
       room: () => ({ most: KEEP, oldest: chatsRef.current.length >= KEEP ? [...chatsRef.current].sort((a, b) => b.at - a.at)[KEEP - 1].at : 0 }),
-      state: setKept,
+      state: (s, full) => (setKept(s), setNoRoom(full)),
       take: (down, gone, done) => {
         const end = endRef.current?.getBoundingClientRect().top, open = chatIdRef.current;
         if (open && down.some((c) => c.id === open) && end !== undefined && end > window.innerHeight + 80) (stay.current = true), window.setTimeout(() => (stay.current = false), 400);
@@ -689,6 +689,15 @@ export default function HomeApp() {
     asking(id, 150_000);
     const step = { text: using.length > 1 ? `Reading ${using.length} files` : `Reading ${using[0].title}`, at: Date.now(), state: "doing" as const, wait: true as const };
     setSteps([step]);
+    // a file added on another device comes here first, and that is said
+    const away = await M.friends<{ away: string[] }>({ do: "file_here", ids: using.map((f) => f.id) }).catch(() => null);
+    if (away?.ok && away.away.length) {
+      const coming = { ...step, text: away.away.length > 1 ? "Getting your files" : "Getting your file" };
+      setSteps((s) => s.map((x) => (x === step ? coming : x)));
+      const got = await M.friends<object>({ do: "file_get", ids: away.away }).catch(() => null);
+      setSteps((s) => s.map((x) => (x === coming ? step : x)));
+      if (!got?.ok) return setSteps((s) => s.filter((x) => x !== step)), appendToChat({ role: "milo", text: got?.text ?? "Couldn't get your file. Try again.", at: Date.now() }, id);
+    }
     const run = -Date.now(); // (he can be stopped for as long as it takes)
     filesOn.current.add(run);
     const r = await M.friends<{ text: string }>({ do: "file_ask", ids: using.map((f) => f.id), text, history: before.filter((m) => m.role !== "work").slice(-16).map((m) => ({ role: m.role, text: m.text })) }).catch(() => null);
@@ -1325,6 +1334,7 @@ export default function HomeApp() {
         files={files}
         using={place === "chat" ? chat?.files ?? [] : []}
         onUnuse={(fid: string) => (editChats((all) => all.map((c) => (c.id === chatId ? { ...c, files: c.files?.filter((f) => f.id !== fid) } : c))), void M.friends({ do: "file_drop", ids: [fid] }))}
+        onOpenFile={(fid: string) => M.friends<{ text?: string }>({ do: "file_look", id: fid }).then((r) => (r.ok ? "" : r.text))}
         onScreen={() => send("Look at my screen and help me with this")}
         onVoice={openVoice}
         M={M}
@@ -1978,7 +1988,7 @@ export default function HomeApp() {
               </div>
             )}
             {base && isOut && !chat?.messages.length && !steps.length && <p className="bx-sub" role="status">{running[0] ? `${running[0].what}, ${running[0].detail}` : "He's working. Each step shows up here."}</p>}
-            {base && !!chat?.files?.length && <p className="bx-using">Using {chat.files.map((f) => f.title).join(", ")}</p>}
+            {base && !!chat?.files?.length && <p className="bx-using">Using {chat.files.map((f) => f.title).join(", ")}{noRoom ? `. ${ROOM_LINE}` : ""}</p>}
             {chat?.messages.map((m, i) =>
               m.role === "user" ? (
                 <div key={m.id ?? i} className="hb-you">
@@ -2529,7 +2539,7 @@ export default function HomeApp() {
               <div className="hb-set">
                 <div>
                   <b>Your chats</b>
-                  <span>{keptLine(kept)}</span>
+                  <span>{noRoom ? `${ROOM_LINE} ` : ""}{keptLine(kept)}</span>
                 </div>
               </div>
             )}

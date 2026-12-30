@@ -457,6 +457,24 @@ export async function rest(pathAndQuery: string, init: { method?: string; body?:
   return text ? JSON.parse(text) : true;
 }
 
+/** The student's own folder in the account's storage (files in their chats). status 0: no connection. */
+export async function storageAs(pathname: string, init: { method: "GET" | "POST" | "DELETE"; body?: Buffer | object; type?: string }): Promise<{ status: number; body: Buffer }> {
+  const token = await accessToken().catch(() => null);
+  if (!token) return { status: session ? 0 : 401, body: Buffer.alloc(0) };
+  try {
+    const raw = Buffer.isBuffer(init.body);
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/${pathname}`, {
+      method: init.method,
+      signal: AbortSignal.timeout(5 * 60_000),
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, ...(init.body ? { "content-type": raw ? init.type ?? "application/octet-stream" : "application/json" } : {}) },
+      body: init.body === undefined ? undefined : raw ? new Uint8Array(init.body as Buffer) : JSON.stringify(init.body),
+    });
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  } catch {
+    return { status: 0, body: Buffer.alloc(0) };
+  }
+}
+
 /** Like rest(), but says what went wrong: the status (0 = no connection) and the server's own answer. */
 export async function restAs(pathAndQuery: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<{ status: number; data: unknown }> {
   const token = await accessToken().catch(() => null);
