@@ -1,0 +1,15 @@
+appId: com.aevos.app
+---
+# the way in for Apple's reviewer: a made-up student, no server, no AI
+- launchApp: { clearState: true, clearKeychain: true }
+- extendedWaitUntil: { visible: { id: "been" }, timeout: 40000 }
+- tapOn: { id: "been" }
+- extendedWaitUntil: { visible: { id: "email" }, timeout: 10000 }
+- tapOn: { id: "email" }
+- inputText: "review@aevos.app"
+- tapOn: { id: "email-go" }
+- extendedWaitUntil: { visible: { id: "code" }, timeout: 10000 }
+- tapOn: { id: "code" }
+- inputText: "123456"
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 40000 }
+- takeScreenshot: 36-review
