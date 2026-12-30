@@ -25,5 +25,5 @@ kill $SERVER $LOG 2>/dev/null
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i aevos && { echo "PHONE FAIL it crashed"; bad=1; }
 find ~/.maestro/tests -name "[0-3][0-9]-*.png" -exec cp {} "$OUT/" \; 2>/dev/null
 echo "server said:"; tail -c 6000 "$OUT/server.log"
-for p in $(find "$OUT" -name "*.png" | grep -E '/([0-3][0-9]-|FAIL)[^/]*$' | sort -u -t/ -k99); do sips -Z 760 -s format jpeg -s formatOptions 55 "$p" --out /tmp/p.jpg >/dev/null 2>&1 && echo "PIC $(basename "$p" .png) $(base64 -i /tmp/p.jpg | tr -d '\n')"; done
+for p in $(find "$OUT" -name "*.png" | grep -E '/([0-3][0-9]-|FAIL)[^/]*$' | sort); do sips -Z 760 -s format jpeg -s formatOptions 55 "$p" --out /tmp/p.jpg >/dev/null 2>&1 && echo "PIC $(basename "$p" .png) $(base64 -i /tmp/p.jpg | tr -d '\n')"; done
 exit $bad
