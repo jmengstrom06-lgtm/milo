@@ -1,6 +1,6 @@
 // The parts every screen is made of. Touch targets are 44 points or more, text grows with the phone's own size setting.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { router } from "expo-router";
@@ -8,7 +8,7 @@ import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyb
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { C, edge, FONT, GROW, px, type Weight } from "./look";
+import { C, edge, FONT, GROW, px, webScale, type Weight } from "./look";
 import { Icon, type IconName } from "./Icon";
 import { Nebula } from "./Milo";
 
@@ -19,7 +19,8 @@ export const tap = (kind: "light" | "good" | "bad" = "light") => {
 
 export type TxtProps = TextProps & { s?: number; w?: Weight; c?: string; lh?: number; center?: boolean; tight?: boolean };
 export function Txt({ s = 16, w = 4, c = C.text, lh, center, tight, style, ...p }: TxtProps) {
-  return <Text maxFontSizeMultiplier={GROW} {...p} style={[{ fontFamily: FONT[w], fontSize: px(s), lineHeight: px(lh ?? Math.round(s * (s > 22 ? 1.18 : 1.42))), color: c, letterSpacing: (tight ?? s > 20) ? -s * 0.022 : 0 }, center && { textAlign: "center" }, style]} />;
+  const g = Math.min(webScale, p.maxFontSizeMultiplier ?? (s > 22 ? 1.25 : GROW)); // (1 on a phone: it grows the words itself)
+  return <Text maxFontSizeMultiplier={s > 22 ? 1.25 : GROW} {...p} style={[{ fontFamily: FONT[w], fontSize: s * g, lineHeight: (lh ?? Math.round(s * (s > 22 ? 1.18 : 1.42))) * g, color: c, letterSpacing: (tight ?? s > 20) ? -s * 0.022 : 0 }, center && { textAlign: "center" }, style]} />;
 }
 export const H2 = (p: TxtProps) => <Txt s={18.5} w={5} tight accessibilityRole="header" {...p} />;
 
@@ -107,8 +108,11 @@ export function Page({ id, title, sub, back, right, under, children, foot, scrol
   );
 }
 
+/** How much larger than usual the student set their letters. */
+export const useGrow = () => useWindowDimensions().fontScale * webScale;
 /** One line in a list: a tile, two lines, something at the end. */
 export function Row({ id, icon, tint, title, sub, end, onPress, onLongPress, chevron, first, label, lines = 1, off, acts }: { id: string; icon?: IconName; tint?: string; title: ReactNode; sub?: ReactNode; end?: ReactNode; onPress?: () => void; onLongPress?: () => void; chevron?: boolean; first?: boolean; label?: string; lines?: number; off?: boolean; /** the long press, for VoiceOver */ acts?: { name: string; label: string; go: () => void }[] }) {
+  if (useGrow() > 1.15) lines = Math.max(2, lines);
   const inner = (
     <>
       {icon && <View style={x.tile}><Icon k={icon} size={18} c={tint ?? C.lilac} /></View>}
