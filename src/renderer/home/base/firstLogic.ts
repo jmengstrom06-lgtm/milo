@@ -214,7 +214,7 @@ export const SAY = {
   insideSub: "Pick one and watch. Or ask me anything below.",
   insideOff: "You're offline, but these still work.",
   desk: "I can come with you",
-  deskSub: "Press ⌘⇧M in any app and I'm there. Close my card and I go home.",
+  deskSub: "Press ⌘⇧M in any app and I'm there. Click me and I go home.",
   deskGo: "Bring Milo out",
   deskOut: "I'm on your screen now",
   deskYes: "I can see your screen when you ask. Try me on a problem.",

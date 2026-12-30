@@ -7158,7 +7158,7 @@ export default function App() {
           const s = a as unknown as { on: boolean; url?: string };
           return void setSchoolPage(s.on && /^https:\/\//.test(String(s.url)) ? String(s.url) : "");
         }
-        if ((a as { kind: string }).kind === "come_out") return void (lessonRef.current || (setOffer(null), setChatOpen(false), setMenu(true))); // (as with ⌘⇧M)
+        if ((a as { kind: string }).kind === "come_out") return void ((a as unknown as { on: boolean }).on ? lessonRef.current || (setOffer(null), setChatOpen(false), setMenu(true)) : (setMenu(false), hover(false))); // (as with ⌘⇧M)
         if ((a as { kind: string }).kind === "ready") return void tellAevosRef.current(); // (Aevos is drawn and listening)
         if ((a as { kind: string }).kind === "went") {
           const t = aevosTrip.current;

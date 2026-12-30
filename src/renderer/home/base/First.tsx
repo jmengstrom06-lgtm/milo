@@ -308,9 +308,9 @@ const canSee = async (M: Milo): Promise<boolean> => !!(await M.perms().catch(() 
 function Desk(p: Stage) {
   const { M, first } = p;
   const [sent, setSent] = useState(false), [eyes, setEyes] = useState<"ask" | "wait" | "no" | "yes" | null>(null);
-  const over = () => (first.end({ out: true }), p.onHome());
+  const over = () => (M.home.action({ kind: "come_out", on: false }), first.end({ out: true }), p.onHome());
   const bring = async () => {
-    M.home.action({ kind: "come_out" });
+    M.home.action({ kind: "come_out", on: true });
     first.mark({ out: true });
     setSent(true);
     setEyes((await canSee(M)) ? "yes" : "ask");
