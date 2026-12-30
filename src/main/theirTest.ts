@@ -1,6 +1,6 @@
 /** Pure (no Electron): safe to unit test.
- *  A quiz or an exam is the student's alone: Milo gets them ready for it and never takes one. Two ways to know: the page in
- *  front is an attempt that is going on, or their own words ask him to take it. Practice, sample, mock and review ones are
+ *  Does this look like a real quiz or exam? Then he asks first (testWord.ts), and one that is real and not allowed is the
+ *  student's alone. Two ways to know: the page in front is an attempt that is going on, or their own words ask him to take it. Practice, sample, mock and review ones are
  *  fair game, and so is all homework. */
 
 /** What he says. The button beside it is "Get me ready". */
@@ -36,10 +36,16 @@ export function onlyPractice(title: string): boolean {
   const named = new RegExp(`\\b${TESTS}\\b`, "i");
   return !named.test(parts[0]) && parts.slice(1).some((s) => named.test(s) && says(s));
 }
+// Homework that is handed out in the school's quiz tool: "Homework 4", "HW 3 - Statistics". Never "Homework Quiz 4".
+const HOMEWORK = new RegExp(`^(?:${PART}\\.? ?[\\d.]+:? )?(?:(?:online|weekly|graded|required) )?(?:homework|hw|problem sets?|worksheets?|exercises|assignment)\\b`, "i");
+export function onlyHomework(title: string): boolean {
+  const parts = String(title ?? "").slice(0, 300).split(/\s+[-–—|]\s+/).map((s) => s.replace(/\s+/g, " ").trim()), test = new RegExp(`\\b${TESTS}\\b`, "i");
+  return !test.test(parts[0]) && (HOMEWORK.test(parts[0]) || (parts.length > 1 && HOMEWORK.test(parts[1]) && !test.test(parts[1])));
+}
 /** Is this page a quiz or test they are taking right now? (pure) */
 export function liveAttempt(url: string, title = ""): boolean {
   const u = String(url ?? ""), name = String(title ?? "");
-  if (onlyPractice(name)) return false;
+  if (onlyPractice(name) || onlyHomework(name)) return false;
   if (ATTEMPT.some((x) => x.test(u))) return true;
   return BY_NAME.some((x) => x.test(u)) && !/\b(?:homework|hw|practice|review|survey|sign[- ]?up|feedback|corrections?|study guide)\b/i.test(name) && /\b(?:quiz|exam|midterm|(?:unit|chapter) \d+ test|test \d+)\b/i.test(name);
 }

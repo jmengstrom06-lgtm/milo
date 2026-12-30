@@ -54,6 +54,7 @@ import { answerList, walkPages, type Answer, type Listed } from "../main/homewor
 import { followsUpDraft } from "../main/classResolve";
 import { onlyTeach, theirTest } from "./home/base/data";
 import { asksToTake, THEIR_TEST } from "../main/theirTest";
+import { IS_IT_REAL, testReply, testWord, YOUR_WORD } from "../main/testWord";
 import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
@@ -83,12 +84,12 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
-import { asksForRest, talkBefore, talkThatFits } from "../main/limitWords";
+import { asksForRest, FROM_ELSEWHERE, talkBefore, talkThatFits } from "../main/limitWords";
 import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, namedIn, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
 import { keepAsNote, madeToNote } from "./home/base/Made";
-import { classIn } from "./home/base/chats";
+import { classIn, elsewhere } from "./home/base/chats";
 import { wantsClassGuide } from "../main/classGuide";
 import { bubbleOnScreen, drawnOnScreen, NOT_HOME, readWhere, screenNeeds, spotFor, type HomeWhere } from "./oneMilo";
 
@@ -1178,7 +1179,8 @@ export default function App() {
     moveTo(home(), "jump").then(() => setMood("sitting"));
   }, [hover, moveTo]);
 
-  const theirsAloneRef = useRef<(line?: string) => void>(() => {}); // (set below)
+  const workRef = useRef<(task: string, spoken: boolean) => Promise<unknown>>(async () => {}); // (set below)
+  const theirsAloneRef = useRef<(line?: string, again?: () => void) => void>(() => {}); // (set below)
   const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean }) => Promise<void>>(async () => {});
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
   useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
@@ -1238,7 +1240,7 @@ export default function App() {
       if (opts.preset && opts.preset.ok && opts.preset.box) void window.milo.regionSet?.(opts.preset.box, opts.preset.label ?? "", request);
       setBusy(false);
       if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
-      if (!r.ok && r.theirs) return void ((problemQ.current = null), theirsAloneRef.current(r.text));
+      if (!r.ok && r.theirs) return void ((problemQ.current = null), theirsAloneRef.current(r.text, () => void lookRef.current?.(m, request, focus, byVoice, opts)));
 
       if (!r.ok) {
         setMood("idle");
@@ -1864,7 +1866,7 @@ export default function App() {
     if (run !== studyRun.current || myRun !== runId.current) return; // stopped, or they asked for something else meanwhile
     if (!r.ok) {
       if (r.why === "stopped") return setBubble(null);
-      if (r.why === "theirs") return theirsAlone();
+      if (r.why === "theirs") return theirsAlone(IS_IT_REAL, () => void studyGo(want, text));
       setMood("idle");
       bb("study_fail", { why: r.why, want });
       const seen = r.headings.filter((h) => h.trim()).slice(0, 12);
@@ -2153,7 +2155,7 @@ export default function App() {
         setBubble(null);
         return false;
       }
-      if (r.theirs) return theirsAloneRef.current(r.text), false; // (a test: theirs alone)
+      if (r.theirs) return theirsAloneRef.current(r.text, () => void workRef.current(task, byVoice)), false; // (it looks like a real test: he asks)
       if (r.status === "blocked") {
         // a sign-in, 2-step code or "are you human" check: his job is to wait, not to fail
         blockedTask.current = { task, at: Date.now() };
@@ -2453,6 +2455,7 @@ export default function App() {
         if (jobSaid.current === key) return;
         jobSaid.current = key;
         if (j.status === "done") {
+          if (j.summary === IS_IT_REAL) return theirsAloneRef.current(j.summary, () => void workRef.current(j.goal, false));
           sfx.success();
           setMood("happy");
           setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
@@ -2536,9 +2539,40 @@ export default function App() {
   const loadRun = useRef(0); // bumped by "stop": a quiz, an answer from D2L or a reading still on its way opens nothing
   const stopLoadingRef = useRef(() => {});
   const stopHereRef = useRef(() => {});
-  /** A quiz or an exam is theirs alone (src/main/theirTest.ts): one kind line, and a button to get ready for it. */
-  const theirsAlone = (line = THEIR_TEST) => {
+  /** He asked "is it practice, or does your teacher allow AI on it?" (src/main/testWord.ts): what he does once they say yes. */
+  const testAsk = useRef<{ at: number; again: () => void } | null>(null);
+  const testOk = useRef(0); // their word, for the next few minutes
+  const testAsked = () => (testAsk.current && Date.now() - testAsk.current.at < 3 * 60e3 ? testAsk.current : null);
+  const takesWord = () => Date.now() - testOk.current < 10 * 60e3;
+  const answerTest = (w: "ok" | "no", spoken: boolean) => {
+    const ask = testAsk.current;
+    testAsk.current = null;
+    setOffer(null);
+    bb("their_test_answer", { ok: w === "ok" });
+    window.milo.setContext?.({ testWord: w });
+    testOk.current = w === "ok" ? Date.now() : 0;
+    if (w === "no" || !ask) return theirsAlone(THEIR_TEST);
+    routeCache.current.clear(); // (what the router made of it before they said so)
+    const run = stopRun.current, home = Date.now() < homeQuietUntil.current;
+    void say(YOUR_WORD).then(() => {
+      setBubble(null);
+      if (stopRun.current !== run) return; // ("stop", or something new, while he said it)
+      if (home && !spoken) homeQuietUntil.current = Date.now() + 120e3;
+      ask.again();
+    });
+  };
+  /** It looks like a real quiz or exam (src/main/theirTest.ts): he asks once and takes their word. One they said is real and not
+   *  allowed is theirs alone: one kind line, and a button to get ready for it. */
+  const theirsAlone = (line = THEIR_TEST, again?: () => void) => {
     progress.current.answered();
+    if (line === IS_IT_REAL) {
+      const text = lastAsk.current, sure = turnTrusted.current, typed = typedAsk.current;
+      testAsk.current = { at: Date.now(), again: again ?? (() => routeAgain(text, !typed, sure)) };
+      setMood("thinking");
+      const b = (label: string, w: "ok" | "no") => ({ label, say: "", run: () => answerTest(w, false) });
+      setOffer({ seen: "", options: [b("It's practice", "ok"), b("My teacher allows it", "ok"), b("It's a real test", "no")] });
+      return void say(line).then(() => setBubble(null));
+    }
     setMood("happy");
     const cls = nameOf(classHere(lastAsk.current) ?? null);
     setOffer({ seen: "", options: [{ label: "Get me ready", say: "", run: () => openKitVia("study", `get me ready for my ${cls ? `${cls} ` : ""}test: teach me what it covers, then quiz me`, { via: "button", sure: true, spoken: false }) }] });
@@ -2621,7 +2655,7 @@ export default function App() {
     setGp(null);
   };
   const startHomework = async (text: string, byVoice: boolean, hw: { target: string; here: boolean }, preset?: { title: string; course: string; due: string }) => {
-    if (preset && onlyTeach(preset)) return void readyFor(preset); // (a test is theirs alone)
+    if (preset && onlyTeach(preset) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void startHomework(text, byVoice, hw, preset)); // (it looks like a real test: he asks)
     const id = ++hwRun.current;
     hush();
     setChatOpen(false);
@@ -2682,6 +2716,7 @@ export default function App() {
     setBubble("Reading the assignment…");
     const r = await window.milo.gameplan(text);
     if (id !== hwRun.current) return;
+    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text, () => void startHomework(text, byVoice, hw, preset));
     if (!r.ok) {
       setMood("idle");
       await say(r.text);
@@ -3196,7 +3231,7 @@ export default function App() {
       bb("cost_extra_call", { why: "locate_unused" });
     }
     if (!r.ok && (r as { asked?: boolean }).asked) return; // "Which one?" buttons are up
-    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone();
+    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone((r as { text?: string }).text, () => void handleThis(said));
     // couldn't see the screen (permission, paused): say so. Anything else (the AI stumbled): still offer the basics.
     if (!r.ok && /screen|paused|permission|privacy/i.test(r.text || "")) {
       say(r.text).then(() => setBubble(null));
@@ -3654,7 +3689,7 @@ export default function App() {
     setTimeout(() => !done && ((done = true), off()), 10 * 60e3);
   };
   const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" } = {}) => {
-    if (onlyTeach(item)) return void readyFor(item); // (a test is theirs alone, however he was asked)
+    if (onlyTeach(item) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt)); // (it looks like a real test: he asks)
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Aevos, Settings, and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
@@ -3741,8 +3776,8 @@ export default function App() {
     }
     if (r.route === "quiz") {
       setWork(null);
-      // (D2L says it is a quiz, whatever it is called: theirs alone, unless it is only practice)
-      if (theirTest({ title: r.name || item.title, quiz: true })) return void readyFor(item);
+      // (D2L says it is a quiz: he asks, unless its name says homework or practice, or they told him already)
+      if (theirTest({ title: r.name || item.title, quiz: true }) && !takesWord()) return theirsAlone(IS_IT_REAL, () => void doItForMe(item, opt));
       setMood("happy");
       await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
       return setBubble(null);
@@ -4548,7 +4583,7 @@ export default function App() {
     ).catch((err: Error): SweepOutcome => ({ results, missed: [], ...(stopped() ? { stopped: true } : { error: err.message }) }));
     if (mine !== sweepRun.current) return; // closed, or another run took over
     if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
-    if (out.error === THEIR_TEST) return over(), setBox(null), setSweep(null), theirsAlone();
+    if (out.error === THEIR_TEST || out.error === IS_IT_REAL) return over(), setBox(null), setSweep(null), theirsAlone(out.error, () => void runSweep(fillOverride, fromTop, orElse));
     if (out.error) {
       over();
       setMood("idle");
@@ -4768,6 +4803,7 @@ export default function App() {
     if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
+    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text);
     if (!r.ok) return say(r.text || "I couldn't check right now.").then(() => setBubble(null));
     const fix = r.items.filter((i) => i.status === "confirmed").length;
     const look = r.items.filter((i) => i.status === "possible").length;
@@ -5105,7 +5141,7 @@ export default function App() {
     if (load !== loadRun.current) return; // stopped
     setBubble(null);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
-    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone();
+    if (!r.ok && (r as { theirs?: boolean }).theirs) return theirsAlone((r as { text?: string }).text, () => void startQuiz(focus));
     if (!r.ok || !r.questions.length) {
       setMood("idle");
       await say(r.ok ? "I couldn't find enough material on screen to quiz you on." : r.text);
@@ -5279,12 +5315,18 @@ export default function App() {
   const chatHistory = (text: string, msgs: { role: Msg["role"]; content: string }[]) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
-    return talkThatFits([...msgs.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content }]);
+    // what they said in their other chats goes along too, short, so he knows it in every class (Jake, Dec 29). Their own Mac only:
+    // a friend's room never sees it (roomMilo.ts answers there, from the room alone)
+    const other = newBaseRef.current ? elsewhere(savedChats(), chatNow(text)?.id ?? null, text, (id) => aevosClasses.current.find((c) => c.id === id)?.name ?? "") : "";
+    return [
+      ...(other ? [{ role: "user" as const, content: `${FROM_ELSEWHERE}${other}` }, { role: "assistant" as const, content: "Got it." }] : []),
+      ...talkThatFits([...msgs.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content }]),
+    ];
   };
   const chat = async (text: string, spoken = false, o: { inLesson?: boolean; /** his whole answer, only when he really gave one */ onAnswer?: (t: string) => void } = {}) => {
     // (typed in Aevos too: without their own line, the next thing they typed went out with his last answer cut off the front)
     const typedThere = !spoken && newBaseRef.current && Date.now() < homeQuietUntil.current;
-    // typed in a chat in Aevos: that chat is what goes along, never what they said in another one (a new chat starts with nothing)
+    // typed in a chat in Aevos: that chat goes along whole, and the others in short (chatHistory)
     const history = chatHistory(text, typedThere ? talkBefore(chatNow(text)?.messages ?? []) : messages);
     if (spoken || typedThere) setMessages((m) => (typedThere && m.at(-1)?.role === "user" && m.at(-1)?.content === text ? m : [...m, { role: "user", content: text, at: Date.now() }]));
     setBusy(true);
@@ -5394,6 +5436,7 @@ export default function App() {
     toolOpen: tool ? tool.request : undefined,
     kitOpen: kitApp ? kitRef.current?.describe() || `Milo's ${kitApp} app` : undefined,
     quizOpen: !!quiz,
+    ...(takesWord() ? { testOk: true } : {}),
     lockinOn: lockOn,
     ...(newBaseRef.current ? { aevos: { classes: aevosClasses.current.map((c) => ({ id: c.id, name: c.name, code: c.code })), inHome: homeFront.current, ...(homeAt.current && homeOpen.current ? { at: homeAt.current } : {}), ...(lastMade.current && lastMade.current.app !== "note" && Date.now() - lastMade.current.at < 10 * 60e3 ? { made: { app: lastMade.current.app, title: lastMade.current.title } } : {}) } } : {}),
     lastCommand: (lastCommandSure.current && lastCommand.current) || undefined, // (an untrusted line never rides in the router context)
@@ -5401,6 +5444,7 @@ export default function App() {
   /** Something on screen is already waiting for an answer of its own (Milo's buttons, the radar card, a problem
    *  set, the paper panel, "which class was that?"): those answer "yes" / "the second one", not the conversation. */
   const localQuestion = () =>
+    !!testAsked() ||
     !!problemQ.current?.waiting ||
     paperRef.current?.phase === "review" ||
     !!chipsRef.current ||
@@ -5661,6 +5705,13 @@ export default function App() {
         return gradeAnswer(a.text, spoken);
       }
     }
+    // "Is it practice, or does your teacher allow AI on it?": their answer, only from a line that is surely theirs
+    if (testAsked()) {
+      const w = testReply(text.replace(/ \(for [^()]+\)$/, ""));
+      if (w && !sureTurn) return void say("Tap one of the buttons for me.").then(() => setBubble(null));
+      if (w) return answerTest(w, spoken);
+      testAsk.current = null; // (they went on to something else)
+    }
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -5707,8 +5758,13 @@ export default function App() {
       void runSweep(true, true);
       return;
     }
-    // "Do this quiz", "take my exam for me": never, by any road (theirTest.ts; main holds the same line on the page itself)
-    if (asksToTake(text)) return bb("route_instant", { kind: "their_test" }), theirsAlone();
+    // "Do this quiz", "take my exam for me": he asks first (theirTest.ts; main holds the same line on the page itself). Their word
+    // can be in the line itself: "do this quiz, it's practice"
+    if (asksToTake(text)) {
+      const w = testWord(text);
+      if (w === "ok" && sureTurn) (window.milo.setContext?.({ testWord: "ok" }), (testOk.current = Date.now()));
+      else if (w === "no" || !takesWord()) return bb("route_instant", { kind: "their_test" }), w === "no" ? answerTest("no", spoken) : theirsAlone(IS_IT_REAL);
+    }
     // His last answer ran out of room and said so: "go on" is the rest of it
     if (!lessonRef.current && asksForRest(text, lastReply.current)) return bb("route_instant", { kind: "rest_of_answer" }), void chat("Go on: write the rest, from exactly where you stopped.", spoken);
     // Aevos itself: "go to criminal justice and start a new chat". He goes there, in one step, on this Mac. (Before
@@ -6432,6 +6488,7 @@ export default function App() {
   };
   stopLoadingRef.current = stopLoading;
   theirsAloneRef.current = theirsAlone;
+  workRef.current = work;
   /** "Stop": everything he is making, reading, looking up or doing ends. (What is waiting for an answer of theirs, and a lock-in,
    *  are not his work: they stay.) */
   const stopHere = () => {
@@ -7108,6 +7165,7 @@ export default function App() {
     setBubble("Reading your screen…");
     const r = await window.milo.screenAsk(question);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
+    if (!r.ok && r.text === IS_IT_REAL) return theirsAlone(r.text);
     const asked = Date.now();
     setMessages((m) => [...m, { role: "user", content: question, at: asked }, { role: "assistant", content: r.text, at: Date.now(), feature: "screen_question" }]);
     setMood(r.ok ? "happy" : "thinking");

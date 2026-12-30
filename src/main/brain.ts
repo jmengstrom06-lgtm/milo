@@ -357,7 +357,7 @@ export function chatTier(history: ChatMessage[]): "fast" | "smart" {
 
 export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
-  const r = await callClaude({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-20) });
+  const r = await callClaude({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-22) });
   if (!r.ok) return r;
   const text = r.data
     .filter((b) => b.type === "text")
@@ -376,7 +376,7 @@ const ON_PAGE = `\n\nThis one was TYPED in Aevos and is read on a page, not spok
 export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
   const long = page && (tier === "smart" || /\b(?:write|list|give me|make|summar|outline|ideas?|examples?|rewrite|translate|brainstorm)/i.test(history.at(-1)?.content ?? ""));
-  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : page ? 900 : 600, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-20) }, onText, signal);
+  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : page ? 900 : 600, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-22) }, onText, signal);
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();
@@ -1167,7 +1167,7 @@ How to work:
 - If something in the log didn't work, try a different way.
 - Do exactly what was asked, nothing extra. If asked to type something, don't press Enter or send it unless they asked (asking ChatGPT/Claude something DOES mean send it).
 - NEVER send, submit, post, publish, buy, pay, delete, or change account settings without asking first: use "ask".
-- A quiz, test or exam (not a practice one) is the student's alone: never open its attempt, answer it or fill it in. Stop with "done" and say they take that one and you can help them get ready.
+- A real quiz, test or exam is the student's alone: never open its attempt, answer it or fill it in. Stop with "done" and say they take that one and you can help them get ready. One the student said is practice or homework, or that their teacher allows AI on (the task says so), is fine to work on.
 - Graded schoolwork (D2L, Canvas, any class site: assignments, quizzes, exams, problem sets) is NEVER turned in by you, even if the student said yes or asked you to: never click Submit, Turn in, Submit quiz, Finish attempt or Save and submit there. Stop with "done" and say it's ready for them to submit.
 - Never type passwords or payment details. If a login is needed, use "ask".
 ${profileText()}
@@ -1228,6 +1228,8 @@ export type RouteCtx = {
   toolOpen?: string;
   kitOpen?: string;
   quizOpen?: boolean;
+  /** They said the quiz they asked about is practice, or their teacher allows AI on it (testWord.ts). */
+  testOk?: boolean;
   lockinOn?: boolean;
   lastCommand?: string;
   /** The new Home (Aevos) is on: the student's classes there. */
@@ -1262,7 +1264,7 @@ const ROUTE_TOOL = {
           "move = the student wants Milo himself (the frog character) to go somewhere on the screen: 'move to the bottom left', 'go to the other side', 'get out of the way'.",
           "close = close / dismiss what Milo has open himself: one of his apps (Sheet, Study, Notes, Sketch, Planner: 'close that', 'close the sheet', 'get rid of this'), his research box (it looks like a browser window, the student may call it 'the tab', 'this tab', 'the research tab', 'that page', 'the window'), a tool he built, or a lesson. When Milo's research box is open, 'close this tab' / 'close that' means the research box, not Chrome.",
           "open_result = open the page shown in the research box in Chrome ('open it in Chrome', 'open that article').",
-          "sweep = a whole worksheet, form, practice quiz or problem set on screen (never a real quiz, test or exam: those are the student's alone): 'fill in this worksheet', 'complete this', 'do all the questions', 'put the answers in the boxes', 'fill these in' (even if they also say 'put Jake for the name'). Milo answers every question asked for (a range like 'one through thirteen' too), starting where the student is, and types the answers in (or shows them on a page that can't be typed into). look (mode do) is for ONE problem, OR for working through several with the steps, one at a time: 'go through each one by one', 'stop after each one', 'explain each of the first ten', or anything about a picked area. build = make a small working app/tool/calculator. quiz = quiz me. brief = what's due / daily brief. watch = watch me work (on:false to stop). checkwork = check my work once.",
+          "sweep = a whole worksheet, form, practice quiz or problem set on screen (a real quiz, test or exam only when 'Right now' says the student gave their word on it): 'fill in this worksheet', 'complete this', 'do all the questions', 'put the answers in the boxes', 'fill these in' (even if they also say 'put Jake for the name'). Milo answers every question asked for (a range like 'one through thirteen' too), starting where the student is, and types the answers in (or shows them on a page that can't be typed into). look (mode do) is for ONE problem, OR for working through several with the steps, one at a time: 'go through each one by one', 'stop after each one', 'explain each of the first ten', or anything about a picked area. build = make a small working app/tool/calculator. quiz = quiz me. brief = what's due / daily brief. watch = watch me work (on:false to stop). checkwork = check my work once.",
           "lockin = start a focus session where Milo studies alongside the student and pulls them back when they drift to TikTok, Instagram, YouTube etc.: 'lock in', 'lock in for 45 minutes on stats', 'focus mode', 'help me focus', 'start a pomodoro', 'keep me off my phone while I study', 'I need to grind out this essay'. Asking WHETHER there is something for it ('got anything for that?', 'is there a way to stop me from...') is chat. Set minutes if they gave a length and request = the subject if they named one. on:false to end a running session: 'stop the lock in', 'end focus', 'I'm done studying'.",
           "chat = conversation, or a quick question about a concept ('what is a derivative?'), and ANY question about Milo or Aevos itself: whether there is a tool for something, where a button is, how to use a feature ('is there a lecture listener in this', 'how do I use Write Like Me', 'where do my notes go', 'can I study with a friend here'). Those are answered, never looked up online and never run. But 'teach me X' / 'help me learn X' / 'I don't understand X' = kit study (a real lesson with practice).",
           "undo = take back something MILO himself just did (his edits to a paper, citations he added, a calendar event, a post): 'undo that', 'undo the changes you made to my paper', 'put it back how it was', 'remove the sources you added'. Milo undoes it himself, exactly; NEVER task (pressing Cmd+Z in an app could undo the student's own typing).",
@@ -1320,6 +1322,7 @@ function routeSystem(ctx: RouteCtx) {
   if (ctx.toolOpen) now.push(`A tool Milo built is open: "${ctx.toolOpen}".`);
   if (ctx.kitOpen) now.push(`Milo's app is OPEN on screen: ${ctx.kitOpen}. Requests to change or use it are in_app; 'close that' closes it.`);
   if (ctx.quizOpen) now.push("A quiz is open.");
+  if (ctx.testOk) now.push("The student gave their word that the quiz or test they ask about is practice, or that their teacher allows AI on it: treat it like a worksheet.");
   if (ctx.lockinOn) now.push("A lock-in focus session is RUNNING. 'I'm done' / 'stop' / 'end it' about studying = lockin with on:false.");
   if (ctx.lastCommand) now.push(`The student's previous command was: "${ctx.lastCommand}".`);
   if (ctx.aevos) {

@@ -46,7 +46,7 @@ export const GUIDE: readonly GuideEntry[] = [
   {
     id: "homework", name: "Homework help",
     what: "I look at what's on your screen and teach it, give hints, or work it with you. You always turn it in yourself.",
-    how: "Open the page, then say “help me with this”, or press ⌘⇧Y. For something that's due, click Deploy, pick it, and choose Teach me first, Do it with me or Do it for me. Exams and quizzes I only get you ready for.",
+    how: "Open the page, then say “help me with this”, or press ⌘⇧Y. For something that's due, click Deploy, pick it, and choose Teach me first, Do it with me or Do it for me. If it looks like a real quiz or test, I ask if it's practice or your teacher allows AI. If not, I get you ready for it.",
     clicks: ["Deploy", "Teach me first", "Do it with me", "Do it for me"], names: ["homework (?:help|helper|tool)", "deploy button", "teach me first", "do it (?:for|with) me(?: button| option)?"], words: ["homework", "assignments?", "deploy"],
     tools: ["What's on my screen"], kinds: ["lesson"],
   },

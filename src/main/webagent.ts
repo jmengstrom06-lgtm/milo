@@ -8,7 +8,8 @@ import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
 import { noteLine, wantsAnswer } from "./taskLoop";
-import { liveAttempt, onlyPractice, THEIR_TEST } from "./theirTest";
+import { liveAttempt, onlyHomework, onlyPractice } from "./theirTest";
+import { IS_IT_REAL, wordFor } from "./testWord";
 import { chatbotSend, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
@@ -120,13 +121,14 @@ export async function runWebTask(
     if (!r.ok) return { status: "error", text: r.text };
     bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });
 
-    // A quiz or test they are taking: he can leave the page, and nothing more (theirTest.ts).
-    const theirs = liveAttempt(snap.url, snap.title) && !onlyPractice((snap.text ?? "").trim().split("\n")[0].slice(0, 80));
+    // A quiz or test they are taking: he can leave the page, and nothing more, until they say it is practice or allowed (testWord.ts).
+    const top = (snap.text ?? "").trim().split("\n")[0].slice(0, 80);
+    const theirs = liveAttempt(snap.url, snap.title) && !onlyPractice(top) && !onlyHomework(top) && !wordFor(snap.url);
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
       if (theirs && !["navigate", "new_tab", "switch_tab", "back"].includes(a.action)) {
         bb("web", "their_test_held", { action: a.action });
-        return { status: "theirs", text: THEIR_TEST };
+        return { status: "theirs", text: IS_IT_REAL };
       }
       const noted = noteLine(a.note);
       if (noted) history.push(noted);

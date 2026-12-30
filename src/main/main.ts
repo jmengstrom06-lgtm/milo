@@ -143,7 +143,8 @@ import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow, windowsOnScreen } from "./focus";
-import { asksToTake, liveAttempt, onlyPractice, THEIR_TEST } from "./theirTest";
+import { asksToTake, liveAttempt, onlyHomework, onlyPractice, THEIR_TEST } from "./theirTest";
+import { IS_IT_REAL, takeWord, testWord, wordFor, wordGiven } from "./testWord";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setNewHome, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -937,12 +938,14 @@ async function freshShot(): Promise<{ ok: true; shot: Shot; early: boolean } | {
 }
 
 type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { label: string; box: Box }[]; area: boolean; label: string; plan: ReturnType<typeof planLesson> | null; cached?: boolean; streamed?: boolean } | { ok: false; text: string; asked?: boolean };
-/** A quiz or an exam is the student's alone (theirTest.ts): every door that would answer, fill in or check what is on the
- *  screen asks here first. The page in front is an attempt that is going on, or their own words ask him to take it. The page
+/** A real quiz or exam (theirTest.ts): every door that would answer, fill in or check what is on the screen asks here first.
+ *  He asks the student once, and their word that it is practice or allowed is enough, for that one quiz (testWord.ts). The page in front is an attempt that is going on, or their own words ask him to take it. The page
  *  can't be read (another kind of app, no permission): only the words count. */
 async function theirTestNow(said = ""): Promise<{ ok: false; text: string; theirs: true } | null> {
-  const no = (why: string) => (bb("their_test", "held", { why }), { ok: false as const, text: THEIR_TEST, theirs: true as const });
-  if (asksToTake(said)) return no("words");
+  const w = testWord(said);
+  if (w) takeWord(w);
+  const no = (why: string) => (bb("their_test", "held", { why }), { ok: false as const, text: w === "no" ? THEIR_TEST : IS_IT_REAL, theirs: true as const });
+  if (asksToTake(said) && !wordGiven()) return no("words");
   if (isPaused() || smokeOn()) return null;
   const read = async () => {
     const front = await frontApp().catch(() => ""), app = !front || MILO_APP.test(front) ? workWindow?.app ?? "" : front;
@@ -952,7 +955,9 @@ async function theirTestNow(said = ""): Promise<{ ok: false; text: string; their
     if (!tab || !liveAttempt(tab.url, tab.title)) return null;
     // (some attempt pages have no name in their title: a practice one says so at the top of the page)
     const page = chrome ? ((await ext("snapshot", {}, 3000).catch(() => null)) as { url?: string; text?: string } | null) : null;
-    return page?.url === tab.url && onlyPractice(String(page.text ?? "").trim().split("\n")[0].slice(0, 80)) ? null : no("page");
+    const top = page?.url === tab.url ? String(page.text ?? "").trim().split("\n")[0].slice(0, 80) : "";
+    if (onlyPractice(top) || onlyHomework(top)) return null;
+    return wordFor(tab.url) ? (bb("their_test", "their_word", {}), null) : no("page");
   };
   let late: NodeJS.Timeout | undefined;
   try {
@@ -2384,14 +2389,16 @@ async function doTask(task: string) {
     for (let i = 0; i < 40 && taskRunning; i++) await new Promise((r) => setTimeout(r, 100));
     if (taskRunning) return { ok: false, text: "I'm still finishing the last thing. Try again in a second." };
   }
-  if (asksToTake(task)) return { ok: true, status: "done", text: THEIR_TEST, theirs: true };
+  const word = testWord(task);
+  if (word) takeWord(word);
+  if (asksToTake(task) && !wordGiven()) return { ok: true, status: "done", text: word === "no" ? THEIR_TEST : IS_IT_REAL, theirs: true };
   taskRunning = true;
   taskAbort = false;
   // Milo must never hold the keyboard while he works, or his typing lands in his own window.
   overlay?.setFocusable(false);
   overlay?.blur();
   globalShortcut.register("Escape", () => (taskAbort = true));
-  const history: string[] = [];
+  const history: string[] = wordGiven() ? ["(The student gave their word: the quiz or test they asked about is practice, or their teacher allows AI on it. Work on that one, and never submit it.)"] : [];
 
   // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
   //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
@@ -2550,7 +2557,7 @@ async function doTask(task: string) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       if (!r.ok) return r;
       // a test they are taking: he can go somewhere else from here, and nothing more
-      if (r.data.some((a) => !["open_app", "open_url", "wait"].includes(a.action)) && (await theirTestNow())) return { ok: true, status: "done", text: THEIR_TEST, theirs: true };
+      if (r.data.some((a) => !["open_app", "open_url", "wait"].includes(a.action)) && (await theirTestNow())) return { ok: true, status: "done", text: IS_IT_REAL, theirs: true };
       bb("task", "plan", { round, steps: r.data.map((a) => `${a.action}${a.keys ? " " + a.keys : ""}${a.app ? " " + a.app : ""}${a.text && a.action === "type" ? " \"" + a.text.slice(0, 30) + "\"" : ""}`) });
 
       for (let si = 0; si < r.data.length; si++) {
@@ -3312,7 +3319,10 @@ ipcMain.handle("milo:preflight", async () => {
   return r.ok ? { ok: true, ...r.data, rubricFrom: rubric ? "clipboard" : null } : r;
 });
 // ---------- Optional: follow a class's syllabus AI rules (off unless the student turns it on) ----------
-ipcMain.on("milo:context-set", (_e, c: Partial<StudentContext>) => setStudentContext(c ?? {}));
+ipcMain.on("milo:context-set", (_e, c: Partial<StudentContext> & { /** what they said about the quiz in front (testWord.ts) */ testWord?: unknown }) => {
+  if (c?.testWord === "ok" || c?.testWord === "no") return takeWord(c.testWord);
+  setStudentContext(c ?? {});
+});
 ipcMain.handle("milo:rules-get", () => loadRules());
 ipcMain.handle("milo:rules-set", async (_e, q: { classId: string; course: string; on: boolean; portal: string; fromScreen?: boolean }) => {
   const id = String(q?.classId ?? "");
@@ -3794,7 +3804,7 @@ setTimeout(() => {
 // "Milo, look at my screen and find out when my next exam is": answer from the page text (Chrome) + a screenshot.
 ipcMain.handle("milo:screen-ask", async (_e, question: string) => {
   const q = String(question ?? "").slice(0, 500);
-  const theirs = await theirTestNow();
+  const theirs = await theirTestNow(q);
   if (theirs) return theirs;
   const front = await frontApp().catch(() => "");
   let page: { text?: string; url?: string; title?: string; canvasHeavy?: boolean } | null = null;

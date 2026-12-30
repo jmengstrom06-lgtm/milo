@@ -18,6 +18,8 @@ export function talkThatFits<T extends { role: string; content: string }>(all: T
   const out = l.slice(from), first = out.findIndex((m) => m.role === "user");
   return first > 0 ? out.slice(first) : out;
 }
+/** The start of the short note on their other chats that goes along with a question (chats.ts, elsewhere). Never learned from again. */
+export const FROM_ELSEWHERE = "(For your memory, from my other chats with you. Use it only where it helps, don't bring it up otherwise, and answer what I ask below.)";
 /** What was said before in one chat in Aevos, without the question just typed in it (Home writes that down first). */
 export function talkBefore(messages: { role: string; text: string }[]): { role: "user" | "assistant"; content: string }[] {
   const l = messages.filter((m) => m.role !== "work" && m.text);

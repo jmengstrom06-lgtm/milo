@@ -15,7 +15,8 @@ vi.mock("../src/main/usage", () => ({ budget: () => "ok", readMeter: () => ({ co
 vi.mock("../src/main/recipes", async (orig) => ({ ...(await orig<object>()), verifyRecipe: () => {}, failRecipe: () => {}, recipeFor: () => null, saveRecipe: () => {} }));
 vi.mock("../src/main/profile", () => ({ profileText: () => "", getProfile: () => null }));
 
-import { asksToTake, liveAttempt, onlyPractice, THEIR_TEST } from "../src/main/theirTest";
+import { asksToTake, liveAttempt, onlyPractice } from "../src/main/theirTest";
+import { IS_IT_REAL, takeWord } from "../src/main/testWord";
 import { resumeJob, startJob, type JobDeps } from "../src/main/jobs";
 import { runWebTask } from "../src/main/webagent";
 import { keepsChanges, parseAnswer, parseOfferAnswer, parseRemember } from "../src/renderer/decide";
@@ -161,13 +162,14 @@ describe("6: stop while he plans a job", () => {
     expect((await resumeJob((await one).id, deps))?.status).toBe("done"); // ("keep going" still can)
     expect(did).toEqual(["Second", "First"]);
   });
-  it("3: a job never takes a test, asked for or walked into", async () => {
+  it("3: a job asks before a real test, asked for or walked into, and takes their word", async () => {
     const j = job();
     h.tools = { job_plan: () => plan, goal_check: () => goal };
-    expect((await startJob("go to d2l and take my bio quiz for me", j.deps)).summary).toBe(THEIR_TEST);
+    expect((await startJob("go to d2l and take my bio quiz for me", j.deps)).summary).toBe(IS_IT_REAL);
     expect(j.did).toEqual([]);
-    const walked = await startJob("open the club page and look around", { ...j.deps, doTask: async () => ({ ok: true, status: "done", text: THEIR_TEST, theirs: true }) });
-    expect([walked.status, walked.summary, walked.steps[0].status]).toEqual(["done", THEIR_TEST, "skipped"]);
+    const walked = await startJob("open the club page and look around", { ...j.deps, doTask: async () => ({ ok: true, status: "done", text: IS_IT_REAL, theirs: true }) });
+    expect([walked.status, walked.summary, walked.steps[0].status]).toEqual(["done", IS_IT_REAL, "skipped"]);
+    expect((await startJob("go to d2l and take my bio quiz for me, it's practice", job().deps)).summary).not.toBe(IS_IT_REAL);
   });
 });
 
@@ -204,9 +206,10 @@ describe("3: in Chrome he can leave a test they are taking, and nothing more", (
   const go = () => runWebTask("check my page", [], () => {}, () => false, async () => {});
   const live = { tabId: 1, url: "https://x.instructure.com/courses/1/quizzes/2/take", title: "Exam 1", elements: [{ id: "e1", tag: "input", label: "4", inView: true }], total: 1, text: "Exam 1", canvasHeavy: false, focused: null, scroll: { y: 0, max: 0 } };
   it.each(["click", "type", "scroll", "done", "key"])("%s: no", async (action) => {
+    takeWord("no");
     h.page = live;
     h.web = [[{ action, id: "e1", text: "4", say: "" }]];
-    expect(await go()).toEqual({ status: "theirs", text: THEIR_TEST });
+    expect(await go()).toEqual({ status: "theirs", text: IS_IT_REAL });
     expect(h.ext.map((x) => x[0]).filter((c) => !["snapshot", "tabs"].includes(c))).toEqual([]);
   });
   it("going somewhere else: yes", async () => {
@@ -289,14 +292,16 @@ describe("after the merge", () => {
     expect(chat).toContain("if (spoken || typedThere) setMessages(");
     expect(APP.indexOf("asksForRest(text, lastReply.current)")).toBeLessThan(APP.indexOf("if (jobVoice(text)) return;"));
   });
-  it("a question typed in one chat in Aevos never takes another chat along, and what goes along stays bounded", async () => {
+  it("a question typed in one chat in Aevos takes that chat along whole, the others in short, and stays bounded", async () => {
     const { talkBefore, talkThatFits } = await import("../src/main/limitWords");
     const body = cut("const chatHistory = (text: string", "const chat = async").split("\n").slice(1).join("\n").replace(/ as const/g, "").replace(/\};\s*(const chat = async)?$/, "");
     const pick = /const history = (chatHistory\(text, .*\));/.exec(cut("const chat = async (text: string", "setBusy(true);"))![1];
     type M = { role: string; content: string };
-    const ask = new Function("talkBefore", "talkThatFits", "lessonRef", "typedThere", "messages", "chatNow", "text", `const chatHistory = (text, msgs) => {${body}}; return ${pick};`) as (...a: unknown[]) => M[];
+    const ask = new Function("talkBefore", "talkThatFits", "lessonRef", "typedThere", "messages", "chatNow", "text", "elsewhere", "FROM_ELSEWHERE", "newBaseRef", "savedChats", "aevosClasses", `const chatHistory = (text, msgs) => {${body}}; return ${pick};`) as (...a: unknown[]) => M[];
     const everything = [{ role: "user", content: "something private in nursing" }, { role: "assistant", content: "ok" }];
-    const send = (typed: boolean, chat: unknown, text = "and the median?") => ask(talkBefore, talkThatFits, { current: null }, typed, everything, () => chat, text);
+    const send = (typed: boolean, chat: unknown, text = "and the median?", others = "") => ask(talkBefore, talkThatFits, { current: null }, typed, everything, () => chat, text, () => others, "(memory)", { current: true }, () => [], { current: [] });
+    // the other chats go first, in short, and the question stays last
+    expect(send(true, null, "and the median?", "\n- nursing: x").map((m) => m.content)).toEqual(["(memory)\n- nursing: x", "Got it.", "and the median?"]);
     const stats = { messages: [{ role: "user", text: "what is a mean" }, { role: "work", text: "Looking" }, { role: "milo", text: "The average." }, { role: "user", text: "and the median?" }] };
     expect(send(true, stats)).toEqual([{ role: "user", content: "what is a mean" }, { role: "assistant", content: "The average." }, { role: "user", content: "and the median?" }]);
     expect(send(true, { messages: [{ role: "user", text: "and the median?" }] })).toEqual([{ role: "user", content: "and the median?" }]); // a new chat

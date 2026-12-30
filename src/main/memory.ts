@@ -7,6 +7,7 @@ import path from "node:path";
 import { mine, ownerId, rest, userId } from "./account";
 import { log as bb } from "./blackbox";
 import type { ChatMessage } from "./brain";
+import { FROM_ELSEWHERE } from "./limitWords";
 import { readSafe, writeSafe } from "./safeFile";
 
 const MAX = 40;
@@ -119,6 +120,7 @@ export function noteTurn(history: ChatMessage[], extract: (chat: string, known: 
   turnsSince = 0;
   learning = true;
   const chat = history
+    .filter((m) => !m.content.startsWith(FROM_ELSEWHERE))
     .slice(-10)
     .map((m) => `${m.role === "user" ? "Student" : "Milo"}: ${m.content}`)
     .join("\n")

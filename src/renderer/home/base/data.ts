@@ -1,4 +1,5 @@
 // What the new Home base shows, worked out from the student's real data. Pure: no React, no window.
+import { onlyHomework } from "../../../main/theirTest";
 import { asksWhatHeDoes, guideFor } from "../../../main/aevosGuide";
 import { fastDecide } from "../../decide";
 import { controlWords } from "../../micPolicy";
@@ -85,6 +86,7 @@ export const forClass = (text: string, course: string): string =>
 /** A test the student has to take alone: Milo gets them ready for it, he never does it. A practice one is fair game. */
 export function onlyTeach(i: { title: string; kind?: string }): boolean {
   const t = i.title.toLowerCase();
+  if (i.kind !== "exam" && onlyHomework(i.title)) return false; // (homework handed out in the school's quiz tool)
   if (i.kind === "exam" || i.kind === "quiz") return true; // (the school says so: whatever it is called)
   if (/\b(practice|sample|mock|review|study guide|corrections?|test reports?)\b/.test(t)) return false;
   if (/\b(exams?|midterms?|quiz(?:zes)?|knowledge checks?)\b/.test(t)) return true;
@@ -94,7 +96,7 @@ export function onlyTeach(i: { title: string; kind?: string }): boolean {
 }
 /** The same for work on the radar: by its name, or because D2L itself says it is a quiz (not one that is only practice). Its
  *  `kind` is not asked: there it is often a guess ("T-test worksheet"). (pure) */
-export const theirTest = (i: { title: string; quiz?: boolean }): boolean => onlyTeach({ title: i.title }) || (!!i.quiz && !/\b(practice|sample|mock)\b/i.test(i.title));
+export const theirTest = (i: { title: string; quiz?: boolean }): boolean => onlyTeach({ title: i.title }) || (!!i.quiz && !onlyHomework(i.title) && !/\b(practice|sample|mock)\b/i.test(i.title));
 /** How a job ended, in words a student reads. */
 export const endedWords = (status: string): string => ({ needs_you: "He needs you for the next part.", stuck: "He got stuck. Tell him what to try next.", stopped: "Stopped.", failed: "That didn't work. Try again, or say it another way." })[status] ?? "Finished.";
 

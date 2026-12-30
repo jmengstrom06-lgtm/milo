@@ -6,6 +6,8 @@ type Cls = { id: string; name: string };
 const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 // words many class names share: one of these alone says nothing about which class it is
 const COMMON = new Set("introduction intro principles fundamentals advanced general honors seminar studies topics college university survey foundations applied basic elementary intermediate modern history science sciences business analysis theory methods skills class course section spring fall summer lab lecture writing reading research design systems management".split(" "));
+// words that are in every question: sharing one says nothing
+const SMALL = new Set("what when where which while with that this these those there their them they then than have does doing about explain help tell give make need want know like just from into your mine some more much many please could would should will really again show find work homework question answer problem milo".split(" "));
 /** The class these words name, or null: the whole name, or one word only that class has. Two classes that fit is no class. */
 export function classIn(text: string, classes: Cls[]): string | null {
   const t = plain(text);
@@ -52,4 +54,44 @@ export function whole(l: ChatMsg[], text: string, at: number): ChatMsg[] {
   const from = l.map((m) => m.role).lastIndexOf("user") + 1;
   if (!from) return l;
   return [...l.filter((m, i) => i < from || m.role !== "milo" || !!m.made || !text.includes(m.text.trim())), { role: "milo", text, at }];
+}
+/** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it. */
+const FORGOT = "milo.forgot.at";
+export const forgotNow = () => {
+  try {
+    localStorage.setItem(FORGOT, String(Date.now()));
+  } catch {
+    /* (nothing to write to) */
+  }
+};
+const forgotAt = (): number => {
+  try {
+    return Number(localStorage.getItem(FORGOT)) || 0;
+  } catch {
+    return 0;
+  }
+};
+/** What they talked about in their other chats, for a question asked in this one: the ones that share its words first, then the
+ *  newest. Short (about 1,000 words at most), so it costs next to nothing. "" when there is nothing. (pure) */
+export function elsewhere(chats: PastChat[], here: string | null, asked: string, nameOf: (id: string | null) => string = () => "", most = 5000, since = forgotAt()): string {
+  const words = [...new Set(plain(asked).trim().split(" ").filter((w) => w.length >= 4 && !COMMON.has(w) && !SMALL.has(w)))];
+  const short = (t: string, n: number) => ((s) => (s.length > n ? `${s.slice(0, n)}…` : s))(t.replace(/\s+/g, " ").trim());
+  const l = chats
+    .filter((c) => c.id !== here)
+    .map((c) => ({ c, said: c.messages.filter((m) => m.role !== "work" && m.text.trim() && m.at > since) }))
+    .filter((x) => x.said.length)
+    .map((x) => ({ ...x, hits: words.filter((w) => plain([x.c.title, nameOf(x.c.classId), ...x.said.map((m) => m.text)].join(" ")).includes(` ${w} `)).length }))
+    .sort((a, b) => b.hits - a.hits || b.c.at - a.c.at)
+    .slice(0, 6);
+  let out = "";
+  for (const { c, said, hits } of l) {
+    // the lines about the same thing, else the last ones
+    const near = hits ? said.map((m, i) => ({ i, n: words.filter((w) => plain(m.text).includes(` ${w} `)).length })).sort((a, b) => b.n - a.n || b.i - a.i)[0].i : said.length - 1;
+    const from = said[near].role === "user" ? near : Math.max(0, near - 1), part = said.slice(from, from + (hits ? 4 : 2));
+    const cls = nameOf(c.classId);
+    const block = `\n- "${short(c.title, 80)}"${cls ? ` (${cls})` : ""}: ${part.map((m) => `${m.role === "user" ? "student" : "you"}: ${short(m.text, hits ? 400 : 200)}`).join(" | ")}`;
+    if (out.length + block.length > most) break;
+    out += block;
+  }
+  return out;
 }

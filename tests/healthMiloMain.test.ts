@@ -19,7 +19,7 @@ vi.mock("electron", async () => {
     ...stub,
     app: new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : k === "whenReady" ? () => new Promise(() => {}) : k === "getPath" || k === "getAppPath" ? () => "/nonexistent-milo-test" : k === "isPackaged" ? false : noop) }),
     nativeImage: { createFromBuffer: () => image(800, 600), createFromBitmap: () => image(800, 600), createFromDataURL: () => image(800, 600), createEmpty: () => image(1, 1) },
-    ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: () => {}, once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
+    ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: (c: string, f: unknown) => h.handlers.set(c, f), once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
     screen: { getPrimaryDisplay: display, getAllDisplays: () => [display()], getDisplayNearestPoint: display, getDisplayMatching: display, getCursorScreenPoint: () => ({ x: 795, y: 595 }), on: () => {} },
     desktopCapturer: { getSources: async () => [{ display_id: "1", thumbnail: image(800, 600) }] },
     systemPreferences: { getMediaAccessStatus: () => "granted" },
@@ -58,13 +58,25 @@ beforeEach(async () => {
   Object.assign(h, { url: "", title: "", app: "Safari", asked: [], clicks: 0 });
 }, 60_000);
 
-describe("a test they are taking: every door says no, in one kind line", () => {
+describe("a test they are taking: every door asks first", () => {
+  beforeEach(() => call("milo:context-set", { testWord: "no" }));
   it.each(DOORS)("%s %j", async (channel, args) => {
     Object.assign(h, { url: ATTEMPT, title: "Quiz 3 - Statistics - TCU" });
     const r = await call(channel, ...args);
     expect(r).toMatchObject({ ok: false, theirs: true });
-    expect(r.text).toMatch(/yourself/);
+    expect(r.text).toMatch(/does your teacher allow AI/);
     expect(h.asked).toEqual([]);
+  });
+  it("they give their word: he may type in that quiz, and the next one is asked about again", async () => {
+    Object.assign(h, { url: ATTEMPT.replace("qi=2", "qi=7"), title: "Exam 1" });
+    expect(await call("milo:suggest", "handle this")).toMatchObject({ theirs: true });
+    await call("milo:context-set", { testWord: "ok" });
+    expect(await call("milo:suggest", "handle this")).not.toMatchObject({ theirs: true });
+    await call("milo:sweep-fill", { kind: "choose", screen: { x: 5, y: 5 }, answer: "A" });
+    expect(h.clicks).toBeGreaterThan(0);
+    h.url = ATTEMPT.replace("qi=2", "qi=8");
+    expect(await call("milo:suggest", "handle this")).toMatchObject({ theirs: true });
+    expect((await call("milo:look", "do", "do number 3 on this exam, it's real and we're not allowed to use AI", null, null, null)).text).toMatch(/yourself/);
   });
   it("Milo in front of it: the window they were in counts", async () => {
     Object.assign(h, { url: ATTEMPT, title: "Exam 1" });

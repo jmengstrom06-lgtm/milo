@@ -22,7 +22,7 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { classIn, classOfChat, findChats, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
@@ -2473,7 +2473,7 @@ export default function HomeApp() {
               <button
                 className="hb-link hb-danger"
                 onClick={() => {
-                  if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) void M.forgetAll().then(() => setMems([]));
+                  if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) (forgotNow(), void M.forgetAll().then(() => setMems([])));
                 }}
               >
                 Forget everything

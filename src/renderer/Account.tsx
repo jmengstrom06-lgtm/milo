@@ -1,3 +1,4 @@
+import { forgotNow } from "./home/base/chats";
 import { useEffect, useState } from "react";
 import { OUT_ASK, OUT_DONE, OUT_FAILED } from "./home/AccountCard";
 
@@ -68,6 +69,7 @@ export default function AccountChip() {
     setMsg(now.signedIn && !now.guest ? OUT_FAILED : now.restarting ? OUT_DONE : "Signed out.");
   };
   const forget = async () => {
+    forgotNow();
     await window.milo.forgetAll();
     setMem([]);
     setMsg("Milo forgot everything he'd learned about you.");

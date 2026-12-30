@@ -12,6 +12,7 @@ import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
 import { asksToTake, THEIR_TEST } from "./theirTest";
+import { IS_IT_REAL, takeWord, testWord, wordGiven } from "./testWord";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -261,10 +262,12 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     save(j, deps);
     return j;
   }
-  if (asksToTake(j.goal)) {
-    // (a quiz or an exam is theirs alone)
+  const said = testWord(j.goal);
+  if (said) takeWord(said);
+  if (asksToTake(j.goal) && !wordGiven()) {
+    // (a real quiz or exam: he asks first)
     j.status = "done";
-    j.summary = THEIR_TEST;
+    j.summary = said === "no" ? THEIR_TEST : IS_IT_REAL;
     save(j, deps);
     return j;
   }
@@ -420,7 +423,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             // he is on a quiz or test they are taking: he stops here, and says so
             for (const s of j.steps.slice(i)) s.status = "skipped";
             j.status = "done";
-            j.summary = r.text || THEIR_TEST;
+            j.summary = r.text || IS_IT_REAL;
             save(j, deps);
             bb("job", "their_test_left", { step: i + 1 });
             return j;
