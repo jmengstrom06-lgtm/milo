@@ -11,7 +11,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
-const OWN = ["chat", "work", "due", "voice", "note"], OPEN = ["waiting", "got", "working", "asks"];
+const OWN = ["chat", "work", "due", "voice", "note"], OPEN = ["waiting", "got", "working", "asks"], OPEN_END = (r) => !["done", "stopped", "failed", "refused", "late"].includes(r.says?.body?.state);
 class Say extends Error { constructor(status, body) { super(body?.message ?? String(status)); this.status = status; this.body = body; } }
 const no = (status, message, code = "") => new Say(status, { code, message });
 const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
@@ -144,13 +144,15 @@ export async function serve(o = {}) {
       if (changed && (r.linked_at || !b.claim || Date.parse(r.created_at) < now() - 5 * 60e3)) return null;
       if (b.seen_at) r.seen_at = stamp();
       if (b.phone_at) r.phone_at = stamp();
-      if (changed) { for (const l of links) if (l !== r && l.user_id === r.user_id && !l.ended_at && l.linked_at) endLink(l); Object.assign(r, { claim: b.claim, phone_name: b.phone_name, linked_at: stamp(), phone_at: stamp() }); }
+      if (changed) { Object.assign(r, { claim: b.claim, phone_name: b.phone_name, linked_at: stamp(), phone_at: stamp() }); }
       if (b.ended_at) endLink(r);
       return r;
     }
     if (table === "mac_jobs") {
       only(b, ["ask", "says", "state"]);
-      if (!OPEN.includes(r.state) || (b.state === "waiting" && r.state !== "waiting")) return null;
+      // over is over; only the Mac's last word still comes in, once
+      if (!OPEN.includes(r.state) && (!OPEN_END(r) || (b.ask && !same(b.ask, r.ask)) || !b.says || OPEN.includes(b.state ?? r.state))) return null;
+      if ((b.state === "waiting" && r.state !== "waiting")) return null;
       if (b.ask && !same(b.ask, r.ask) && (b.ask.length <= r.ask.length || !same(b.ask.slice(0, r.ask.length), r.ask))) return null;
       if (b.says && !same(b.says, r.says) && b.says.n <= (r.says?.n ?? -1)) return null;
       return Object.assign(r, b, { rev: r.rev + 1, updated_at: stamp() });
@@ -206,7 +208,7 @@ export async function serve(o = {}) {
       const l = links.find((x) => x.user_id === u.id && x.link_id === b.p_link);
       if (!l) return null;
       if (b.p_here && !l.ended_at) l.seen_at = stamp();
-      return { claim: l.claim, linked: !!l.linked_at, ended: !!l.ended_at, phone: !!l.phone_at && now() - Date.parse(l.phone_at) < 600e3, jobs: l.linked_at ? jobs.filter((j) => j.user_id === u.id && j.link_id === l.link_id && OPEN.includes(j.state)).slice(0, 10) : [] };
+      return { claim: l.claim, linked: !!l.linked_at, ended: !!l.ended_at, phone: !!l.phone_at && now() - Date.parse(l.phone_at) < 600e3, jobs: l.linked_at ? jobs.filter((j) => j.user_id === u.id && j.link_id === l.link_id && (OPEN.includes(j.state) || (j.state === "stopped" && OPEN_END(j)))).slice(0, 10) : [] };
     }
     throw no(404, "no such function", "PGRST202");
   }

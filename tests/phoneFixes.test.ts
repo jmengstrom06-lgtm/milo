@@ -205,6 +205,9 @@ describe("7, 14, 15, 18: the Mac", () => {
     expect(S.jobs[0].state).toBe("stopped");
     expect(p.core.mac.useJobs()[0]).toMatchObject({ stopping: true, line: expect.stringMatching(/hasn't confirmed/) });
     expect(p.core.mac.useJobs()[0].state).not.toBe("stopped");
+    await pretend({ do: "say", state: "stopped", end: "Stopped." }); // (the Mac's last word, signed)
+    await until(() => p.core.mac.useJobs()[0].state === "stopped", 6000);
+    expect(p.core.mac.useJobs()[0].line).toBe("Stopped.");
   });
   it("made-up numbers: they move nothing, and are told apart from the Mac's own", () => {
     const junk = { v: 1, k: "says", n: Number.MAX_SAFE_INTEGER, at: NOW, body: {}, sig: "00" } as any, r = row({ ask: [...row().ask, { ...junk, k: "answer" }] });
