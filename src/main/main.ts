@@ -153,8 +153,9 @@ app.setName("Milo");
 if (!app.isPackaged) dotenv.config({ path: path.join(app.getAppPath(), ".env") }); // dev keys only; installed Milo uses the student's account
 startTelemetry();
 // One Milo at a time (login item + opening the app = still one frog).
+let settled = true;
 if (!app.requestSingleInstanceLock()) app.quit();
-else settleAccount(); // before anything reads a file of the student's: whose things are on this Mac (owner.ts)
+else settled = settleAccount(); // before anything reads a file of the student's: whose things are on this Mac (owner.ts)
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
@@ -3988,7 +3989,7 @@ ipcMain.handle("milo:account-verify", (_e, email: string, code: string) => {
   return verifyCode(email, code); // (onAccountChange below does the rest)
 });
 ipcMain.handle("milo:account-signout", () => {
-  signOut();
+  if (!signOut()) return account(); // (still signed in: the button says so)
   forgetClassContext();
   drafts.clear();
   track("sign_out");
@@ -4118,6 +4119,13 @@ app.on("session-created", (ses) => denyAll(ses));
 
 app.whenReady().then(() => {
   sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
+  if (!settled) {
+    // One student's things could not be put away (or another's brought back). Nobody works here until they are: what was made
+    // now would be filed as someone else's. Only a click starts him again.
+    const again = dialog.showMessageBoxSync({ type: "warning", message: "Milo isn't finished switching accounts", detail: "Some files on this Mac couldn't be moved yet. Nothing is lost. The disk may be full: free up some space, then try again.", buttons: ["Try again", "Quit"], defaultId: 0, cancelId: 1 });
+    if (again === 0) app.relaunch();
+    return void exitSafely(0);
+  }
   saveDir(app.getPath("userData"));
   watchBack();
   // the numbers that say if Milo works: a day used, and AI spend so far today (every 3 hours)

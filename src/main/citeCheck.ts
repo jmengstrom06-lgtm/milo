@@ -86,6 +86,15 @@ export function markUnknown(text: string, unknown: Found[]): string {
   return t;
 }
 
+/** Two or more capitalized words, with the small ones between them: how an office or a group is named. */
+const OFFICE = /\p{Lu}[\p{L}.'’-]*(?: (?:(?:of|for|and|the|on|in|&) )*\p{Lu}[\p{L}.'’-]*)+/gu;
+const plain = (s: string) => norm(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^(?:the|an?) /, "");
+/** Is this office's own site the one named? "Environmental Protection Agency" and epa.gov, "National Sleep Foundation" and
+ *  sleepfoundation.org. */
+function isSite(office: string, site: string): boolean {
+  const w = plain(office).split(" ").filter((x) => !/^(?:of|for|and|the|on|in)$/.test(x)), all = w.join(""), first = w.map((x) => x[0]).join("");
+  return site.toLowerCase().replace(/^https?:\/\//, "").split("/")[0].split(".").slice(0, -1).some((l) => l.length > 2 && l !== "www" && (l === first || l === first.replace(/^us/, "") || (l.length > 4 && all.includes(l.replace(/-/g, "")))));
+}
 type WebSource = { title: string; author?: string; site?: string; date?: string };
 /** The names a web source can go by in the text: its people, its office (and the office's letters), its site, its title. */
 function namesOf(s: WebSource): string[] {
@@ -99,12 +108,26 @@ function namesOf(s: WebSource): string[] {
 export function webCites(texts: string[], sources: WebSource[], style: "MLA" | "APA" | "Chicago"): { cited: boolean[]; unknown: Found[] } {
   const all = norm(texts.join("\n")), raw = texts.join("\n"), year = (s: WebSource) => Number(/\b(?:1[5-9]|20)\d{2}\b/.exec(s.date ?? "")?.[0]) || undefined;
   const has = (w: string, exact: boolean) => new RegExp(`(?<!\\p{L})${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "u").test(exact ? raw : all);
+  // By title ("Climate Change" for "Climate Change Impacts on Corn Yields"), as MLA has it with no author, or by the office's
+  // whole name ("Environmental Protection Agency" for epa.gov)
+  const titles = [...raw.matchAll(/[“"]([^“”"\n]{4,120}?)[,.]?[”"]/g)].map((m) => plain(m[1])).filter((t) => t.includes(" ") || t.length > 5);
+  const offices = [...new Set([...raw.matchAll(OFFICE)].map((m) => m[0]))];
+  const byTitle = (s: WebSource, t: string) => plain(s.title) === t || plain(s.title).startsWith(`${t} `);
   const cited = sources.map((s) => {
+    if (titles.some((t) => byTitle(s, t)) || offices.some((o) => isSite(o, s.site ?? ""))) return true;
     const short = s.title.split(/[:?.]/)[0].split(/\s+/).slice(0, 3).join(" ");
     return (short.length > 5 && has(norm(short), false)) || namesOf(s).some((n) => (/^\p{Lu}+$/u.test(n) ? has(n, true) : has(norm(n), false) || has(lastOf(n), true)));
   });
   const srcs = sources.map((s) => ({ authors: [...namesOf(s), s.title.split(/[:?.]/)[0]], year: year(s) }));
   // (a page with no date is cited with the year they gave it: its name is enough)
   const unknown = checkCitations(texts, srcs, style === "MLA" ? "MLA" : "APA").unknown.filter((f) => !srcs.some((s) => !s.year && s.authors.some((a) => norm(lastOf(a)) === f.name)));
-  return { cited, unknown };
+  // one that is cited in a way none of this can place: it may be any of them, so none is taken off the list
+  const lost =
+    [...raw.matchAll(/\([“"]([^“”"\n]{4,120}?)[,.]?[”"](?:,? (?:\d+|n\.d\.)[^()]{0,12})?\)/g)].some((m) => !sources.some((s) => byTitle(s, plain(m[1])))) ||
+    [...raw.matchAll(new RegExp(`\\((${OFFICE.source})(?:,? (?:\\d{1,4}[a-z]?|n\\.d\\.))?\\)|(${OFFICE.source}) \\((?:\\d{4}[a-z]?|n\\.d\\.)\\)`, "gu"))].some((m) => {
+      const o = m[1] ?? m[2];
+      if (/ (?:&|and) \p{Lu}[\p{L}'’-]+$/u.test(o)) return false; // (two people: checked above)
+      return !sources.some((s) => isSite(o, s.site ?? "") || namesOf(s).some((n) => norm(n).includes(norm(o)) || norm(o).includes(norm(n))));
+    });
+  return { cited: lost ? sources.map(() => true) : cited, unknown };
 }

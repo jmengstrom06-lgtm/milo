@@ -1143,11 +1143,11 @@ export default function HomeApp() {
   };
   const stopAll = () => {
     if (base) {
-      // the same word they would say: everything he is making, reading, drawing or looking up ends, and he says so once
+      // what "stop" does, said straight to him: everything he is making, reading, drawing or looking up ends, and he says so once
       finishSteps("Stopped");
       filesOn.current.clear();
       void M.jobStop();
-      return M.home.route("stop");
+      return M.home.action({ kind: "stop" });
     }
     M.stopResearch();
     M.stopTask();

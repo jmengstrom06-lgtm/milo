@@ -144,21 +144,165 @@ describe("1. two students on one Mac", () => {
     expect(of(s.rows, "id-a@tcu.edu")).toContain("Mine");
   });
 
-  it("signed out: things stay, and the guest account made meanwhile gets none of them", async () => {
-    const s = server(), m = await start();
+  const titles = (m: Awaited<ReturnType<typeof start>>) => m.library.listItems().map((x) => x.title).sort();
+  const save = (m: Awaited<ReturnType<typeof start>>, title: string) => m.library.saveItem({ app: "doc", title, data: { x: 1 } });
+  /** Ann works and signs out; the restart; a guest works. */
+  const guestAfterAnn = async () => {
+    const s = server();
+    let m = await start();
     await m.account.verifyCode("a@tcu.edu", "123456");
-    m.library.saveItem({ app: "doc", title: "Ann's", data: { x: 1 } });
-    m.account.signOut();
-    await m.account.ensureAccount();
-    expect(m.account.account().guest).toBe(true);
+    save(m, "Ann's");
+    m.kit.addNote({ title: "Ann's note", course: "Bio", body: "b" });
+    put("google.bin", "ann-google");
+    expect(m.account.signOut()).toBe(true);
+    expect(m.restarted()).toBe(1);
+    expect(m.account.account()).toMatchObject({ signedIn: false, restarting: true });
+    // until the restart nobody is anybody: no guest is made, nothing is sent
+    expect(await m.account.ensureAccount()).toBe(false);
     await m.sync.syncNow("t");
-    await m.memory.remember("a fact");
-    expect(s.rows).toEqual([]);
-    expect(m.library.listItems().length).toBe(1);
+    expect([s.guests, s.rows]).toEqual([0, []]);
+    m = await start();
+    expect([titles(m), m.kit.allNotes(), has("google.bin")]).toEqual([[], [], false]);
+    await m.account.ensureAccount();
+    expect([m.account.mine(), m.account.account().guest, m.account.account().others]).toEqual([true, true, true]);
+    save(m, "Guest's");
+    return { s, m };
+  };
+  it("Sign out puts their things away; a guest's work goes with the new student who signs in, and never to the old one", async () => {
+    let { s, m } = await guestAfterAnn();
+    await m.account.verifyCode("b@tcu.edu", "123456");
+    expect(m.restarted()).toBe(0); // (new here: it comes along, at once)
+    expect(titles(m)).toEqual(["Guest's"]);
+    await m.sync.syncNow("t");
+    expect(of(s.rows, "id-b@tcu.edu")).toContain("Guest's");
+    m.account.signOut();
+    m = await start();
+    expect(titles(m)).toEqual([]);
     await m.account.verifyCode("a@tcu.edu", "123456");
-    expect(m.restarted()).toBe(0);
+    m = await start();
+    expect([titles(m), m.kit.allNotes().map((x) => x.title), read("google.bin")]).toEqual([["Ann's"], ["Ann's note"], "ann-google"]);
+    await m.sync.syncNow("t");
+    expect(of(s.rows, "id-a@tcu.edu")).not.toContain("Guest's");
+  });
+  it("the old student comes back: her own things whole, the guest's stay the guest's, there again when she signs out", async () => {
+    let { s, m } = await guestAfterAnn();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    expect(m.restarted()).toBe(1);
+    m = await start();
+    expect(titles(m)).toEqual(["Ann's"]);
     await m.sync.syncNow("t");
     expect(of(s.rows, "id-a@tcu.edu")).toContain("Ann's");
+    expect(of(s.rows, "id-a@tcu.edu")).not.toContain("Guest's");
+    m.account.signOut();
+    m = await start();
+    await m.account.ensureAccount();
+    expect(titles(m)).toEqual(["Guest's"]);
+    save(m, "More");
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    m = await start();
+    expect(titles(m)).toEqual(["Ann's"]);
+    m.account.signOut();
+    expect(titles(await start())).toEqual(["Guest's", "More"]);
+  });
+  it("signed out, and somebody signs in before the restart: still nothing mixed", async () => {
+    server();
+    let m = await start();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    save(m, "Ann's");
+    m.account.signOut();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    m = await start();
+    expect(titles(m)).toEqual(["Ann's"]);
+    m.account.signOut();
+    await m.account.verifyCode("b@tcu.edu", "123456");
+    expect(titles(await start())).toEqual([]);
+  });
+  it("Sign out that can't be written down (a full disk): still signed in, nothing moved", async () => {
+    server();
+    const m = await start();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    save(m, "Ann's");
+    const spy = vi.spyOn(fs, "openSync").mockImplementation(() => {
+      throw Object.assign(new Error("full"), { code: "ENOSPC" });
+    });
+    expect(m.account.signOut()).toBe(false);
+    spy.mockRestore();
+    expect([m.account.account().email, m.restarted(), titles(m)]).toEqual(["a@tcu.edu", 0, ["Ann's"]]);
+    const main = src("src/main/main.ts");
+    expect(main).toMatch(/if \(!signOut\(\)\) return account\(\);/);
+  });
+  it("a switch that can't be finished opens nothing (nobody works in it), and a full disk alone blocks no one", async () => {
+    server();
+    let m = await start();
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    save(m, "Ann's");
+    m.account.signOut();
+    vi.resetModules();
+    const real = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((a, b) => {
+      if (String(a).endsWith("library.json")) throw Object.assign(new Error("no"), { code: "EPERM" });
+      return real(a, b);
+    });
+    expect((await import("../src/main/account")).settleAccount()).toBe(false);
+    spy.mockRestore();
+    m = await start();
+    expect(titles(m)).toEqual([]);
+    await m.account.verifyCode("a@tcu.edu", "123456");
+    expect(titles(await start())).toEqual(["Ann's"]);
+    const main = src("src/main/main.ts"), ready = main.slice(main.indexOf("app.whenReady().then("));
+    expect(ready.indexOf("if (!settled)")).toBeLessThan(ready.indexOf("saveDir(app.getPath"));
+    // nothing to move and no room to write: he opens as ever
+    const O = await import("../src/main/owner"), d = fs.mkdtempSync(path.join(os.tmpdir(), "milo-full-"));
+    fresh.push(d);
+    const full = vi.spyOn(fs, "openSync").mockImplementation(() => {
+      throw new Error("full");
+    });
+    expect(O.settleOwner(d, { id: "A", guest: false })).toBe("same");
+    full.mockRestore();
+  });
+  it("Sign out cut off after any one of its steps: finished at the next start, both ways", async () => {
+    const O = await import("../src/main/owner");
+    const A = { id: "A", guest: false }, things = ["library.json", "notes.json", "Local Storage/x"];
+    let done = 0;
+    for (let stop = 0; stop < 40 && done < 2; stop++) {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), "milo-out-"));
+      fresh.push(d);
+      const w = (f: string, t: string) => (fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }), fs.writeFileSync(path.join(d, f), t)), r = (f: string) => fs.readFileSync(path.join(d, f), "utf8");
+      O.settleOwner(d, A);
+      for (const t of things) (w(t, "A"), w(`students/guest/${t}`, "G"));
+      const cut = (go: () => string) => {
+        const real = fs.renameSync;
+        let n = 0;
+        const spy = vi.spyOn(fs, "renameSync").mockImplementation((a, b) => {
+          if (n++ >= stop) throw new Error("power cut");
+          return real(a, b);
+        });
+        const how = go();
+        spy.mockRestore();
+        return how;
+      };
+      expect(O.putAway(d, A)).toBe(true);
+      const first = cut(() => O.settleOwner(d, null));
+      if (first === "failed") O.settleOwner(d, null);
+      for (const t of things) expect([r(t), r(`students/A/${t}`)], `${stop} out`).toEqual(["G", "A"]);
+      O.takeOver(d, { id: "g7", guest: true });
+      const back = cut(() => O.settleOwner(d, A));
+      if (back === "failed") O.settleOwner(d, A);
+      for (const t of things) expect([r(t), r(`students/guest/${t}`)], `${stop} back`).toEqual(["A", "G"]);
+      expect(O.ownedBy(d, "A")).toBe(true);
+      if (first === "switched" && back === "switched") done = 2;
+    }
+    expect(done).toBe(2);
+  });
+  it("the button says what happens before it does it", async () => {
+    const { default: Card, OUT_ASK } = await import("../src/renderer/home/AccountCard");
+    const card = src("src/renderer/home/AccountCard.tsx"), page = (acct: any) => renderToStaticMarkup(h(Card, { M: {} as any, acct, onAcct: () => {} }));
+    expect(OUT_ASK).toMatch(/put away.*Sign in again and everything comes back/);
+    expect(card).toMatch(/!leave && \(\s*<button[^>]*onClick=\{\(\) => \(setMsg\(""\), setLeave\(true\)\)\}/); // (the first press only asks)
+    expect(card.match(/accountSignOut\(\)/g)).toHaveLength(1);
+    expect(page({ signedIn: true, email: "", guest: true, others: true })).toContain("Your own things come back");
+    expect(page({ signedIn: true, email: "", guest: true, others: true })).not.toContain("You keep everything");
+    expect(page({ signedIn: false, email: "", restarting: true })).not.toContain('type="email"');
   });
 
   it("cut off after any one of its steps, the next start finishes it: nothing lost, nothing mixed", async () => {
@@ -219,7 +363,7 @@ describe("1. two students on one Mac", () => {
 
   it("is settled before main.ts reads anything", () => {
     const main = src("src/main/main.ts");
-    expect(main).toMatch(/requestSingleInstanceLock\(\)\) app\.quit\(\);\s*else settleAccount\(\);/);
+    expect(main).toMatch(/requestSingleInstanceLock\(\)\) app\.quit\(\);\s*else settled = settleAccount\(\);/);
     expect(main.indexOf("settleAccount();")).toBeLessThan(main.indexOf("startRecord("));
   });
 });

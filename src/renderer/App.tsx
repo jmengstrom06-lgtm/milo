@@ -83,6 +83,7 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
+import { asksForRest } from "../main/limitWords";
 import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, namedIn, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
@@ -2534,6 +2535,7 @@ export default function App() {
   const hwRun = useRef(0);
   const loadRun = useRef(0); // bumped by "stop": a quiz, an answer from D2L or a reading still on its way opens nothing
   const stopLoadingRef = useRef(() => {});
+  const stopHereRef = useRef(() => {});
   /** A quiz or an exam is theirs alone (src/main/theirTest.ts): one kind line, and a button to get ready for it. */
   const theirsAlone = (line = THEIR_TEST) => {
     progress.current.answered();
@@ -5282,7 +5284,9 @@ export default function App() {
   };
   const chat = async (text: string, spoken = false, o: { inLesson?: boolean; /** his whole answer, only when he really gave one */ onAnswer?: (t: string) => void } = {}) => {
     const history = chatHistory(text, messages);
-    if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
+    // (typed in Aevos too: without their own line, the next thing they typed went out with his last answer cut off the front)
+    const typedThere = !spoken && newBaseRef.current && Date.now() < homeQuietUntil.current;
+    if (spoken || typedThere) setMessages((m) => (typedThere && m.at(-1)?.role === "user" && m.at(-1)?.content === text ? m : [...m, { role: "user", content: text, at: Date.now() }]));
     setBusy(true);
     setMood("thinking");
     interrupted.current = false;
@@ -5705,6 +5709,8 @@ export default function App() {
     }
     // "Do this quiz", "take my exam for me": never, by any road (theirTest.ts; main holds the same line on the page itself)
     if (asksToTake(text)) return bb("route_instant", { kind: "their_test" }), theirsAlone();
+    // His last answer ran out of room and said so: "go on" is the rest of it
+    if (!lessonRef.current && asksForRest(text, lastReply.current)) return bb("route_instant", { kind: "rest_of_answer" }), void chat("Go on: write the rest, from exactly where you stopped.", spoken);
     // Aevos itself: "go to criminal justice and start a new chat". He goes there, in one step, on this Mac. (Before
     // anything that would read it as a computer task: Dec 28, it went to D2L in Chrome.)
     {
@@ -6188,34 +6194,7 @@ export default function App() {
     switch (intent.kind) {
       case "hush":
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
-        stopLoading();
-        cutRef.current = null; // (stopped: nothing to pick back up by itself)
-        // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
-        // line he was on and he went straight on to the next one)
-        if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
-        problemQ.current = null;
-        makeRun.current++;
-        if (fileRuns.current.size) (fileRuns.current.clear(), window.milo.home.echo("files_stop", true));
-        fileAsked(null);
-        stoppedScreen.current = !!screenJob.current;
-        if (screenJob.current) {
-          window.clearTimeout(screenJob.current.late);
-          window.milo.home.echo("screen_stop", { id: screenJob.current.id });
-          screenJob.current = null;
-        }
-        studyRun.current++;
-        void window.milo.studyStop();
-        hush();
-        void window.milo.paperStop();
-        sweepStop.current = true;
-        window.milo.stopTask();
-        progress.current.answered(); // ("Thinking it over" after "stop" made no sense)
-        {
-          const had = !!homeResearch.current;
-          window.milo.stopResearch();
-          if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", stoppedScreen.current ? "Okay, I stopped. Something may still come up on your screen, but I won't save it." : "Okay, I stopped."); // (a computer task and research say it themselves)
-        }
-        setBubble(null);
+        stopHere();
         return;
       case "task":
         void work(intent.task, spoken);
@@ -6453,6 +6432,39 @@ export default function App() {
   };
   stopLoadingRef.current = stopLoading;
   theirsAloneRef.current = theirsAlone;
+  /** "Stop": everything he is making, reading, looking up or doing ends. (What is waiting for an answer of theirs, and a lock-in,
+   *  are not his work: they stay.) */
+  const stopHere = () => {
+    stopLoading();
+    cutRef.current = null; // (stopped: nothing to pick back up by itself)
+    // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
+    // line he was on and he went straight on to the next one)
+    if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
+    problemQ.current = null;
+    makeRun.current++;
+    if (fileRuns.current.size) (fileRuns.current.clear(), window.milo.home.echo("files_stop", true));
+    fileAsked(null);
+    stoppedScreen.current = !!screenJob.current;
+    if (screenJob.current) {
+      window.clearTimeout(screenJob.current.late);
+      window.milo.home.echo("screen_stop", { id: screenJob.current.id });
+      screenJob.current = null;
+    }
+    studyRun.current++;
+    void window.milo.studyStop();
+    hush();
+    void window.milo.paperStop();
+    sweepStop.current = true;
+    window.milo.stopTask();
+    progress.current.answered(); // ("Thinking it over" after "stop" made no sense)
+    {
+      const had = !!homeResearch.current;
+      window.milo.stopResearch();
+      if (!workingRef.current && !had && Date.now() < homeQuietUntil.current) window.milo.home.echo("said", stoppedScreen.current ? "Okay, I stopped. Something may still come up on your screen, but I won't save it." : "Okay, I stopped."); // (a computer task and research say it themselves)
+    }
+    setBubble(null);
+  };
+  stopHereRef.current = stopHere;
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
     cutRef.current = null; // (stopped: "slow down" later never restarts him)
@@ -7072,6 +7084,7 @@ export default function App() {
           homeAt.current = now;
         }
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
+        if ((a as { kind: string }).kind === "stop") return void ((homeQuietUntil.current = Date.now() + 120e3), (typedAsk.current = true), stopRun.current++, stopHereRef.current()); // (his Stop button there: never the word "stop", which a lock-in or a waiting email would take)
         homeQuietUntil.current = Date.now() + 120e3;
         typedAsk.current = true; // clicked
         if ((a.kind === "together" || a.kind === "do") && a.item && onlyTeach(a.item)) void teachFirstRef.current(a.item); // (a test is theirs alone, whichever button it came from)

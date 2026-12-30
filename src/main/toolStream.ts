@@ -2,6 +2,7 @@
 // array (e.g. each action in a plan) is handed over the moment its closing brace arrives, so the student
 // sees changes appear while the rest is still being written.
 
+import { CUT_OFF } from "./limitWords";
 import { anthropic, limitText } from "./gateway";
 import { log as bb } from "./blackbox";
 
@@ -150,8 +151,7 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   }
 }
 
-/** What is said under an answer that ran out of room. */
-export const CUT_OFF = "(I ran out of room there. Say “go on” for the rest.)";
+export { CUT_OFF };
 /** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. One that stops before
  *  its end is a failure, never half an answer passed on as a whole one. */
 export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal): Promise<{ ok: true; text: string } | { ok: false; text: string }> {

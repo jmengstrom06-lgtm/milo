@@ -3,7 +3,10 @@
 // their own (students/<account id>) and come back when that student does. Nothing is ever deleted or mixed.
 //
 // - A guest who signs in with an email keeps everything: it was theirs all along.
-// - Signing out, or a sign-in that ran out, moves nothing.
+// - Signing out puts their things away in the same way (the button says so), so nobody after them sees or adds to them. What
+//   is made signed out is the guest's: a new student who signs in takes it along; when one who has a folder here comes back,
+//   it goes to the guest's own folder and is there again at the next sign-out.
+// - A sign-in that ran out moves nothing: they are asked to sign in again.
 // - The move is made at startup, before anything reads a file or a window opens: every cache in the app (and what the
 //   windows keep) starts from the right student. A sign-in as someone else therefore restarts Milo (main.ts).
 // - It is a row of renames with a note of where it is (owner-switch.json), so a crash half way is finished at the next start.
@@ -36,6 +39,8 @@ export const MAC_THINGS = [
  *  one before gave (recording a class, sending reports). */
 const MAC_PREFS = ["newMilo", "newHome", "miloBody", "voiceEngine", "kokoroVoice", "talkSpeed", "localLecture"];
 
+/** Whoever uses Milo here without signing in: one folder, whatever the guest account of the day is called. */
+const GUEST: Who = { id: "guest", guest: true };
 type Switch = { from: string; to: Who; phase: "out" | "in" };
 const at = (dir: string, ...p: string[]) => path.join(dir, ...p);
 const folderOf = (dir: string, id: string) => at(dir, "students", id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80) || "unknown");
@@ -84,9 +89,25 @@ function run(dir: string, s: Switch, now: number): void {
   fs.rmSync(note, { force: true });
 }
 
+/** They pressed Sign out: written down here, and done at the next start (which is right away), before anything reads a file.
+ *  False: nothing here is theirs, so there is nothing to put away. Throws when it can't be written: then they aren't out. */
+export function putAway(dir: string, who: Who): boolean {
+  if (who.guest || !ownedBy(dir, who.id)) return false;
+  writeSafe(at(dir, "owner-switch.json"), JSON.stringify({ from: who.id, to: GUEST, phase: "out" } satisfies Switch));
+  return true;
+}
+/** Has another student's folder been left here? */
+export const othersHere = (dir: string): boolean => {
+  try {
+    return fs.readdirSync(at(dir, "students"), { withFileTypes: true }).some((f) => f.isDirectory() && f.name !== GUEST.id);
+  } catch {
+    return false;
+  }
+};
+
 /** At startup, before anything else reads a file: the things on this Mac are made those of the account that is signed in.
  *  `who`: that account, or null when nobody is. Never throws. "failed": some could not be moved. The next start goes on
- *  with it, and until then nothing here belongs to anybody (mine() is false), so nothing is synced. */
+ *  with it, and until then nobody works here (main.ts says so and opens nothing): what one made now would be filed as another's. */
 export function settleOwner(dir: string, who: Who | null, now = Date.now()): "same" | "switched" | "failed" {
   try {
     let moved = false;
@@ -94,11 +115,17 @@ export function settleOwner(dir: string, who: Who | null, now = Date.now()): "sa
     if (half) (run(dir, half, now), (moved = true));
     const o = ownerIn(dir);
     if (who && needsSwitch(dir, o, who)) {
-      const s: Switch = { from: o?.id ?? `unknown-${now.toString(36)}`, to: who, phase: "out" };
+      const s: Switch = { from: o?.guest ? GUEST.id : o?.id ?? `unknown-${now.toString(36)}`, to: who, phase: "out" };
       writeSafe(at(dir, "owner-switch.json"), JSON.stringify(s));
       run(dir, s, now);
       moved = true;
-    } else if (who) takeOver(dir, who);
+    } else if (who) {
+      try {
+        takeOver(dir, who);
+      } catch {
+        /* (a full disk: nothing had to move. Written down at the next start) */
+      }
+    }
     return moved ? "switched" : "same";
   } catch {
     return "failed";

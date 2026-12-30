@@ -555,7 +555,8 @@ describe("the fake student: stop-and-explain, every rule after every move", () =
     expect(local).toContain("pauseLessonRef.current()");
     // a typed or named "stop", and "keep going" with no place to pick up, go through the same door
     const run = app.slice(app.indexOf("function runIntent(intent: Intent) {"), app.indexOf('case "fill": {'));
-    expect(run).toContain("partCtl.current.pause()");
+    expect(run).toContain("stopHere();"); // (what "stop" does is its own function now: the Stop button on Home does it too)
+    expect(app.slice(app.indexOf("const stopHere = () => {"), app.indexOf("stopHereRef.current = stopHere;"))).toContain("partCtl.current.pause()");
     expect(run.indexOf("NOTHING_TO_RESUME")).toBeGreaterThan(-1);
     expect(run.indexOf("NOTHING_TO_RESUME")).toBeLessThan(run.indexOf("canReplay(prev"));
     // talked over in hands-free by a line that was not for him: one spoken line, never silence
