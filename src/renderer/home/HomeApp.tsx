@@ -38,7 +38,10 @@ import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { classOfName, dueLine, dueTrouble, examSoon, feedOfPortal, gradeOfName, notAboutFiles, schoolUrl, stepsAfterLeaving, talkWords } from "./base/homeLogic";
-import { useBase } from "./base/useBase";
+import FirstStage, { FirstBar, FirstList, FirstTry, useFirst } from "./base/First";
+import { going, PHOTO_ASK, SAY, type Choice } from "./base/firstLogic";
+import { outOfAI } from "../../main/limitWords";
+import { useBaseSaid } from "./base/useBase";
 import "./base/base.css";
 import "./base/look.css";
 
@@ -155,7 +158,7 @@ const Ico = ({ d, size = 16, w = 1.8 }: { d: JSX.Element; size?: number; w?: num
 export default function HomeApp() {
   const [portal, setPortal] = useState(() => localStorage.getItem("milo.portal") || (DEMO ? "demo.school.edu" : ""));
   /** the new Home base (pref newHome). Everything below is shared; only what is drawn differs. */
-  const base = useBase();
+  const { on: base, known: baseSaid } = useBaseSaid();
   const [view, setView] = useState<View>(base ? "home" : "today");
   useEffect(() => setView((v) => (base ? (v === "today" ? "home" : v) : v === "home" || v === "tools" || v === "library" || v === "voice" ? "today" : v)), [base]);
   const [classId, setClassId] = useState<string | null>(null);
@@ -222,6 +225,7 @@ export default function HomeApp() {
   const [d2l, setD2l] = useState<{ ok: boolean; via?: string } | null>(null);
   const [address, setAddress] = useState(() => SCHOOLS.find((s) => s.id === readSchool()?.id)?.d2l ?? ""), [schoolSay, setSchoolSay] = useState("");
   const [trying, setTrying] = useState(false); // asked D2L again, by a click
+  const [monthSay, setMonthSay] = useState(""); // 75, 90 and 100% of the month's AI, said once each
   const [notice, setNotice] = useState(""); // something they clicked didn't work: said once, over the page
   const [online, setOnline] = useState(() => navigator.onLine);
   const [welcomed, setWelcomed] = useState(() => !!localStorage.getItem("milo.home.welcomed"));
@@ -336,7 +340,7 @@ export default function HomeApp() {
         if (p.stage === "done") finishSteps("Paper finished");
         else if (p.stage !== "error") addStep(p.text);
       }),
-      M.onTaskStep((s) => s.say && addStep(s.say)),
+      M.onTaskStep((s) => (s.action === "note" ? s.say && setMonthSay(s.say) : s.say && addStep(s.say))), // (a note: where this month's AI stands)
       M.home.onEcho((e) => {
         if (e.kind === "said") {
           const text = String(e.payload ?? "");
@@ -448,6 +452,7 @@ export default function HomeApp() {
     void M.account().then(setAcct);
   }, [view]);
   useEffect(() => M.onAccountChange(() => void M.account().then(setAcct)), []);
+  useEffect(() => void (base && M.account().then(setAcct, () => {})), [base]); // (a guest is offered to sign in where it helps)
   const setPref = (p: Partial<MiloPrefs>) => void M.prefs.set(p).then((n) => (n ? setPrefsState({ ...n }) : setNotice("I couldn't save that. Try again.")), () => setNotice("I couldn't save that. Try again."));
   useEffect(() => {
     if (!notice) return;
@@ -480,6 +485,7 @@ export default function HomeApp() {
   /** Connect, or sign in again. With no school yet: the place in Settings where its address goes. */
   const connectSchool = () => {
     if (portal) return M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), void window.setTimeout(() => void loadDue(), 45e3);
+    if (first.f) return newChat(), (viewWas.current = "home"), first.go("classes"); // (the same card as in their first minutes: the school's own page opens beside it)
     setView("settings");
     window.setTimeout(() => (document.getElementById("hb-school")?.scrollIntoView({ block: "center" }), document.getElementById("hb-school")?.focus()), 80);
   };
@@ -1121,6 +1127,30 @@ export default function HomeApp() {
   }, [isOut]);
   const words = useMemo(() => seaWords({ classes, due: due ?? [], notes: libNotes, chats }), [classes, due, libNotes, chats]);
 
+  // ---- the first five minutes (home/base/First.tsx): in place of Home until a new student is through ----
+  const first = useFirst(base && !DEMO, chats);
+  const [aside, setAside] = useState(false); // the school's sign-in page is up on the right
+  const [firstFile, setFirstFile] = useState<File | null>(null); // a syllabus dropped on the page
+  const viewWas = useRef(view);
+  useEffect(() => {
+    const was = viewWas.current;
+    viewWas.current = view;
+    if (was === view || !going(first.f)) return;
+    // they went somewhere by themselves: that is fine, and Home keeps the short list of what is left
+    if (first.stage ? was === "home" : view !== "chat" && view !== "class") first.end();
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** One of the three things for their first class. Each one is what Aevos does for anyone who asks for it. */
+  const tryOne = (c: Choice, k: Klass) => {
+    if (c.id === "photo") return setDraft(PHOTO_ASK), files.pick();
+    if (c.id === "guide" || c.id === "notes") return send(c.say!, true);
+    if (c.id === "week") return first.end({ helped: true }), send("What's next?");
+    if (c.id === "board") return first.end({ helped: true }), void myScreen(k.id);
+    first.end({ helped: true });
+    send(c.say!, true);
+  };
+  const toAccount = () => (setView("settings"), window.setTimeout(() => (document.getElementById("hb-email")?.scrollIntoView({ block: "center" }), document.getElementById("hb-email")?.focus()), 250));
+  const guest = !!acct && (!acct.signedIn || !!acct.guest);
+
   const [picking, setPicking] = useState<string | null>(null);
   const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due, kind: next.kind });
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
@@ -1298,11 +1328,16 @@ export default function HomeApp() {
     const has = [["note", "notes"], ["cards", "cards"], ["homework", "homework"], ["chat", "chats"]].flatMap(([kind, w]) => (classRows.some((r) => r.kind === kind) ? [w] : []));
     const parts = [...has, ...((due ?? []).some((d) => classOf(d.course)?.id === cls?.id) ? ["due dates"] : [])];
     const classLine: HomeLine = paused?.on || !online || isOut ? line : { head: "What are we working on?", text: parts.length ? `I have your ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]} for this class.` : "Ask anything, add a file, or pick a tool." };
-    const wrong = school === "School signed out" || school === "School not connected"; // (said on the top line only then; the sidebar always says it)
+    const inside = inClass && first.inside && !paused?.on && !isOut;
+    const firstLine: HomeLine = { head: SAY.inside(cls?.name ?? ""), text: files.list.length ? "Your syllabus is in the box. Press Deploy and I'll read it." : online ? SAY.insideSub : SAY.insideOff };
+    const lastSaid = place === "chat" && last?.role === "milo" ? last.text : "";
+    const bar = guest && outOfAI(lastSaid) ? <FirstBar text={SAY.limit} go={SAY.signin} onGo={toAccount} /> : first.inside && first.f?.helped && place === "chat" && !isOut && last?.role === "milo" ? <FirstBar text={SAY.helped(k?.name ?? "")} go={SAY.helpedGo} onGo={() => (newChat(), first.go("desk"))} onNo={() => first.end()} /> : null;
+    const wrong = school === "School signed out", noSchool = wrong || school === "School not connected"; // (never connected is nothing to warn of: Home's own line offers it)
+    // (said on the top line only then; the sidebar always says it)
     const title = ({ today: "My week", did: "What Milo did", tools: "All tools", voice: "Write Like Me", friends: "Study Rooms", library: "Library", settings: "Settings", milo: "Milo" } as Record<string, string>)[place] ?? "";
     const name = localStorage.getItem("milo.name") || "You";
     return (
-      <div className="hb hb--base" data-place={place} data-open={inClass ? "" : undefined} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && (place === "home" || inClass) ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
+      <div className="hb hb--base" data-place={place} data-open={inClass ? "" : undefined} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && (place === "home" || inClass) ? "" : undefined} data-first={first.stage ?? undefined} data-aside={aside ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
         <Side
           open={sideOpen}
           place={place}
@@ -1328,13 +1363,14 @@ export default function HomeApp() {
         <div className="bx-shade" onClick={() => setSideOpen(false)} />
         <main
           className="hb-main"
-          data-drop={dropping && hasBox ? "" : undefined}
+          data-drop={dropping && hasBox && (!first.stage || first.stage === "classes") ? "" : undefined}
           onDragOver={(e) => hasBox && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDropping(true))}
           onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
           onDrop={(e) => {
             setDropping(false);
             if (!hasBox || !e.dataTransfer.files.length) return;
             e.preventDefault();
+            if (first.stage) return first.stage === "classes" ? setFirstFile(e.dataTransfer.files[0]) : undefined;
             void files.add([...e.dataTransfer.files]);
           }}
         >
@@ -1359,7 +1395,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={noSchool ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
@@ -1377,18 +1413,53 @@ export default function HomeApp() {
             )}
             {wrong && !k && <button className="bx-state" onClick={connect} title={school === "School signed out" ? "Sign back in" : "Connect your school"}>{school}. <b>{school === "School signed out" ? "Sign in" : "Connect"}</b></button>}
           </header>
-          {place === "home" || inClass ? (
+          {first.stage && place === "home" ? (
+            <FirstStage
+              key={first.stage}
+              M={M}
+              first={first}
+              boxRef={askRef}
+              online={online}
+              classes={classes as never}
+              onClasses={(l) => setClasses(l)}
+              onSchool={(url) => {
+                try {
+                  localStorage.setItem("milo.portal", url); // (Milo on the screen hears this too)
+                } catch {
+                  /* this time only */
+                }
+                setDueErr(null);
+                setD2l({ ok: true });
+                setPortal(url);
+              }}
+              onGlad={() => hopRef.current?.()}
+              onInside={(id, syllabus) => {
+                if (syllabus) void files.add([syllabus]);
+                setClassId(id);
+                first.go(first.f?.helped ? "home" : "inside", { classId: id });
+                viewWas.current = "class";
+                setView("class");
+              }}
+              onBeen={() => (first.end({ closed: true }), toAccount())}
+              out={screenOut}
+              onAside={setAside}
+              dropped={firstFile}
+              onHome={newChat}
+            />
+          ) : place === "home" || inClass ? (
             <div className="bx-home" key={inClass ? `class ${cls!.id}` : "home"}>
               {DEMO && <p className="bx-demo">Demo: a sample student. Nothing real is read or changed.</p>}
               <Greeting
-                line={inClass ? classLine : line}
+                line={inside ? firstLine : inClass ? classLine : line}
                 onMilo={() => {
                   hopRef.current?.();
                   if (!isOut && !paused?.on) setDeploy(true);
                 }}
               />
               {box}
+              {inside && !deploying && <FirstTry name={cls!.name} online={online} files={!!portal && !!d2l?.ok} due={week.filter((d) => d.due_iso)} onPick={(c) => tryOne(c, cls!)} onLater={() => (newChat(), first.go("desk"))} />}
               {inClass ? null : !deploying && rooms}
+              {!inClass && !deploying && !room && <FirstList f={first.f} name={localStorage.getItem("milo.name") || ""} classes={classes.length} chats={chats} guest={guest} onClose={() => first.mark({ closed: true })} onDo={(id) => (id === "name" ? first.go("hello") : id === "class" ? first.go("classes") : id === "desk" ? first.go("desk") : id === "account" ? toAccount() : classes[0] ? (first.go("inside"), (viewWas.current = "class"), setClassId(classes[0].id), setView("class")) : first.go("classes"))} />}
               {!inClass && !deploying && !room && !paused?.on && <NextDue items={nextUp.map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind, when: whenDue(d.due_iso, now, d.due) }))} onStart={(d) => (setDeployPick({ title: d.title, course: d.course, due: d.due, kind: d.kind }), setDeploy(true))} />}
               {!inClass && !deploying && !room && screens.length > 0 && (
                 <div className="bx-resume" role="group" aria-label="Pick up where you left off">
@@ -1428,6 +1499,7 @@ export default function HomeApp() {
                   />
                 )}
               </div>
+              {place === "chat" && bar}
               {hasBox && <div className="bx-ask">{box}</div>}
             </>
           )}
@@ -2525,6 +2597,17 @@ export default function HomeApp() {
                 Wardrobe
               </button>
             </div>}
+            {base && !DEMO && (
+              <div className="hb-set">
+                <div>
+                  <b>The first five minutes</b>
+                  <span>See the welcome again. Nothing you have is changed.</span>
+                </div>
+                <button className="hb-ghost hb-sm" onClick={() => (newChat(), (viewWas.current = "home"), first.again())}>
+                  Show it
+                </button>
+              </div>
+            )}
             <div className="hb-set">
               <div>
                 <b>Shortcuts</b>
@@ -2618,6 +2701,14 @@ export default function HomeApp() {
         </div>
       )}
 
+      {monthSay && (
+        <div className="hb-toast" role="status">
+          <span>{monthSay}</span>
+          {guest && <button onClick={() => (setMonthSay(""), toAccount())}>{SAY.signin}</button>}
+          <button onClick={() => setMonthSay("")}>Okay</button>
+        </div>
+      )}
+
       {notice && (
         <div className="hb-toast" role="alert">
           <span>{notice}</span>
@@ -2677,6 +2768,7 @@ export default function HomeApp() {
   );
 
   // ---------------- the new Home base ----------------
+  if (!baseSaid) return <div className="hb hb--base" />; // (a moment on a brand new Mac: which look it is)
   if (base) return newHome();
 
   // ---------------- render ----------------

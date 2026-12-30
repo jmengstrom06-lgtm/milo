@@ -1446,7 +1446,12 @@ ipcMain.handle("milo:usage", async () => {
   return { ...usageToday(), ...(month ? { month } : {}) };
 });
 // 75%, 90% and all of this month's AI: one quiet line each, shown and not spoken, the way he shows what he is doing.
-onMonthLine((say) => overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:task-step", { say, action: "note" }));
+// In Aevos when that is the window they are looking at, else by Milo on the screen: never both.
+onMonthLine((say) => {
+  const step = { say, action: "note" };
+  if (homeWin()?.isFocused() && withEnv(prefs()).newHome) toHome("milo:task-step", step);
+  else if (overlay && !overlay.isDestroyed()) overlay.webContents.send("milo:task-step", step);
+});
 // ---------- Google: Gmail, Calendar, Docs (sending and adding always wait for the student's yes) ----------
 const gerr = (e: unknown) =>
   e instanceof GoogleNotConnected

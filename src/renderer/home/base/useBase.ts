@@ -4,17 +4,20 @@ import { useEffect, useState } from "react";
 const MIRROR = "milo.newHome";
 export const baseOn = (p: { newHome?: boolean } | null | undefined): boolean => !!p?.newHome;
 
-export function useBase(): boolean {
-  const [on, setOn] = useState(() => {
+export const useBase = (): boolean => useBaseSaid().on;
+/** `known`: it is sure (on a brand new Mac nobody has said yet, for a moment: then neither look is shown). */
+export function useBaseSaid(): { on: boolean; known: boolean } {
+  const [said, setSaid] = useState(() => {
     try {
-      return localStorage.getItem(MIRROR) === "1"; // the first frame already shows the right one
+      const m = localStorage.getItem(MIRROR); // the first frame already shows the right one
+      return { on: m === "1", known: m !== null };
     } catch {
-      return false;
+      return { on: false, known: true };
     }
   });
   useEffect(() => {
     const prefs = window.milo?.prefs;
-    if (!prefs) return;
+    if (!prefs) return setSaid((s) => ({ ...s, known: true }));
     let alive = true;
     const take = (p: Parameters<typeof baseOn>[0]) => {
       if (!alive) return;
@@ -23,14 +26,14 @@ export function useBase(): boolean {
       } catch {
         /* only a head start */
       }
-      setOn(baseOn(p));
+      setSaid({ on: baseOn(p), known: true });
     };
-    void prefs.get().then(take).catch(() => {});
+    void prefs.get().then(take).catch(() => alive && setSaid((s) => ({ ...s, known: true })));
     const off = typeof prefs.onChange === "function" ? prefs.onChange(take) : undefined;
     return () => {
       alive = false;
       off?.();
     };
   }, []);
-  return on;
+  return said;
 }

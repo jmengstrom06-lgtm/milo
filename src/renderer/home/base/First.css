@@ -1,0 +1,63 @@
+/* The first five minutes: Home's own sky, Milo on his line, one card. After look.css. */
+.hb--base[data-first] .bx-top { display: none; }
+.hb--base .bx-side { transition: margin-left 0.55s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.4s; }
+.hb--base[data-first]:not([data-first="classes"]) .bx-side, .hb--base[data-aside] .bx-side { margin-left: -264px; opacity: 0; visibility: hidden; }
+.hb--base[data-aside] .f1 { width: 50%; }
+.hb--base[data-aside] .bx-scene { right: 50%; }
+.f1 { -webkit-app-region: drag; }
+.f1 > * { -webkit-app-region: no-drag; }
+.f1 .bx-hero h1, .f1 .bx-hero p { animation: f1in 0.6s 0.05s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.f1 .bx-hero p { animation-delay: 0.16s; }
+.f1-box { animation: f1in 0.5s 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+@keyframes f1in { from { opacity: 0; translate: 0 8px; } }
+.hb--base .f1-box { max-width: 560px; }
+.hb--base .f1[data-step="classes"] .f1-box { max-width: 640px; }
+.f1-ask { display: flex; align-items: center; gap: 10px; min-height: 72px; padding: 12px 14px 12px 22px; }
+.hb--base .f1-ask input { flex: 1; min-width: 0; height: 46px; border: 0; outline: 0; background: none; color: #fff; font: inherit; font-size: 19px; caret-color: #b592ff; }
+.f1-ask input::placeholder { color: #b1a7c2; }
+.bx-box:has(.f1-ask input:focus) { box-shadow: 0 0 0 1px #8f6bff, var(--edge), 0 24px 50px rgba(4, 2, 8, 0.65); }
+.f1-ask > span { flex: 1; font-size: 16.5px; line-height: 1.45; color: #e6dff2; }
+.f1-one { justify-content: center; padding: 14px; }
+.hb--base .f1-one .bx-go { min-height: 46px; padding: 0 28px; font-size: 16.5px; }
+.f1-under { display: flex; justify-content: center; gap: 28px; min-height: 28px; margin-top: 18px; }
+.hb--base .f1-under .bx-link { color: #bfb5d0; font-size: 15px; }
+.f1-in { padding: 10px 24px 8px; }
+.f1-vows { margin: 0; padding: 0; list-style: none; }
+.f1-vows li { display: flex; align-items: center; gap: 16px; min-height: 46px; font-size: 17.5px; color: #f3eefb; }
+.f1-vows svg { color: #b592ff; }
+.f1-sees { display: grid; gap: 8px; margin: 8px 0; }
+.f1-sees > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 14px; }
+.f1-sees dt { font-weight: 560; color: #fff; }
+.f1-sees dd { margin: 0; color: #c9c0d8; line-height: 1.4; }
+.f1-row { padding-left: 14px; }
+.f1-row > .bx-link { padding-left: 10px; font-size: 15px; }
+.hb--base .f1-row .bx-withmilo { margin: 0; font-weight: 450; color: #e2dbee; }
+.hb--base .f1-row .bx-withmilo:disabled { opacity: 0.45; }
+.f1-say { margin: -8px 22px 14px; font-size: 14.5px; line-height: 1.4; color: #dccfff; }
+.f1-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px 20px; }
+.f1-chips span { display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 4px 0 12px; border-radius: 5px; background: #1b1530; box-shadow: inset 0 0 0 1px #3a2f56; font-size: 15px; animation: f1in 0.35s backwards; }
+.f1-chips i { width: 8px; height: 8px; background: var(--c); box-shadow: 0 0 9px var(--c); transform: rotate(45deg) scale(0.85); }
+.hb--base .f1-chips button { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 4px; color: #a298b4; }
+.hb--base .f1-chips button:hover { background: #2b2050; color: #fff; }
+/* each class lands on the left in its own color */
+.hb--base[data-first="classes"] .bx-class { animation: f1land 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.hb--base[data-first="classes"] .bx-class .bx-tick::before { background: var(--c, #6a5f82); box-shadow: 0 0 8px var(--c, transparent); }
+@keyframes f1land { from { opacity: 0; translate: -14px 0; } }
+/* one real thing, under the box of their first class */
+.f1-try { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; animation: f1in 0.5s 0.5s backwards; }
+.f1-try .bx-room { width: 100%; max-width: 744px; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); margin-top: 14px; animation: none; }
+.hb--base .f1-try .bx-link { color: #bfb5d0; font-size: 15px; }
+.f1-bar { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; width: calc(100% - 40px); max-width: 744px; margin: 0 auto 12px; padding: 0 110px 0 2px; animation: f1in 0.5s backwards; }
+.f1-bar span { color: #dccfff; }
+.hb--base .f1-bar .bx-go { min-height: 36px; padding: 0 14px; white-space: nowrap; }
+/* what is left, on Home */
+.f1-list { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin-top: 20px; font-size: 14.5px; }
+.f1-list > span { display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; color: #9c92ae; }
+.f1-list > span svg { color: #a986ff; }
+.hb--base .f1-list button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 5px; color: #efe9f8; background: rgba(16, 12, 26, 0.82); box-shadow: 0 0 0 1px #30264a; }
+.hb--base .f1-list button:hover { background: #1b1530; }
+.f1-list button > i { width: 9px; height: 9px; border: 1.5px solid #8f6bff; border-radius: 2px; }
+.hb--base .f1-list .f1-x { min-height: 30px; padding: 0 8px; background: none; box-shadow: none; color: #9c92ae; }
+@media (max-width: 860px) { .hb--base[data-first="classes"] .bx-side { margin-left: 0; opacity: 1; visibility: visible; } .f1-bar { flex-wrap: wrap; padding-right: 70px; } }
+@media (max-width: 620px) { .f1-ask { flex-wrap: wrap; } .f1-sees > div { grid-template-columns: 1fr; gap: 0; } .f1-try .bx-room { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .f1 *, .f1-box, .f1-try, .f1-bar, .hb--base .bx-side, .hb--base[data-first] .bx-class { animation: none !important; transition: none !important; } }
