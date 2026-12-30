@@ -127,6 +127,31 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
   );
 }
 
+/** This month's AI, as the server counts it. An older server, or none ever reached: nothing. */
+export function MonthBar({ M, who }: { M: Partial<Pick<Window["milo"], "usage">>; who: string }) {
+  const [m, setM] = useState<{ percent: number; resets: string } | null>(null);
+  useEffect(() => {
+    let on = true;
+    setM(null);
+    void Promise.resolve(M.usage?.()).then((u) => on && setM(u?.month ?? null), () => {});
+    return () => void (on = false);
+  }, [who]);
+  return m && <MonthRow m={m} />;
+}
+export function MonthRow({ m }: { m: { percent: number; resets: string } }) {
+  const day = new Date(`${m.resets}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  return (
+    <div className="hb-set">
+      <div style={{ flex: 1 }}>
+        <span>{`AI this month: ${m.percent}%, resets ${day}`}</span>
+        <div role="progressbar" aria-label="AI this month" aria-valuemin={0} aria-valuemax={100} aria-valuenow={m.percent} style={{ height: 4, borderRadius: 2, background: "var(--line, #26262c)", overflow: "hidden" }}>
+          <div style={{ width: `${m.percent}%`, height: "100%", background: "currentColor" }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Connect Google, and say so when it didn't work: "" when it did. */
 export async function connectGoogle(M: { google: Pick<Window["milo"]["google"], "connect"> }): Promise<string> {
   const r = await M.google.connect().catch(() => ({ ok: false, text: "" }));

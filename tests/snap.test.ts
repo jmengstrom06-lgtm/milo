@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/main/account", () => ({ backend: async () => null }));
+vi.mock("../src/main/account", () => ({ backend: async () => null, userId: () => null }));
 import { STREAM_SNAP_TOOL, streamLesson } from "../src/main/brain";
 import { paced } from "../src/main/gateway";
 import { runFastLook, StepReader, type Located, type LookEvent } from "../src/main/lookFast";

@@ -9,6 +9,7 @@ import { log as bb } from "./blackbox";
 import { isSomeoneElse, othersHere, ownedBy, ownerIn, putAway, settleOwner, takeOver, type Who } from "./owner";
 import { readSafe, writeSafe } from "./safeFile";
 import { resolveSupabaseTarget } from "./supabaseTarget";
+import { noteMonth } from "./monthLimit";
 
 // Which project: live for students, the test copy in any test run (throws if a test run points at live).
 const TARGET = resolveSupabaseTarget();
@@ -408,12 +409,15 @@ export function userId(): string | null {
 export async function backend(route: string, init: { body: BodyInit; contentType?: string; signal?: AbortSignal }): Promise<Response | null> {
   const token = await accessToken();
   if (!token) return null;
-  return fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
+  const who = userId();
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
     method: "POST",
     signal: init.signal ?? AbortSignal.timeout(60_000), // (a server that never answers is never waited on for good)
     headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json" },
     body: init.body,
   });
+  noteMonth(who, res.headers?.get("x-milo-month"));
+  return res;
 }
 
 /** Milo's Google sign-in helper on the server (keeps the Google client secret off students' Macs). */

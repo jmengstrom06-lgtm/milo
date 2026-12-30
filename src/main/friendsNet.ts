@@ -26,7 +26,7 @@ export function roomsThrough(door: Door): RoomServer {
       if (!res) throw new RoomError("offline");
       if (res.ok) return;
       const e = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "";
-      throw new RoomError(e === "no_route" ? "milo_off" : e === "limit" ? "milo_limit" : ["not_in_room", "too_many_messages", "not_ready"].includes(e) ? e : "milo_failed");
+      throw new RoomError(e === "no_route" ? "milo_off" : e === "limit" ? "milo_limit" : e === "month_limit" ? "milo_month" : ["not_in_room", "too_many_messages", "not_ready"].includes(e) ? e : "milo_failed");
     },
   };
 }

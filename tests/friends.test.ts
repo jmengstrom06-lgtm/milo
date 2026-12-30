@@ -36,7 +36,8 @@ describe("the server", () => {
     expect(read("backend/milo/roomMilo.ts")).toBe(read("src/main/roomMilo.ts").replace('"./roomBoard"', '"./roomBoard.ts"'));
     const fn = read("backend/milo/index.ts").match(/async function room\([^]*?\n}\n/)![0];
     expect([...fn.matchAll(/admin\s*\.?from\("(\w+)"\)\.(\w+)/g)].map((m) => m.slice(1).join("."))).toEqual(["study_room_board.insert", "study_room_messages.insert"]);
-    expect(fn.indexOf("not_in_room")).toBeLessThan(fn.indexOf("api.anthropic.com"));
+    expect(fn.indexOf("not_in_room")).toBeLessThan(fn.indexOf("await hold("));
+    expect(fn.indexOf("await hold(")).toBeLessThan(fn.indexOf("await fetch(AI"));
   });
 });
 

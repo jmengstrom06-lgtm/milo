@@ -65,6 +65,8 @@ import { denyAll, followScreen, onlyMilo, reloadOnCrash } from "./windowCare";
 import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./jobs";
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
+import { monthNow, noteUsage, onMonthLine } from "./monthLimit";
+import { outOfAI } from "./limitWords";
 import { awayWatch } from "./away";
 import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailSendDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
 import { activity, did, registerActivity, metrics } from "./activityLog";
@@ -1437,7 +1439,14 @@ ipcMain.handle("milo:job-is", (_e, text: string) => isJob(String(text ?? "")));
 // The student's saved details (filled into forms for them) and today's AI spend.
 ipcMain.handle("milo:profile-get", () => getProfile());
 ipcMain.handle("milo:profile-set", (_e, patch: Profile) => setProfile(patch ?? {}));
-ipcMain.handle("milo:usage", () => usageToday());
+ipcMain.handle("milo:usage", async () => {
+  const res = await backend("usage", { body: "{}", signal: AbortSignal.timeout(4000) }).catch(() => null); // (offline: what he said last)
+  if (res?.ok) noteUsage(userId(), ((await res.json().catch(() => null)) as { month?: unknown } | null)?.month);
+  const month = monthNow(userId());
+  return { ...usageToday(), ...(month ? { month } : {}) };
+});
+// 75%, 90% and all of this month's AI: one quiet line each, shown and not spoken, the way he shows what he is doing.
+onMonthLine((say) => overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:task-step", { say, action: "note" }));
 // ---------- Google: Gmail, Calendar, Docs (sending and adding always wait for the student's yes) ----------
 const gerr = (e: unknown) =>
   e instanceof GoogleNotConnected
@@ -3079,7 +3088,7 @@ const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height
   },
   ask: async (sent, extra, name, signal) => {
     const r = await sweepPlan(sent.jpeg, sent.size, [], askWords(extra), askName(name), { area: false, show: true, signal });
-    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text), limit: /today's limit/i.test(r.text) };
+    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text), limit: outOfAI(r.text) };
     r.data.questions = inWindow(r.data.questions ?? [], sent.win, sent.shot, sent.k);
     const { placed, reply } = sweepItems(r.data, sent.shot as Shot, sent.k, true);
     return { ok: true, placed, reply, put: (at) => at.forEach((p, i) => Object.assign(reply.items[i], p)) };

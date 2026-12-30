@@ -16,7 +16,7 @@ import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
-import AccountCard, { connectGoogle, type Acct } from "./AccountCard";
+import AccountCard, { connectGoogle, MonthBar, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
@@ -2466,6 +2466,7 @@ export default function HomeApp() {
               <span className="hb-kicker">ACCOUNT</span>
             </div>
             <AccountCard M={M} acct={acct} onAcct={setAcct} />
+            <MonthBar M={M} who={`${acct?.signedIn} ${acct?.email}`} />
             <div className="hb-set">
               <div>
                 <b>Plan</b>

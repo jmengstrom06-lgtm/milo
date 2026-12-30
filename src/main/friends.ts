@@ -5,7 +5,7 @@
 import { cleanShape, markOfMilo, type MiloMark, type Shape } from "./roomBoard";
 import { ROOM_LINE_MAX, type RoomHow, type RoomLook } from "./roomMilo";
 import { tidyRoomCode } from "./roomCode";
-import { resetsAt } from "./limitWords";
+import { nextMonth, resetsAt } from "./limitWords";
 
 export type Table = "study_rooms" | "study_room_members" | "study_room_messages" | "study_room_items" | "study_room_answers" | "study_room_board";
 export type Ask = { cols: string[]; eq?: Record<string, string>; in?: Record<string, string[]>; gte?: Record<string, string>; gt?: Record<string, string>; order?: string; desc?: boolean; limit?: number };
@@ -94,6 +94,7 @@ export const SAYS: Record<string, string> = {
   empty: "There's nothing in it yet.",
   not_ready: "You both have to answer first.",
   milo_off: "Milo can't talk in rooms yet.",
+  get milo_month() { return `You've used up this month's AI, so Milo can't answer here. He's back ${nextMonth()}.`; },
   get milo_limit() { return `Milo is out of answers for today. He's back at ${resetsAt()}.`; },
   milo_failed: "Milo couldn't answer. Ask him again.",
 };

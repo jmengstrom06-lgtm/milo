@@ -4,8 +4,9 @@
 // Also turns on prompt caching and picks the right model tier.
 
 import { realReset } from "./limitWords";
-import { backend, noPassText, OFFLINE } from "./account";
+import { backend, noPassText, OFFLINE, userId } from "./account";
 import { log as bb } from "./blackbox";
+import { noteRefused, stillRefused } from "./monthLimit";
 import { guard, record } from "./usage";
 
 /** Model tiers. Fast = quick decisions and simple replies. Smart = vision, teaching, building. */
@@ -172,6 +173,9 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     full = paced({ ...asked, model: g.model });
     payload = JSON.stringify(full);
   }
+  // the server said this month has no room for it: it is never asked again and again
+  const noRoom = stillRefused(userId(), payload.length);
+  if (noRoom) return new Response(JSON.stringify({ error: "month_limit", ...noRoom }), { status: 429, headers: { "content-type": "application/json" } });
   const stop = new AbortController();
   const limit = setTimeout(() => stop.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
   limit.unref?.();
@@ -251,6 +255,10 @@ async function send(payload: string, signal?: AbortSignal): Promise<Response> {
   });
   if (viaBackend) {
     // Server not set up yet (no key stored there): fall back to the local key if there is one.
+    if (viaBackend.status === 429) {
+      const d = (await viaBackend.clone().json().catch(() => null)) as { error?: unknown; text?: unknown; resets?: unknown } | null;
+      if (d?.error === "month_limit") noteRefused(userId(), payload.length, d);
+    }
     if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
   const key = process.env.ANTHROPIC_API_KEY;
@@ -268,6 +276,7 @@ export async function limitText(res: Response): Promise<string | null> {
   if (res.status !== 429) return null;
   try {
     const d = (await res.clone().json()) as { error?: string; text?: string };
+    if (d.error === "month_limit") return d.text || "You've used all of this month's AI.";
     if (d.error === "limit") return realReset(d.text || "You've hit today's limit. It resets at midnight.");
     return "I'm getting a lot of requests. Give me a second.";
   } catch {

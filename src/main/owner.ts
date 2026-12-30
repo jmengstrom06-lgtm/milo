@@ -23,7 +23,7 @@ export const STUDENT_THINGS = [
   "classes.json", "class-rules.json", "class-files.json", "material-index", "syllabi", "grades.json", "gradebook.json", "home-grades.json",
   "study-memory.json", "study-v2.json", "study-v2.bad.json", "study-today", "study-today.json", "exam-map", "exam-scores.json", "lesson-places.json",
   // about them
-  "memories.json", "profile.json", "voice.json", "prefs.json", "activity.json", "jobs.json", "recipes.json", "usage.json",
+  "memories.json", "profile.json", "voice.json", "prefs.json", "activity.json", "jobs.json", "recipes.json", "usage.json", "month.json",
   // their sign-ins: Google, D2L with the school's login, and Friends in a friend's test build
   "google.bin", "Partitions", "account-friends-test.json",
   // what the windows keep: chats, game plans, the due list, their name, the school's address
