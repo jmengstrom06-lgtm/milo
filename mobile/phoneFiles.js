@@ -17,3 +17,6 @@ exports.instead = (name, from) => {
   if (from === path.join(src, "main/sync.ts") && /^\.\//.test(name) && NOT_THERE.has(name.slice(2))) return path.join(here, "noRows.ts");
   return null;
 };
+/** Packages the Mac's files ask for are the phone's own copies (one React, one zip), never the Mac's. */
+exports.ours = (name, from) => from.startsWith(src) && !/^[./]/.test(name);
+exports.app = path.join(__dirname, "index.js");

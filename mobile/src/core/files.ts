@@ -9,7 +9,7 @@ import { callTool } from "../../../src/main/brain";
 import { models } from "../../../src/main/gateway";
 import { capPdfs } from "../../../src/main/officeText";
 import type { NewFile } from "./api";
-import { chatFileStore, chatFileSync } from "./sync";
+import { came, chatFileStore, chatFileSync } from "./sync";
 
 export type Read = { ok: true; id: string; title: string; cut?: string } | { ok: false; text: string };
 const PICTURE = /^(?:png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/, MOST = 40 * 1024 * 1024;
@@ -83,7 +83,9 @@ export async function takeFile(f: NewFile, signal: AbortSignal): Promise<Read> {
 }
 /** The file itself, somewhere the phone can show and share it from. */
 export async function openFile(id: string): Promise<{ ok: true; uri: string; type: string; name: string } | { ok: false; text: string }> {
-  const r = await chatFileSync.get(id, true), at = r === "ok" ? chatFileStore.copyToOpen(id) : null;
+  const had = !!chatFileStore.get(id), r = await chatFileSync.get(id, true);
+  if (!had && r === "ok") came.add(id);
+  const at = r === "ok" ? chatFileStore.copyToOpen(id) : null;
   if (!at) return { ok: false, text: r === "off" ? NO_GET : r === "missing" ? NOT_YET : r === "gone" ? "That file isn't on this phone any more." : WORDS_ONLY };
   const ext = chatFileStore.get(id)?.ext ?? "";
   return { ok: true, uri: disk.uri(at), type: TYPES[ext] ?? "application/octet-stream", name: at.slice(at.lastIndexOf("/") + 1) };

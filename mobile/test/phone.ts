@@ -12,16 +12,17 @@ import type { Core } from "../src/core/api";
 import { memoryDisk } from "../src/mac/memoryDisk";
 
 const here = path.dirname(new URL(import.meta.url).pathname), app = path.join(here, ".."), root = path.join(app, "..");
-const { instead } = createRequire(import.meta.url)("../phoneFiles.js") as { instead: (name: string, from: string) => string | null };
+const { instead, ours } = createRequire(import.meta.url)("../phoneFiles.js") as { instead: (name: string, from: string) => string | null; ours: (name: string, from: string) => boolean };
 const asMetro: Plugin = {
   name: "phone",
   setup(b) {
-    b.onResolve({ filter: /.*/ }, (a) => {
+    b.onResolve({ filter: /.*/ }, async (a) => {
+      if (a.pluginData === "again") return undefined;
       if (/\/native$/.test(a.path) && a.importer.includes("/mobile/src/")) return { path: path.join(here, "native.ts") };
       if (a.path === "react" && a.importer.endsWith("/core/box.ts")) return { path: "react", namespace: "hooks" }; // (a hook, read outside of a screen)
       if (/\.css$/.test(a.path)) return { path: a.path, namespace: "none" };
       const f = instead(a.path, a.importer);
-      return f ? { path: f } : undefined;
+      return f ? { path: f } : ours(a.path, a.importer) ? b.resolve(a.path, { resolveDir: app, kind: a.kind, importer: path.join(app, "index.js"), pluginData: "again" }) : undefined;
     });
     b.onLoad({ filter: /.*/, namespace: "hooks" }, () => ({ contents: "export const useSyncExternalStore = (_on, get) => get();", loader: "js" }));
     b.onLoad({ filter: /.*/, namespace: "none" }, () => ({ contents: "", loader: "js" }));
@@ -62,7 +63,7 @@ export function around(w: World, server: string, env: Record<string, string> = {
       }
     },
     process: { env: { EXPO_PUBLIC_AEVOS_SERVER: server, EXPO_PUBLIC_AEVOS_ANON: "anon", ...env } },
-    __phone: { keychain: w.keychain, random: (a: Uint8Array) => webcrypto.getRandomValues(a), name: w.name, onNet: [], onFront: [], onLink: [], get reloads() { return w.reloads; }, set reloads(n: number) { w.reloads = n; }, ...w.native },
+    __phone: { keychain: w.keychain, random: (a: Uint8Array<ArrayBuffer>) => webcrypto.getRandomValues(a), name: w.name, onNet: [], onFront: [], onLink: [], get reloads() { return w.reloads; }, set reloads(n: number) { w.reloads = n; }, ...w.native },
   });
   if (poor) {
     g.TextDecoder = class { encoding = "utf-8"; decode(b?: Uint8Array) { return b ? Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("utf8") : ""; } }; // (knows no pieces)
@@ -107,7 +108,7 @@ export type Mac = { x: any; dir: string; sync: () => Promise<void>; close: () =>
 /** The Mac's real files (account, sync, library, classes, the window's chatDriver ...) in Node, with a folder of their own. */
 export async function macApp(server: string, email: string, dir = fs.mkdtempSync(path.join(os.tmpdir(), "aevos-mac-"))): Promise<Mac> {
   const s = await script("mac", () => build({
-    entryPoints: [path.join(here, "macApp.ts")], bundle: true, write: false, format: "cjs", platform: "node", target: "es2022", logLevel: "error", packages: "external",
+    entryPoints: [path.join(here, "macApp.ts")], bundle: true, write: false, format: "cjs", platform: "node", target: "es2022", logLevel: "error", packages: "external", supported: { "dynamic-import": false },
     plugins: [{ name: "mac", setup(b) { b.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "e" })); b.onLoad({ filter: /.*/, namespace: "e" }, () => ({ contents: "const w={isDestroyed:()=>false,webContents:{send:(...a)=>globalThis.__told?.(...a)}};export const app={getPath:()=>globalThis.__dir,isPackaged:true,getAppPath:()=>'/',on(){},getVersion:()=>'1'},ipcMain={handle(){},on(){}},BrowserWindow={getAllWindows:()=>[]},dialog={},shell={},nativeImage={},clipboard={},safeStorage={isEncryptionAvailable:()=>false},screen={},net={},session={},desktopCapturer={},systemPreferences={},powerMonitor={},globalShortcut={},Tray={},Menu={},Notification={},utilityProcess={}", loader: "js" })); } }],
   }));
   const keep = new Map<string, string>(), g: any = {

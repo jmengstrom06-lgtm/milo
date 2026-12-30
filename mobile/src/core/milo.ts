@@ -19,7 +19,7 @@ import { box } from "./box";
 import { takeFile } from "./files";
 import { chatOf, chats, className, classes, dueAll, dueBook, editChats, keys, library, readLive, saveLive } from "./store";
 import { sourcesOf, streamTurn, type Block } from "./stream";
-import { changed, chatFileStore, chatFileSync, inFront, noCable, use } from "./sync";
+import { came, changed, chatFileStore, chatFileSync, inFront, noCable, use } from "./sync";
 import { runTool, TOOLS, type Made } from "./tools";
 
 export const lives = box<Record<string, Live>>({}), offers = box<Record<string, Offer>>({});
@@ -185,6 +185,7 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
     if (!chatFileStore.get(f.id)) {
       step((c.files?.length ?? 0) > 1 ? "Getting your files" : "Getting your file");
       const got = await chatFileSync.get(f.id);
+      if (got === "ok") came.add(f.id);
       if (signal.aborted) return stopped;
       if (got !== "ok") return add(id, { role: "milo", text: got === "missing" ? NOT_YET : got === "gone" ? `I don't have “${f.title}” any more. Add it again.` : NO_GET, at: Date.now() }), fail(got === "missing" ? NOT_YET : NO_GET);
     }

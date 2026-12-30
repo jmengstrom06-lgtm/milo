@@ -32,7 +32,8 @@ export function script(b) {
     return [use("study_set", { title: "Statistics: the basics", subject: "Statistics", say: `${n} to work on.`, ...(/lesson\.points/.test(said) ? { lesson: { points: [{ say: "The mean is the balance point.", write: "$\\bar{x} = \\frac{\\sum x}{n}$" }] } } : {}), items: Array.from({ length: n }, (_, i) => { const [skill, prompt, answer] = l[i % l.length]; return { kind: cards ? "card" : "problem", skill, prompt, answer, hint: "Write down what you know first.", steps: [{ say: "Work it out.", write: `$${answer}$` }], graph: null }; }) })];
   }
   if (has("sketch")) return [use("sketch", { title: "y = x^2 - 3", say: "It crosses the x-axis at about 1.73 on both sides.", graph: { type: "function", exprs: ["x^2-3"], xmin: -5, xmax: 5 }, svg: null, image_prompt: null })];
-  if (has("check")) return [use("check", { correct: /1\.6|one point six/.test(low), feedback: /1\.6|one point six/.test(low) ? "Yes, 1.6." : "Not yet: subtract the mean first." })];
+  const theirs = /student said: "([\s\S]*)"/i.exec(said)?.[1] ?? "";
+  if (has("check")) return [use("check", { correct: /1\.6|one point six/i.test(theirs), feedback: /1\.6|one point six/i.test(theirs) ? "Yes, 1.6." : "Not yet: subtract the mean first." })];
   if (has("save_facts")) return [use("save_facts", { facts: [] })];
   if (has("pages")) return [use("pages", { pages: [{ page: 1, text: "Problem 1. A sample has a mean of 70 and a standard deviation of 5. Find the z-score of 78." }] })];
   if (has("voice_card")) return [use("voice_card", { card: ["Short sentences."] })];

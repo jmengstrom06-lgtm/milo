@@ -144,9 +144,11 @@ export function fileRows(c: Chat | undefined): FileRow[] {
   const there = readSafe<{ uid: string; there: Record<string, 0 | 1> }>("/data/chat-files-sync.json"), up = account.get().state === "in";
   return (c?.files ?? []).map((f) => {
     const k = chatFileStore.get(f.id), whole = !!k && !!chatFileStore.original(f.id);
-    return { id: f.id, title: f.title, kind: k?.kind ?? guess(f.title), at: f.at ?? 0, state: !k ? "away" : whole && up && there?.there?.[f.id] === 0 ? "going" : whole ? "here" : k.ext ? "away" : "words" };
+    return { id: f.id, title: f.title, kind: k?.kind ?? guess(f.title), at: f.at ?? 0, state: !k ? "away" : whole && up && there?.there?.[f.id] === 0 && !came.has(f.id) ? "going" : whole ? "here" : k.ext ? "away" : "words" };
   });
 }
+/** Brought here from the account just now: those aren't on their way to it. */
+export const came = new Set<string>();
 const guess = (t: string) => (/\.(?:jpe?g|png|heic|webp|gif)$/i.test(t) ? "picture" : /\.pdf$/i.test(t) ? "pdf" : /\.pptx?$/i.test(t) ? "slides" : /\.docx?$/i.test(t) ? "word" : /\.(?:xlsx?|csv)$/i.test(t) ? "sheet" : "");
 
 /** What this phone has that the account doesn't, after a last look. "" when there is nothing. */

@@ -14,7 +14,7 @@ export function cleanSvg(raw: string): string | null {
     if (!skip && text && open.length) out.push(safe(text));
     if (lt < 0) break;
     const m = /^<(\/?)([A-Za-z][\w:.-]*)((?:\s+|"[^"]*"|'[^']*'|[^"'>])*)>/.exec(src.slice(lt, lt + 200_000));
-    if (!m) { i = lt + 1; continue; }
+    if (!m) { if (!skip && open.length) out.push("&lt;"); i = lt + 1; continue; }
     i = lt + m[0].length;
     const name = m[2].toLowerCase(), self = /\/\s*$/.test(m[3]);
     if (m[1]) {
