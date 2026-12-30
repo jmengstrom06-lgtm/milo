@@ -33,6 +33,7 @@ export const STUDENT_THINGS = [
 export const MAC_THINGS = [
   ".env", ".first-run-done", "Chrome Extension", "models", "install-id", "metrics.json", "pause.json", "whisper-quick-ok", "update", "account.json", "account-test.json",
   "owner.json", "owner-switch.json", "students",
+  "Milo Logs", // (only `npm run dev:test`, which keeps its log in its own folder)
   "memories-forget.json", // (which accounts asked to forget everything, by their id: each only finishes its own)
 ] as const;
 /** Settings about how this Mac's Milo looks and sounds: a new student starts with those, and never with a yes or a no the
@@ -41,7 +42,7 @@ const MAC_PREFS = ["newMilo", "newHome", "miloBody", "voiceEngine", "kokoroVoice
 
 /** Whoever uses Milo here without signing in: one folder, whatever the guest account of the day is called. */
 const GUEST: Who = { id: "guest", guest: true };
-type Switch = { from: string; to: Who; phase: "out" | "in" };
+type Switch = { from: string; to: Who; phase: "out" | "in"; /** that account was deleted: its things go, once they are out of the way */ forget?: true };
 const at = (dir: string, ...p: string[]) => path.join(dir, ...p);
 const folderOf = (dir: string, id: string) => at(dir, "students", id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80) || "unknown");
 const isWho = (v: unknown) => !!v && typeof (v as Who).id === "string" && !!(v as Who).id;
@@ -86,14 +87,15 @@ function run(dir: string, s: Switch, now: number): void {
   const looks = readSafe<Record<string, unknown>>(at(dir, "students", "looks.json"));
   if (looks && !fs.existsSync(at(dir, "prefs.json"))) writeSafe(at(dir, "prefs.json"), JSON.stringify(looks));
   own(dir, s.to);
+  if (s.forget && s.from && s.from !== s.to.id && s.from !== GUEST.id) fs.rmSync(folderOf(dir, s.from), { recursive: true, force: true });
   fs.rmSync(note, { force: true });
 }
 
 /** They pressed Sign out: written down here, and done at the next start (which is right away), before anything reads a file.
  *  False: nothing here is theirs, so there is nothing to put away. Throws when it can't be written: then they aren't out. */
-export function putAway(dir: string, who: Who): boolean {
+export function putAway(dir: string, who: Who, forget = false): boolean {
   if (who.guest || !ownedBy(dir, who.id)) return false;
-  writeSafe(at(dir, "owner-switch.json"), JSON.stringify({ from: who.id, to: GUEST, phase: "out" } satisfies Switch));
+  writeSafe(at(dir, "owner-switch.json"), JSON.stringify({ from: who.id, to: GUEST, phase: "out", ...(forget ? { forget: true as const } : {}) } satisfies Switch));
   return true;
 }
 /** Has another student's folder been left here? */

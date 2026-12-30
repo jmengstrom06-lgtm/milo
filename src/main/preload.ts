@@ -227,6 +227,13 @@ contextBridge.exposeInMainWorld("milo", {
     ask: (a: unknown) => ipcRenderer.invoke("milo:own-voice", a),
     hear: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:own-voice-hear", wav),
   },
+  accountDelete: (words: string) => ipcRenderer.invoke("milo:account-delete", words),
+  phone: (a: unknown) => ipcRenderer.invoke("milo:phone", a),
+  onPhone: (cb: (a: unknown) => void) => {
+    const l = (_e: unknown, a: unknown) => cb(a);
+    ipcRenderer.on("milo:phone-do", l);
+    return () => ipcRenderer.removeListener("milo:phone-do", l);
+  },
   due: {
     do: (a: unknown) => ipcRenderer.invoke("milo:due", a),
     onChange: (cb: () => void) => on("milo:due-changed", cb),

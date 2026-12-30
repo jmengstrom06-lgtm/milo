@@ -16,6 +16,8 @@ import {
   WIPE_TABLES,
 } from "../tools/supabaseTarget";
 import { SUPABASE_ANON, SUPABASE_URL } from "../src/main/account";
+import { friendsOnTest } from "../src/main/friendsDoor";
+import { onTestServer, resolveSupabaseTarget as resolveApp, TEST_ANON, TEST_URL as APP_TEST_URL } from "../src/main/supabaseTarget";
 
 const TEST_URL = `https://${DOCUMENTED_TEST_REF}.supabase.co`;
 // a fake JWT-shaped key with a given ref (no signature needed: only the claims are read)
@@ -142,5 +144,29 @@ describe("reset script guard (writes to the test copy only)", () => {
     expect(JSON.stringify(rows).match(/@/g)).toHaveLength(1); // the only email is the fake test student
     expect(WIPE_TABLES.map((w) => w.table)).not.toContain("plan_limits");
     expect(WIPE_TABLES.at(-1)!.table).toBe("profiles");
+  });
+});
+
+describe("npm run dev:test", () => {
+  const live = { MILO_SUPABASE_URL: LIVE_URL, MILO_SUPABASE_ANON: LIVE_ANON, MILO_SUPABASE_TEST_REF: LIVE_REF, MILO_SUPABASE_TEST_URL: LIVE_URL };
+  it("is on the test copy whatever else is set, with that project's own key", () => {
+    for (const env of [{ MILO_DEV_TEST: "1" }, { MILO_DEV_TEST: "1", ...live }]) expect(resolveApp(env)).toEqual({ mode: "test", url: APP_TEST_URL, anon: TEST_ANON, ref: DOCUMENTED_TEST_REF, offline: false });
+    expect([refFromUrl(APP_TEST_URL), refFromKey(TEST_ANON)]).toEqual([DOCUMENTED_TEST_REF, DOCUMENTED_TEST_REF]);
+    expect(JSON.stringify(resolveApp({ MILO_DEV_TEST: "1", ...live }))).not.toContain(LIVE_REF);
+    expect(friendsOnTest({ MILO_DEV_TEST: "1" }, false)).toBe(false); // (one sign-in for all of it)
+  });
+  it("only then: any other start is as it was, and an automatic test is still one", () => {
+    expect(resolveApp({}).url).toBe(LIVE_URL);
+    expect(resolveApp({ MILO_DEV_TEST: "0" }).url).toBe(LIVE_URL);
+    expect(onTestServer({ MILO_DEV_TEST: "1", MILO_SMOKE: "1" })).toBe(false);
+  });
+  it("its data folder is chosen before anything reads one, and never in a released app", async () => {
+    const fs = await import("node:fs"), main = fs.readFileSync("src/main/main.ts", "utf8"), dev = fs.readFileSync("src/main/devTest.ts", "utf8"), pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    const imports = main.split("\n").filter((l) => /^import /.test(l)).slice(0, 4).join("\n");
+    expect(imports).toContain("./devTest");
+    expect(dev).toMatch(/if \(app\.isPackaged\) delete process\.env\.MILO_DEV_TEST;/);
+    expect(dev).toMatch(/setPath\("userData", path\.join\(app\.getPath\("appData"\), "Aevos on the test server"\)\)/);
+    expect(pkg.scripts["dev:test"]).toContain("MILO_DEV_TEST=1 electron .");
+    expect(pkg.scripts["dev:test"].replace("MILO_DEV_TEST=1 ", "")).toBe(pkg.scripts.dev);
   });
 });

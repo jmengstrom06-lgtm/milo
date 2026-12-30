@@ -2545,3 +2545,11 @@ a.wc__fine:hover { color: #c4b5fd; }
 /* his light is drawn on a canvas: no drop shadow on it, and his own rim light shows the mic level */
 .milo-wrap:has(.newmilo) { filter: none; }
 .milo-wrap:has(.newmilo) .ear-ring { display: none; }
+
+/* Work the student sent from their iPhone, while it is going (home/base/PhoneCard.tsx): in Aevos's top line, and over the page he works on */
+.bx-fromphone span { flex: none; color: #d8c8ff; }
+.bx-fromphone b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; color: #fff; }
+.bx-fromphone button { flex: none; min-height: 30px; padding: 0 12px; border: 0; border-radius: 5px; background: #35256c; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.bx-fromphone button:hover { background: #4a3594; }
+.from-phone { position: fixed; top: 34px; left: 50%; transform: translateX(-50%); z-index: 60; pointer-events: auto; }
+.from-phone .bx-fromphone { display: flex; align-items: center; gap: 12px; max-width: 460px; padding: 7px 8px 7px 14px; border-radius: 8px; background: #151022; box-shadow: 0 0 0 1px #6f4fd0, 0 10px 30px rgba(0, 0, 0, 0.45); font: 14.5px/1.4 "Plus Jakarta Sans", system-ui, sans-serif; }

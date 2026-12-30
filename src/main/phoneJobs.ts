@@ -71,7 +71,7 @@ export function jobLine(v: JobView, on: boolean): string {
   if (v.lost) return "I lost touch with your Mac. It may be asleep or offline.";
   if (v.state === "waiting") return on ? "Waiting for your Mac to pick it up." : "Your Mac is asleep or off. It starts when your Mac is on and Aevos is open.";
   if (v.state === "asks") return v.answered ? "Sent to your Mac." : "He has a question.";
-  return v.state === "got" ? "Your Mac has it." : "Working on your Mac.";
+  return v.state === "got" ? v.end || "Your Mac has it." : "Working on your Mac."; // (what it waits for there: "Your Mac is locked. ...")
 }
 
 // ---------- the Mac ----------

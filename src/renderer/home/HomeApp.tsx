@@ -16,7 +16,7 @@ import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
-import AccountCard, { connectGoogle, MonthBar, type Acct } from "./AccountCard";
+import AccountCard, { connectGoogle, DeleteAccount, MonthBar, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
@@ -44,6 +44,9 @@ import { isLesson, keepAsNote, MadeCard, madeToNote, Ways, type Way } from "./ba
 import { classNamed, jobStop, keepPapers, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
 import { useAttach } from "./base/Attach";
 import VoicePage from "./base/VoicePage";
+import PhoneCard, { FromPhone } from "./base/PhoneCard";
+import { OPENED } from "./base/phoneRun";
+import { usePhone } from "./base/usePhone";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { classOfName, dueLine, dueTrouble, examSoon, feedOfPortal, gradeOfName, notAboutFiles, schoolUrl, stepsAfterLeaving, talkWords } from "./base/homeLogic";
 import FirstStage, { FirstBar, FirstList, FirstTry, useFirst } from "./base/First";
@@ -373,6 +376,8 @@ export default function HomeApp() {
           if (made && document.hasFocus() && (showMade.current || (!askedIn.current && onView.current !== "friends"))) setView("chat"); // (asked out loud, or for the chat: it is shown)
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
           setVoiceLines((v) => [...v.slice(-4), { who: "milo", text }]);
+        } else if (e.kind === "at_it") {
+          setAtIt(!!(e.payload as { on?: boolean } | null)?.on);
         } else if (e.kind === "mic") {
           setMic(String((e.payload as { as?: string } | null)?.as ?? ""));
         } else if (e.kind === "open_work") {
@@ -425,13 +430,16 @@ export default function HomeApp() {
           addStep(String(e.payload ?? ""));
         } else if (e.kind === "ended") {
           const p = e.payload as { how?: string; research?: boolean } | null;
+          if (p?.research) setLookingUp(false);
           finishSteps(p?.how || "Done", p?.research ? researchIn.current : askedIn.current); // every task closes its steps, however it went
         } else if (e.kind === "research") {
           researchIn.current = askedIn.current;
+          setLookingUp(true);
           localStorage.setItem("milo.researchIn", askedIn.current ?? ""); // (Home base closed and opened again meanwhile)
           // it takes a minute: its report goes where it was asked, wherever they are by then
         } else if (e.kind === "report") {
           appendToChat({ role: "milo", text: String(e.payload ?? ""), at: Date.now() }, researchIn.current);
+          setLookingUp(false);
         } else if (e.kind === "heard") {
           const text = String(e.payload ?? "");
           askedIn.current = null; // said out loud: whatever chat is open
@@ -544,6 +552,7 @@ export default function HomeApp() {
   };
 
   // ---------------- chats ----------------
+  const [atIt, setAtIt] = useState(false), [lookingUp, setLookingUp] = useState(false); // he is at something, as the screen says; research is going
   const [knock, setKnock] = useState(false);
   useEffect(() => {
     if (!base) return;
@@ -688,36 +697,43 @@ export default function HomeApp() {
   }, [chats, classAka, classOff]);
   useEffect(() => ((looks.current.used = Date.now()), driver.current?.changed()), [chats]);
   const chat = chats.find((c) => c.id === chatId) ?? null;
-  /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
-  const send = (raw: string, tool?: unknown) => {
-    const text = raw.trim();
+  /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. `phone`: they sent it from
+   *  their iPhone, and this is the name of their message there: what is typed or attached in the box here has nothing to do with it. */
+  const send = (raw: string, tool?: unknown, phone?: string) => {
+    const text = raw.trim(), typed = draft, filesHere = phone ? 0 : files.list.length;
+    /** their line, once: it may have come in with the chat already */
+    const said = () => void (phone && chatsRef.current.some((c) => c.id === chatIdRef.current && c.messages.some((m) => m.id === phone)) ? (askedAt.current = Date.now()) : appendToChat({ ...(phone ? { id: phone } : {}), role: "user", text, at: Date.now() }));
+    if (phone) window.setTimeout(() => setDraft(typed), 0); // (what they were typing here stays in the box)
+    /** it opens something here and says nothing in the chat: their phone hears that it did */
+    const opened = () => void (phone && (said(), appendToChat({ role: "milo", text: OPENED, at: Date.now() + 1 }, chatIdRef.current)));
     // "Is it practice, or does your teacher allow AI on it?" answered right under it: his, never the file reader's, and no page to open
     const toAsk = base && view === "chat" && answersTest(chatsRef.current.find((c) => c.id === chatIdRef.current)?.messages ?? [], text);
-    const toHim = toAsk || (base && notAboutFiles(text, files.list.length > 0)); // (the screen, the lecture, what's due: never a question about a file)
-    if (base && files.list.length && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
+    const toHim = toAsk || (base && notAboutFiles(text, filesHere > 0)); // (the screen, the lecture, what's due: never a question about a file)
+    if (base && filesHere && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
     // "Want me to open it?" answered right under it: a yes opens it, a no is the end of it
     const l = base && !paused?.on && view === "chat" ? chatsRef.current.find((c) => c.id === chatIdRef.current)?.messages.filter((m) => m.role !== "work") ?? [] : [];
     const page = l.at(-1)?.role === "milo" && l.at(-2)?.role === "user" ? offered(l.at(-2)!.text, l.at(-1)!.text) : null;
-    if (page && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|open it)(?: please)?[\s.!]*$/i.test(text)) return setDraft(""), goTo({ place: page });
-    if (page && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text)) return setDraft(""), appendToChat({ role: "user", text, at: Date.now() }), appendToChat({ role: "milo", text: "Okay.", at: Date.now() + 1 });
+    if (page && /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|open it)(?: please)?[\s.!]*$/i.test(text)) return setDraft(""), opened(), goTo({ place: page });
+    if (page && /^(?:no|nope|nah|not now|no thanks|never ?mind)[\s.!]*$/i.test(text)) return setDraft(""), said(), appendToChat({ role: "milo", text: "Okay.", at: Date.now() + 1 });
     // "open my library", "start a new chat in stats": he goes there, and no chat is made of it. (Two classes that fit: he asks, below)
     const go = base && !toAsk && !paused?.on ? aevosLocal(text, classes, { inHome: true }) : null;
     const trip = go ? resolveGo(go, { classes, chats: chatsRef.current }) : null;
-    if (trip?.ok) return setDraft(""), goTo(trip.to);
+    if (trip?.ok) return setDraft(""), opened(), goTo(trip.to);
     const makes = base && !toAsk && forMaker(text, chats.find((c) => c.id === (view === "chat" ? chatIdRef.current : null)), filesOn.current.size > 0 || steps.length > 0); // (made or changed: App.tsx filesHere, with this chat's files)
     const using = !go && !makes && !toHim && tool !== true && base && view === "chat" && !guideFor(text) && !asksWhatHeDoes(text) /* (about him, not about their files) */ ? chats.find((c) => c.id === chatIdRef.current)?.files : undefined;
-    if (using?.length) return void askFiles(chatIdRef.current!, text, using);
+    if (using?.length) return void askFiles(chatIdRef.current!, text, using, said);
     startIn.current = base && view === "class" ? classId : null;
     if (startIn.current) (setChatId(null), (chatIdRef.current = null)); // asked on a class page: a new chat of that class, not the end of an old one
     if (paused?.on) {
       setDraft("");
       setView("chat");
-      appendToChat({ role: "user", text, at: Date.now() });
+      said();
       appendToChat({ role: "milo", text: "I'm paused right now, so I'm not looking at your screen, listening, or doing anything. Turn me back on in Settings and ask again.", at: Date.now() + 1 });
       return;
     }
     if (WEEK_ASK.test(text)) {
+      opened();
       startIn.current = null;
       setDraft("");
       setOverlay(null);
@@ -729,7 +745,7 @@ export default function HomeApp() {
     setDraft("");
     setView("chat");
     setOverlay(null);
-    appendToChat({ role: "user", text, at: Date.now() });
+    said();
     if (text.length > 40_000) appendToChat({ role: "milo", text: "That's very long, so I'm working with the first part of it (about 6,000 words). For all of it, add it as a file.", at: Date.now() + 1 });
     asking(chatIdRef.current);
     setSteps([]);
@@ -737,12 +753,13 @@ export default function HomeApp() {
   };
   // ---- files from the Mac, in a chat ----
   const files = useAttach(M);
-  const askFiles = async (id: string, text: string, using: { id: string; title: string }[]) => {
+  const askFiles = async (id: string, text: string, using: { id: string; title: string }[], said?: () => void) => {
     const before = loadChats().find((c) => c.id === id)?.messages ?? [];
     setDraft("");
     setView("chat");
     setOverlay(null);
-    appendToChat({ role: "user", text, at: Date.now() }, id);
+    if (said) said();
+    else appendToChat({ role: "user", text, at: Date.now() }, id);
     if (paused?.on) return appendToChat({ role: "milo", text: "I'm paused right now. Turn me back on in Settings and ask again.", at: Date.now() + 1 }, id);
     asking(id, 150_000);
     const step = { text: using.length > 1 ? `Reading ${using.length} files` : `Reading ${using[0].title}`, at: Date.now(), state: "doing" as const, wait: true as const };
@@ -1302,6 +1319,31 @@ export default function HomeApp() {
     setMadeN((n) => n + 1);
     newChat();
   };
+  // ---- work they sent from their iPhone: said here in its own chat, as if they had typed it (base/usePhone.ts) ----
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const atNow = useRef<Parameters<typeof usePhone>[0]["now"]>(() => ({ busy: false, steps: [], sweep: null, job: null }));
+  atNow.current = () => ({ busy: busyNow.current || atIt || lookingUp, steps, sweep, job: job && Date.now() - job.updatedAt < 30 * 60e3 ? { status: job.status, question: job.question, at: job.updatedAt } : null });
+  const phone = usePhone({
+    M, on: base && baseSaid && !DEMO,
+    chat: (id) => chatsRef.current.find((c) => c.id === id),
+    fetch: async () => void (await driver.current?.now()),
+    make: (b) => {
+      const fresh: Chat = { id: b.chatId, title: b.text.slice(0, 60), classId: b.classId ?? classIn(b.text, classes), at: Date.now(), messages: [] };
+      chatsRef.current = [fresh, ...chatsRef.current];
+      saveChats(chatsRef.current);
+      setChats((all) => (all.some((c) => c.id === fresh.id) ? all : [fresh, ...all]));
+    },
+    say: (id, text, name) => {
+      setOverlay(null);
+      setChatId(id);
+      chatIdRef.current = id;
+      setView("chat");
+      window.setTimeout(() => sendRef.current(text, undefined, name), 200); // (once that chat is the one that is open, for the screen too)
+    },
+    stop: () => stopAll(),
+    now: () => atNow.current(),
+  });
   const toAccount = () => (setView("settings"), window.setTimeout(() => (document.getElementById("hb-email")?.scrollIntoView({ block: "center" }), document.getElementById("hb-email")?.focus()), 250));
   const guest = !!acct && (!acct.signedIn || !!acct.guest);
 
@@ -1562,6 +1604,7 @@ export default function HomeApp() {
                 <div className="bx-slot" ref={setTopSlot} />
               </>
             )}
+            <FromPhone M={M} said={phone} />
             {mic && (
               <button className="bx-mic" data-talk={mic === "talk" ? "" : undefined} onClick={() => M.home.action({ kind: "mic_off" })}>
                 <i aria-hidden="true" /> {mic === "class" ? "Recording class" : mic === "talk" ? "Listening to you" : "Mic on, say “Milo”"} <b>Stop</b>
@@ -2714,7 +2757,10 @@ export default function HomeApp() {
                 </div>
               </div>
             )}
+            {base && !DEMO && acct?.signedIn && !acct.guest && !acct.restarting && <DeleteAccount M={M} email={acct.email} />}
           </section>
+
+          {base && !DEMO && <PhoneCard M={M} email={!!acct?.signedIn && !acct.guest} said={phone} />}
 
           <section className="hb-card" aria-label="What Milo knows about you">
             <div className="hb-cardhead">

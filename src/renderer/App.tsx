@@ -43,6 +43,8 @@ import { keepsChanges, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, CLOSES, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, feedOnly, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, withMine, withoutSource, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
+import type { PhoneSaid } from "../main/phoneLink";
+import { FromPhone } from "./home/base/PhoneCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
@@ -7119,6 +7121,14 @@ export default function App() {
     const t = window.setInterval(() => Date.now() < homeQuietUntil.current && (homeQuietUntil.current = Math.max(homeQuietUntil.current, Date.now() + 60e3)), 15e3);
     return () => window.clearInterval(t);
   }, [working, busy]);
+  const atIt = busy || working || sweepOn || !!pending;
+  useEffect(() => window.milo.home.echo("at_it", { on: atIt }), [atIt]); // (work from their phone waits for this, and is over when it is)
+  /** What their iPhone sent, while it is going: shown here too, since Home can be behind the page he works on. */
+  const [phoneSaid, setPhoneSaid] = useState<PhoneSaid | null>(null);
+  useEffect(() => {
+    void window.milo.phone({ do: "said" }).then((r) => setPhoneSaid(r.said), () => {});
+    return window.milo.onPhone((a) => a.do === "now" && setPhoneSaid(a.said));
+  }, []);
   const { on: newBase, known: lookKnown } = useBaseSaid();
   newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
@@ -9502,6 +9512,11 @@ export default function App() {
         />
       )}
 
+      {phoneSaid?.job && !homeNow.front && (
+        <div className="from-phone" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <FromPhone M={window.milo} said={phoneSaid} />
+        </div>
+      )}
       {schoolPage && !signIn && <SignInPanel url={schoolPage} style={{ right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 }} hover={hover} onDone={() => (setSchoolPage(""), hover(false), window.milo.home.echo("school_closed", null))} />}
       {quiz && (
         <QuizPanel

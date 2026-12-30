@@ -452,3 +452,11 @@
 .mk-gridchart { margin-top: 14px; padding: 14px; border-radius: 6px; background: #fff; }
 .mk-gridchart svg { display: block; width: 100%; height: auto; max-width: 7in; }
 @media (max-width: 700px) { .mk-page .mk-desk { padding: 10px; } .hb--base .mk-strip button { flex-basis: 100px; } }
+
+/* ---- your iPhone (PhoneCard.tsx) ---- */
+.bx-code { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 26px; padding: 16px 0 6px; }
+.bx-code svg { flex: none; width: 212px; height: 212px; border-radius: 6px; }
+.bx-code > div { flex: 1 1 260px; min-width: 0; }
+.bx-code p { margin: 0 0 10px; color: #d3cbe0; }
+.bx-code code { display: block; margin: 0 0 12px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 17px; line-height: 1.65; letter-spacing: 0.06em; word-spacing: 0.35em; color: #fff; user-select: text; }
+.hb--base .bx-fromphone { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 380px; padding: 4px 4px 4px 12px; border-radius: 6px; background: #1d1438; box-shadow: 0 0 0 1px #6f4fd0; font-size: 14px; }

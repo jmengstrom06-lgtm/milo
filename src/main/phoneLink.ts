@@ -113,6 +113,7 @@ export function makePhoneLink(d: PhoneDeps) {
     d.changed();
   }
   const unlink = () => {
+    if (!mine()?.link && !job) return;
     if (job) d.home.stop(job.row.id);
     job = null;
     noted.clear();
