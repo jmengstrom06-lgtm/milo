@@ -291,7 +291,7 @@ export function parseGoogle(text: string): GoogleAsk | null {
   return null;
 }
 
-const YES = "yes|yeah|yea|yep|yup|ya|sure(?: thing)?|do (?:it|that)|let's do (?:it|that)|alright|all right|go(?: ahead)?|go for it|run it|(?:send|add|save|post|book) (?:it|that|this|them|the (?:email|event|message))(?: off)?|ok|okay|sounds good|looks (?:good|great|right)|that works|perfect|please(?: do)?|correct|that's (?:right|good|fine)|confirm|absolutely|definitely|of course|i'm sure|for sure";
+const YES = "yes|y|yes ?sir|yeah|yea|yep|yup|ya|bet|sure(?: thing)?|do (?:it|that)|let'?s do (?:it|that)|alright|all right|go(?: ahead)?|go for it|run it|(?:send|add|save|post|book) (?:it|that|this|them|the (?:email|event|message))(?: off)?|ok|okay|sounds good(?: to me)?|looks (?:good|great|right)|that works|perfect|please(?: do)?|correct|that'?s (?:right|good|fine)|confirm|absolutely|definitely|of course|i'?m sure|for sure";
 const YES_LINE = new RegExp(`^(?:${YES})(?: (?:and )?(?:${YES}|now|then|thanks|thank you|milo|sir|ma'am|why not|you can|for me|to (?:him|her|them|my calendar|the calendar)))*$`);
 const NO_LINE = /^(?:no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|forget it)\b/;
 /** The words of an answer, with "hey Milo" gone. */

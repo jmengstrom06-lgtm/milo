@@ -586,7 +586,7 @@ export default function HomeApp() {
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
   const send = (raw: string, tool?: unknown) => {
-    const text = raw.trim(), toHim = base && notAboutFiles(text); // (the screen, the lecture, what's due: never a question about a file)
+    const text = raw.trim(), toHim = base && notAboutFiles(text, files.list.length > 0); // (the screen, the lecture, what's due: never a question about a file)
     if (base && files.list.length && !toHim) return void sendWithFiles(text); // (a file on its own is a question too)
     if (!text) return;
     // "Want me to open it?" answered right under it: a yes opens it, a no is the end of it
