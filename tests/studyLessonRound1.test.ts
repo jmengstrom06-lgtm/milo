@@ -665,6 +665,7 @@ describe("Home base reaches a lesson as every door does", () => {
       homeQuietUntil: { current: 0 },
       typedAsk: { current: false },
       micStopped: { current: false },
+      unasked: { current: true }, // (silent until the student asks for something)
       toolHost: { current: { study: rec("study") } },
       kitRef: { current: { lesson: rec("lesson"), today: rec("today"), open: rec("open") } },
       bb: rec("mark"),
