@@ -8,4 +8,6 @@ export function target(url: string, anon: string) {
   if (`${url} ${anon} ${claims}`.toLowerCase().includes(LIVE)) throw new Error("This build points at the live server. The phone app uses the test server only.");
   return { mode: "production" as const, url: url.replace(/\/+$/, ""), anon, ref: null, offline: false };
 }
-export const resolveSupabaseTarget = () => target(process.env.EXPO_PUBLIC_AEVOS_SERVER || TEST, process.env.EXPO_PUBLIC_AEVOS_ANON || TEST_ANON);
+/** "same": the web page asks the address it came from, and whatever serves it there passes it on (trying the app over Wi-Fi). */
+const said = () => { const s = process.env.EXPO_PUBLIC_AEVOS_SERVER || ""; return s === "same" ? (globalThis as { location?: { origin?: string } }).location?.origin || TEST : s || TEST; };
+export const resolveSupabaseTarget = () => target(said(), process.env.EXPO_PUBLIC_AEVOS_ANON || TEST_ANON);

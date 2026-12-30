@@ -256,6 +256,22 @@ async function pollPair() {
   if (waiting === w) w.timer = setTimeout(pollPair, 2000);
 }
 
+/** The sign-in that waits for its email, to be kept by an app that can be closed meanwhile (the phone). The verifier is a secret. */
+export const signInWaits = () => (waiting && Date.now() < waiting.until ? { email: waiting.email, pair: waiting.pair, verifier: waiting.verifier, until: waiting.until } : null);
+/** It goes on after the app was opened again. */
+export function signInGoesOn(w: { email: string; pair: string; verifier: string; until: number }): void {
+  if (waiting || Date.now() > w.until) return;
+  waiting = { ...w, timer: null };
+  void pollPair();
+}
+/** The email's link, opened in this app itself. Only while a sign-in that was started here waits, and only for that email. */
+export async function signInLink(tokenHash: string, type: string): Promise<{ ok: boolean; text: string }> {
+  if (!signInWaits()) return { ok: false, text: "Send yourself a new sign-in email first." };
+  const r = await verifyHash(tokenHash, type || "magiclink", waiting!.email).catch(() => ({ ok: false, text: OFFLINE }));
+  if (r.ok) (stopWaiting(), onChange());
+  return r;
+}
+
 /** Step 1: email the student a sign-in link. Tapping it on any device signs Milo in here. */
 export async function sendCode(email: string): Promise<{ ok: boolean; text: string }> {
   const e = email.trim().toLowerCase();
