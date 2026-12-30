@@ -58,7 +58,7 @@ export default function Talk() {
         <Sky drop={drop} /><Nebula />
         <ScrollView style={{ flex: 1, marginTop: inset.top + 52, marginBottom: drop + u * 2.55 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 26, gap: 12, paddingBottom: 6 }}>
           {!heard && !shown && !why && <Txt s={29} center>{net.online ? "Talk it through" : "You're offline"}</Txt>}
-          {!heard && !shown && !why && <Txt s={16} c={C.text2} center>{net.online ? "Your phone turns your voice into words. The sound isn't kept." : "Talking to Milo needs internet."}</Txt>}
+          {!heard && !shown && !why && <Txt s={16} c={C.text2} center>{net.online ? "Your iPhone turns your voice into words by itself. The sound isn't kept." : "Talking to Milo needs internet."}</Txt>}
           {!!heard && <Txt testID="heard" s={shown ? 16 : 25} lh={shown ? 23 : 32} c={shown ? C.text2 : C.text} center>{heard}</Txt>}
           {!!shown && <View testID="said-answer" style={{ alignSelf: "stretch", padding: 14, borderRadius: 8, backgroundColor: "rgba(12,9,18,0.72)" }}><Rich text={shown} live={state === "think"} /></View>}
           {!!why && <Txt s={16.5} c={C.warn} center accessibilityRole="alert">{why}</Txt>}

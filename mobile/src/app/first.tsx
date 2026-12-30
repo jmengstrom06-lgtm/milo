@@ -64,8 +64,8 @@ export default function First() {
     return (
       <Scene head="How I answer" back={() => go("safe")}>
         <View style={[{ borderRadius: 8, padding: 16, gap: 10, backgroundColor: "#110d1c" }, edge(C.line2, 0.1)]}>
-          <Txt s={16.5} lh={25}>What you ask, and the files you add, go to an AI service: Claude, made by Anthropic. It writes the answer.</Txt>
-          <Txt s={15.5} lh={23} c={C.text2}>It isn't used to train AI. Nothing goes until you ask something.</Txt>
+          <Txt s={16.5} lh={25}>My answers are written by Claude, an AI service made by Anthropic. It gets what you ask, your files, and what the answer needs from your chats, notes, classes and what I remember about you.</Txt>
+          <Txt s={15.5} lh={23} c={C.text2}>It isn't used to train AI. Nothing goes there before you say yes.</Txt>
           <Link id="ai-more" label="Read the whole privacy page" s={15} onPress={() => router.push("/privacy")} style={{ paddingHorizontal: 0, alignSelf: "flex-start" }} />
         </View>
         <Btn id="ai-yes" label="Yes, that's fine" kind="go" wide onPress={() => (core.account.consent(true), go("signin"))} />
