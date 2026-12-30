@@ -24,7 +24,7 @@ export const chatbotSend = (label: string, url: string, task: string): boolean =
 // Graded work is the student's to turn in. Milo can help them do it, fill it in and check it, but the button
 // that hands it to the professor is theirs, every time, even if they say "and turn it in". Kept here, in code, for every way
 // he has of pressing things: in Chrome, on the screen, from memory, with Enter, and as a step of a job (pressGuard.ts).
-const LMS_SITE = /brightspace\.com|\bd2l\.|\/d2l\/|instructure\.com|canvas\.|blackboard\.com|\/webapps\/|\/ultra\/|moodle|\/mod\/(?:quiz|assign|forum)\/|schoology\.com|gradescope\.com|mylab|pearson(?:cmg|ed)?\.com|mheducation\.com|webassign\.net|wileyplus|cengage\.com|aplia|mastering|achieve\.macmillan|macmillanlearning\.com|aleks\.com|zybooks\.com|turnitin\.com|classroom\.google\.com|edfinity\.com|labster\.com|packback\.co|perusall\.com|tophat\.com|quizlet\.com\/[^?#]*\/test|forms\.gle\/|docs\.google\.com\/forms\/|forms\.(?:office|microsoft|cloud\.microsoft)(?:\.com)?\//i;
+const LMS_SITE = /brightspace\.com|\bd2l\.|\/d2l\/|instructure\.com|canvas\.|blackboard\.com|\/webapps\/|\/ultra\/|moodle|\/mod\/(?:quiz|assign|forum)\/|schoology\.com|gradescope\.com|mylab|pearson(?:cmg|ed)?\.com|mheducation\.com|webassign\.net|wileyplus|cengage\.com|aplia|mastering|achieve\.macmillan|macmillanlearning\.com|aleks\.com|zybooks\.com|turnitin\.com|classroom\.google\.com|edfinity\.com|labster\.com|packback\.co|perusall\.com|tophat\.com|quizlet\.com\/[^?#]*\/test|forms\.gle\/|docs\.google\.com\/forms\/|forms\.(?:office|microsoft|cloud\.microsoft)(?:\.com)?\/|myopenmath\.com|lumenlearning\.com|simnetonline\.com|vhlcentral\.com|codio\.com|codehs\.com|edstem\.org|piazza\.com|hawkeslearning\.com|saplinglearning\.com|knewton\.com|mathxl\.com|connectmath\.com|wwnorton\.com|iclicker\.com|yellowdig\.com|kritik\.io|voicethread\.com/i;
 /** A page that says itself that it is school work, wherever it is. */
 const WORK = "(?:home ?work|quiz(?:zes)?|(?<!\\b(?:eye|dental|medical|physical|health|breast) )exam(?!\\s+(?:room|table|appointment))|mid-?term|problem set|work ?sheet|lab report|course ?work|class ?work|discussion board)";
 const WORK_PAGE = new RegExp(`\\b${WORK}\\b|\\bassignment\\s*#?\\d|\\b(?:class|course|graded|online) assignment\\b`, "i");
@@ -55,7 +55,7 @@ export function turnsInGradedWork(label: string, url: string, title = ""): boole
   return TURN_IN_BUTTON.test(l) || (LMS_SITE.test(url ?? "") && POST_BUTTON.test(l));
 }
 /** "Check answer", "Grade it now": on a school site it can use up one of their tries. Asked first. (pure) */
-const TRY = /^\W*(?:check(?: (?:my |the |your )?(?:answers?|work|it|this))?|grade (?:it|this|me)(?: now)?|grade(?: my)? answers?|save answers?|try (?:it|again|another)|verify(?: answer)?|(?:start|begin|retake|new|re-?attempt)\b.{0,20}\b(?:attempt|quiz|test|exam|assignment))\W*$/i;
+const TRY = /^\W*(?:(?:final )?check(?: (?:my |the |your )?(?:answers?|work|it|this))?|grade (?:the |this |my )?(?:assignment|homework|quiz)|grade (?:it|this|me)(?: now)?|grade(?: my)? answers?|save answers?|try (?:it|again|another)|verify(?: answer)?|(?:start|begin|retake|new|re-?attempt)\b.{0,20}\b(?:attempt|quiz|test|exam|assignment))\W*$/i;
 export const usesATry = (label: string, url: string, title = ""): boolean => schoolPage(url, title) && TRY.test(clean(label));
 export const TRY_LINE = (label: string): string => `It's all filled in. "${clean(label).slice(0, 30)}" may use up one of your tries. Want me to press it?`;
 

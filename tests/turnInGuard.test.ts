@@ -152,3 +152,15 @@ it("every press he makes on the screen goes through the guard first", () => {
   for (const p of presses) expect(p.before, p.line).toMatch(/clickHeld\(|keyHeld\(/);
   expect(main).toMatch(/click: async \(at\) => \{[\s\S]{0,200}clickHeld\(at/);
 });
+it("more class sites, where a yes to Submit was enough before", () => {
+  for (const u of ["https://www.myopenmath.com/assess2/?cid=1", "https://tcu.simnetonline.com/sa/assignments", "https://www.vhlcentral.com/sections/1/activities", "https://www.codio.com/x", "https://edstem.org/us/courses/1/lessons", "https://digital.wwnorton.com/smartwork"]) expect(turnsInGradedWork("Submit", u), u).toBe(true);
+  for (const u of ["https://piazza.com/class/x", "https://edstem.org/us/courses/1/discussion"]) expect(turnsInGradedWork("Post", u), u).toBe(true);
+  expect(turnsInGradedWork("Submit", "https://www.amazon.com/gp/cart")).toBe(false);
+  expect(turnsInGradedWork("Next", "https://www.myopenmath.com/assess2/?cid=1")).toBe(false);
+});
+it("the last check and a grade-it press are asked first", () => {
+  expect(usesATry("Final Check", "https://mylab.pearson.com/Student/PlayerHomework.aspx")).toBe(true);
+  expect(usesATry("Grade Assignment", "https://ng.cengage.com/static/nb/ui/evo/index.html")).toBe(true);
+  expect(usesATry("Grades", "https://d2l.tcu.edu/d2l/lms/grades")).toBe(false);
+  expect(usesATry("Check", "https://www.amazon.com/")).toBe(false);
+});
