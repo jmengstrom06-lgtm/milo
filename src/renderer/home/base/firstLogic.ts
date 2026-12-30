@@ -76,7 +76,11 @@ export function classNames(raw: string): string[] {
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
 export const MOST = MAX_CLASSES;
 /** A class name that fits in a headline: a whole one, or cut at a word. */
-export const shortName = (n: string, most = 34): string => (n.length <= most ? n : `${n.slice(0, most).replace(/[\s,:;&-]+\S*$/, "") || n.slice(0, most)}…`);
+export function shortName(name: string, most = 34): string {
+  if (name.length <= most) return name;
+  const n = name.replace(/^(?:[\w.]*\d[\w.]*[-\s]+|[A-Z]{2,5}[-\s]+(?=[\w.]*\d))+(?=\p{L}{3})/u, ""); // (the school's own numbers go first)
+  return n.length <= most ? n : `${n.slice(0, most + 1).replace(/[\s,:;&-]+\S*$/, "").slice(0, most)}…`;
+}
 export const subjectFor = (name: string): Subject => (Object.keys(SUBJECT_WORDS) as Subject[]).find((s) => SUBJECT_WORDS[s].test(name)) ?? "other";
 /** The list with these added. A class that is there already is not added twice. */
 export function withClasses(had: Klass[], names: string[], now = Date.now()): Klass[] {
@@ -178,7 +182,7 @@ export const SEES: { what: string; how: string; kept: [string, string][] }[] = [
   { what: "What you say", how: "Only while the mic is on. You see a Stop button.", kept: [["src/renderer/home/HomeApp.tsx", "bx-mic"]] },
   { what: "Your school site", how: "Classes, due dates, grades and class files, once you connect it.", kept: [["src/renderer/home/HomeApp.tsx", 'if (!portal) return setDueErr("setup")']] },
   { what: "What you ask", how: "Your questions go to an AI service, which writes the answers.", kept: [["src/main/brain.ts", "callTool"]] },
-  { what: "Files and pages", how: "Files you add, and pages open in a job you started.", kept: [["src/main/webagent.ts", 'call<Snap>("snapshot"']] },
+  { what: "Files and pages", how: "Files you add, and pages you ask about or start a job on.", kept: [["src/main/webagent.ts", 'call<Snap>("snapshot"']] },
   { what: "What you copied", how: "Only when you ask for help that can use it, like a rubric.", kept: [["src/main/main.ts", "looksLikeRubric(clip)"]] },
   { what: "Your chats", how: "On this Mac, and in your account once you sign in. You can delete any.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
   { what: "All of it, off", how: "Pause Milo in Settings. He stops looking and listening.", kept: [["src/main/pause.ts", "While paused he doesn't look at the screen"]] },

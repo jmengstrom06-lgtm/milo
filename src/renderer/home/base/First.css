@@ -21,6 +21,7 @@
 .hb--base .f1-one .bx-go { min-height: 46px; padding: 0 28px; font-size: 16.5px; }
 .f1-under { display: flex; justify-content: center; gap: 28px; min-height: 28px; margin-top: 18px; }
 .hb--base .f1-under .bx-link { color: #bfb5d0; font-size: 15px; }
+.hb--base .f1-box:has([data-more]) { max-width: 740px; }
 .f1-in { padding: 10px 24px 8px; }
 .f1-vows { margin: 0; padding: 0; list-style: none; }
 .f1-vows li { display: flex; align-items: center; gap: 16px; min-height: 46px; font-size: 17.5px; color: #f3eefb; }

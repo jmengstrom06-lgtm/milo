@@ -149,9 +149,9 @@ type Phase = "type" | "where" | "looking" | "sign" | "reading";
 function Classes(p: Stage) {
   const { M, classes } = p;
   const solo = p.first.solo;
-  const before = useRef(new Set(classes.map((c) => c.id))); // (there already: only what is added now can be taken out here)
-  const mine = (c: Klass) => !before.current.has(c.id) && !c.id.startsWith("d2l"); // (typed here, now: what was there before is never taken out from here)
-  const chips = solo ? classes.filter((c) => !before.current.has(c.id)) : classes;
+  const added = useRef(new Set<string>()); // typed here, now: only these can be taken out here. (Never told from the list: it may still be loading)
+  const chips = solo ? classes.filter((c) => added.current.has(c.id)) : classes;
+  const [came, setCame] = useState(false); // the school's classes came in
   const [text, setText] = useState(""), [say, setSay] = useState(""), [phase, setPhase] = useState<Phase>(solo === "school" ? "where" : "type"), [where, setWhere] = useState(SCHOOLS.find((s) => s.d2l)?.name ?? "");
   const [syllabus, setSyllabus] = useState<{ file: File; id: string } | null>(null); // added, and the class it is for
   const waiting = useRef<File | null>(null);
@@ -170,6 +170,7 @@ function Classes(p: Stage) {
     if (next.length === before.length) return setSay(before.length >= MOST ? SAY.full : "You have that one already."), setText("");
     const saved = await M.kit.saveClasses(next, had?.active ?? null).catch(() => null);
     if (!saved) return setSay("I couldn't save that. Try again.");
+    for (const c of next.slice(before.length)) added.current.add(c.id);
     if (waiting.current) (setSyllabus({ file: waiting.current, id: next[before.length].id }), (waiting.current = null));
     p.onClasses(saved.classes as Klass[]);
     p.onGlad();
@@ -245,6 +246,7 @@ function Classes(p: Stage) {
           }
           p.onClasses(l);
           if (solo === "school" && !r.more) return p.onHome(); // (they came to connect: that is done)
+          setCame(true);
           setPhase("type");
           return setSay(r.more ? SAY.cut(r.more) : "");
         }
@@ -296,7 +298,7 @@ function Classes(p: Stage) {
       {say && <p className="f1-say" role="status">{say}</p>}
       {!busy && !asking && chips.length > 0 && (
         <div className="f1-chips">
-          {chips.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}{mine(c) && <button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button>}</span>)}
+          {chips.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}{added.current.has(c.id) && <button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button>}</span>)}
         </div>
       )}
       {!busy && !asking && (
@@ -305,7 +307,7 @@ function Classes(p: Stage) {
           <button className="bx-withmilo" onClick={() => pick.current?.click()}><Icon k="file" size={19} /> <span>{SAY.syllabus}</span></button>
           <input ref={pick} type="file" accept={FILE_TYPES} hidden onChange={(e) => (e.target.files?.[0] && void read(e.target.files[0]), (e.target.value = ""))} />
           <span className="bx-flex" />
-          {chips.length > 0 && <button className="bx-go" onClick={done}>{SAY.classesGo}</button>}
+          {(chips.length > 0 || came) && <button className="bx-go" onClick={done}>{SAY.classesGo}</button>}
         </div>
       )}
     </Page>

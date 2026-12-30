@@ -43,7 +43,7 @@ import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { classOfName, dueLine, dueTrouble, examSoon, feedOfPortal, gradeOfName, notAboutFiles, schoolUrl, stepsAfterLeaving, talkWords } from "./base/homeLogic";
 import FirstStage, { FirstBar, FirstList, FirstTry, useFirst } from "./base/First";
-import { going, PHOTO_ASK, SAY, typedClass, type Choice } from "./base/firstLogic";
+import { going, PHOTO_ASK, SAY, shortName, typedClass, type Choice } from "./base/firstLogic";
 import { outOfAI } from "../../main/limitWords";
 import { useBaseSaid } from "./base/useBase";
 import "./base/base.css";
@@ -1408,7 +1408,7 @@ export default function HomeApp() {
         inputRef={inputRef}
         draft={draft}
         setDraft={setDraft}
-        placeholder={place === "class" && cls ? `Ask about ${cls.name}` : "Ask anything, or tell Milo what to do"}
+        placeholder={place === "class" && cls ? `Ask about ${shortName(cls.name, 40)}` : "Ask anything, or tell Milo what to do"}
         onSend={(t) => send(place === "class" && cls ? forClass(t, cls.name) : t)}
         files={files}
         using={place === "chat" ? chat?.files ?? [] : []}
