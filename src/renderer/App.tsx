@@ -3553,6 +3553,7 @@ export default function App() {
   /** Any assignment, three clear ways: Milo does it, Milo helps them do it, or Milo teaches it first.
    *  Buttons on screen, and they can just say it. They always turn it in themselves. */
   const chooseHow = (item: { title: string; course: string; due: string }, spoken = true, test = onlyTeach(item)) => {
+    if (test) item = { ...item, kind: (item as { kind?: string }).kind ?? "quiz" } as typeof item; // (what D2L said goes along: its name alone may not, and "do it" asks first)
     setMood("happy");
     bb("assign_choose", { course: item.course });
     offerRef.current = { item, at: Date.now(), mode: "full" };

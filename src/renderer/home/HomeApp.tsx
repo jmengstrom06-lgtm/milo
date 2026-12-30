@@ -19,11 +19,10 @@ import WeekPanel from "./WeekPanel";
 import AccountCard, { connectGoogle, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
-import { IS_IT_REAL } from "../../main/testWord";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { answersTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { answersTest, asksTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
@@ -1137,7 +1136,7 @@ export default function HomeApp() {
     if (paused?.on) return appendToChat({ role: "milo", text: "I'm paused right now, so I didn't start it. Turn me back on in Settings and press Start again.", at: Date.now() + 1 });
     asking(chatIdRef.current);
     setSteps([]);
-    M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due } });
+    M.home.action({ kind, item: { title: next.title, course: next.course, due: next.due, kind: next.kind } }); // (its kind too: "Chapter 5" can be a quiz, and only D2L says so)
   };
   /** "Watch": the chat it was asked in. With none (asked out loud), the steps on a page of their own. */
   const watch = () => {
@@ -1782,7 +1781,7 @@ export default function HomeApp() {
               onClass={(id) => (setClassId(id), setView("class"))}
               first={next && next.due_iso ? next : null}
               ahead={[
-                ...laterDue.map((d) => ({ label: `Get ahead on ${d.title}`, hint: new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), go: () => (onlyTeach(d) ? startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind }) : send(`Start ${d.title} for ${d.course}`)) })),
+                ...laterDue.map((d) => ({ label: `Get ahead on ${d.title}`, hint: new Date(d.due_iso!).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }), due: onlyTeach(d) ? d : undefined, go: () => send(`Start ${d.title} for ${d.course}`) })),
                 { label: "Quiz me on my last lecture", hint: "6 questions", go: () => send("Quiz me on my last lecture") },
                 { label: "Lock in for 25 minutes", hint: "Quiet, no pings", go: () => send("Lock in for 25 minutes") },
               ]}
@@ -1946,7 +1945,7 @@ export default function HomeApp() {
                   <div className="hb-mtext">
                     {base && isRich(m.text) ? <Rich text={m.text} onLink={(u) => M.openUrl(u)} /> : <p>{m.text}</p>}
                     {base && m.made && <MadeCard M={M} made={m.made} className={nameOfClass(m.made.classId)} ways={waysFor(m.made)} onLink={(u) => M.openUrl(u)} again={madeN} onReady={i === chat.messages.length - 1 ? () => endRef.current?.scrollIntoView({ block: "end" }) : undefined} />}
-                    {base && i === chat.messages.length - 1 && m.text.includes(IS_IT_REAL.split(". ")[1]) && (
+                    {base && asksTest(chat.messages, i, now) && (
                       <div className="hb-choice" style={{ padding: "8px 0 4px" }} role="group" aria-label="Is it practice?">
                         {["It's practice", "My teacher allows it", "It's a real test"].map((t) => <button key={t} className="hb-ghost" onClick={() => send(t, true)}>{t}</button>)}
                       </div>

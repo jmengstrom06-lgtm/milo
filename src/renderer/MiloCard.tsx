@@ -12,7 +12,7 @@ export const DOORS: { id: CardDoor; name: string; does: string; d: string }[] = 
   { id: "talk", name: "Talk", does: "Say it out loud", d: "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" },
   { id: "home", name: "Home", does: "Your classes and saved work", d: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" },
 ];
-/** What is due next, as the panel shows it. A test is never "Start": he only gets them ready for it. */
+/** What is due next, as the panel shows it. A test says "Get ready": then he asks how, and doing it is one of the two. */
 export type CardDue = { title: string; course: string; when: string; test: boolean };
 
 type Spot = { x: number; y: number; w: number; h: number };

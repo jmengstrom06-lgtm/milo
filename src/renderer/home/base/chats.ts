@@ -60,6 +60,10 @@ export function whole(l: ChatMsg[], text: string, at: number): ChatMsg[] {
  *  in a chat with files (they went to the file reader, and he never heard the answer). (pure) */
 export const answersTest = (l: ChatMsg[], text: string): boolean =>
   !!testReply(text) && l.filter((m) => m.role !== "work").slice(-2).some((m) => m.role === "milo" && m.text.includes(IS_IT_REAL.split(". ")[1]));
+/** Do the three answers go under this line? Under his question while it is the last thing said (a line of what he did may come
+ *  after it), and only as long as he still waits for it (App.tsx testAsked: 3 minutes; `now` here can be half a minute old). */
+export const asksTest = (l: ChatMsg[], i: number, now: number): boolean =>
+  l[i]?.role === "milo" && l[i].text.includes(IS_IT_REAL.split(". ")[1]) && now - l[i].at < 2.5 * 60e3 && l.slice(i + 1).every((m) => m.role === "work");
 /** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it. */
 const FORGOT = "milo.forgot.at";
 export const forgotNow = () => {

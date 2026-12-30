@@ -191,8 +191,8 @@
 .bw-lead h2 { font-size: 23px; font-weight: 570; letter-spacing: -0.025em; line-height: 1.25; overflow-wrap: anywhere; }
 .bw-lead p { margin: 2px 0 0; color: #d3cbe0; }
 .bw-ahead { display: grid; margin-top: 8px; }
-.hb--base .bw-ahead button { display: flex; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 22px; align-items: center; border-bottom: 1px solid var(--line); text-align: left; color: var(--text); }
-.hb--base .bw-ahead button:hover { background: #130e20; }
+.hb--base .bw-ahead > button { display: flex; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 22px; align-items: center; border-bottom: 1px solid var(--line); text-align: left; color: var(--text); }
+.hb--base .bw-ahead > button:hover { background: #130e20; }
 .bw-ahead em { flex: none; font-style: normal; color: #b1a7c2; }
 .bw-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 10px; padding: 12px 18px; border-radius: 6px; background: #1d1438; box-shadow: 0 0 0 1px #6f4fd0; }
 .bw-pick .hb-choice { padding: 0; }

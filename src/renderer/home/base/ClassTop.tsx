@@ -47,7 +47,6 @@ type Props = {
   home: boolean;
   onClass: () => void;
   onRow: (r: Row) => void;
-  /** a test: he gets them ready, at once */
   onScreen: () => void;
   onAsk: (t: string) => void;
   /** this class in the Library */

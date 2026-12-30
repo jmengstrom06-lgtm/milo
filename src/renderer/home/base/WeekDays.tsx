@@ -25,8 +25,8 @@ export function weekSpan(now: number): string {
   return `${f(a)} to ${f(b)}`;
 }
 const time = (t: number) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-export default function WeekDays({ due, trouble, pending, now, classes, choice, onClass, ahead, first, children }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; /** a test: he gets them ready */ onClass: (id: string) => void; /** a week with nothing in it: what they could do instead */ ahead: { label: string; hint: string; go: () => void }[]; /** the one to do first */ first: Due | null; /** between the week and the grades */ children?: ReactNode }) {
-  const [pick, setPick] = useState<string | null>(null), [more, setMore] = useState(false);
+export default function WeekDays({ due, trouble, pending, now, classes, choice, onClass, ahead, first, children }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; onClass: (id: string) => void; /** a week with nothing in it: what they could do instead */ ahead: { label: string; hint: string; go: () => void; /** a test: its two choices open under it */ due?: Due }[]; /** the one to do first */ first: Due | null; /** between the week and the grades */ children?: ReactNode }) {
+  const [pick, setPick] = useState<string | null>(null), [more, setMore] = useState(false), [early, setEarly] = useState("");
   const { days, later } = daysOf(due ?? [], now), all = [...days.flatMap((d) => d.items), ...later], key = (d: Due) => `${d.course}|${d.title}|${d.due_iso}|${all.indexOf(d)}`, on = all.find((d) => key(d) === pick);
   const lead = first && days.flatMap((d) => d.items).find((d) => d.title === first.title && d.course === first.course && d.due_iso === first.due_iso);
   const graded = classes.flatMap((c) => (c.grade == null ? [] : [c.grade]));
@@ -53,7 +53,7 @@ export default function WeekDays({ due, trouble, pending, now, classes, choice, 
           <button className="bx-quiet" aria-expanded={more} onClick={() => setMore(!more)}>Help me get ahead</button>
         </section>
       ) : null}
-      {more && !n && <div className="bw-ahead">{ahead.map((a) => <button key={a.label} onClick={a.go}><span>{a.label}</span><em>{a.hint}</em></button>)}</div>}
+      {more && !n && <div className="bw-ahead">{ahead.map((a) => <Fragment key={a.label}><button aria-expanded={a.due ? early === a.label : undefined} onClick={a.due ? () => setEarly(early === a.label ? "" : a.label) : a.go}><span>{a.label}</span><em>{a.hint}</em></button>{a.due && early === a.label && <div className="bw-pick">{choice(a.due, () => setEarly(""))}</div>}</Fragment>)}</div>}
       {on && !later.includes(on) && <div className="bw-pick"><b>{on.title}</b>{choice(on, () => setPick(null))}</div>}
       <section aria-label="The next seven days">
         <h2>{trouble && !n ? "I can't see your due dates" : !due ? "Checking what's due" : pending > 0 ? "What I've found so far" : n ? `${n} thing${n === 1 ? "" : "s"} due` : "Nothing due"}</h2>

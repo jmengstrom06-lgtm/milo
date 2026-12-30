@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { quizKey, takeWord, testReply, testWord, wordFor, wordGiven } from "../src/main/testWord";
+import { asksTest, type ChatMsg } from "../src/renderer/home/base/chats";
+import { onlyTeach } from "../src/renderer/home/base/data";
 import { asksToTake, liveAttempt, onlyHomework } from "../src/main/theirTest";
 import { onlyTeach, theirTest } from "../src/renderer/home/base/data";
 import { elsewhere, type PastChat } from "../src/renderer/home/base/chats";
@@ -76,5 +78,24 @@ describe("the buttons on a quiz offer Do it too, and he asks first (Jake, Dec 29
   });
   it("his question has its buttons in the chat, and each is an answer", () => {
     for (const [t, w] of [["It's practice", "ok"], ["My teacher allows it", "ok"], ["It's a real test", "no"]]) (expect(src("home/HomeApp.tsx")).toContain(`"${t}"`), expect(testReply(t)).toBe(w));
+  });
+  it("what D2L calls a quiz stays one on the way to him, whatever its name", () => {
+    const item = { title: "Chapter 5 Connect", course: "Accounting", due: "Fri" };
+    expect([onlyTeach(item), onlyTeach({ ...item, kind: "quiz" })]).toEqual([false, true]); // (without its kind he would just do it)
+    expect(src("home/HomeApp.tsx")).toMatch(/M\.home\.action\(\{ kind, item: \{[^}]*kind: next\.kind \}/);
+    const app = src("App.tsx"), from = app.indexOf("const chooseHow = (");
+    expect(app.slice(from, from + 420)).toMatch(/if \(test\) item = \{ \.\.\.item, kind: .*\?\? "quiz" \}/);
+  });
+  it("the three answers show while he waits for one, and no longer", () => {
+    const at = 1e12, q: ChatMsg = { role: "milo", text: "This looks like a real quiz or test. Is it practice, or does your teacher allow AI on it?", at }, me: ChatMsg = { role: "user", text: "Do Quiz 3 for me", at: at - 1 };
+    expect(asksTest([me, q], 1, at + 60_000)).toBe(true);
+    expect(asksTest([me, q, { role: "work", text: "3 steps", at }], 1, at + 1000), "a line of what he did after it").toBe(true);
+    expect(asksTest([me, q, { role: "user", text: "It's practice", at }], 1, at + 1000), "answered").toBe(false);
+    expect(asksTest([me, q], 1, at + 3 * 60_000), "he stopped waiting").toBe(false);
+    expect(asksTest([me, q], 0, at)).toBe(false);
+  });
+  it("Get ahead opens both choices for a quiz too", () => {
+    expect(src("home/HomeApp.tsx")).toContain("due: onlyTeach(d) ? d : undefined");
+    expect(src("home/base/WeekDays.tsx")).toContain("choice(a.due, () => setEarly(\"\"))");
   });
 });
