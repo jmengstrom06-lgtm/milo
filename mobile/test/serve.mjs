@@ -334,6 +334,7 @@ export async function serve(o = {}) {
     }
   });
   async function control(what, b) {
+    if (what === "log") return console.log(`APP ${b.where}: ${b.text}\n${b.stack}`), { ok: true };
     if (what === "click") return { ok: S.click(b.email) };
     if (what === "month") return S.month(b.email, b.percent, b.level), { ok: true };
     if (what === "delay") return (S.delay = Number(b.ms) || 0), { ok: true };

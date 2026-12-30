@@ -5,7 +5,7 @@ set -uo pipefail
 OUT="$PWD/test-results/phone"; mkdir -p "$OUT"; HERE="$PWD/mobile/test"
 export MAESTRO_DRIVER_STARTUP_TIMEOUT=240000 MAESTRO_CLI_NO_ANALYTICS=1 PATH="$PATH:$HOME/.maestro/bin"
 command -v maestro >/dev/null || curl -fsSL "https://get.maestro.mobile.dev" | bash >/dev/null
-APP=$(ls -d mobile/ios/build/Build/Products/Release-iphonesimulator/*.app | head -1)
+APP=$(ls -d mobile/app-built/*.app | head -1)
 DEV=$(xcrun simctl list devices available -j | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=Object.values(JSON.parse(s).devices).flat().filter(d=>/^iPhone/.test(d.name));console.log((l.findLast(d=>/Pro$/.test(d.name))??l.at(-1)).udid)})')
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
@@ -19,6 +19,6 @@ for f in "$HERE"/flows/*.yaml; do
 done
 kill $SERVER $LOG 2>/dev/null
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i aevos && { echo "PHONE FAIL it crashed"; bad=1; }
-echo "server said:"; tail -15 "$OUT/server.log"
+echo "server said:"; tail -c 6000 "$OUT/server.log"
 for p in $(find "$OUT" -maxdepth 3 -name "*.png" | sort); do sips -Z 760 -s format jpeg -s formatOptions 55 "$p" --out /tmp/p.jpg >/dev/null 2>&1 && echo "PIC $(basename "$p" .png) $(base64 -i /tmp/p.jpg | tr -d '\n')"; done
 exit $bad
