@@ -1,0 +1,1 @@
+const x: any = { randomUUID: () => crypto.randomUUID(), randomBytes: (n: number) => crypto.getRandomValues(new Uint8Array(n)), createHash: () => ({ update() { return this; }, digest: () => "x" }) }; export default x; export const { randomUUID, randomBytes, createHash } = x;

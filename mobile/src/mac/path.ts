@@ -1,0 +1,1 @@
+const x = { join: (...a: string[]) => a.join("/"), dirname: (s: string) => s.replace(/\/[^/]*$/, ""), basename: (s: string) => s.split("/").pop()!, extname: (s: string) => /\.[^./]*$/.exec(s)?.[0] ?? "" }; export default x; export const { join, dirname, basename, extname } = x;
