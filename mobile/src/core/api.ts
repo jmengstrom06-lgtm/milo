@@ -19,9 +19,9 @@ export type FileRow = { id: string; title: string; kind: string; at: number; /**
 export type Step = { text: string; state: "doing" | "done" | "failed" };
 /** An answer on its way. words grow. */
 export type Live = { chatId: string; words: string; steps: Step[] };
-export type Offer = { /** Milo offers to do it on the Mac: the card shows exactly these words */ text: string; chatId: string };
+export type Offer = { /** Milo offers to do it on the Mac: the card shows exactly these words */ text: string; chatId: string; /** how many files of the chat go along */ files?: number };
 export type MacState = { linked: boolean; name: string; on: boolean; seen: number };
-export type JobNow = { id: string; chatId: string; text: string; at: number; state: "waiting" | "got" | "working" | "asks" | "done" | "stopped" | "failed" | "refused" | "late"; steps: Step[]; question: { id: string; text: string; choices: string[] } | null; end: string; /** one plain line about where it is */ line?: string; /** they said stop, the Mac hasn't yet */ stopping?: boolean; /** their answer is on its way */ answered?: boolean };
+export type JobNow = { id: string; chatId: string; text: string; at: number; state: "waiting" | "got" | "working" | "asks" | "done" | "stopped" | "failed" | "refused" | "late"; steps: Step[]; question: { id: string; text: string; choices: string[] } | null; end: string; /** one plain line about where it is */ line?: string; /** they said stop, the Mac hasn't yet */ stopping?: boolean; /** their answer is on its way */ answered?: boolean; /** how many files went along */ files?: number };
 export type How = "teach" | "help" | "do";
 export type Review = { classId: string | null; name: string; topic: string; due: number; mastery: number | null };
 export type Remind = { on: boolean; /** hours before */ before: number; study: boolean; /** the class and the title on the lock screen: only when they turn it on */ names?: boolean };
@@ -31,6 +31,8 @@ export interface Core {
   start(): Promise<void>;
   /** small things the screens remember (a draft, "seen this"). In memory after start(); emptied when they sign out */
   keep: { get(k: string): string | null; set(k: string, v: string | null): void };
+  /** the made-up student is shown on this phone (the reviewer's email on the sign-in page). leave(): a clean start again */
+  demo?: { use(): boolean; leave(): Promise<void> };
   account: {
     use(): Account;
     setName(n: string): void;
@@ -38,7 +40,8 @@ export interface Core {
     sendCode(email: string): Promise<Say>;
     /** the 6 numbers from the email, or its link pasted in. Tapping the link on any device also signs in: `use()` changes by itself */
     verify(email: string, code: string): Promise<Say>;
-    /** ok false: something isn't in the account yet (text says what), and nothing was done. Asked again within a minute it goes on. Then the app starts itself again */
+    /** ok false: something isn't in the account yet (text says what), and nothing was done. Asked again within a minute it goes on. Then the app starts itself again.
+     * A guest: the nameless account on the server is deleted too. If it can't be reached, ok is false every time and the phone stays as it is ("Try again") */
     signOut(): Promise<Say>;
     remove(): Promise<Say>;
     /** they said yes to their words going to the AI service (when), 0 = not yet. Nothing is sent before */
@@ -91,7 +94,7 @@ export interface Core {
     review(classId: string | null): Promise<{ ok: true; id: string } | { ok: false; text: string }>;
   };
   due: { use(): DueAll; add(d: { title: string; classId: string | null; due: string; allDay: boolean; kind?: string }): void; edit(key: string, d: Partial<Due>): void; done(key: string, yes: boolean): void; remove(key: string): void; useRemind(): Remind; setRemind(r: Remind): Promise<Say> };
-  mac: { use(): MacState; useJobs(): JobNow[]; link(code: string): Promise<Say>; unlink(): Promise<void>; /** only ever from the student's tap */ start(o: Offer & { files?: string[] }): Promise<Say>; answer(id: string, questionId: string, text: string): Promise<Say>; stop(id: string): Promise<Say> };
+  mac: { use(): MacState; useJobs(): JobNow[]; link(code: string): Promise<Say>; unlink(): Promise<void>; /** only ever from the student's tap */ start(o: Offer & { /** only these files of the chat. Left out: all of them */ ids?: string[] }): Promise<Say>; answer(id: string, questionId: string, text: string): Promise<Say>; stop(id: string): Promise<Say> };
   voice: { /** speech to words, on the phone */ listen(on: { words: (t: string, final: boolean) => void; end: (why?: string) => void }): Promise<{ stop: () => void }>; speak(text: string, end?: () => void): void; hush(): void };
   memory: { use(): string[]; forget(f: string): void; forgetAll(): Promise<Say>; useVoice(): { on: boolean; card: string[]; samples: { id: string; title: string; words: number }[] }; addTalk(text: string): Promise<Say>; setVoice(on: boolean): void; dropSample(id: string): void };
   /** something shared into Aevos from another app, waiting for a chat */

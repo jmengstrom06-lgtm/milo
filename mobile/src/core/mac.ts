@@ -109,7 +109,7 @@ export const macCore: Core["mac"] = {
     use();
     const k = kept(), uid = userId();
     if (!k || !uid) return { ok: false, text: UNLINKED };
-    const files = o.files ?? chatOf(o.chatId)?.files?.map((f) => f.id) ?? [];
+    const files = o.ids ?? chatOf(o.chatId)?.files?.map((f) => f.id) ?? [];
     let j: ReturnType<typeof newJob>;
     try {
       j = newJob(k, randomUUID(), { chatId: o.chatId, text: o.text, classId: chatOf(o.chatId)?.classId ?? null, files }, serverNow());
