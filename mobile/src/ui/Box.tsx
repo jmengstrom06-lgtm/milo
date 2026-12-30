@@ -69,10 +69,11 @@ export default forwardRef<BoxHandle, { /** its draft is kept under this name */ 
           ))}
         </ScrollView>
       )}
-      <TextInput ref={input} testID="box" value={text} onChangeText={change} editable={!mic} multiline placeholder={mic ? "Say it" : p.hint} accessibilityLabel={p.hint} placeholderTextColor="#b1a7c2" selectionColor={C.eye} keyboardAppearance="dark" maxFontSizeMultiplier={GROW}
+      <TextInput ref={input} testID="box" value={text} onChangeText={change} editable={!mic} multiline placeholder={mic ? "Say it" : line ? "" : p.hint} accessibilityLabel={p.hint} placeholderTextColor="#b1a7c2" selectionColor={C.eye} keyboardAppearance="dark" maxFontSizeMultiplier={GROW}
         onFocus={() => (setOn(true), p.onFocus?.(true))} onBlur={() => (setOn(false), p.onFocus?.(false))}
         onKeyPress={(e) => { const k = e.nativeEvent as { key: string; metaKey?: boolean }; if (k.key === "Enter" && k.metaKey) go(); }}
         style={[line ? { height: 52, paddingLeft: 50, paddingRight: 104, paddingVertical: 14 } : { minHeight: px(50), maxHeight: px(150), paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 }, { color: C.text, fontFamily: FONT[4], fontSize: px(17), lineHeight: px(23) }, x.noRing]} />
+      {line && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ position: "absolute", left: 50, right: 106, top: 0, height: 52, justifyContent: "center" }}><Txt s={17} c="#b1a7c2" numberOfLines={1}>{p.hint}</Txt></View>}
       {mic ? (
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: 4, gap: 4 }}>
           <IcBtn id="mic-off" k="x" label="Throw it away" onPress={() => endMic(false)} />

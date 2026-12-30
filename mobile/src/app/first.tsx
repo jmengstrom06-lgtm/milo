@@ -25,7 +25,7 @@ function Scene({ head, sub, children, under, glad, back }: { head: string; sub?:
           <Sky drop={drop} /><Nebula />
           <View accessibilityRole="header" style={{ flex: 1, justifyContent: "center", gap: 8, paddingTop: inset.top + 24, paddingHorizontal: 26, paddingBottom: drop + u * 2.15 }}>
             <Txt s={tall < 320 ? 26 : 33} center numberOfLines={3}>{head}</Txt>
-            {!!sub && <Txt s={16.5} c={C.text2} center>{sub}</Txt>}
+            {!!sub && tall > 235 && <Txt s={16.5} c={C.text2} center>{sub}</Txt>}
           </View>
           <Milo u={u} mood={glad ? "done" : keys ? "look" : "up"} style={{ position: "absolute", bottom: drop, alignSelf: "center" }} />
         </View>

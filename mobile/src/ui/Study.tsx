@@ -140,7 +140,8 @@ function Practice({ it, items, classes, over, points, start, skip }: P & { point
     return (
       <View testID="lesson" style={{ flex: 1 }}>
         <Along at={told - 1} of={points.length + items.length} />
-        <ScrollView ref={list} style={{ flex: 1 }} contentContainerStyle={{ padding: 18, gap: 20 }}>{points.slice(0, told).map((p, k) => <View key={k} style={{ gap: 7, paddingLeft: 14, borderLeftWidth: 2, borderLeftColor: k === told - 1 ? "#a986ff" : C.line2 }}>{!!p.write && <Words text={p.write} s={20} lh={28} w={5} />}<Words text={p.say} s={16.5} c={k === told - 1 ? C.text : C.text2} /></View>)}</ScrollView>
+        <ScrollView ref={list} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 18, gap: 22 }}>{points.slice(0, told).map((p, k) => <View key={k} style={{ gap: 7, paddingLeft: 14, borderLeftWidth: 2, borderLeftColor: k === told - 1 ? "#a986ff" : C.line2 }}>{!!p.write && <Words text={p.write} s={k === told - 1 ? 23 : 19} lh={k === told - 1 ? 32 : 27} w={5} />}<Words text={p.say} s={16.5} c={k === told - 1 ? C.text : C.text2} /></View>)}</ScrollView>
+        <View style={{ alignItems: "center" }}><Milo u={34} dry mood="talk" /><View style={{ alignSelf: "stretch", height: 1, backgroundColor: "#6d6088" }} /></View>
         <Foot><Btn id="lesson-next" label={told < points.length ? "Next" : items.length ? "Show me one" : "Done"} kind="go" wide onPress={() => (setTold(told + 1), end())} />{items.length > 0 && <Link id="lesson-skip" label="Skip to the questions" onPress={() => setTold(points.length + 1)} style={{ alignSelf: "center" }} />}</Foot>
       </View>);
   if (!q) {

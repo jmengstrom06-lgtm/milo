@@ -50,8 +50,8 @@ export default function Talk() {
     if (state === "think") return id && core.chats.stop(id), (waiting.current = false), setState("idle");
     void listen();
   };
-  const u = Math.max(38, Math.min(58, tall * 0.13)), drop = Math.max(20, tall * 0.08);
-  const line = { idle: answer ? "Tap to talk again" : "Tap and say it", listen: "Listening. Tap when you're done", think: "Thinking. Tap to stop", talk: "Tap to stop him" }[state], shown = state === "think" ? live?.words ?? "" : answer;
+  
+  const line = { idle: answer ? "Tap to talk again" : "Tap and say it", listen: "Listening. Tap when you're done", think: "Thinking. Tap to stop", talk: "Tap to stop him" }[state], shown = state === "think" ? live?.words ?? "" : answer, u = shown ? Math.max(24, Math.min(42, tall * 0.08)) : Math.max(38, Math.min(58, tall * 0.13)), drop = Math.max(18, tall * (shown ? 0.05 : 0.08));
   return (
     <View testID="talk" style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
       <View style={{ flex: 1 }} onLayout={(e) => setTall(e.nativeEvent.layout.height)}>

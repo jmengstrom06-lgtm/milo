@@ -65,4 +65,4 @@ export function choicesIn(prompt: string): { ask: string; picks: { k: string; t:
   return m.length > 1 && m[0][1] === "A" ? { ask: prompt.slice(0, m[0].index).trim(), picks: m.map((x) => ({ k: x[1], t: x[2].trim() })) } : { ask: prompt, picks: [] };
 }
 /** What stands in the message box of a class: its name when that fits on one line. */
-export const askAbout = (name: string) => (name.length < 17 ? `Ask about ${name}` : "Ask about this class");
+export const askAbout = (name: string) => (name.length < 20 ? `Ask about ${name}` : "Ask about this class");

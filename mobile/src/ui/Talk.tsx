@@ -1,6 +1,6 @@
 // The pieces of a chat: what they said, what he said, the things he made, and the work on their Mac.
-import { memo, useState } from "react";
-import { View } from "react-native";
+import { memo, useEffect, useState } from "react";
+import { AccessibilityInfo, Platform, View } from "react-native";
 import { router } from "expo-router";
 import { core, type FileRow, type JobNow, type Live, type MacState, type Msg, type Offer, type Step } from "@/core";
 import { whatOf } from "../../../src/renderer/home/base/madeList";
@@ -40,8 +40,19 @@ const acts = (m: Msg, a: Acts) =>
     m.role !== "user" && a.onAgain && { id: "msg-again", icon: "again", label: "Answer again", go: a.onAgain },
     m.role !== "user" && { id: "msg-wrong", icon: "flag", label: "Report a wrong answer", go: () => void report(a.chatId, m) },
   ], agoDay(m.at) === clock(m.at) ? `Today, ${clock(m.at)}` : `${agoDay(m.at)}, ${clock(m.at)}`);
+/** With VoiceOver on, every answer has its button: a long press is hard to find there. Without it, older answers stay quiet. */
+function useReader() {
+  const [on, set] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return; // (a browser can't say)
+    void AccessibilityInfo.isScreenReaderEnabled().then(set, () => {});
+    const l = AccessibilityInfo.addEventListener("screenReaderChanged", set);
+    return () => l.remove();
+  }, []);
+  return on;
+}
 export const Message = memo(function Message({ m, files, last, ...a }: { m: Msg; files?: FileRow[]; last?: boolean } & Acts) {
-  const hold = () => acts(m, a), more = [{ name: "more", label: "Copy, share and more" }];
+  const hold = () => acts(m, a), reader = useReader(), more = [{ name: "more", label: "Copy, share and more" }];
   if (m.role === "user")
     return (
       <View testID="msg-user" style={{ alignItems: "flex-end", gap: 8, marginTop: 22, paddingLeft: 40 }}>
@@ -55,12 +66,13 @@ export const Message = memo(function Message({ m, files, last, ...a }: { m: Msg;
     <View testID="msg-milo" style={{ marginTop: 18 }}>
       <Press id={`msg-${m.id}`} accessible={false} onLongPress={hold} down={{}}><Rich text={m.text} /></Press>
       {m.made && <MadeCard made={m.made} />}
-      <View style={{ flexDirection: "row", marginLeft: -11, marginTop: last ? 2 : -4, marginBottom: last ? 0 : -14, minHeight: 44 }}>
-        {last && <IcBtn id="answer-copy" k="copy" size={19} c={C.muted} label="Copy this answer" onPress={() => copy(m.text)} />}
-        {(last || a.speaking) && <IcBtn id="answer-speak" k={a.speaking ? "x" : "speak"} size={19} c={a.speaking ? C.lilac : C.muted} label={a.speaking ? "Stop reading" : "Read it out loud"} onPress={() => a.onSpeak(m)} />}
-        {last && a.onAgain && <IcBtn id="answer-again" k="again" size={19} c={C.muted} label="Answer again" onPress={a.onAgain} />}
-        <IcBtn id="answer-more" k="dots" size={19} c={C.muted} label="Share, report and more" onPress={hold} />
-      </View>
+      {(last || a.speaking || reader) && (
+        <View style={{ flexDirection: "row", marginLeft: -11, marginTop: 2, minHeight: 44 }}>
+          {last && <IcBtn id="answer-copy" k="copy" size={19} c={C.muted} label="Copy this answer" onPress={() => copy(m.text)} />}
+          {(last || a.speaking) && <IcBtn id="answer-speak" k={a.speaking ? "x" : "speak"} size={19} c={a.speaking ? C.lilac : C.muted} label={a.speaking ? "Stop reading" : "Read it out loud"} onPress={() => a.onSpeak(m)} />}
+          {last && a.onAgain && <IcBtn id="answer-again" k="again" size={19} c={C.muted} label="Answer again" onPress={a.onAgain} />}
+          <IcBtn id={last ? "answer-more" : `more-${m.id}`} k="dots" size={19} c={C.muted} label="Copy, share, report and more" onPress={hold} />
+        </View>)}
     </View>
   );
 }, (a, b) => a.m === b.m && a.last === b.last && a.speaking === b.speaking && a.files === b.files && !a.onAgain === !b.onAgain);

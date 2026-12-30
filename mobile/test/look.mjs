@@ -99,7 +99,7 @@ const SHOTS = [
   ["practice-wrong", "/set/t2", {}, [type("answer", "3"), tap("answer-hint"), tap("answer-go"), wait(900)]],
   ["practice-how", "/set/t2", {}, [tap("answer-how"), wait(300)]],
   ["test", "/set/t3", {}],
-  ["test-result", "/set/t3", {}, [async (p) => { for (let i = 0; i < 30; i++) { const n = p.getByTestId("test-next"); if (!(await n.count())) break; const a = p.getByTestId("answer"); if (i < 1 && (await a.count())) await a.fill("1.6"); await n.click(); await p.waitForTimeout(120); } await p.getByTestId("test-finish").click(); await p.waitForTimeout(5000); }, tap("result-0")]],
+  ["test-result", "/set/t3", {}, [async (p) => { await p.getByTestId("test-next").waitFor(); for (let i = 0; i < 30; i++) { const n = p.getByTestId("test-next"); if (!(await n.count())) break; const a = p.getByTestId("answer"); if (i < 1 && (await a.count())) await a.fill("1.6"); await n.click(); await p.waitForTimeout(120); } await p.getByTestId("test-finish").click(); await p.waitForTimeout(5000); }, tap("result-0")]],
   ["week", "/week", {}],
   ["week-low", "/week", {}, [down("week-list", 480)]],
   ["week-old", "/week", { due: { read: "old" } }],

@@ -36,12 +36,12 @@ export default function Week() {
         <View style={x.head}><Txt s={27} w={5} accessibilityRole="header" style={{ flex: 1, paddingLeft: 8 }}>Week</Txt><IcBtn id="remind" k="bell" c={remind.on || remind.study ? C.lilac : C.text} label={`Reminders, ${remind.on ? "on" : "off"}`} onPress={remindSheet} /><IcBtn id="date-add" k="plus" label="Add a due date" onPress={() => dateSheet(classes)} /></View>
         {/* seven days on one line, a mark for each thing due */}
         <View style={{ flexDirection: "row", paddingHorizontal: 12, paddingTop: 4, paddingBottom: 10 }}>
-          <View style={{ position: "absolute", left: 18, right: 18, top: 59, height: 1, backgroundColor: "#4a3f63" }} />
           {days.map((d) => (
             <Press key={d.i} id={`day-${d.i}`} label={`${longDay(+d.d)}, ${d.list.length ? n(d.list.length, "thing") + " due" : "nothing due"}`} disabled={!d.list.length} onPress={() => list.current?.scrollTo({ y: Math.max(0, (at.current[d.i] ?? 0) - 8), animated: true })} style={{ flex: 1, alignItems: "center", minHeight: 66 }}>
               <Txt s={13} c={d.i ? C.muted : "#fff"} maxFontSizeMultiplier={1.25}>{d.d.toLocaleDateString("en-US", { weekday: "short" })}</Txt>
               <Txt s={17} w={d.i ? 4 : 6} lh={24} c={d.list.length || !d.i ? "#fff" : C.muted} maxFontSizeMultiplier={1.25}>{d.d.getDate()}</Txt>
-              <View style={{ height: 24, flexDirection: "row", gap: 3, alignItems: "center", justifyContent: "center", marginTop: 1 }}>
+              <View style={{ height: 24, flexDirection: "row", gap: 3, alignItems: "center", justifyContent: "center", marginTop: 1, alignSelf: "stretch" }}>
+                <View style={{ position: "absolute", left: 0, right: 0, top: 11.5, height: 1, backgroundColor: "#4a3f63" }} />
                 {!d.i && !d.list.length && <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: "#fff", boxShadow: "0 0 10px 3px rgba(143,107,255,0.75)" }} />}
                 {d.list.slice(0, 3).map((v) => <View key={v.key} style={{ width: 9, height: 9, backgroundColor: classOf(classes, v.classId)?.color ?? "#b592ff", transform: [{ rotate: "45deg" }], boxShadow: `0 0 0 3px ${C.bg}` }} />)}
               </View>
