@@ -131,28 +131,29 @@ const SAYS: Record<JobNow["state"], string> = { waiting: "Waiting for your Mac",
 const over = (j: JobNow) => ["done", "stopped", "failed", "refused", "late"].includes(j.state);
 /** The work on their Mac, as the Mac itself last told it. */
 export function JobCard({ job, mac }: { job: JobNow; mac: MacState }) {
-  const [busy, set] = useState(""), end = over(job), good = job.state === "done", q = job.question;
+  const [busy, set] = useState(""), end = over(job), good = job.state === "done", off = !!job.stopping && !end, q = job.question;
   const run = async (what: string, f: () => ReturnType<typeof core.mac.stop>) => { set(what); const r = await f().catch(() => ({ ok: false as const, text: "That didn't reach your Mac. Try again." })); set(""); if (!r.ok) say(r.text); };
   const type = async () => { const t = q && (await askText({ id: "job-type", title: q.text, hint: "Your answer", yes: "Send it", multi: true, max: 1000 })); if (q && t) void run("type", () => core.mac.answer(job.id, q.id, t)); };
   return (
     <View testID="job" accessibilityLiveRegion="polite" style={[{ marginTop: 16, borderRadius: 8, backgroundColor: C.panel }, edge(job.state === "asks" ? C.hot : good ? "#3f6b56" : "#54447e", 0.12)]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: 52, paddingLeft: 15, paddingRight: 6, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: job.state === "asks" ? C.lead : "#161025" }}>
         <Icon k={good ? "check" : "mac"} size={20} c={good ? C.good : C.lilac} />
-        <Txt s={16} w={6} testID="job-state" style={{ flex: 1 }}>{SAYS[job.state]}</Txt>
-        {!end && <Press id="job-stop" label="Stop the work on your Mac" disabled={busy === "stop" || job.stopping} onPress={() => void run("stop", () => core.mac.stop(job.id))} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 }}><Txt s={15.5} w={6} c={C.bad}>{busy === "stop" || job.stopping ? "Stopping" : "Stop"}</Txt></Press>}
+        <Txt s={16} w={6} testID="job-state" style={{ flex: 1 }}>{off || (job.stopping && job.state === "stopped") ? "Stopping" : SAYS[job.state]}</Txt>
+        {!end && !off && <Press id="job-stop" label="Stop the work on your Mac" disabled={busy === "stop"} onPress={() => void run("stop", () => core.mac.stop(job.id))} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 }}><Txt s={15.5} w={6} c={C.bad}>{busy === "stop" ? "Stopping" : "Stop"}</Txt></Press>}
       </View>
       <View style={{ padding: 15, gap: 13 }}>
         <Txt s={15} c={C.text2} numberOfLines={4}>{job.text}</Txt>
-        {!end && (!mac.on ? <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt> : !!job.line && !job.steps.length && !job.answered && <Txt s={15} testID="job-line">{job.line}</Txt>)}
+        {!!job.stopping && !!job.line && job.line !== "Stopping..." && <Txt s={15.5} testID="job-stopping">{job.line}</Txt>}
+        {!end && !off && (!mac.on ? <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt> : !!job.line && !job.steps.length && !job.answered && <Txt s={15} testID="job-line">{job.line}</Txt>)}
         {job.steps.length > 0 && <Steps list={job.steps.slice(-6)} />}
-        {!end && job.answered && <Txt s={15.5} testID="job-answered">{job.line || "Your answer is on its way to your Mac."}</Txt>}
-        {q && !end && !job.answered && (
+        {!end && !off && job.answered && <Txt s={15.5} testID="job-answered">{job.line || "Your answer is on its way to your Mac."}</Txt>}
+        {q && !end && !off && !job.answered && (
           <View style={{ gap: 10, paddingTop: 2 }}>
             <Txt s={16.5} w={5} testID="job-question">{q.text}</Txt>
             {q.choices.map((c, i) => <Btn key={c} id={`job-choice-${i}`} label={c} kind={i ? "quiet" : "go"} wide busy={busy === c} off={!!busy} onPress={() => void run(c, () => core.mac.answer(job.id, q.id, c))} />)}
             <Btn id="job-answer" label={q.choices.length ? "Say something else" : "Answer"} kind={q.choices.length ? "quiet" : "go"} wide off={!!busy} onPress={() => void type()} />
           </View>)}
-        {!!job.end && <Txt s={15.5} testID="job-end">{job.end}</Txt>}
+        {!!job.end && !(job.stopping && job.line) && <Txt s={15.5} testID="job-end">{job.end}</Txt>}
       </View>
     </View>
   );

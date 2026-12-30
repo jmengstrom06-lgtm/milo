@@ -22,7 +22,7 @@ export default function Settings() {
     const leave = () => core.account.signOut().catch(() => ({ ok: false as const, text: "That didn't work. Try again." }));
     let r = await leave();
     // (a guest's first call only warns, and the question above said it all: the second one does it)
-    if (!r.ok && guest) r = await leave();
+    if (!r.ok && guest && !no) r = await leave();
     setBusy("");
     setNo(r.ok ? "" : r.text);
   };

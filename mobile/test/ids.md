@@ -421,6 +421,7 @@ Questions with two buttons are `<name>-yes` and `<name>-no`; one with words has 
 - `job-question`
 - `job-state`
 - `job-stop`
+- `job-stopping`
 - `job-type-text`
 - `job-type-yes`
 - `live`
