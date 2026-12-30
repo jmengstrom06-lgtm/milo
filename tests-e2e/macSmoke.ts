@@ -488,6 +488,11 @@ async function main() {
     await setPrefs({ newMilo: true, miloBody: "block", newHome: true });
     const el = o.locator(".milo-wrap .blockmilo");
     await el.waitFor({ state: "attached", timeout: 5000 });
+    // (the settings flow left his chat open on the screen. He belongs beside it, so he walks out of Home a few seconds after it
+    // opens: this flow only passed when it looked before he had left, and a busy machine looks later)
+    const chat = o.locator(".mc");
+    if (await chat.count()) await o.locator('.mc__head button[aria-label="Close"]').click({ timeout: 5000 });
+    await chat.waitFor({ state: "detached", timeout: 5000 });
     const opening = app!.waitForEvent("window", { timeout: 10000 });
     await o.evaluate(() => (window as unknown as { milo: { home: { open: () => Promise<void> } } }).milo.home.open());
     const home = await opening;
