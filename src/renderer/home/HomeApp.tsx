@@ -30,7 +30,8 @@ import { endedWords, onlyTeach } from "./base/data";
 import FriendsPage, { type Screen } from "./base/FriendsPage";
 import type { Job, JobDone } from "./base/Room";
 import WeekDays, { weekSpan } from "./base/WeekDays";
-import ClassTop, { inOrder, whenDue } from "./base/ClassTop";
+import ClassMenu from "./base/ClassMenu";
+import ClassTop, { NO_SCHOOL, inOrder, whenDue } from "./base/ClassTop";
 import Finder from "./base/Finder";
 import { isLesson, keepAsNote, MadeCard, madeToNote, Ways, type Way } from "./base/Made";
 import { classNamed, jobStop, keepPapers, readMade, rowsOf, type Made, type Row, type Shelf } from "./base/madeList";
@@ -39,7 +40,7 @@ import VoicePage from "./base/VoicePage";
 import { AskBox, ForClass, Greeting, Icon as BaseIcon, LibraryPage, NextDue, type Opened, Rooms, Side, ToolsPage, type HomeLine, type Kind, type Place } from "./base/Shell";
 import { classOfName, dueLine, dueTrouble, examSoon, feedOfPortal, gradeOfName, notAboutFiles, schoolUrl, stepsAfterLeaving, talkWords } from "./base/homeLogic";
 import FirstStage, { FirstBar, FirstList, FirstTry, useFirst } from "./base/First";
-import { going, PHOTO_ASK, SAY, type Choice } from "./base/firstLogic";
+import { going, PHOTO_ASK, SAY, typedClass, type Choice } from "./base/firstLogic";
 import { outOfAI } from "../../main/limitWords";
 import { useBaseSaid } from "./base/useBase";
 import "./base/base.css";
@@ -1149,6 +1150,27 @@ export default function HomeApp() {
     send(c.say!, true);
   };
   const addClass = (how: "add" | "school") => (setSideOpen(false), newChat(), (viewWas.current = "home"), first.add(how));
+  /** Another name for a class they typed. Its notes go by the name, so they get the new one too. */
+  const nameClass = async (k: Klass, name: string): Promise<boolean> => {
+    const s = await M.kit.classes().catch(() => null);
+    if (s?.classes.some((c) => c.id !== k.id && c.name.toLowerCase() === name.toLowerCase())) return setNotice("You have a class with that name already."), false;
+    const saved = s && (await M.kit.saveClasses(s.classes.map((c) => (c.id === k.id ? { ...c, name } : c)), s.active).catch(() => null));
+    if (!saved) return setNotice("I couldn't save that. Try again."), false;
+    for (const n of (await M.kit.notes().catch(() => [])) ?? []) if (n.course.toLowerCase() === k.name.toLowerCase()) await M.kit.saveNote({ ...n, course: name }).catch(() => null);
+    setClasses(saved.classes);
+    setMadeN((n) => n + 1);
+    return true;
+  };
+  /** Off the list. What was made in it stays: main takes the class off those things (kit:classes-save), here its chats. */
+  const dropClass = async (k: Klass) => {
+    const s = await M.kit.classes().catch(() => null);
+    const saved = s && (await M.kit.saveClasses(s.classes.filter((c) => c.id !== k.id), s.active === k.id ? null : s.active).catch(() => null));
+    if (!saved) return setNotice("I couldn't remove it. Try again.");
+    editChats((all) => all.map((c) => (classOfChat(c, classes) === k.id ? { ...c, classId: null, set: true } : c)));
+    setClasses(saved.classes);
+    setMadeN((n) => n + 1);
+    newChat();
+  };
   const toAccount = () => (setView("settings"), window.setTimeout(() => (document.getElementById("hb-email")?.scrollIntoView({ block: "center" }), document.getElementById("hb-email")?.focus()), 250));
   const guest = !!acct && (!acct.signedIn || !!acct.guest);
 
@@ -1397,7 +1419,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={noSchool ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} menu={place === "class" && !DEMO && typedClass(k, portal) ? <ClassMenu key={k.name} name={k.name} onName={(n) => nameClass(k, n)} onRemove={() => void dropClass(k)} /> : null} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={noSchool ? { label: school === "School signed out" ? "Sign back in" : NO_SCHOOL, go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>

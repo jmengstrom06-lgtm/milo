@@ -32,6 +32,8 @@ type Props = {
   due: Due[];
   /** why the due dates can't be read right now, or "" */
   trouble: string;
+  /** the dots by its name: rename, remove */
+  menu?: ReactNode;
   /** what puts that right */
   fix: { label: string; go: () => void } | null;
   /** how many of its dates the school is still being asked about */
@@ -52,6 +54,8 @@ type Props = {
   /** this class in the Library */
   onAll: () => void;
 };
+/** What the button that connects a school says, and how this page knows there is none yet. */
+export const NO_SCHOOL = "Connect my school";
 export default function ClassTop(p: Props) {
   const { M, cls, now, checking, trouble } = p;
   const [about, setAbout] = useState<ClassMemory | null>(null), [map, setMap] = useState<ExamMap | null>(null);
@@ -66,17 +70,18 @@ export default function ClassTop(p: Props) {
     window.addEventListener("focus", look); // back from studying: read again
     return () => ((over = true), window.removeEventListener("focus", look));
   }, [M, cls.id]);
-  const list = inOrder(p.due, now), top = list[0];
+  const list = inOrder(p.due, now), top = list[0], noSchool = !top && p.fix?.label === NO_SCHOOL;
   return (
     <>
       <h1 className="bc-name" title={cls.name}>{p.home ? cls.name : <button onClick={p.onClass}>{cls.name}</button>}</h1>
+      {p.menu}
       {p.code && <span className="bc-code">{p.code}</span>}
       {p.grade != null && <strong className="bc-grade" title="Your grade right now">{p.grade.toFixed(1)}%</strong>}
       <span className="bx-flex" />
-      <Drop className="bc-all" label="In this class" name={`In this class, ${p.rows.length} things`} button={<><Icon k="box" size={17} /><span>In this class</span><i>{p.rows.length}</i><Icon k="down" size={15} w={2} /></>}>
+      <Drop className="bc-all" label="In this class" name={`In this class, ${p.rows.length} things`} button={<><Icon k="box" size={17} /><span>In this class</span>{(p.rows.length > 0 || !noSchool) && <i>{p.rows.length}</i>}<Icon k="down" size={15} w={2} /></>}>
         {(close) => <InClass {...p} close={close} />}
       </Drop>
-      <Drop className="bc-due" label="What's due" button={<>{top ? <><b>{top.title}</b><span>{shortDue(top.due_iso, now, top.due)}</span></> : <span className="bc-state">{p.fix?.label === "Connect my school" ? "Add due dates" : trouble ? "Can't see due dates" : checking > 0 ? "Checking what's due" : "Nothing due right now"}</span>}<Icon k="down" size={15} w={2} /></>}>
+      <Drop className={noSchool ? "bc-due bc-quiet" : "bc-due"} label="What's due" button={<>{top ? <><b>{top.title}</b><span>{shortDue(top.due_iso, now, top.due)}</span></> : <span className="bc-state">{noSchool ? "Connect D2L for due dates" : trouble ? "Can't see due dates" : checking > 0 ? "Checking what's due" : "Nothing due right now"}</span>}<Icon k="down" size={15} w={2} /></>}>
         {(close) => <DueIn {...p} list={list} about={about} map={map} onOpen={again.current} close={close} />}
       </Drop>
     </>
@@ -130,7 +135,7 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onAsk
       ) : (
         <div className="bc-big">
           <div>
-            <h2>{trouble ? "I can't see your due dates" : checking > 0 ? "Still checking D2L" : "Nothing due right now"}</h2>
+            <h2>{fix?.label === NO_SCHOOL ? "Due dates come from D2L" : trouble ? "I can't see your due dates" : checking > 0 ? "Still checking D2L" : "Nothing due right now"}</h2>
             {trouble && <p>{trouble}</p>}
           </div>
           {fix ? <button className="bx-go" onClick={() => (close(), fix.go())}>{fix.label}</button> : weak[0] && <button className="bx-go" onClick={() => ask(`For ${cls.name}, teach me ${weak[0]}`)}>Teach me {weak[0]}</button>}

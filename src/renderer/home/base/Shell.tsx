@@ -223,7 +223,7 @@ export function Side(p: {
             </div>
           );
         })}
-        {!p.classes.length && (p.onAdd ? row("plus", "Add your classes", false, p.onAdd) : <p>Your classes show up here.</p>)}
+        {!p.classes.length && (p.onAdd ? row("plus", "Add your classes", false, p.onAdd) : <p>Type them or connect your school.</p>)}
       </nav>
       {p.chats.length > 0 && <h2>Recents</h2>}
       <nav aria-label="Recent chats">

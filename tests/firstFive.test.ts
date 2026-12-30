@@ -2,7 +2,7 @@
 // promise in it is kept by code that is really there.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { choicesFor, classInSyllabus, classNames, going, gotHelp, keepFirst, newcomer, nextStep, PROMISES, readFirst, SAY, SEES, STEPS, subjectFor, tidyName, todos, topicFor, withClasses, MOST, type First } from "../src/renderer/home/base/firstLogic";
+import { choicesFor, classInSyllabus, classNames, going, gotHelp, keepFirst, newcomer, nextStep, PROMISES, readFirst, REMOVE_ASK, SAY, SEES, STEPS, subjectFor, tidyName, todos, topicFor, typedClass, withClasses, MOST, type First } from "../src/renderer/home/base/firstLogic";
 
 const store = (o: Record<string, string> = {}) => ({ o, getItem: (k: string) => o[k] ?? null, setItem: (k: string, v: string) => void (o[k] = v) });
 const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -62,6 +62,20 @@ describe("their name and classes", () => {
     expect(classInSyllabus("Course Syllabus\nSpring 2027", "Marketing_Syllabus_Spring2027.docx")).toBe("Marketing");
     expect(classInSyllabus("Course Syllabus", "syllabus.pdf")).toBe("");
   });
+});
+
+describe("a class they typed", () => {
+  it("can be renamed and removed; one from the school can't", () => {
+    expect(typedClass({ id: "cabc0", code: "" }, "")).toBe(true);
+    expect(typedClass({ id: "cabc0", code: "" }, "https://tcu.brightspace.com")).toBe(true);
+    expect(typedClass({ id: "d2labc0", code: "" }, "")).toBe(false);
+    expect(typedClass({ id: "cabc0", code: "ECON 10223" }, "https://tcu.brightspace.com")).toBe(false); // (typed first, then found at the school)
+    expect(REMOVE_ASK("Bio")).toBe("Remove Bio? Its chats and files stay in Aevos, unsorted.");
+  });
+});
+describe("opening the app", () => {
+  it("opens to Home, and stays quiet when the Mac started it", () => expect(src("src/main/main.ts")).toMatch(/newHome && !smokeOn\(\) && !selfTestOn\(\) && !jobBenchOn\(\) && !startedAtLogin\(\)\) openHome\(isDev\)/));
+  it("no early picture of the screen for a line nobody surely said to him", () => expect(src("src/renderer/App.tsx")).toContain("else if (lookOk && likelyScreen(text, ctx)) void window.milo.precapture"));
 });
 
 describe("one real thing", () => {

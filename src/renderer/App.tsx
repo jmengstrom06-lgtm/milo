@@ -7132,14 +7132,6 @@ export default function App() {
   useEffect(() => {
     if (newBase) window.milo.home.echo("where", { out: false }); // this screen just started: home answers with where he is
   }, [newBase]);
-  // A new student meets Aevos first: it opens by itself until their first five minutes are through (home/base/First.tsx), and
-  // Milo here keeps still meanwhile
-  const metAevos = useRef(false);
-  useEffect(() => {
-    if (!newBase || !setup || metAevos.current) return;
-    metAevos.current = true;
-    void window.milo.home.open();
-  }, [newBase, setup]);
   const drawn = drawnOnScreen(homeNow);
   useEffect(() => {
     if (newBase) window.milo.frogRect(spotFor(homeNow, { x: pos.x, y: pos.y, width: MILO_W, height: MILO_H }), watchAt); // (after the two effects above that send his place)
@@ -8545,6 +8537,7 @@ export default function App() {
     const ctx = routeCtxRef.current() as Parameters<typeof localRoute>[1];
     const open = !!(ctx?.kitOpen || ctx?.researchOpen || ctx?.quizOpen || ctx?.toolOpen || ctx?.lockinOn || lessonRef.current);
     const loc = localRoute(text, ctx);
+    // (the early picture too, though it never leaves the Mac: the screen is looked at only when the student asked)
     // the do-mode locate call sends the screen to the cloud: only for a line surely the student's, never before they
     // OK a card that needs it (a go-ahead line could be anyone near the mic). Otherwise it runs when the card does.
     const lookOk = earlyLookOk({ trusted: turnTrusted.current, needsOk: !!pendingRef.current?.needsOk });
@@ -8553,7 +8546,7 @@ export default function App() {
       // the picture and the small locate call run; nothing shows until the card ends, and cancel throws both away.
       if (!lookOk) return void bb("look_early_held", {});
       void window.milo.lookPrepare?.(stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'))).catch(() => {});
-    } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
+    } else if (lookOk && likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
       const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
       const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: openAsk() }).kind;

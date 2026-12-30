@@ -4135,6 +4135,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 // He opened Milo again (Finder, Spotlight, the Dock): show him Aevos. (Not for the opening that starts Milo.)
+const startedAtLogin = () => process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin === true;
 let upSince = 0;
 const openedAgain = () => void (upSince && Date.now() - upSince > 3000 && openHome(isDev));
 app.on("activate", openedAgain);
@@ -4177,6 +4178,8 @@ app.whenReady().then(() => {
   createOverlay();
   followScreen(screen, () => overlay);
   upSince = Date.now();
+  // The student opened the app: it opens to Home. The Mac started it at login: it stays quiet until they come.
+  if (withEnv(prefs()).newHome && !smokeOn() && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
   if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)

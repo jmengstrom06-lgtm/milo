@@ -86,6 +86,10 @@ export function withClasses(had: Klass[], names: string[], now = Date.now()): Kl
   }
   return out;
 }
+/** Did they type this class? One the school gave keeps the school's name, and comes back when it is taken off. */
+export const typedClass = (c: { id: string; code: string }, portal: string): boolean => !c.id.startsWith("d2l") && !(portal && c.code);
+/** Asked once before a class is taken off the list. */
+export const REMOVE_ASK = (name: string) => `Remove ${name}? Its chats and files stay in Aevos, unsorted.`;
 const NOT_NAME = /\b(?:syllabus|spring|summer|fall|winter|semester|section|instructor|professor|university|college|department|school|credit|office|email|course (?:information|description|number|outline)|page|room|20\d\d)\b/i;
 /** The class a syllabus is for, as it says itself near the top ("ECON 10223 Principles of Microeconomics"), else by the file's own
  *  name. "" when neither says. It goes in the box for them to look at: never added by itself. */
@@ -171,8 +175,8 @@ export const SEES: { what: string; how: string; kept: [string, string][] }[] = [
   { what: "Your screen", how: "Only when you ask, or in a job you started. macOS asks you first.", kept: [["src/main/main.ts", 'getMediaAccessStatus("screen") !== "granted"']] },
   { what: "What you say", how: "Only while the mic is on. You see a Stop button.", kept: [["src/renderer/home/HomeApp.tsx", "bx-mic"]] },
   { what: "Your school site", how: "Classes, due dates and grades, once you connect it.", kept: [["src/renderer/home/HomeApp.tsx", 'if (!portal) return setDueErr("setup")']] },
-  { what: "What you ask", how: "Your question goes to an AI service, which writes the answer.", kept: [["src/main/brain.ts", "callTool"]] },
-  { what: "Your chats", how: "They belong to your account. You can delete any of them.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
+  { what: "What you ask", how: "Your questions go to an AI service, which writes the answers.", kept: [["src/main/brain.ts", "callTool"]] },
+  { what: "Chats and files", how: "Kept in your account. You can delete any chat.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
   { what: "All of it, off", how: "Pause Milo in Settings. He stops looking and listening.", kept: [["src/main/pause.ts", "While paused he doesn't look at the screen"]] },
 ];
 export const SAY = {
