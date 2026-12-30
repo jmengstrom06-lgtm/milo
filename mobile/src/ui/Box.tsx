@@ -12,7 +12,7 @@ import { fileIcon } from "./words";
 
 export type BoxHandle = { fill: (t: string) => void; focus: () => void };
 const isPic = (f: NewFile) => !!f.type?.startsWith("image") || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
-export default forwardRef<BoxHandle, { /** its draft is kept under this name */ name: string; hint: string; chatId?: string; classId?: string | null; stay?: boolean; busy?: boolean; onStop?: () => void; onTyping?: (on: boolean) => void; onFocus?: (on: boolean) => void; lines?: number }>(function Box(p, ref) {
+export default forwardRef<BoxHandle, { /** its draft is kept under this name */ name: string; hint: string; chatId?: string; classId?: string | null; stay?: boolean; busy?: boolean; onStop?: () => void; onTyping?: (on: boolean) => void; onFocus?: (on: boolean) => void; /** one line until there is more to say */ small?: boolean }>(function Box(p, ref) {
   const key = `draft:${p.name}`, [text, setText] = useState(() => core.keep.get(key) ?? ""), [files, setFiles] = useState<NewFile[]>([]), [on, setOn] = useState(false);
   const [mic, setMic] = useState<{ before: string; at: number } | null>(null), [secs, setSecs] = useState(0), stop = useRef<(() => void) | null>(null), input = useRef<ComponentRef<typeof TextInput>>(null), send = useSend(), net = core.net.use(), handed = useHanded();
   const change = (t: string) => (setText(t), core.keep.set(key, t || null), p.onTyping?.(!!t.trim()));
@@ -55,7 +55,7 @@ export default forwardRef<BoxHandle, { /** its draft is kept under this name */ 
       { id: "add-files", icon: "file", label: "Files", go: () => void pickFiles().then(add) },
       { id: "add-mac", icon: "mac", label: "Do something on my Mac", sub: "You see the exact words before he starts.", go: () => void askText({ id: "mac-ask", title: "What should he do on your Mac?", hint: "Do my stats Problem Set 4", yes: "Ask him", multi: true, max: 600 }).then((t) => t && send({ chatId: p.chatId, classId: p.classId, text: /\bmy mac\b/i.test(t) ? t : `On my Mac: ${t}` }, { stay: p.stay })) },
     ]);
-  const ready = !!text.trim() || files.length > 0;
+  const ready = !!text.trim() || files.length > 0, line = !!p.small && !mic && !on && !text && !files.length;
   return (
     <View style={[{ borderRadius: 9, backgroundColor: "#110d1c" }, edge(on || mic ? "#8f6bff" : C.line2, 0.1), { boxShadow: `0 0 0 1px ${on || mic ? "#8f6bff" : C.line2}, 0 14px 34px rgba(4,2,8,0.6)` }]}>
       <View style={{ position: "absolute", left: 22, right: 22, top: 0, height: 1, backgroundColor: "rgba(214,194,255,0.55)" }} />
@@ -69,10 +69,10 @@ export default forwardRef<BoxHandle, { /** its draft is kept under this name */ 
           ))}
         </ScrollView>
       )}
-      <TextInput ref={input} testID="box" value={text} onChangeText={change} editable={!mic} multiline placeholder={mic ? "Say it" : p.hint} accessibilityLabel={p.hint} placeholderTextColor="#b1a7c2" selectionColor={C.eye} keyboardAppearance="dark" maxFontSizeMultiplier={GROW} rows={p.lines}
+      <TextInput ref={input} testID="box" value={text} onChangeText={change} editable={!mic} multiline placeholder={mic ? "Say it" : p.hint} accessibilityLabel={p.hint} placeholderTextColor="#b1a7c2" selectionColor={C.eye} keyboardAppearance="dark" maxFontSizeMultiplier={GROW}
         onFocus={() => (setOn(true), p.onFocus?.(true))} onBlur={() => (setOn(false), p.onFocus?.(false))}
         onKeyPress={(e) => { const k = e.nativeEvent as { key: string; metaKey?: boolean }; if (k.key === "Enter" && k.metaKey) go(); }}
-        style={[{ minHeight: px(50), maxHeight: px(150), paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8, color: C.text, fontFamily: FONT[4], fontSize: px(17), lineHeight: px(23) }, x.noRing]} />
+        style={[line ? { height: 52, paddingLeft: 50, paddingRight: 104, paddingVertical: 14 } : { minHeight: px(50), maxHeight: px(150), paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 }, { color: C.text, fontFamily: FONT[4], fontSize: px(17), lineHeight: px(23) }, x.noRing]} />
       {mic ? (
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: 4, gap: 4 }}>
           <IcBtn id="mic-off" k="x" label="Throw it away" onPress={() => endMic(false)} />
@@ -80,9 +80,9 @@ export default forwardRef<BoxHandle, { /** its draft is kept under this name */ 
           <Press id="mic-done" label="Done talking" onPress={() => endMic(true)} style={[x.ic, { backgroundColor: C.lead, width: 48 }, edge(C.hot, 0.2)]}><Icon k="check" size={21} /></Press>
         </View>
       ) : (
-        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: 4 }}>
+        <View pointerEvents="box-none" style={[{ flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: 4 }, line && { position: "absolute", left: 0, right: 0, bottom: 0 }]}>
           <IcBtn id="box-add" k="plus" label="Add a picture or a file" onPress={plus} />
-          <View style={{ flex: 1 }} />
+          <View style={{ flex: 1 }} pointerEvents="none" />
           <IcBtn id="box-mic" k="mic" label="Say it instead of typing" onPress={() => void listen()} c="#e9e3f3" />
           {p.busy ? (
             <Press id="box-stop" label="Stop" onPress={() => (tap(), p.onStop?.())} style={[x.ic, { backgroundColor: C.lead, width: 48, marginLeft: 4 }, edge(C.hot, 0.2)]}><View style={{ width: 13, height: 13, backgroundColor: "#fff" }} /></Press>

@@ -36,7 +36,7 @@ function bits(text: string, refs?: Map<string, string>): Bit[] {
   return out;
 }
 /** What VoiceOver reads: "x squared over 2", not symbols. */
-export const spoken = (t: string) => speakMath(t).replace(/\*\*|`|^#+\s*/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+export const spoken = (t: string) => speakMath(t.replace(/\\\[|\\\]|\\\(|\\\)|\$\$/g, "$")).replace(/\*\*|`|^#+\s*/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
 
 type Look = { s?: number; w?: Weight; c?: string; lh?: number };
 const styled = (b: Bit, k: number, l: Look): ReactNode => (

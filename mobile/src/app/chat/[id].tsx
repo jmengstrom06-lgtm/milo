@@ -15,20 +15,23 @@ import { C, edge } from "@/ui/look";
 import { Milo, useMood } from "@/ui/Milo";
 import { spoken } from "@/ui/Rich";
 import { Coming, JobCard, MacCard, Message } from "@/ui/Talk";
-import { classOf, filesByMsg } from "@/ui/words";
+import { askAbout, classOf, filesByMsg } from "@/ui/words";
 
 /** Older messages are drawn when they are scrolled to, this many at a time. */
 const PART = 24;
 export default function ChatPage() {
   const { id } = useLocalSearchParams<{ id: string }>(), inset = useSafeAreaInsets(), chat = core.chats.use().find((c) => c.id === id), live = core.chats.useLive(id), offer = core.chats.useOffer(id), files = core.files.use(id), classes = core.classes.use(), mac = core.mac.use(), jobs = core.mac.useJobs().filter((j) => j.chatId === id), net = core.net.use(), failed = useFailed(id);
-  const list = useRef<ComponentRef<typeof ScrollView>>(null), stay = useRef(true), [away, setAway] = useState(false), [parts, setParts] = useState(1), [typing, setTyping] = useState(false), [noOffer, setNoOffer] = useState(() => core.keep.get(`nooffer:${id}`)), [speaking, setSpeaking] = useState(""), begun = useRef(false);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null), stay = useRef(true), lastY = useRef(0), [away, setAway] = useState(false), [parts, setParts] = useState(1), [typing, setTyping] = useState(false), [noOffer, setNoOffer] = useState(() => core.keep.get(`nooffer:${id}`)), [speaking, setSpeaking] = useState(""), begun = useRef(false);
   const words = useCalm(live?.words ?? "", 90), byMsg = useMemo(() => filesByMsg(chat, files), [chat, files]), mood = useMood({ typing, working: !!live || jobs.some((j) => j.state === "working"), asleep: !net.online });
   const msgs = chat?.messages ?? [], shown = msgs.slice(-PART * parts), end = msgs.at(-1), k = classOf(classes, chat?.classId), lastMilo = [...msgs].reverse().find((m) => m.role === "milo");
   useEffect(() => () => core.voice.hush(), []);
   const toEnd = (soft: boolean) => list.current?.scrollToEnd({ animated: soft });
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset: o, contentSize: s, layoutMeasurement: v } = e.nativeEvent, far = s.height - o.y - v.height;
-    stay.current = far < 70;
+    // (only their own finger going up lets go of the end: an answer that grows does not)
+    if (far < 70) stay.current = true;
+    else if (o.y < lastY.current - 3) stay.current = false;
+    lastY.current = o.y;
     setAway(far > 260);
     if (o.y < 300 && begun.current && shown.length < msgs.length) setParts((n) => n + 1);
   };
@@ -39,7 +42,7 @@ export default function ChatPage() {
     core.voice.speak(spoken(m.text), () => setSpeaking((s) => (s === m.id ? "" : s)));
   };
   const again = () => (clearFail(id), (stay.current = true), core.chats.again(id));
-  const unanswered = !live && end?.role === "user", offering = offer && noOffer !== offer.text && !live;
+  const unanswered = !live && end?.role === "user" && !end.id?.startsWith("job-"), offering = offer && noOffer !== offer.text && !live;
   return (
     <View testID="chat" style={{ flex: 1, backgroundColor: C.bg, paddingTop: inset.top }}>
       <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: C.line }}>
@@ -66,11 +69,11 @@ export default function ChatPage() {
           {jobs.slice(0, 3).reverse().map((j) => <JobCard key={j.id} job={j} mac={mac} />)}
         </ScrollView>
         <View style={{ paddingHorizontal: 12, paddingBottom: Math.max(8, inset.bottom - 8), gap: 8 }}>
+          {!net.online && <Bar id="offline" icon="globe" text="You're offline. You can read this. Asking needs internet." />}
+          <Box name={id} chatId={id} classId={chat?.classId} stay hint={k ? askAbout(k.name) : "Ask Milo anything"} busy={!!live} onStop={() => core.chats.stop(id)} small onTyping={setTyping} />
           {away ? (
             <Animated.View entering={FadeIn.duration(120)} exiting={FadeOut.duration(120)} style={{ position: "absolute", top: -52, alignSelf: "center" }}><Press id="to-end" label="Go to the newest" onPress={() => ((stay.current = true), toEnd(true))} style={[{ width: 44, height: 44, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: "#1b1433" }, edge("#54447e", 0.16)]}><Icon k="toEnd" size={20} /></Press></Animated.View>
           ) : <Milo u={18} dry mood={mood} style={{ position: "absolute", right: 34, top: -39 }} />}
-          {!net.online && <Bar id="offline" icon="globe" text="You're offline. You can read this. Asking needs internet." />}
-          <Box name={id} chatId={id} classId={chat?.classId} stay hint={k ? `Ask about ${k.name}` : "Ask Milo anything"} busy={!!live} onStop={() => core.chats.stop(id)} onTyping={setTyping} />
         </View>
       </KeyboardAvoidingView>
     </View>

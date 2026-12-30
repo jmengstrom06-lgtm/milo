@@ -160,7 +160,7 @@ function Practice({ it, items, classes, over, points, start, skip }: P & { point
         {q.graph && <Graph spec={q.graph} />}
         {example ? <><Worked steps={q.steps} /><Card lead><Words text={q.answer} s={17.5} w={5} /></Card></> : (
           <>
-            <Answer q={c} value={text} onChange={(t) => (setText(t), setNo(""))} off={busy || !!said?.right || how} />
+            {!(how && !text.trim()) && <Answer q={c} value={text} onChange={(t) => (setText(t), setNo(""))} off={busy || !!said?.right || how} />}
             {hint && !!q.hint && <View style={{ flexDirection: "row", gap: 10 }}><View style={{ paddingTop: 3 }}><Icon k="bolt" size={17} c={C.lilac} /></View><View style={{ flex: 1 }}><Words text={q.hint} s={16} c={C.text2} /></View></View>}
             {!!no && <Txt s={15} c={C.warn} accessibilityRole="alert">{no}</Txt>}
             {said && !!said.say && <View testID="said-check" accessibilityLiveRegion="polite" style={[{ padding: 15, borderRadius: 7, gap: 5, backgroundColor: said.right ? "#12261d" : "#2a1f14" }, edge(said.right ? "#3f6b56" : "#6b5030")]}><Txt s={17} w={6} c={said.right ? C.good : C.warn}>{said.right ? "Right" : "Not yet"}</Txt><Words text={said.say} s={16} /></View>}

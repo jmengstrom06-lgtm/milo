@@ -15,9 +15,9 @@ import { Icon, type IconName } from "@/ui/Icon";
 import { Bar, IcBtn, menu, Press, Txt } from "@/ui/kit";
 import { C, edge, webScale } from "@/ui/look";
 import { makeSheet } from "@/ui/Make";
-import { Milo, Sky, useMood } from "@/ui/Milo";
+import { Milo, Nebula, Sky, useMood } from "@/ui/Milo";
 import { dueSheet } from "@/ui/Due";
-import { classOf, hello, isOld, n, nextDue, shortDue, whenDue } from "@/ui/words";
+import { classOf, hello, isOld, midDue, n, nextDue, shortDue, whenDue } from "@/ui/words";
 
 export default function Home() {
   const inset = useSafeAreaInsets(), who = core.account.use(), net = core.net.use(), month = core.account.useMonth(), due = core.due.use(), classes = core.classes.use(), mac = core.mac.use(), chats = core.chats.use();
@@ -25,7 +25,7 @@ export default function Home() {
   const mood = useMood({ typing: typing || keys, asleep: !net.online }), next = nextDue(due.items), old = isOld(due.read), u = Math.max(34, Math.min(50, tall * 0.135)), drop = keys ? 22 : Math.max(30, Math.min(54, tall * 0.13));
   const head = !net.online ? "You're offline" : hello(who.name);
   // (old dates never sound like a free week)
-  const sub = !net.online ? "Your chats, cards, notes and dates still work." : old ? "Your dates may be out of date. See Week." : next.length ? `${next[0].title} is due ${whenDue(next[0]).toLowerCase().replace(/ (am|pm)/, (m) => m.toUpperCase())}.` : due.read && !due.items.some((d) => !d.done) ? "Nothing due that I know of." : "What are we working on?";
+  const sub = !net.online ? "Your chats, cards, notes and dates still work." : old ? "Your dates may be out of date. See Week." : next.length ? `${next[0].title} is due ${midDue(next[0])}.` : due.read && !due.items.some((d) => !d.done) ? "Nothing due that I know of." : "What are we working on?";
   const fill = (t: string) => box.current?.fill(t), file = () => void pickFiles().then((files) => files.length && hand({ files }));
   const rooms: Record<string, { icon: IconName; items: Parameters<typeof menu>[1] }> = {
     Solve: { icon: "solve", items: [
@@ -58,6 +58,7 @@ export default function Home() {
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <View style={{ flex: 1, minHeight: 150 }} onLayout={(e) => setTall(e.nativeEvent.layout.height)}>
             <Sky drop={drop} />
+            <Nebula dim={0.72} />
             <Press id="home-sky" accessible={false} onPress={Keyboard.dismiss} down={{}} style={{ flex: 1, paddingTop: inset.top + 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 22, paddingBottom: drop + u * 2.1 }}>
               {!(keys && tall < 330) && (
                 <View accessibilityRole="header" style={{ gap: 6 }}>
@@ -96,8 +97,8 @@ export default function Home() {
         <View style={{ position: "absolute", top: inset.top, left: 8, right: 8, flexDirection: "row", alignItems: "center", minHeight: 52 }} pointerEvents="box-none">
           <IcBtn id="menu" k="menu" label={`Chats, ${n(chats.length, "chat")}`} onPress={openDrawer} />
           <View style={{ flex: 1 }} pointerEvents="none" />
-          {mac.linked && net.online && <View testID="mac-chip" accessible accessibilityLabel={mac.on ? `${mac.name} is on` : `${mac.name} is asleep`} style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 8 }}><Icon k="mac" size={18} c={mac.on ? C.good : C.muted} /><Txt s={14} c={C.text2}>{mac.on ? "Mac on" : "Mac asleep"}</Txt></View>}
-          <IcBtn id="home-snap" k="camera" label="Snap a problem" onPress={() => router.push("/snap")} />
+          {mac.linked && net.online && <View testID="mac-chip" accessible accessibilityLabel={mac.on ? `${mac.name} is on` : `${mac.name} is asleep`} style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: 32, paddingHorizontal: 10, marginRight: 6, borderRadius: 5, backgroundColor: "rgba(11,9,16,0.62)" }}><Icon k="mac" size={18} c={mac.on ? C.good : C.muted} /><Txt s={14} c={C.text}>{mac.on ? "Mac on" : "Mac asleep"}</Txt></View>}
+          <IcBtn id="home-snap" k="camera" label="Snap a problem" onPress={() => router.push("/snap")} style={{ backgroundColor: "rgba(11,9,16,0.62)" }} />
         </View>
       </View>
     </GestureDetector>

@@ -8,8 +8,8 @@ import { clearFail, useFailed, useSend } from "@/ui/act";
 import { Icon } from "@/ui/Icon";
 import { goBack, IcBtn, Link, Press, tap, Txt } from "@/ui/kit";
 import { C, edge } from "@/ui/look";
-import { Milo, Sky } from "@/ui/Milo";
-import { spoken } from "@/ui/Rich";
+import { Milo, Nebula, Sky } from "@/ui/Milo";
+import Rich, { spoken } from "@/ui/Rich";
 
 type State = "idle" | "listen" | "think" | "talk";
 export default function Talk() {
@@ -55,12 +55,12 @@ export default function Talk() {
   return (
     <View testID="talk" style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
       <View style={{ flex: 1 }} onLayout={(e) => setTall(e.nativeEvent.layout.height)}>
-        <Sky drop={drop} />
-        <ScrollView style={{ flex: 1, marginTop: inset.top + 52, marginBottom: drop + u * 2.25 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 26, gap: 12, paddingBottom: 6 }}>
+        <Sky drop={drop} /><Nebula />
+        <ScrollView style={{ flex: 1, marginTop: inset.top + 52, marginBottom: drop + u * 2.55 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 26, gap: 12, paddingBottom: 6 }}>
           {!heard && !shown && !why && <Txt s={29} center>{net.online ? "Talk it through" : "You're offline"}</Txt>}
           {!heard && !shown && !why && <Txt s={16} c={C.text2} center>{net.online ? "Your phone turns your voice into words. The sound isn't kept." : "Talking to Milo needs internet."}</Txt>}
           {!!heard && <Txt testID="heard" s={shown ? 16 : 25} lh={shown ? 23 : 32} c={shown ? C.text2 : C.text} center>{heard}</Txt>}
-          {!!shown && <Txt testID="said-answer" s={20} lh={29} center>{spoken(shown)}</Txt>}
+          {!!shown && <View testID="said-answer" style={{ alignSelf: "stretch", padding: 14, borderRadius: 8, backgroundColor: "rgba(12,9,18,0.72)" }}><Rich text={shown} live={state === "think"} /></View>}
           {!!why && <Txt s={16.5} c={C.warn} center accessibilityRole="alert">{why}</Txt>}
         </ScrollView>
         <Milo u={u} mood={!net.online ? "sleep" : state === "listen" ? "listen" : state === "think" ? "work" : state === "talk" ? "talk" : "up"} style={{ position: "absolute", bottom: drop, alignSelf: "center" }} />

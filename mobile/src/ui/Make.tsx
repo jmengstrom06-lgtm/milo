@@ -30,7 +30,7 @@ function Form({ mode, classes, classId, about, close }: { mode: Mode; classes: K
   return (
     <View style={{ gap: 14, paddingTop: 6 }}>
       <Field id="make-about" placeholder={`About what? ${m.hint}`} value={t} onChangeText={setT} editable={!busy} maxLength={300} />
-      {classes.length > 0 && <View style={{ gap: 8 }}><Txt s={14.5} c={C.text2}>Class</Txt><Pick id="make-class" list={[...classes.map((c) => ({ k: c.id, label: c.name })), { k: "", label: "No class" }]} on={k} onPick={setK} /></View>}
+      {classes.length > 0 && <View style={{ gap: 8 }}><Txt s={14.5} c={C.text2}>Class</Txt><Pick line id="make-class" list={[...classes.map((c) => ({ k: c.id, label: c.name })), { k: "", label: "No class" }]} on={k} onPick={setK} /></View>}
       {m.counts.length > 0 && <View style={{ gap: 8 }}><Txt s={14.5} c={C.text2}>How many</Txt><Pick id="make-count" list={m.counts.map((c) => ({ k: c, label: String(c) }))} on={many} onPick={setMany} /></View>}
       {!yes && <Txt s={14} c={C.text2}>{CONSENT}</Txt>}
       {!!no && <Txt s={15} c={C.warn} accessibilityRole="alert">{no}</Txt>}

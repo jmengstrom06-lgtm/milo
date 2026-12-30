@@ -13,7 +13,7 @@ import { Chips, goBack, IcBtn, Link, Page, Row, Section, Txt } from "@/ui/kit";
 import { C } from "@/ui/look";
 import { makeSheet } from "@/ui/Make";
 import { openFile } from "@/ui/Talk";
-import { agoDay, fileIcon, isPast, open, readLine, whenDue } from "@/ui/words";
+import { agoDay, askAbout, fileIcon, isPast, open, readLine, whenDue } from "@/ui/words";
 
 type Tab = "all" | "chats" | "made" | "files" | "notes";
 function Files({ c, first }: { c: Chat; first: boolean }) {
@@ -28,7 +28,7 @@ export default function ClassPage() {
   return (
     <Page id="class" title={k.name} sub={k.code || undefined} back right={<IcBtn id="class-menu" k="dots" label="Rename or remove" onPress={() => classMenu(k, goBack)} />}
       under={<Chips id="class-tab" on={tab} onPick={setTab} list={[{ k: "all", label: "Everything" }, { k: "chats", label: "Chats", n: chats.length }, { k: "made", label: "Made", n: made.length }, { k: "files", label: "Files" }, { k: "notes", label: "Notes", n: notes.length }]} />}
-      foot={<View style={{ paddingHorizontal: 12 }}><Box name={`class-${id}`} classId={id} hint={`Ask about ${k.name}`} /></View>}>
+      foot={<View style={{ paddingHorizontal: 12 }}><Box small name={`class-${id}`} classId={id} hint={askAbout(k.name)} /></View>}>
       {tab === "all" && (
         <Section title="Due" id="class-due" right={<IcBtn id="class-date-add" k="plus" size={21} label="Add a due date" onPress={() => dateSheet(classes, undefined, id)} />}>
           {ahead.slice(0, 5).map((d, i) => <Row key={d.key} id={`class-due-${i}`} first={!i} title={d.title} sub={whenDue(d)} chevron onPress={() => dueSheet(d, classes)} />)}

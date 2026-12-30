@@ -9,7 +9,7 @@ import { classNames, tidyName } from "../../../src/renderer/home/base/firstLogic
 import { Icon, type IconName } from "@/ui/Icon";
 import { Btn, Field, IcBtn, Link, Press, Tick, Txt } from "@/ui/kit";
 import { C, edge } from "@/ui/look";
-import { Milo, Sky } from "@/ui/Milo";
+import { Milo, Nebula, Sky } from "@/ui/Milo";
 import SignIn from "@/ui/SignIn";
 
 type Step = "hello" | "safe" | "ai" | "signin" | "classes";
@@ -22,7 +22,7 @@ function Scene({ head, sub, children, under, glad, back }: { head: string; sub?:
     <View style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View style={{ flex: 1, minHeight: 170 }} onLayout={(e) => set(e.nativeEvent.layout.height)}>
-          <Sky drop={drop} />
+          <Sky drop={drop} /><Nebula />
           <View accessibilityRole="header" style={{ flex: 1, justifyContent: "center", gap: 8, paddingTop: inset.top + 24, paddingHorizontal: 26, paddingBottom: drop + u * 2.15 }}>
             <Txt s={tall < 320 ? 26 : 33} center numberOfLines={3}>{head}</Txt>
             {!!sub && <Txt s={16.5} c={C.text2} center>{sub}</Txt>}

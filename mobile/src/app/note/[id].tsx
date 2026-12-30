@@ -8,7 +8,7 @@ import { copy, pickClass, shareWords } from "@/ui/act";
 import { ask, goBack, IcBtn, Link, menu, Page, Press, say, Txt, x } from "@/ui/kit";
 import { C, FONT, GROW, px } from "@/ui/look";
 import Rich from "@/ui/Rich";
-import { classOf, longDay } from "@/ui/words";
+import { agoDay, classOf } from "@/ui/words";
 import { MadeCard } from "@/ui/Talk";
 
 export default function NotePage() {
@@ -33,7 +33,7 @@ export default function NotePage() {
   const right = edit ? <Link id="note-done" label="Done" onPress={() => (save(), title.trim() || body.trim() ? setEdit(false) : goBack())} /> : <><IcBtn id="note-edit" k="pen" label="Write in it" onPress={start} /><IcBtn id="note-menu" k="dots" label="Copy, share, move or delete" onPress={more} /></>;
   const input = { color: C.text, paddingHorizontal: 0, ...x.noRing } as const;
   return (
-    <Page id="note" title={edit ? "Note" : note?.title || "Note"} sub={edit ? undefined : [classOf(classes, note?.classId)?.name, note ? longDay(note.at) : ""].filter(Boolean).join(", ")} back right={right}>
+    <Page id="note" title={edit ? "Note" : note?.title || "Note"} sub={edit ? undefined : [classOf(classes, note?.classId)?.name, note ? agoDay(note.at) : ""].filter(Boolean).join(", ")} back right={right}>
       {edit ? (
         <View style={{ paddingTop: 8 }}>
           <TextInput testID="note-title" accessibilityLabel="Title" placeholder="Title" placeholderTextColor={C.muted} value={title} onChangeText={set(setTitle)} keyboardAppearance="dark" maxFontSizeMultiplier={GROW} selectionColor={C.eye} style={[input, { fontFamily: FONT[6], fontSize: px(23), minHeight: 48 }]} />

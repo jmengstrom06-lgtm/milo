@@ -9,14 +9,14 @@ import { hand } from "./act";
 import { Btn, Field, Pick, say, sheet, Toggle, Txt, x } from "./kit";
 import { openLink } from "./Rich";
 import { C, edge, FONT, px } from "./look";
-import { classOf, isPast, whenDue } from "./words";
+import { classOf, isPast, midDue } from "./words";
 
 export const dueSheet = (d: Due, classes: Klass[]) =>
   sheet(d.title, (close) => {
     const k = classOf(classes, d.classId), test = /quiz|exam|test|midterm|final/i.test(`${d.kind} ${d.title}`) && !onlyPractice(d.title);
     return (
       <View style={{ gap: 10 }}>
-        <Txt s={16} c={isPast(d) && !d.done ? C.warn : C.text2}>{[k?.name ?? d.course, `${isPast(d) ? "was due" : "due"} ${whenDue(d)}`].filter(Boolean).join(", ")}</Txt>
+        <Txt s={16} c={isPast(d) && !d.done ? C.warn : C.text2}>{[k?.name ?? d.course, `${isPast(d) ? "was due" : "due"} ${midDue(d)}`].filter(Boolean).join(", ")}</Txt>
         <Btn id="due-help" kind="go" wide icon="study" label={test ? "Get me ready for it" : "Work on it with Milo"} onPress={() => (close(), router.navigate("/"), hand({ text: test ? `Help me get ready for ${d.title}${k ? ` in ${k.name}` : ""}` : `Help me with ${d.title}${k ? ` in ${k.name}` : ""}` }))} />
         <Btn id="due-done" wide icon="check" label={d.done ? "It isn't done yet" : "Mark it done"} onPress={() => (core.due.done(d.key, !d.done), close(), say(d.done ? "Back on your list" : "Marked done. You turn it in yourself."))} />
         {!!d.url && <Btn id="due-open" wide icon="globe" label="Open it at school" onPress={() => (close(), openLink(d.url!))} />}
@@ -43,7 +43,7 @@ function DateForm({ classes, was, classId, close }: { classes: Klass[]; was?: Du
       <Field id="date-title" placeholder="What is due?" value={title} onChangeText={setTitle} maxLength={120} />
       <When at={at} timed={timed} onChange={setAt} />
       <View style={{ flexDirection: "row", alignItems: "center" }}><Txt style={{ flex: 1 }}>At a set time</Txt><Toggle id="date-timed" label="At a set time" on={timed} onChange={setTimed} /></View>
-      {classes.length > 0 && <Pick id="date-class" list={[...classes.map((c) => ({ k: c.id, label: c.name })), { k: "", label: "No class" }]} on={k} onPick={setK} />}
+      {classes.length > 0 && <Pick line id="date-class" list={[...classes.map((c) => ({ k: c.id, label: c.name })), { k: "", label: "No class" }]} on={k} onPick={setK} />}
       <Btn id="date-save" label={was ? "Save" : "Add it"} kind="go" wide off={!title.trim()} onPress={save} />
     </View>
   );

@@ -19,7 +19,7 @@ export default function Layout() {
             return (
               <Press key={t.name} id={`tab-${t.name === "index" ? "home" : t.name}`} label={t.label} accessibilityRole="tab" accessibilityState={{ selected: on }} style={{ flex: 1, alignItems: "center", paddingTop: 9, minHeight: 50, gap: 2 }}
                 onPress={() => { if (!on) tap(), navigateToTab(r.key); }}>
-                {on && <Svg width="72" height="2" style={{ position: "absolute", top: -1 }}><Defs><LinearGradient id="lit" x1="0" x2="1"><Stop offset="0" stopColor="#cdb6ff" stopOpacity={0} /><Stop offset=".5" stopColor="#fff" /><Stop offset="1" stopColor="#cdb6ff" stopOpacity={0} /></LinearGradient></Defs><Rect width="72" height="2" fill="url(#lit)" /></Svg>}
+                {on && <Svg width="72" height="2" style={{ position: "absolute", top: -1 }}><Defs><LinearGradient id={`lit${t.name}`} x1="0" x2="1"><Stop offset="0" stopColor="#cdb6ff" stopOpacity={0} /><Stop offset=".5" stopColor="#fff" /><Stop offset="1" stopColor="#cdb6ff" stopOpacity={0} /></LinearGradient></Defs><Rect width="72" height="2" fill={`url(#lit${t.name})`} /></Svg>}
                 <Icon k={t.icon} size={23} c={on ? "#c9b0ff" : C.muted} />
                 <Txt s={12} w={on ? 6 : 5} lh={15} c={on ? "#fff" : C.muted} maxFontSizeMultiplier={1.3}>{t.label}</Txt>
               </Press>

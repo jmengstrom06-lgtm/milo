@@ -15,6 +15,10 @@ export const dayName = (t: number | string, now = Date.now()) => {
 };
 /** "Tomorrow, 11:59 PM" */
 export const whenDue = (d: Pick<Due, "due" | "allDay">) => (!d.due ? "No date" : d.allDay ? dayName(d.due) : `${dayName(d.due)}, ${clock(d.due)}`);
+/** The same inside a sentence: "tomorrow, 11:59 PM" */
+export const midDue = (d: Pick<Due, "due" | "allDay">) => whenDue(d).replace(/^(?:Today|Tomorrow|Yesterday|No date)/, (w) => w.toLowerCase());
+/** Two facts on one line, whatever the first ends with. */
+export const both = (...l: (string | null | undefined | false)[]) => l.filter((x): x is string => !!x).reduce((a, b) => (a ? `${a.replace(/\.$/, "")}, ${b}` : b), "");
 export const shortDue = (d: Pick<Due, "due">) => { if (!d.due) return ""; const n = daysTo(d.due); return n < 0 ? "Past due" : n === 0 ? "Today" : n === 1 ? "Tomorrow" : n < 7 ? new Date(d.due).toLocaleDateString("en-US", { weekday: "short" }) : short(d.due); };
 /** A chat's or a paper's day: "2:14 PM", "Yesterday", "Dec 12". */
 export const agoDay = (t: number) => { const n = daysTo(t); return n === 0 ? clock(t) : n === -1 ? "Yesterday" : n > -7 ? new Date(t).toLocaleDateString("en-US", { weekday: "short" }) : short(t); };
@@ -60,3 +64,5 @@ export function choicesIn(prompt: string): { ask: string; picks: { k: string; t:
   const m = [...prompt.matchAll(/(?:^|\s)\(?([A-E])[).:]\s+([^]*?)(?=(?:\s\(?[A-E][).:]\s)|$)/g)];
   return m.length > 1 && m[0][1] === "A" ? { ask: prompt.slice(0, m[0].index).trim(), picks: m.map((x) => ({ k: x[1], t: x[2].trim() })) } : { ask: prompt, picks: [] };
 }
+/** What stands in the message box of a class: its name when that fits on one line. */
+export const askAbout = (name: string) => (name.length < 17 ? `Ask about ${name}` : "Ask about this class");

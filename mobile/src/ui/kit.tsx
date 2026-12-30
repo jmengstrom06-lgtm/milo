@@ -1,5 +1,5 @@
 // The parts every screen is made of. Touch targets are 44 points or more, text grows with the phone's own size setting.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { C, edge, FONT, GROW, px, type Weight } from "./look";
 import { Icon, type IconName } from "./Icon";
+import { Nebula } from "./Milo";
 
 export const tap = (kind: "light" | "good" | "bad" = "light") => {
   if (Platform.OS === "web") return;
@@ -31,22 +32,26 @@ export function Press({ id, label, style, down, children, ...p }: PressProps) {
     </Pressable>
   );
 }
-const Grad = ({ a, b, r = 6 }: { a: string; b: string; r?: number }) => (
-  <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none">
-    <Defs><LinearGradient id={`g${a.slice(1)}`} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={a} /><Stop offset="1" stopColor={b} /></LinearGradient></Defs>
-    <Rect width="100%" height="100%" rx={r} fill={`url(#g${a.slice(1)})`} />
-  </Svg>
-);
+/** From one colour to the next, top to bottom. (An id of its own: two screens can be there at once.) */
+export function Grad({ a, b, r = 0, from = 1 }: { a: string; b: string; r?: number; from?: number }) {
+  const id = `g${useId().replace(/\W/g, "")}`;
+  return (
+    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none">
+      <Defs><LinearGradient id={id} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={a} stopOpacity={from} /><Stop offset="1" stopColor={b} /></LinearGradient></Defs>
+      <Rect width="100%" height="100%" rx={r} fill={`url(#${id})`} />
+    </Svg>
+  );
+}
 export type BtnKind = "go" | "quiet" | "lead" | "stop" | "bad";
 export function Btn({ id, label, onPress, kind = "quiet", icon, busy, off, wide, small, say: spoken, style }: { id: string; label: string; onPress: () => void; kind?: BtnKind; icon?: IconName; busy?: boolean; off?: boolean; wide?: boolean; small?: boolean; /** what VoiceOver says, when it is more than the words on it */ say?: string; style?: StyleProp<ViewStyle> }) {
   const dead = !!off || !!busy, ink = dead ? C.muted : kind === "bad" ? C.bad : "#fff";
   return (
     <Press id={id} label={spoken ?? label} disabled={dead} accessibilityState={{ busy: !!busy, disabled: dead }} onPress={() => (tap(), onPress())}
       style={[x.btn, small && { minHeight: 44, paddingHorizontal: 14 }, wide && { alignSelf: "stretch" }, dead ? [{ backgroundColor: "#1b1530" }, edge("#2e2544", 0)] : kind === "go" || kind === "stop" ? { boxShadow: `0 0 0 1px ${kind === "go" ? "#3c1a96" : "#7c1d22"}, 0 6px 16px ${kind === "go" ? "rgba(90,43,203,0.35)" : "rgba(120,20,30,0.3)"}` } : [{ backgroundColor: kind === "lead" ? C.lead : kind === "bad" ? C.badBg : "#120e1d" }, edge(kind === "lead" ? C.hot : kind === "bad" ? C.badLine : C.line2, kind === "lead" ? 0.2 : 0.07)], style]}>
-      {!dead && kind === "go" && <Grad a="#8156f0" b="#5a2bcb" />}
-      {!dead && kind === "stop" && <Grad a="#c8393f" b="#a5242a" />}
+      {!dead && kind === "go" && <Grad a="#8156f0" b="#5a2bcb" r={6} />}
+      {!dead && kind === "stop" && <Grad a="#c8393f" b="#a5242a" r={6} />}
       {!dead && (kind === "go" || kind === "stop") && <View style={x.shine} />}
-      {busy ? <Dots /> : icon ? <Icon k={icon} size={19} c={ink} /> : null}
+      {busy ? <Dots /> : icon ? <View><Icon k={icon} size={19} c={ink} /></View> : null}
       <Txt s={16} w={6} c={ink} numberOfLines={2} center style={{ flexShrink: 1 }}>{label}</Txt>
     </Press>
   );
@@ -71,12 +76,10 @@ export function Dots({ c = C.lilac }: { c?: string }) {
 
 /** The sky behind a page of words: far away and still. */
 export const FarSky = () => (
-  <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]} pointerEvents="none" accessibilityElementsHidden>
-    <View style={{ height: 260, overflow: "hidden", opacity: 0.55 }}><Image source={require("../../assets/look/sky.webp")} style={{ position: "absolute", top: -96, left: 0, right: 0, height: 1240 }} contentFit="cover" contentPosition="top" /></View>
-    <Svg style={{ position: "absolute", top: 0, left: 0, right: 0 }} width="100%" height={262} preserveAspectRatio="none">
-      <Defs><LinearGradient id="far" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={C.bg} stopOpacity={0.35} /><Stop offset="1" stopColor={C.bg} /></LinearGradient></Defs>
-      <Rect width="100%" height="100%" fill="url(#far)" />
-    </Svg>
+  <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 262, overflow: "hidden" }} pointerEvents="none" accessibilityElementsHidden>
+    <Image source={require("../../assets/look/sky.webp")} style={{ position: "absolute", top: -330, left: 0, right: 0, height: 1560, opacity: 0.6 }} contentFit="cover" contentPosition="top" />
+    <Nebula dim={0.4} />
+    <Grad a={C.bg} b={C.bg} from={0.25} />
   </View>
 );
 
@@ -86,9 +89,9 @@ export function Page({ id, title, sub, back, right, under, children, foot, scrol
   const inset = useSafeAreaInsets();
   const body = scroll ? <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: foot ? 20 : 28 + (tab ? 0 : inset.bottom) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">{children}</KeyboardAwareScrollView> : <View style={{ flex: 1 }}>{children}</View>;
   return (
-    <View testID={id} style={{ flex: 1, backgroundColor: C.bg }}>
+    <View testID={id} style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
       <FarSky />
-      <View style={{ paddingTop: inset.top }}>
+      <View style={{ paddingTop: inset.top, zIndex: 1 }}>
         <View style={x.head}>
           {back && <IcBtn id="back" k="back" label="Back" onPress={goBack} style={{ marginLeft: -4 }} />}
           <View style={{ flex: 1, minWidth: 0, paddingLeft: back ? 0 : 8 }}>
@@ -126,7 +129,7 @@ export function Row({ id, icon, tint, title, sub, end, onPress, onLongPress, che
 export const Tick = ({ c }: { c: string }) => <View style={{ width: 18, height: 12, justifyContent: "center" }}><View style={{ height: 1, backgroundColor: "#6a5f82" }} /><View style={{ position: "absolute", left: 5, top: 2, width: 8, height: 8, backgroundColor: c, transform: [{ rotate: "45deg" }, { scale: 0.8 }] }} /></View>;
 export const Card = ({ children, lead, style, id }: { children: ReactNode; lead?: boolean; style?: StyleProp<ViewStyle>; id?: string }) => <View testID={id} style={[{ borderRadius: 7, padding: 16, backgroundColor: lead ? "#221648" : C.panel }, edge(lead ? "#6f4fd0" : C.rim, lead ? 0.24 : 0.07), style]}>{children}</View>;
 export const Section = ({ title, right, children, id }: { title: string; right?: ReactNode; children: ReactNode; id?: string }) => (
-  <View testID={id} style={{ marginTop: 26 }}><View style={{ flexDirection: "row", alignItems: "center", minHeight: 32, marginBottom: 2 }}><H2 style={{ flex: 1 }}>{title}</H2>{right}</View>{children}</View>
+  <View testID={id} style={{ marginTop: 26 }}><View style={{ flexDirection: "row", alignItems: "center", minHeight: 32, marginBottom: 2, marginRight: -10 }}><H2 style={{ flex: 1 }}>{title}</H2>{right}</View>{children}</View>
 );
 
 export function Chips<T extends string>({ id, list, on, onPick, pad = 18 }: { id: string; list: { k: T; label: string; n?: number }[]; on: T; onPick: (k: T) => void; pad?: number }) {
@@ -141,15 +144,16 @@ export function Chips<T extends string>({ id, list, on, onPick, pad = 18 }: { id
   );
 }
 /** A few choices side by side, one of them on. */
-export function Pick<T extends string | number | boolean>({ id, list, on, onPick }: { id: string; list: { k: T; label: string }[]; on: T; onPick: (k: T) => void }) {
+export function Pick<T extends string | number | boolean>({ id, list, on, onPick, line }: { id: string; list: { k: T; label: string }[]; on: T; onPick: (k: T) => void; /** on one line that scrolls, the chosen one first */ line?: boolean }) {
+  const [was] = useState(on), all = line ? [...list.filter((o) => o.k === was), ...list.filter((o) => o.k !== was)] : list, W = line ? ScrollView : View;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {list.map((o) => (
+    <W {...(line ? { horizontal: true, showsHorizontalScrollIndicator: false, keyboardShouldPersistTaps: "handled" as const, style: { marginHorizontal: -18, flexGrow: 0 }, contentContainerStyle: { paddingHorizontal: 18, paddingVertical: 2, gap: 8 } } : { style: { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8 } })}>
+      {all.map((o) => (
         <Press key={String(o.k)} id={`${id}-${String(o.k)}`} label={o.label} accessibilityState={{ selected: on === o.k }} onPress={() => (tap(), onPick(o.k))} style={[{ minHeight: 44, paddingHorizontal: 14, justifyContent: "center", borderRadius: 5, backgroundColor: on === o.k ? C.lead : "#120e1d" }, edge(on === o.k ? C.hot : C.line2, on === o.k ? 0.2 : 0.07)]}>
           <Txt s={15.5} w={on === o.k ? 6 : 4} c={on === o.k ? "#fff" : C.text2}>{o.label}</Txt>
         </Press>
       ))}
-    </View>
+    </W>
   );
 }
 export function Field({ id, icon, end, style, ...p }: Omit<TextInputProps, "style" | "id"> & { id: string; icon?: IconName; end?: ReactNode; style?: StyleProp<TextStyle> }) {

@@ -11,8 +11,8 @@ const PIC = {
   done: require("../../assets/look/milo-done.webp"), listen: require("../../assets/look/milo-listen.webp"), talk: require("../../assets/look/milo-talk.webp"), sleep: require("../../assets/look/milo-sleep.webp"),
 };
 const SAYS: Record<Mood, string> = { rest: "Milo is resting", up: "Milo", look: "Milo is looking at what you type", work: "Milo is working", done: "Milo is done", listen: "Milo is listening", talk: "Milo is talking", sleep: "Milo is asleep" };
-/** The pictures are 4.4 body units square; his feet are 3.37 down. The sky is 440 by 1240 with his line at 560. */
-const BOX = 4.4, FEET = 3.4 - 4 / 138, SKY = { w: 440, h: 1240, line: 560 };
+/** The pictures are 4.4 body units square; his feet are 3.37 down. The sky is 440 by 1560 with his line at 880. */
+const BOX = 4.4, FEET = 3.4 - 4 / 138, SKY = { w: 440, h: 1560, line: 880 };
 
 /** He stands with his feet at the bottom edge of this view, which is `u` * 1.9 wide. */
 export function Milo({ u, mood, style, dry }: { u: number; mood: Mood; style?: StyleProp<ViewStyle>; /** no water under him */ dry?: boolean }) {
@@ -30,7 +30,7 @@ export function Milo({ u, mood, style, dry }: { u: number; mood: Mood; style?: S
   const side = BOX * u;
   return (
     <View testID="milo" accessible accessibilityRole="image" accessibilityLabel={SAYS[mood]} pointerEvents="none" style={[{ width: u * 1.9, height: u * 2.2 }, style]}>
-      <Animated.View style={[{ position: "absolute", left: (u * 1.9 - side) / 2, top: u * 2.2 - FEET * u, width: side, height: dry ? FEET * u + 1 : side, overflow: "hidden" }, move]}>
+      <Animated.View style={[{ position: "absolute", left: (u * 1.9 - side) / 2, top: u * 2.2 - FEET * u, width: side, height: dry ? (FEET + 0.2) * u : side, overflow: "hidden" }, move]}>
         <Image source={PIC[mood === "work" && step ? "work2" : mood]} transition={calm ? 0 : mood === "work" ? 0 : 160} style={{ width: side, height: side }} />
       </Animated.View>
     </View>
@@ -41,6 +41,11 @@ export function Sky({ drop }: { drop: number }) {
   const { width } = useWindowDimensions(), k = Math.max(1, width / SKY.w), w = SKY.w * k;
   return <View pointerEvents="none" accessibilityElementsHidden style={{ position: "absolute", left: (width - w) / 2, bottom: drop - (SKY.h - SKY.line) * k, width: w, height: SKY.h * k }}><Image source={require("../../assets/look/sky.webp")} style={{ width: "100%", height: "100%" }} /></View>;
 }
+/** The nebula, always in the top right corner of the screen. */
+export const Nebula = ({ dim = 1 }: { dim?: number }) => {
+  const { width } = useWindowDimensions(), w = Math.min(430, width * 0.92);
+  return <Image pointerEvents="none" accessible={false} source={require("../../assets/look/nebula.webp")} style={{ position: "absolute", right: -w * 0.36, top: -w * 0.12, width: w, height: w * 0.72, opacity: dim }} contentFit="fill" />;
+};
 /** What he is doing, from what is going on. After an answer he is glad for a moment, then he rests. */
 export function useMood(d: { typing?: boolean; working?: boolean; asleep?: boolean }): Mood {
   const [glad, set] = useState(false), was = useRef(false);

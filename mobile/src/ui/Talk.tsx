@@ -55,7 +55,7 @@ export const Message = memo(function Message({ m, files, last, ...a }: { m: Msg;
     <View testID="msg-milo" style={{ marginTop: 18 }}>
       <Press id={`msg-${m.id}`} accessible={false} onLongPress={hold} down={{}}><Rich text={m.text} /></Press>
       {m.made && <MadeCard made={m.made} />}
-      <View style={{ flexDirection: "row", marginLeft: -11, marginTop: 2, minHeight: 44 }}>
+      <View style={{ flexDirection: "row", marginLeft: -11, marginTop: last ? 2 : -4, marginBottom: last ? 0 : -14, minHeight: 44 }}>
         {last && <IcBtn id="answer-copy" k="copy" size={19} c={C.muted} label="Copy this answer" onPress={() => copy(m.text)} />}
         {(last || a.speaking) && <IcBtn id="answer-speak" k={a.speaking ? "x" : "speak"} size={19} c={a.speaking ? C.lilac : C.muted} label={a.speaking ? "Stop reading" : "Read it out loud"} onPress={() => a.onSpeak(m)} />}
         {last && a.onAgain && <IcBtn id="answer-again" k="again" size={19} c={C.muted} label="Answer again" onPress={a.onAgain} />}
@@ -126,18 +126,18 @@ export function JobCard({ job, mac }: { job: JobNow; mac: MacState }) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: 52, paddingLeft: 15, paddingRight: 6, borderTopLeftRadius: 8, borderTopRightRadius: 8, backgroundColor: job.state === "asks" ? C.lead : "#161025" }}>
         <Icon k={good ? "check" : "mac"} size={20} c={good ? C.good : C.lilac} />
         <Txt s={16} w={6} testID="job-state" style={{ flex: 1 }}>{SAYS[job.state]}</Txt>
-        {!end && <Press id="job-stop" label="Stop the work on your Mac" disabled={busy === "stop"} onPress={() => void run("stop", () => core.mac.stop(job.id))} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 }}><Txt s={15.5} w={6} c={C.bad}>{busy === "stop" ? "Stopping" : "Stop"}</Txt></Press>}
+        {!end && <Press id="job-stop" label="Stop the work on your Mac" disabled={busy === "stop" || job.stopping} onPress={() => void run("stop", () => core.mac.stop(job.id))} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 }}><Txt s={15.5} w={6} c={C.bad}>{busy === "stop" || job.stopping ? "Stopping" : "Stop"}</Txt></Press>}
       </View>
       <View style={{ padding: 15, gap: 13 }}>
         <Txt s={15} c={C.text2} numberOfLines={4}>{job.text}</Txt>
-        {!end && !mac.on && <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt>}
+        {!end && (!mac.on ? <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt> : !!job.line && !job.steps.length && <Txt s={15} testID="job-line">{job.line}</Txt>)}
         {job.steps.length > 0 && <Steps list={job.steps.slice(-6)} />}
-        {q && !end && (
+        {q && !end && (job.answered ? <Txt s={15.5} c={C.text2} testID="job-answered">Your answer is on its way to your Mac.</Txt> : (
           <View style={{ gap: 10, paddingTop: 2 }}>
             <Txt s={16.5} w={5} testID="job-question">{q.text}</Txt>
             {q.choices.map((c, i) => <Btn key={c} id={`job-choice-${i}`} label={c} kind={i ? "quiet" : "go"} wide busy={busy === c} off={!!busy} onPress={() => void run(c, () => core.mac.answer(job.id, q.id, c))} />)}
             <Btn id="job-answer" label={q.choices.length ? "Say something else" : "Answer"} kind={q.choices.length ? "quiet" : "go"} wide off={!!busy} onPress={() => void type()} />
-          </View>)}
+          </View>))}
         {!!job.end && <Txt s={15.5} testID="job-end">{job.end}</Txt>}
       </View>
     </View>

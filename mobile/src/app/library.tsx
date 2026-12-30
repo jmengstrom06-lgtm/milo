@@ -8,7 +8,7 @@ import { APP, itemMenu, openMade, pickClass } from "@/ui/act";
 import { Empty } from "@/ui/Empty";
 import { ask, Bar, Chips, Field, IcBtn, Link, menu, Page, Row, say, Txt } from "@/ui/kit";
 import { C } from "@/ui/look";
-import { agoDay, classOf } from "@/ui/words";
+import { agoDay, both, classOf } from "@/ui/words";
 import { router } from "expo-router";
 
 type Kind = "all" | "doc" | "slides" | "sheet" | "study" | "sketch" | "work" | "note";
@@ -30,7 +30,7 @@ export default function Library() {
         <Chips id="lib" on={kind} onPick={setKind} list={KINDS.filter((x) => x.k === "all" || inClass.some((r) => r.kind === x.k))} />
         {net.full && <View style={{ paddingHorizontal: 14, paddingTop: 10 }}><Bar id="full" icon="box" tone="warn" text="Your account is full. Delete what you don't need (press and hold) and new files travel again." /></View>}</>}>
       <FlatList testID="lib-list" data={list} keyExtractor={(r) => `${r.app}${r.id}`} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 44 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        renderItem={({ item: r, index }) => <Row id={`made-${r.id}`} first={!index} icon={APP[r.app].icon} title={r.title} sub={[r.what, k === undefined ? classOf(classes, r.classId)?.name : ""].filter(Boolean).join(", ")} end={agoDay(r.at)} onPress={() => openMade(r.app, r.id)} onLongPress={() => hold(r)} acts={[{ name: "more", label: "Share, move or delete", go: () => hold(r) }]} />}
+        renderItem={({ item: r, index }) => <Row id={`made-${r.id}`} first={!index} icon={APP[r.app].icon} title={r.title} sub={both(r.what, k === undefined && classOf(classes, r.classId)?.name)} end={agoDay(r.at)} onPress={() => openMade(r.app, r.id)} onLongPress={() => hold(r)} acts={[{ name: "more", label: "Share, move or delete", go: () => hold(r) }]} />}
         ListEmptyComponent={<View style={{ paddingTop: 24, gap: 6, alignItems: "flex-start" }}><Txt c={C.text2}>{q ? `Nothing with “${q.trim()}” in it.` : "Nothing of this kind here."}</Txt><Link id="lib-reset" label="Show everything" onPress={() => (setQ(""), setKind("all"), setK(undefined))} style={{ paddingHorizontal: 0 }} /></View>} />
     </Page>
   );
