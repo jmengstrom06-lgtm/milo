@@ -30,6 +30,10 @@ export const ROOM_LINE = "Your account is full, so new files stay on this Mac. D
 export const keptLine = (s: ChatSay["state"]): string =>
   s === "old" || s === "guest" ? "Your chats and files are kept on this Mac." : "Your chats, files and saved homework are kept in your account, so they're on every device. Only you can open them. Delete a chat and it's gone everywhere.";
 
+/** Time to look for something new? Every 20 seconds in the first 2 minutes after they came back or something changed, then once a
+ *  minute; every 3 minutes while they work in another window. (pure) */
+export const dueLook = (now: number, l: { used: number; last: number }, focused: boolean): boolean => now - l.last >= (!focused ? 180e3 : now - l.used <= 120e3 ? 20e3 : 60e3) - 1000;
+
 export type Driver = { now: () => Promise<void>; changed: () => void; stop: () => void };
 export function chatDriver(o: {
   ask: (a: ChatAsk) => Promise<ChatSay | null>;
@@ -47,7 +51,7 @@ export function chatDriver(o: {
   const round = async () => {
     let want: string[] = [], ack = 0;
     for (let i = 0; i < 60 && !off; i++) {
-      const l = o.chats(), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, files: [...new Set(l.flatMap((c) => c.files?.map((f) => f.id) ?? []))], forgot: forgotAt(), ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
+      const l = o.chats(), asked = new Set(l.map((c) => c.id)), gone = goneChats(), out = new Set(gone), r = await o.ask({ have: Object.fromEntries(l.filter((c) => !out.has(c.id)).map((c) => [c.id, of(c)])), chats: l.filter((c) => want.includes(c.id) && !out.has(c.id)), gone, files: [...new Set(l.flatMap((c) => c.files?.map((f) => f.id) ?? []))], forgot: forgotAt(), ...(ack ? { ack } : {}), ...o.room() }).catch(() => null);
       if (!r || off) return;
       o.state?.(r.state, !!r.full);
       if (r.forgot > forgotAt()) forgotNow(r.forgot);
@@ -57,7 +61,8 @@ export function chatDriver(o: {
         const off2 = new Set([...goneChats(), ...r.goneOk]); // (deleted here while it was on its way)
         const done = await new Promise<boolean>((yes) => {
           const t = setTimeout(() => yes(false), 5000);
-          o.take(r.down.filter((c) => !off2.has(c.id)), r.gone, () => (clearTimeout(t), setTimeout(() => yes(true), 0)));
+          const still = new Set(o.chats().map((c) => c.id)); // (one that left the full list meanwhile stays out: only what is new in it came)
+          o.take(r.down.filter((c) => !off2.has(c.id) && (still.has(c.id) || !asked.has(c.id))), r.gone, () => (clearTimeout(t), setTimeout(() => yes(true), 0)));
         });
         if (!done) return;
         ack = r.ack;

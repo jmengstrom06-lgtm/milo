@@ -250,6 +250,44 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     expect(await rows("a")).toHaveLength(1);
   }, 60_000);
 
+  it("one more line in a long chat: a small send here, a small read there", async () => {
+    const a = device(pg, "a"), b = device(pg, "a"), t = Date.now() - 1e7;
+    a.list = [{ id: "c1", title: "long", classId: null, at: t, messages: Array.from({ length: 820 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `q${i} ${"word ".repeat(400)}`, at: t + i })) }];
+    await a.sync(), await b.sync();
+    expect(b.texts("c1")).toEqual(a.texts("c1"));
+    for (let i = 0; i < 30; i++) {
+      a.sent = 0;
+      a.say("c1", `short ${i} ${"word ".repeat(200)}`);
+      await a.sync();
+      expect(a.sent).toBeLessThan(80_000);
+    }
+    await b.sync();
+    b.asked = [], b.sent = 0;
+    a.say("c1", "last");
+    await a.sync(), await b.sync();
+    expect(b.texts("c1")).toEqual(a.texts("c1"));
+    expect(b.asked.filter((x) => x.includes("data&")).join()).not.toMatch(/c1(?:\/|%2F)/); // (its older pieces aren't read again)
+    expect(b.sent).toBe(0);
+    const rev = (await rows("a")).find((r) => r.id === "c1")!.rev;
+    for (let i = 0; i < 2; i++) await b.sync(), await a.sync();
+    expect((await rows("a")).find((r) => r.id === "c1")!.rev).toBe(rev);
+    // a new device gets all of it
+    const c = device(pg, "a");
+    await c.sync();
+    expect(c.texts("c1")).toEqual(a.texts("c1"));
+  }, 60_000);
+
+  it("looks often while something happens, once a minute after that; two chats started in the same moment are two", async () => {
+    const { dueLook } = await import("../src/renderer/home/base/chatDriver"), { newChatId } = await import("../src/main/chatShape");
+    const count = (min: number, focused = true) => { let n = 0; const l = { used: 0, last: 0 }; for (let t = 5e3; t <= min * 60e3; t += 5e3) if (dueLook(t, l, focused)) n++, (l.last = t); return n; };
+    expect(count(2)).toBe(6);
+    expect(count(62) - count(2)).toBe(60);
+    expect(count(60, false)).toBe(20);
+    const ids = new Set(Array.from({ length: 2000 }, newChatId));
+    expect(ids.size).toBe(2000);
+    expect([...ids].every((x) => /^c[a-z0-9]{12,20}$/.test(x))).toBe(true);
+  });
+
   it("very many tiny lines still fit in the row as the server stores it", async () => {
     const a = device(pg, "a"), b = device(pg, "a");
     a.list = [{ id: "c1", title: "t", classId: null, at: 9e5, messages: Array.from({ length: 12_000 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: "k", at: 1000 + i })) }];
@@ -294,6 +332,21 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     expect((await start().exchange({ ...ask, chats: [c] })).down).toHaveLength(1); // (and nobody was there to take it)
     expect(once).toBe(false);
     expect((await start().exchange({ ...ask, chats: [] })).down[0].messages.map((m) => m.text).sort()).toEqual(["from a", "from b", "one"]);
+  });
+
+  it("the window lost its last seconds in a power cut, after they were sent: they come back", async () => {
+    const a = device(pg, "a");
+    a.say("c1", "one");
+    await a.sync();
+    const before = structuredClone(a.list);
+    a.say("c1", "two");
+    await a.sync();
+    a.list = before;
+    a.restart();
+    a.say("c1", "three");
+    await a.sync();
+    expect(a.texts("c1")).toEqual(["one", "two", "three"]);
+    expect((await rows("a"))[0].data.messages).toHaveLength(3);
   });
 
   it("the server of before: asked once, then left alone; the chats stay as they are", async () => {

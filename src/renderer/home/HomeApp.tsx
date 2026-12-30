@@ -22,8 +22,8 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
-import { chatDriver, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
-import { settle, takeIn, tidy } from "../../main/chatShape";
+import { chatDriver, dueLook, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
+import { newChatId, settle, takeIn, tidy } from "../../main/chatShape";
 import type { ChatSay } from "../../main/chatSync";
 import { answersTest, asksTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
@@ -566,7 +566,7 @@ export default function HomeApp() {
     let fresh: Chat | null = null;
     if (!id) {
       if (m.role !== "user" && !m.made) return; // Milo talking to the frog, with no Home chat open: not a new chat
-      id = `c${Date.now().toString(36)}`;
+      id = newChatId();
       chatIdRef.current = id;
       setChatId(id);
       fresh = { id, title: (m.made?.title ?? m.text).replace(/ \(for [^()]+\)$/, "").slice(0, 60), classId: startIn.current ?? m.made?.classId ?? classIn(m.text, classes), at: Date.now(), messages: [] };
@@ -591,7 +591,7 @@ export default function HomeApp() {
   // ---- the same chats on every device they sign in on (base/chatDriver.ts, src/main/chatSync.ts) ----
   const [kept, setKept] = useState<ChatSay["state"] | "">(""), [noRoom, setNoRoom] = useState(false);
   const stay = useRef(false); // something came in from another device while they were reading further up: the page stays where it is
-  const driver = useRef<Driver | null>(null);
+  const driver = useRef<Driver | null>(null), looks = useRef({ used: 0, last: 0 });
   useEffect(() => {
     if (!base) return;
     const d = (driver.current = chatDriver({
@@ -618,17 +618,17 @@ export default function HomeApp() {
         }
       },
     }));
-    const look = () => void d.now(), shown = () => document.visibilityState === "visible" && look();
+    const look = () => ((looks.current.last = Date.now()), void d.now()), back = () => ((looks.current.used = Date.now()), look()), shown = () => document.visibilityState === "visible" && look();
     look();
-    let n = 0;
-    const t = window.setInterval(() => document.visibilityState === "visible" && (document.hasFocus() || ++n % 3 === 0) && look(), 20e3);
-    window.addEventListener("focus", look);
+    const t = window.setInterval(() => document.visibilityState === "visible" && dueLook(Date.now(), looks.current, document.hasFocus()) && look(), 5e3);
+    window.addEventListener("focus", back);
     window.addEventListener("online", look);
     document.addEventListener("visibilitychange", shown);
     const offNow = M.onSyncNow((changed) => (look(), changed.includes("library") && setMadeN((x) => x + 1)));
-    return () => (d.stop(), window.clearInterval(t), window.removeEventListener("focus", look), window.removeEventListener("online", look), document.removeEventListener("visibilitychange", shown), offNow());
+    return () => (d.stop(), window.clearInterval(t), window.removeEventListener("focus", back), window.removeEventListener("online", look), document.removeEventListener("visibilitychange", shown), offNow());
   }, [base]);
-  useEffect(() => driver.current?.changed(), [chats]);
+  // (something changed, here or there: look often again for a while)
+  useEffect(() => ((looks.current.used = Date.now()), driver.current?.changed()), [chats]);
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
   const send = (raw: string, tool?: unknown) => {
@@ -715,7 +715,7 @@ export default function HomeApp() {
     const list = await files.keep().finally(() => (keeping.current = false));
     if (!list) return; // (it says why, and the words stay in the box)
     const here = at0 && loadChats().some((c) => c.id === at0) ? at0 : null;
-    const id = here ?? `c${Date.now().toString(36)}`, cls = view === "class" ? classId : null;
+    const id = here ?? newChatId(), cls = view === "class" ? classId : null;
     const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list.map((f, i) => ({ ...f, at: Date.now() + i }))].slice(-10);
     if (had.length + list.length > 10) void M.friends({ do: "file_drop", ids: [...had, ...list].slice(0, -10).map((f) => f.id) }).catch(() => {});
     const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();

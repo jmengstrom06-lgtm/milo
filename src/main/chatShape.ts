@@ -26,7 +26,9 @@ export type Chat = {
 export const CHAT_ID = /^[A-Za-z0-9_-]{1,60}$/;
 /** The row that says when they last said "forget everything". Not a chat. */
 export const FORGOT_ROW = "~forgot";
-const ROW_MAX = 300_000, TEXT_MAX = 150_000; // bytes: the server takes 600,000 as it stores it, which is up to 1.6 times as much for short lines
+const ROW_MAX = 60_000, TEXT_MAX = 150_000; // bytes. A chat's own row is sent again with every line, so it stays small (the server would take 600,000)
+/** A new chat's id. Two devices can start one in the same millisecond, and those are two chats. */
+export const newChatId = (): string => `c${Date.now().toString(36)}${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => (b % 36).toString(36)).join("")}`;
 const CUT_MARK = "\n\n(This was longer. All of it is on the computer it was written on.)";
 
 /** 106 bits of the words, the same on every device. (cyrb53, twice) */
@@ -138,7 +140,7 @@ export function takeIn(here: Chat[], down: Chat[], gone: string[]): Chat[] {
 const bytes = (v: unknown) => new TextEncoder().encode(typeof v === "string" ? v : JSON.stringify(v)).length;
 /** Too long to send: its first part, and a line that says so. (The whole of it stays where it was written.) */
 function shorter(t: string): string {
-  if (t.length * 3 <= TEXT_MAX || bytes(t) <= TEXT_MAX) return t;
+  if (t.length * 3 <= TEXT_MAX || t.endsWith(CUT_MARK) || bytes(t) <= TEXT_MAX) return t;
   let n = Math.min(t.length, TEXT_MAX);
   while (bytes(t.slice(0, n)) > TEXT_MAX) n = Math.floor(n * 0.9);
   if (/[\uD800-\uDBFF]/.test(t[n - 1])) n--;
@@ -157,8 +159,8 @@ export const wireMsg = (m: Msg) => ({
 });
 export type RowOut = { item_id: string; updated: number; data: unknown; ids: string[] };
 /** The rows of a chat: its own, and pieces ("c1/2") for the older messages of a very long one. A piece is only ever added.
- *  `there`: the ids of the messages that are in pieces on the account already. `next`: the number for a new piece. */
-export function rowsOf(c: Chat, there: ReadonlySet<string>, next: number): { pieces: RowOut[]; head: RowOut } {
+ *  `there`: the ids of the messages that are in pieces on the account already. `next`: the number for a new piece. `whole`: as it is, no pieces. */
+export function rowsOf(c: Chat, there: ReadonlySet<string>, next: number, whole = false): { pieces: RowOut[]; head: RowOut } {
   const left = c.messages.filter((m) => !there.has(idOf(m))).map(wireMsg), sizes = left.map((m) => bytes(m) + 40), pieces: RowOut[] = [];
   const base = {
     v: 1,
@@ -173,10 +175,10 @@ export function rowsOf(c: Chat, there: ReadonlySet<string>, next: number): { pie
     ...(c.cut?.length ? { cut: c.cut } : {}),
   };
   let total = bytes(base) + sizes.reduce((a, b) => a + b, 0), from = 0;
-  if (total > ROW_MAX)
-    while (total > ROW_MAX / 2 && from < left.length - 1) {
+  if (total > ROW_MAX && !whole)
+    while (total > ROW_MAX / 2 && from < left.length) {
       let size = 0, to = from;
-      while (to < left.length - 1 && (to === from || size + sizes[to] <= ROW_MAX) && total - size > ROW_MAX / 2) size += sizes[to++];
+      while (to < left.length && (to === from || size + sizes[to] <= ROW_MAX) && total - size > ROW_MAX / 2) size += sizes[to++];
       const part = left.slice(from, to);
       pieces.push({ item_id: `${c.id}/${next++}`, updated: c.at, data: { v: 1, of: c.id, messages: part }, ids: part.map((m) => m.id) });
       from = to;
@@ -185,6 +187,9 @@ export function rowsOf(c: Chat, there: ReadonlySet<string>, next: number): { pie
   const rest = left.slice(from);
   return { pieces, head: { item_id: c.id, updated: c.at, data: { ...base, messages: rest }, ids: rest.map((m) => m.id) } };
 }
+
+/** What a chat's own row says, in a few letters: the same however the server gives it back. */
+export const headOf = (c: Chat | null): string => (c ? hash(JSON.stringify(rowsOf(c, new Set(), 1, true).head.data)) : "");
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
 const FILE_ID = /^[0-9a-f-]{36}$/, APPS = /^(?:sketch|sheet|study|planner|note|doc|slides)$/;

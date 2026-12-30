@@ -7,7 +7,7 @@
 // - A chat that is only missing here (this Mac's list is full) is never deleted on the account.
 // - What came down is noted as "seen" only when the window says it has it, so a crash in between loses nothing.
 // - A server that doesn't know chats yet is asked once per start, and then left alone.
-import { CHAT_ID, chatFrom, FORGOT_ROW, join, rowsOf, stamp, type Chat } from "./chatShape";
+import { CHAT_ID, chatFrom, FORGOT_ROW, headOf, idOf, join, rowsOf, stamp, type Chat } from "./chatShape";
 
 /** What the window says: the chats it has (id and stamp), the ones it was asked for or knows changed, and what they deleted. */
 export type ChatAsk = { have: Record<string, string>; chats: Chat[]; gone: string[]; forgot: number; /** the last answer it has taken in */ ack?: number; /** how many chats it keeps at most, and the time of its oldest when it is full (0: there is room) */ most: number; oldest: number; /** the files its chats use */ files: string[] };
@@ -26,7 +26,7 @@ export type ChatSay = {
   /** no room in the account for more files */
   full?: true;
 };
-type Seen = { rev: number; gone?: 1; /** a piece of a long chat: the messages in it */ ids?: string[] };
+type Seen = { rev: number; gone?: 1; /** the messages in it */ ids?: string[]; /** a chat's own row: what it says, in a few letters */ says?: string };
 export type ChatState = { v: 1; uid: string; cursor: string; forgot: number; rows: Record<string, Seen>; sent: Record<string, string> };
 type Res = { status: number; data: unknown };
 export type ChatDeps = {
@@ -137,10 +137,13 @@ export function makeChatSync(d: ChatDeps) {
     // newest first. When the list here is full, a chat older than all of it would only be dropped again: it stays on the account
     const wanted = [...news].sort((x, y) => y[1] - x[1]).filter(([id, at], i) => id in a.have || (at > a.oldest && i < a.most) || (skipped.add(id), false)).map(([id]) => id);
     for (const x of list.values()) if (skipped.has(chatOf(x.item_id))) s.rows[x.item_id] = { rev: x.rev, ...(x.item_id.includes("/") ? { ids: [] } : {}) };
-    const now60 = wanted.slice(0, DOWN), more = wanted.length > DOWN;
-    /** All the rows of these chats, read now. */
+    // (a new piece whose chat's own row hasn't followed: the device that sends it is halfway. Kept in mind, read with that row)
+    const waits = (id: string) => { const l = [...list.values()].filter((x) => chatOf(x.item_id) === id && here(x.item_id)?.rev !== x.rev); return id in a.have && !l.some((x) => x.item_id === id) && (l.forEach((x) => (s.rows[x.item_id] = { rev: 0 })), true); };
+    const come = wanted.filter((id) => !waits(id)), now60 = come.slice(0, DOWN), more = come.length > DOWN;
+    /** The rows of these chats, read now: only the new ones of a chat that is here (`have`), all of any other. */
     const read = async (ids: string[]): Promise<Map<string, Row[]>> => {
-      const items = ids.flatMap((id) => [id, ...new Set([...list.keys(), ...Object.keys(s.rows), ...Object.keys(rows)].filter((k) => k.startsWith(`${id}/`)))]), out = new Map<string, Row[]>();
+      const known = [...new Set([...list.keys(), ...Object.keys(s.rows), ...Object.keys(rows)])].filter((k) => k.includes("/")), fresh = (k: string) => !(chatOf(k) in a.have) || !here(k)?.rev || (list.has(k) && here(k)!.rev !== list.get(k)!.rev);
+      const items = ids.flatMap((id) => [id, ...known.filter((k) => k.startsWith(`${id}/`) && fresh(k))]), out = new Map<string, Row[]>();
       for (let i = 0; i < items.length; i += 15) {
         const r = await rest(`sync_items?select=item_id,rev,updated,deleted,data&${mineOnly}&item_id=in.(${q(items.slice(i, i + 15))})`);
         if (!ok(r) || !Array.isArray(r.data)) throw new Off(String(r.status));
@@ -148,7 +151,7 @@ export function makeChatSync(d: ChatDeps) {
       }
       return out;
     };
-    const saw = (l: Row[]) => { for (const x of l) rows[x.item_id] = { rev: x.rev, ...(x.item_id.includes("/") ? { ids: ((x.data as { messages?: { id?: unknown }[] } | null)?.messages ?? []).map((m) => String(m?.id)) } : {}) }; };
+    const saw = (l: Row[]) => { for (const x of l) rows[x.item_id] = { rev: x.rev, ids: ((x.data as { messages?: { id?: unknown }[] } | null)?.messages ?? []).map((m) => String(m?.id)), ...(x.item_id.includes("/") ? {} : { says: headOf(chatFrom(x.item_id, [x])) }) }; };
     for (const [id, l] of now60.length ? await read(now60) : []) {
       const head = l.find((x) => x.item_id === id);
       if (head?.deleted) { dead(id, head.rev); continue; }
@@ -180,35 +183,44 @@ export function makeChatSync(d: ChatDeps) {
       return ok(r) && Array.isArray(r.data) ? new Set((r.data as Row[]).map((x) => x.item_id)) : null;
     };
     const no = (c: Chat) => (refused.set(c.id, stamp(c)), log("refused", { n: c.messages.length }));
-    const wrote = (c: Chat, item: string, rev: number, ids?: string[]) => {
+    const wrote = (c: Chat, item: string, rev: number, ids?: string[], says?: string) => {
       // (what is in `rows` waits until the window has what came down with it)
-      (down.has(c.id) ? rows : s.rows)[item] = { rev, ...(ids ? { ids } : {}) };
-      if (!ids) (((down.has(c.id) ? sent : s.sent)[c.id] = stamp(c)), sentN++, refused.delete(c.id));
+      (down.has(c.id) ? rows : s.rows)[item] = { rev, ...(ids ? { ids } : {}), ...(says ? { says } : {}) };
+      if (item === c.id) (((down.has(c.id) ? sent : s.sent)[c.id] = stamp(c)), sentN++, refused.delete(c.id));
     };
     /** Its pieces first, then its own row. True: done with it, one way or the other. */
     const put = async (first: Chat): Promise<void> => {
       let c: Chat | null = first;
       for (let i = 0; i < TRIES && c; i++) {
         if (down.has(c.id)) c = join(c, down.get(c.id)!);
+        // the account has lines this window doesn't know, though they were here once (a power cut can cost the window its last
+        // seconds): read all of the chat again, never write over them
+        const has = new Set([...c.messages.map(idOf), ...(c.cut ?? [])]), all = Object.entries({ ...s.rows, ...rows }).filter(([k]) => chatOf(k) === c!.id);
+        if (all.some(([, x]) => x.ids?.some((m) => !has.has(m)))) {
+          for (const [k] of all) rows[k] = { rev: 0 };
+          c = await again(c);
+          continue;
+        }
         const mine = Object.entries({ ...s.rows, ...rows }).filter(([k]) => k.startsWith(`${c!.id}/`));
         const { pieces, head } = rowsOf(c, new Set(mine.flatMap(([, x]) => x.ids ?? [])), 1 + Math.max(0, ...mine.map(([k]) => Number(k.split("/")[1]) || 0)));
         let lost = false;
-        for (const p of pieces) {
-          const did = await post([p]);
+        for (let i = 0; i < pieces.length && !lost; i += 8) {
+          const some = pieces.slice(i, i + 8), did = await post(some);
           if (!did) return no(c);
-          if (!did.has(p.item_id)) { lost = true; break; }
-          wrote(c, p.item_id, 1, p.ids);
+          for (const p of some) if (did.has(p.item_id)) wrote(c, p.item_id, 1, p.ids); else lost = true;
         }
-        const rev = here(c.id)?.rev;
+        const rev = here(c.id)?.rev, says = headOf(chatFrom(c.id, [head]));
+        // (the account says the same already: nothing to send)
+        if (!lost && !pieces.length && rev !== undefined && here(c.id)!.says === says) return void ((down.has(c.id) ? sent : s.sent)[c.id] = stamp(c));
         if (!lost && rev === undefined) {
           const did = await post([head]);
           if (!did) return no(c);
-          if (did.has(c.id)) return wrote(c, c.id, 1);
+          if (did.has(c.id)) return wrote(c, c.id, 1, head.ids, says);
         } else if (!lost) {
           const r = await rest(`sync_items?${mineOnly}&item_id=eq.${c.id}&rev=eq.${rev}&select=rev`, { method: "PATCH", body: { updated: head.updated, data: head.data }, prefer: "return=representation" });
           if (!ok(r)) return no(c);
           const got = (r.data as Row[] | null)?.[0];
-          if (got) return wrote(c, c.id, Number(got.rev));
+          if (got) return wrote(c, c.id, Number(got.rev), head.ids, says);
         }
         conflicts++;
         c = await again(c);
@@ -217,14 +229,14 @@ export function makeChatSync(d: ChatDeps) {
     const off = new Set(a.gone);
     const up = a.chats.filter((c) => CHAT_ID.test(c.id) && !off.has(c.id) && !isGone(c.id) && Array.isArray(c.messages));
     // chats the account has never seen go together, as many as fit in one request
-    let batch: { c: Chat; item_id: string; updated: number; data: unknown }[] = [], size = 0;
+    let batch: { c: Chat; item_id: string; updated: number; data: unknown; ids: string[] }[] = [], size = 0;
     const one: Chat[] = [];
     const flush = async () => {
       const l = batch;
       (batch = []), (size = 0);
       if (!l.length) return;
       const did = await post(l);
-      for (const x of l) if (did?.has(x.c.id)) wrote(x.c, x.c.id, 1); else one.push(x.c); // (there already, or one of them was refused: one by one)
+      for (const x of l) if (did?.has(x.c.id)) wrote(x.c, x.c.id, 1, x.ids, headOf(chatFrom(x.c.id, [x]))); else one.push(x.c); // (there already, or one of them was refused: one by one)
     };
     for (const c of up) {
       const r = here(c.id) || down.has(c.id) ? null : rowsOf(c, new Set(), 1), b = r && !r.pieces.length ? JSON.stringify(r.head.data).length : 0;
