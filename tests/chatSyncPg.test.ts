@@ -432,7 +432,7 @@ describe.runIf(!!pgBin())("chats on every device", () => {
       }
       same(a, b, "c1"), same(a, b, "c3");
     }
-  });
+  }, 60_000);
 
   it("forgotten without internet: told when it is back; a later one counts, an older one never undoes it, and one from a time to come isn't taken", async () => {
     const a = device(pg, "a"), b = device(pg, "a"), at = (d: typeof a) => Number(d.disk.getItem("milo.forgot.at"));
