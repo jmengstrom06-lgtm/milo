@@ -19,7 +19,7 @@ import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, TOOL_COUNT, workLine, wor
 
 export type Kind = "together" | "do" | "teach";
 type Item = { title: string; course: string; due: string; due_iso?: string; kind?: string };
-type Cls = { id: string; name: string };
+type Cls = { id: string; name: string; color?: string };
 
 const P: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -153,6 +153,8 @@ export function Side(p: {
   onGo: (v: "home" | "today" | "library" | "did" | "friends" | "settings") => void;
   onClass: (id: string) => void;
   onChat: (id: string) => void;
+  /** a new class, typed or from the school */
+  onAdd?: () => void;
 }) {
   const row = (k: keyof typeof P, label: string, on: boolean, go: () => void, extra?: ReactNode) => (
     <button className="bx-n" aria-current={on || undefined} onClick={go}>
@@ -190,14 +192,14 @@ export function Side(p: {
         {row("room", "Study Rooms", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
         {row("lib", "Library", p.place === "library" || p.place === "did", () => p.onGo("library"))}
       </nav>
-      <h2>Classes</h2>
+      <h2 className="bx-classes">Classes{p.onAdd && p.classes.length > 0 && <button aria-label="Add a class" title="Add a class" onClick={p.onAdd}><Icon k="plus" size={15} /></button>}</h2>
       <nav aria-label="Classes">
         {p.classes.map((c) => {
           const when = p.dueIn(c.id);
           const g = p.gradeOf(c.name);
           const mine = chats.filter((x) => at.get(x.id) === c.id), open = mine.length > 0 && (folds[c.id] ?? true), shown = all[c.id] ? mine : mine.slice(0, SHOWN);
           return (
-            <div key={c.id} className="bx-class">
+            <div key={c.id} className="bx-class" style={c.color ? ({ "--c": c.color } as React.CSSProperties) : undefined}>
               <button className={`bx-n ${when ? "due" : ""}`} aria-current={(p.place === "class" && p.classId === c.id) || undefined} onClick={() => p.onClass(c.id)}>
                 <span className="bx-tick" aria-hidden="true" />
                 <b>{c.name}</b>
@@ -221,7 +223,7 @@ export function Side(p: {
             </div>
           );
         })}
-        {!p.classes.length && <p>Your classes show up here once your school is connected.</p>}
+        {!p.classes.length && (p.onAdd ? row("plus", "Add your classes", false, p.onAdd) : <p>Type them or connect your school.</p>)}
       </nav>
       {p.chats.length > 0 && <h2>Recents</h2>}
       <nav aria-label="Recent chats">
@@ -612,7 +614,7 @@ const day = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "sho
 /** What is open in the Library. */
 export type Opened = { kind: "homework" | "note" | "item"; id: string };
 /** Everything in one list, and each thing opened the same way: itself, then what can be done with it. */
-export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, onChanged, waysFor, workWays, first }: { /** typed over, or changed by him */ onChanged: () => void; /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
+export function LibraryPage({ onStart, M, shelf, opened, from, onOpen, onRow, onBack, onRemove, onLink, onChanged, waysFor, workWays, first }: { /** nothing here yet: to the message box */ onStart: () => void; /** typed over, or changed by him */ onChanged: () => void; /** the class it opens on, or null for all of them */ first: string | null; M: Window["milo"]; shelf: Shelf; opened: Opened | null; /** where they came from, when it wasn't the Library */ from: string; onOpen: (o: Opened | null) => void; /** something that opens on a page of its own */ onRow: (r: Row) => void; onBack: () => void; onRemove: (o: Opened) => void; onLink: (url: string) => void; waysFor: (m: Made) => Way[]; workWays: (w: WorkItem) => Way[] }) {
   const [q, setQ] = useState("");
   const [only, setOnly] = useState<string | null>(first);
   const top = useRef<HTMLDivElement>(null);
@@ -669,6 +671,7 @@ export function LibraryPage({ M, shelf, opened, from, onOpen, onRow, onBack, onR
         </div>
       )}
       <ShelfList key={`${q ? "found" : "all"} ${only ?? ""}`} byDay={!q.trim()} rows={found} nameOf={(id) => nameOf(id)} hits={hits} first={q ? 40 : 24} onOpen={openRow} empty={q ? `Nothing with “${q.trim()}” in it${only ? " in this class" : ""}.` : only ? "Nothing in this class yet. What you and Milo make lands here by itself." : "What you and Milo make lands here by itself: chats, homework, notes, cards, papers, pictures and study rooms."} />
+      {!q && !only && !found.length && <button className="bx-go" onClick={onStart}>Ask Milo for something</button>}
     </div>
   );
   function openRow(r: Row) {

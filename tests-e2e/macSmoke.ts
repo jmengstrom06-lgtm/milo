@@ -135,8 +135,8 @@ function newCrashReports(since: number): string[] {
   return out;
 }
 
-function blackBoxProblems(): string[] {
-  const dir = path.join(dataDir, "Milo Logs");
+function blackBoxProblems(data = dataDir): string[] {
+  const dir = path.join(data, "Milo Logs");
   const out: string[] = [];
   let files: string[] = [];
   try {
@@ -203,10 +203,10 @@ async function main() {
   Object.assign(env, { MILO_SMOKE: "1", MILO_SMOKE_DATA: dataDir, MILO_SUPABASE_URL: stub.url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" });
   const started = Date.now();
 
-  const launch = async () => {
+  const launch = async (more: Record<string, string> = {}) => {
     exit = null;
     quitting = false;
-    app = await electron.launch({ executablePath: APP, args: APP_ARGS, env, timeout: LAUNCH_LIMIT_MS });
+    app = await electron.launch({ executablePath: APP, args: APP_ARGS, env: { ...env, ...more }, timeout: LAUNCH_LIMIT_MS });
     const proc = app.process();
     proc.stderr?.on("data", (d: Buffer) => stderrLines.push(...d.toString().split("\n").filter(Boolean)));
     proc.stdout?.on("data", (d: Buffer) => fs.appendFileSync(path.join(OUT, "main-stdout.log"), d));
@@ -1030,6 +1030,59 @@ async function main() {
     return `exit code 0 in ${secs(ms)}: ${steps}`;
   });
 
+  // The first five minutes of a brand new student, in Aevos (home/base/First.tsx): the same app with an empty data folder and
+  // the new Home on. It opens by itself and says nothing out loud: the name, the promises, a class, inside it, Later, home. No AI.
+  const freshDir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-smoke-first-"));
+  await flow("first-five", LAUNCH_LIMIT_MS + 120000, async () => {
+    const heard = stub.hits.filter((x) => /tts/i.test(x.path)).length, asked = stub.hits.filter((x) => x.path.endsWith("/claude")).length;
+    await launch({ MILO_SMOKE_DATA: freshDir, MILO_HOME: "1" });
+    let h: Page | undefined;
+    // (two windows come up side by side: either can be the first)
+    for (let i = 0; i < 100 && !(app!.windows().length > 1 && (h = app!.windows().find((w) => w.url().includes("#home")))); i++) await sleep(200);
+    overlay = app!.windows().find((w) => !w.url().includes("#home")) ?? overlay;
+    if (!h) throw new Error("Aevos didn't open by itself");
+    await h.locator("#f1-name").waitFor({ timeout: 15000 });
+    if (await overlay!.locator(".fr-card").count()) throw new Error("the old intro is on the screen too");
+    await shot("first-hello");
+    await h.locator("#f1-name").fill("smokey");
+    await h.locator("#f1-name").press("Enter");
+    await h.locator(".f1-vows li").nth(2).waitFor({ timeout: 8000 });
+    await h.getByRole("button", { name: "See what Milo can see" }).click();
+    await h.locator(".f1-sees dt").first().waitFor({ timeout: 5000 });
+    await shot("first-promises");
+    await h.getByRole("button", { name: "Sounds good" }).click();
+    await h.locator("#f1-class").fill("statistics");
+    await h.locator("#f1-class").press("Enter");
+    await h.locator(".bx-class", { hasText: "Statistics" }).waitFor({ timeout: 8000 });
+    await h.getByRole("button", { name: "That's all of them" }).click();
+    await h.locator(".bx-hero h1", { hasText: "Everything for Statistics lives here" }).waitFor({ timeout: 8000 });
+    const tries = await h.locator(".f1-try .bx-room button").count();
+    if (tries !== 3) throw new Error(`${tries} choices in the first class, not 3`);
+    await shot("first-class");
+    // (a window closed half way goes on there)
+    await h.close();
+    const again = app!.waitForEvent("window", { timeout: 10000 });
+    await overlay!.evaluate(() => (window as unknown as { milo: { home: { open: () => Promise<void> } } }).milo.home.open());
+    h = await again;
+    await h.locator(".f1-try .bx-room button").nth(2).waitFor({ timeout: 15000 });
+    await h.locator(".f1-try > .bx-link").click();
+    await h.locator(".f1[data-step=desk]").waitFor({ timeout: 8000 });
+    await h.locator(".f1-under .bx-link").click();
+    await h.locator(".f1-list").waitFor({ timeout: 8000 });
+    await h.locator(".bx-hero h1", { hasText: "Smokey" }).waitFor({ timeout: 5000 });
+    await shot("first-home");
+    const kept = await h.evaluate(() => [localStorage.getItem("milo.onboarded"), JSON.parse(localStorage.getItem("milo.first") || "{}").step]);
+    if (kept.join() !== "1,home") throw new Error(`they are home, but it wasn't written down: ${kept.join()}`);
+    const spoke = stub.hits.filter((x) => /tts/i.test(x.path)).length - heard, ai = stub.hits.filter((x) => x.path.endsWith("/claude")).length - asked;
+    if (spoke) throw new Error(`Milo spoke first (${spoke} lines)`);
+    if (ai) throw new Error(`${ai} AI calls before they asked anything`);
+    quitting = true;
+    await app!.close();
+    return "opened by itself, silent, one class, closed and went on there, home";
+  });
+  const firstProblems = results.some((r) => r.name === "first-five" && !r.skipped) ? blackBoxProblems(freshDir) : [];
+  fs.rmSync(freshDir, { recursive: true, force: true });
+
   // Always: make sure it's gone, then look for anything that went wrong along the way.
   if (app && !exit) {
     quitting = true;
@@ -1045,7 +1098,7 @@ async function main() {
   for (const r of reports) fs.copyFileSync(r, path.join(OUT, path.basename(r)));
   check("no-crash-reports", [...crashes, ...reports.map((r) => `crash report: ${path.basename(r)}`)], "none in DiagnosticReports");
   check("renderer-errors", [...pageErrors, ...consoleErrors], "no uncaught exceptions or console errors");
-  check("main-errors", [...stderrLines.filter((l) => FATAL.test(l)).map((l) => `stderr: ${l.slice(0, 300)}`), ...blackBoxProblems()], `${stderrLines.length} stderr lines, none fatal; black box clean`);
+  check("main-errors", [...stderrLines.filter((l) => FATAL.test(l)).map((l) => `stderr: ${l.slice(0, 300)}`), ...blackBoxProblems(), ...firstProblems], `${stderrLines.length} stderr lines, none fatal; black box clean`);
   const offHost = stub.hits.length;
   console.log(`SMOKE INFO stand-in server got ${offHost} requests (${[...new Set(stub.hits.map((h) => h.path))].slice(0, 12).join(", ")})`);
   finish();

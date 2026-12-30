@@ -12,6 +12,9 @@
 .bx-n kbd { opacity: 1; font-size: 12.5px; color: var(--muted); }
 .hb--base .bx-n:hover { background: #130e20; }
 .hb--base .bx-n[aria-current] { background: #1d1533; box-shadow: inset 2px 0 0 #a986ff; }
+.bx-classes { display: flex; align-items: center; justify-content: space-between; }
+.hb--base .bx-classes button { width: 28px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--muted); }
+.hb--base .bx-classes button:hover { background: #1b1530; color: #fff; }
 .bx-tick { height: 10px; }
 .bx-tick::before { left: 0; right: 0; top: 5px; background: #6a5f82; }
 .due .bx-tick::after { left: 6px; top: 2.5px; width: 6px; height: 6px; background: #fff; box-shadow: 0 0 7px 2px #8f6bff; transform: rotate(45deg) scale(0.72); }
@@ -119,6 +122,15 @@
 .bc-all i { font-style: normal; font-size: 13.5px; color: #c4a6ff; }
 .hb--base .bc-due > .bp-b { max-width: 380px; padding: 0 13px; background: linear-gradient(#38267a, #271a55); box-shadow: 0 0 0 1px var(--hot), inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 22px rgba(90, 43, 203, 0.28); color: #fff; }
 .hb--base .bc-due > .bp-b:hover { background: linear-gradient(#47319a, #33226e); }
+.hb--base .bc-quiet > .bp-b, .hb--base .bc-quiet > .bp-b:hover { background: #120e1d; box-shadow: 0 0 0 1px var(--rim), var(--edge); color: #cbc3d9; }
+.hb--base .bc-quiet > .bp-b:hover { background: #1b1530; color: #fff; }
+.bc-due.bc-quiet > .bp-b .bc-state { font-weight: 450; color: inherit; }
+.hb--base .bc-menu > .bp-b { width: 32px; min-height: 32px; padding: 0; background: none; box-shadow: none; color: var(--muted); }
+.hb--base .bc-menu > .bp-b:hover, .hb--base .bc-menu > .bp-b[aria-expanded="true"] { background: #1b1530; color: #fff; }
+.bc-menu .bp-w { left: 0; right: auto; width: 150px; padding: 5px; }
+.hb--base .bc-menu .bp-w button { display: block; width: 100%; min-height: 36px; padding: 0 11px; border-radius: 4px; text-align: left; color: var(--text); }
+.hb--base .bc-menu .bp-w button:hover { background: #2a1c57; }
+.hb--base .bc-rename { flex: 0 1 280px; width: auto; }
 .bc-due > .bp-b b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .bc-due > .bp-b span { flex: none; font-weight: 450; color: #dccfff; }
 .bc-due > .bp-b .bc-state { font-weight: 560; color: #fff; }

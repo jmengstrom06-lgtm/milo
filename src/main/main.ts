@@ -120,7 +120,9 @@ import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Loc
 import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
-import { binaryPath, stopNative } from "./native";
+import { binaryPath, screenElements, stopNative } from "./native";
+import { schoolPage, TRY_LINE, TRY_OK, TURN_IN_LINE } from "./commit";
+import { clickHeld, focusOf, keyHeld, toAddress, type GuardDeps, type Page as WebPage } from "./pressGuard";
 import { account, ensureAccount, onOtherStudent, settleAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
@@ -1446,7 +1448,12 @@ ipcMain.handle("milo:usage", async () => {
   return { ...usageToday(), ...(month ? { month } : {}) };
 });
 // 75%, 90% and all of this month's AI: one quiet line each, shown and not spoken, the way he shows what he is doing.
-onMonthLine((say) => overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:task-step", { say, action: "note" }));
+// In Aevos when that is the window they are looking at, else by Milo on the screen: never both.
+onMonthLine((say) => {
+  const step = { say, action: "note" };
+  if (homeWin()?.isFocused() && withEnv(prefs()).newHome) toHome("milo:task-step", step);
+  else if (overlay && !overlay.isDestroyed()) overlay.webContents.send("milo:task-step", step);
+});
 // ---------- Google: Gmail, Calendar, Docs (sending and adding always wait for the student's yes) ----------
 const gerr = (e: unknown) =>
   e instanceof GoogleNotConnected
@@ -2391,6 +2398,20 @@ ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
  *  The job engine (jobs.ts) calls this for each step of a long task. */
 let helperMissing = false; // Chrome was open and his helper never came: don't wait for it on every task (it connecting clears this)
 onExtensionConnected(() => (helperMissing = false));
+/** What is in front of him before he presses anything on the screen (pressGuard.ts). */
+const pressDeps: GuardDeps = {
+  page: async () => {
+    const front = await frontApp().catch(() => "");
+    if (!isBrowser(front)) return null;
+    if (/Google Chrome/i.test(front) && bridgeConnected()) {
+      const s = (await ext("snapshot", { max: 220 }, 3000).catch(() => null)) as WebPage | null;
+      if (s?.url) return { ...s, title: s.title ?? "" };
+    }
+    return activeTab(front).catch(() => null);
+  },
+  labels: () => screenElements(400),
+};
+const HANDED = { ok: true as const, status: "ask" as const, text: TURN_IN_LINE };
 async function doTask(task: string) {
   if (taskRunning) {
     // A new command replaces the old one (like a person would): stop it, then do this.
@@ -2415,6 +2436,7 @@ async function doTask(task: string) {
   //    the AI, never commands (a note once made Milo quit Chrome and open a download).
   const quick = plan(task.split("\n")[0]);
   let newTabJustOpened = false;
+  let inAddress = false; // his typing goes in the browser's address bar
   try {
     for (const q of quick.steps) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
@@ -2471,6 +2493,13 @@ async function doTask(task: string) {
         // Keys go to the app you mean: make the browser the active app first (not just its window).
         const fr = await frontApp().catch(() => "");
         if (q.browser && fr) await activateApp(fr);
+        if (await keyHeld(q.keys, inAddress, pressDeps)) {
+          taskRunning = false;
+          overlay?.setFocusable(true);
+          globalShortcut.unregister("Escape");
+          return HANDED;
+        }
+        inAddress = toAddress(q.keys, inAddress);
         await pressKeys(q.keys);
         history.push(`Pressed ${q.keys} (${q.say})`);
         newTabJustOpened = q.keys === "cmd+t";
@@ -2625,6 +2654,14 @@ async function doTask(task: string) {
           case "click":
           case "double_click":
             if (!screenPt) throw new Error("Click without a point");
+            {
+              const held = await clickHeld(screenPt, [a.target ?? "", a.say ?? ""].filter(Boolean), pressDeps);
+              if (held?.why === "turn_in" || (held && !TRY_OK.test(task))) {
+                bb("task", "graded_press_held", { why: held.why, words: held.words.slice(0, 40) });
+                return held.why === "turn_in" ? HANDED : { ok: true, status: "ask", text: TRY_LINE(held.words) };
+              }
+            }
+            inAddress = false;
             await click(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
             typeTarget = screenPt;
             history.push(`${a.action === "click" ? "Clicked" : "Double-clicked"} at (${a.x}, ${a.y}): ${a.say}`);
@@ -2638,11 +2675,15 @@ async function doTask(task: string) {
               await click(typeTarget.x, typeTarget.y);
               await sleep(200);
             }
-            await typeText(a.text ?? "");
+            // (a line break typed key by key is Enter: on a school page the words go in whole)
+            if (/[\r\n]/.test(a.text ?? "") && !inAddress && (await pressDeps.page().then((p) => !!p && schoolPage(p.url, p.title), () => false))) await typeText(a.text ?? "", true);
+            else await typeText(a.text ?? "");
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}"`);
             break;
           }
           case "key":
+            if (await keyHeld(a.keys ?? "enter", inAddress, pressDeps)) return bb("task", "graded_key_held", {}), HANDED;
+            inAddress = toAddress(a.keys ?? "", inAddress);
             await pressKeys(a.keys ?? "");
             history.push(`Pressed ${a.keys}`);
             changesScreen = /^(enter|return|cmd\+(t|n|w|l|tab)|cmd\+shift\+t|ctrl\+tab)$/i.test((a.keys ?? "").trim());
@@ -3075,7 +3116,12 @@ const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height
   look: lookAtPage,
   wait: sleep,
   scroll: (dy) => wheel(stepAt, dy),
-  click: (at) => click(at.x, at.y),
+  click: async (at) => {
+    // ("Next" on the last page can be the button that hands it in)
+    const held = await clickHeld(at, [], pressDeps);
+    if (held) throw new Error(held.why === "turn_in" ? TURN_IN_LINE : TRY_LINE(held.words));
+    await click(at.x, at.y);
+  },
   bubbles: (scale) => {
     const list = placeRun?.win?.list ?? [], mine = list.find((w) => w.id === placeRun?.win?.id);
     return mine ? list.slice(0, list.indexOf(mine)).filter((w) => isBubble(w, mine)).map((w) => areaPixels(w.box, screen.getPrimaryDisplay().bounds, scale)) : [];
@@ -3138,14 +3184,18 @@ ipcMain.handle(
     applyClickable();
     try {
       await sleep(60);
+      if ((await clickHeld(item.screen, [], pressDeps))?.why === "turn_in") return bb("sweep", "graded_press_held", {}), { ok: false, text: TURN_IN_LINE };
       await click(item.screen.x, item.screen.y);
       await sleep(item.kind === "type" ? 150 : item.kind === "select" ? 350 : 220); // let a radio/checkbox register before moving on
       if (item.kind === "select") {
         // a real menu jumps to what you type and Return picks it; a custom-drawn list ignores that and stays
         // open, so then find the option on screen and click it
-        await typeText(item.answer);
+        await typeText(item.answer.replace(/[\r\n]+/g, " "));
         await sleep(150);
-        await pressKeys("return");
+        // Return picks it, but in a form it can also hand the homework in: only when the keyboard is surely on a list. Else the
+        // option is found on the screen and clicked, below
+        const on = await pressDeps.page().then((p) => p && focusOf(p), () => null);
+        if (on && (on.tag === "select" || /^(?:combobox|listbox|option)$/.test(on.role ?? ""))) await pressKeys("return");
         await sleep(250);
         const cap = await captureScreen();
         let at: { x: number; y: number } | null = null;
@@ -3159,7 +3209,7 @@ ipcMain.handle(
       }
       if (item.kind === "type") {
         await pressKeys("cmd+a"); // replace anything already in the box
-        await typeText(item.answer);
+        await typeText(item.answer, /[\r\n]/.test(item.answer)); // (a line break typed key by key is Enter)
         await sleep(80);
       }
       return { ok: true };
@@ -3738,11 +3788,11 @@ ipcMain.handle("milo:classes-sync", async (_e, portal: string) => {
     const before = loadClasses();
     const r = mergeD2l(before.classes, list, SUBJECT_WORDS, COLORS, (i) => `d2l${Date.now().toString(36)}${i}`);
     const changed = JSON.stringify(r.classes) !== JSON.stringify(before.classes);
-    if (!changed) return { ok: true, changed: false, added: [], renamed: [] };
+    if (!changed) return { ok: true, changed: false, added: [], renamed: [], more: r.more };
     saveClasses({ classes: r.classes, active: before.active });
     did({ kind: "classes", title: `Matched your classes to D2L${r.added.length ? ` (added ${r.added.join(", ")})` : ""}`, detail: r.renamed.map((x) => `${x.from} → ${x.to}`).join("\n"), undo: { type: "classes_restore", data: { classes: before.classes } } });
     bb("classes", "d2l_sync", { added: r.added.length, renamed: r.renamed.length });
-    return { ok: true, changed: true, added: r.added, renamed: r.renamed, names: r.classes.map((c) => c.name) };
+    return { ok: true, changed: true, added: r.added, renamed: r.renamed, names: r.classes.map((c) => c.name), more: r.more };
   } catch (e) {
     return { ok: false, changed: false, text: (e as Error).message };
   }
@@ -4130,6 +4180,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 // He opened Milo again (Finder, Spotlight, the Dock): show him Aevos. (Not for the opening that starts Milo.)
+const startedAtLogin = () => process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin === true;
 let upSince = 0;
 const openedAgain = () => void (upSince && Date.now() - upSince > 3000 && openHome(isDev));
 app.on("activate", openedAgain);
@@ -4172,7 +4223,9 @@ app.whenReady().then(() => {
   createOverlay();
   followScreen(screen, () => overlay);
   upSince = Date.now();
-  if (overlay) startSync(overlay, homeWin); // class folders, classes and game plans follow you to any Mac you sign in on
+  // The student opened the app: it opens to Home. The Mac started it at login: it stays quiet until they come.
+  if (withEnv(prefs()).newHome && (!smokeOn() || process.env.MILO_HOME === "1") && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
+  if (overlay) startSync(overlay, homeWin); // class folders, classes, game plans, chats and homework follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)
   void refreshGoogleConfig().catch(() => false); // is Google sign-in available from Milo's server?

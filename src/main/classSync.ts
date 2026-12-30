@@ -3,6 +3,7 @@
 // Classes the student added that aren't in D2L are kept. Lab sections fold into their class.
 
 import type { Klass, Subject } from "./classes";
+import { MAX_CLASSES } from "./subjects";
 
 const CODE_SUBJECT: [RegExp, Subject][] = [
   [/^(STAT|STA|BIOS)$/, "stats"],
@@ -31,14 +32,14 @@ const stems = (s: string) =>
     .map((w) => w.slice(0, 5));
 const COMPATIBLE: Partial<Record<Subject, Subject[]>> = { math: ["stats"], stats: ["math"] };
 
-/** One-to-one match of Milo's classes to D2L courses, then the merged list (D2L first, max 8). */
+/** One-to-one match of Milo's classes to D2L courses, then the merged list (D2L first). */
 export function mergeD2l(
   existing: Klass[],
   courses: D2lCourse[],
   words: Record<Subject, RegExp>,
   colors: string[],
   newId: (i: number) => string
-): { classes: Klass[]; added: string[]; renamed: { from: string; to: string }[] } {
+): { classes: Klass[]; added: string[]; renamed: { from: string; to: string }[]; /** how many the school has, when that is more than are kept */ more?: number } {
   const real = courses.filter((c) => !/ Lab$/.test(c.short) && !/tutorial|orientation|training/i.test(c.name));
   const pairs: { e: number; c: number; score: number }[] = [];
   real.forEach((c, ci) => {
@@ -76,5 +77,5 @@ export function mergeD2l(
   });
   // the student's own extra classes stay, after the D2L ones
   existing.forEach((e, ei) => !usedE.has(ei) && out.push(e));
-  return { classes: out.slice(0, 8), added, renamed };
+  return { classes: out.slice(0, MAX_CLASSES), added, renamed, ...(real.length > MAX_CLASSES ? { more: real.length } : {}) };
 }

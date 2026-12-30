@@ -81,7 +81,7 @@ import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
 import MiloCard, { type CardAt } from "./MiloCard";
 import BlockIcon from "./blockmilo/BlockIcon";
-import { useBase } from "./home/base/useBase";
+import { useBaseSaid } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
 import { asksForRest, FROM_ELSEWHERE, talkBefore, talkThatFits } from "../main/limitWords";
@@ -574,6 +574,9 @@ export default function App() {
   // Lecture listener: in class, Milo records quietly and makes notes after.
   const inClassRef = useRef(false);
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
+  // With Aevos he is silent until they ask him something: what he starts by himself (good morning, a heads-up) is shown, never
+  // said. They may be in a library. No clock ends it: only they do, by typing, talking or pressing something of his.
+  const unasked = useRef(true);
   const fromHome = useRef(false);
   const newBaseRef = useRef(false);
   // Moving around in Aevos (aevosGo.ts): their classes there, the place he is on his way to, and his question about it
@@ -643,6 +646,7 @@ export default function App() {
   const [wrong, setWrong] = useState<{ exchange: WrongExchange | null; correction?: string; list?: boolean } | null>(null); // "Milo got this wrong"
   const [briefRun, setBriefRun] = useState(0); // bump to (re)load the portal
   const [signIn, setSignIn] = useState(false);
+  const [schoolPage, setSchoolPage] = useState(""); // the same page, asked for by Aevos in a student's first minutes
   // First run: Milo sets himself up with the student (name, account, classes, permissions, D2L).
   const [setup, setSetup] = useState(() => !setupDone());
   // The school's calendar feed (.ics): deadlines from ANY LMS, no AI, instant.
@@ -1064,7 +1068,7 @@ export default function App() {
       /* preload not ready */
     }
     // In class, or answering something typed in Home base: on screen only.
-    if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
+    if ((inClassRef.current && !opts.loud) || (newBaseRef.current && unasked.current) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
@@ -2235,7 +2239,8 @@ export default function App() {
       }
       if (!r.problems.length) return;
       setMood("thinking");
-      for (const p of r.problems.filter((x) => x.text).slice(0, 2)) await say(p.text);
+      // (with Aevos a permission is asked for when it is needed, with its reason: never read out at the start)
+      for (const p of r.problems.filter((x) => x.text && !(newBaseRef.current && ["screen", "hands", "mic"].includes(x.kind))).slice(0, 2)) await say(p.text);
       setBubble(null);
       if (r.problems.some((p) => p.kind === "d2l")) void fixD2l().then((ok) => ok && startBrief(false)); // Chrome first, then Milo's own sign-in
     }, 6000);
@@ -3552,7 +3557,7 @@ export default function App() {
   };
   /** Any assignment, three clear ways: Milo does it, Milo helps them do it, or Milo teaches it first.
    *  Buttons on screen, and they can just say it. They always turn it in themselves. */
-  const chooseHow = (item: { title: string; course: string; due: string }, spoken = true, test = onlyTeach(item)) => {
+  const chooseHow = (item: { title: string; course: string; due: string; kind?: string }, spoken = true, test = onlyTeach(item)) => {
     if (test) item = { ...item, kind: (item as { kind?: string }).kind ?? "quiz" } as typeof item; // (what D2L said goes along: its name alone may not, and "do it" asks first)
     setMood("happy");
     bb("assign_choose", { course: item.course });
@@ -4065,7 +4070,8 @@ export default function App() {
     const open = pa.every((a) => doneNow(a.item, now) === false); // D2L just said not turned in: "Heads up"
     setRadarView({ mode: "alert", rows: pa.map((a) => ({ item: a.item, why: a.why })), title: pa.length > 1 ? `${pa.length} things coming up` : open ? "Heads up" : ON_CALENDAR.replace(/:$/, "") });
     bb("radar_alert", { items: pa.map((a) => ({ title: a.item.title, why: a.why })) });
-    sfx.chime();
+    if (newBaseRef.current) unasked.current = true; // (nobody asked: shown, never said)
+    else sfx.chime();
     setMood("happy");
     say(alertLine(pa, now)).then(() => setBubble(null));
   };
@@ -4256,9 +4262,9 @@ export default function App() {
 
   // During setup Milo stands to the left of the card, so he can talk you through it.
   useEffect(() => {
-    if (!setup) return;
+    if (!setup || newBaseRef.current) return;
     const x = signIn ? 24 : Math.max(16, window.innerWidth / 2 - 260 - 150); // D2L window open on the right: step out of the way
-    const t = window.setTimeout(() => moveTo({ x, y: window.innerHeight / 2 - 30 }, "jump"), 400);
+    const t = window.setTimeout(() => newBaseRef.current || moveTo({ x, y: window.innerHeight / 2 - 30 }, "jump"), 400);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setup, signIn]);
@@ -4861,6 +4867,8 @@ export default function App() {
     ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 })),
   ];
   const startBrief = (spoken: boolean) => {
+    if (!spoken) unasked.current = true;
+    if (!portal && !spoken && newBaseRef.current) return; // (no school yet: Aevos offers it, quietly)
     if (!portal) {
       setBrief({ phase: "setup" });
       say(greeting()).then(() => setBubble(null));
@@ -5066,6 +5074,8 @@ export default function App() {
         if (!e.newValue) setRadar(withoutSource(radarRef.current, "feed"));
         return setFeed(e.newValue ?? "");
       }
+      if (e.key === "milo.name") return setNameState(e.newValue ?? "");
+      if (e.key === "milo.onboarded" && e.newValue === "1") return setSetup(false); // (they are home: from here on he may speak up about what is due)
       if (e.key !== "milo.portal") return;
       const p = e.newValue ?? "";
       setPortal(p);
@@ -5528,7 +5538,8 @@ export default function App() {
           bb("convo_rewrite", { why: r.why, from: said, to: r.text });
           // "start the second one" after the due list: start that exact item (Milo's how-do-you-want-it card)
           if (r.item && r.why !== "pronoun" && /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|do|work on|tackle|open|get started on)\b/i.test(said) && r.item.course != null) {
-            return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
+            // (what D2L says it is goes along: a quiz with a plain name is still a quiz)
+            return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "", ...(r.item.kind ? { kind: r.item.kind } : {}) }, spoken);
           }
         }
         routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
@@ -5685,6 +5696,7 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+    unasked.current = false; // (they asked for something: out loud again, as they like it)
     // "Want me to open it?" is answered by the very next line, or it is over
     const mayOpen = guideOpen.current && Date.now() - guideOpen.current.at < 60e3 ? guideOpen.current.place : null;
     guideOpen.current = null;
@@ -7091,7 +7103,7 @@ export default function App() {
     const t = window.setInterval(() => Date.now() < homeQuietUntil.current && (homeQuietUntil.current = Math.max(homeQuietUntil.current, Date.now() + 60e3)), 15e3);
     return () => window.clearInterval(t);
   }, [working, busy]);
-  const newBase = useBase();
+  const { on: newBase, known: lookKnown } = useBaseSaid();
   newBaseRef.current = !!newBase;
   const [homeSays, setHome] = useState<HomeWhere>(NOT_HOME);
   const homeNow = newBase ? homeSays : NOT_HOME;
@@ -7105,7 +7117,7 @@ export default function App() {
   useEffect(() => ears.current?.setDeaf(homeNow.rec), [homeNow.rec]); // (off with the new Home base: never stuck)
   const needed = screenNeeds(
     {
-      work: setup || !!lesson || sweepOn || working || !!offer || !!nudge || !!preflight || menu || chatOpen || !!picking || watching,
+      work: (setup && !newBase) || !!lesson || sweepOn || working || !!offer || !!nudge || !!preflight || menu || chatOpen || !!picking || watching,
       talk: !!bubble || speaking || !!pending || busy || earState === "hearing" || earState === "thinking" || !!answering,
     },
     homeNow
@@ -7135,6 +7147,12 @@ export default function App() {
     () =>
       window.milo.home.onAction((a) => {
         if ((a as { kind: string }).kind === "mic_off") return void ((micStopped.current = true), micLiveNow() && (closeTalk("home") ? (pendingRef.current && cancelPending(), setBubble(null)) : void micOff("home")));
+        if ((a as { kind: string }).kind === "school") {
+          // the first five minutes, in Aevos: the school's own sign-in page, here on the right. Home watches for "you're in"
+          const s = a as unknown as { on: boolean; url?: string };
+          return void setSchoolPage(s.on && /^https:\/\//.test(String(s.url)) ? String(s.url) : "");
+        }
+        if ((a as { kind: string }).kind === "come_out") return void ((a as unknown as { on: boolean }).on ? lessonRef.current || (setOffer(null), setChatOpen(false), setMenu(true)) : (setMenu(false), hover(false))); // (as with ⌘⇧M)
         if ((a as { kind: string }).kind === "ready") return void tellAevosRef.current(); // (Aevos is drawn and listening)
         if ((a as { kind: string }).kind === "went") {
           const t = aevosTrip.current;
@@ -7158,6 +7176,7 @@ export default function App() {
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         if ((a as { kind: string }).kind === "stop") return void ((homeQuietUntil.current = Date.now() + 120e3), (typedAsk.current = true), stopRun.current++, stopHereRef.current()); // (his Stop button there: never the word "stop", which a lock-in or a waiting email would take)
         homeQuietUntil.current = Date.now() + 120e3;
+        unasked.current = false;
         typedAsk.current = true; // clicked
         if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
@@ -8521,6 +8540,7 @@ export default function App() {
     const ctx = routeCtxRef.current() as Parameters<typeof localRoute>[1];
     const open = !!(ctx?.kitOpen || ctx?.researchOpen || ctx?.quizOpen || ctx?.toolOpen || ctx?.lockinOn || lessonRef.current);
     const loc = localRoute(text, ctx);
+    // (the early picture too, though it never leaves the Mac: the screen is looked at only when the student asked)
     // the do-mode locate call sends the screen to the cloud: only for a line surely the student's, never before they
     // OK a card that needs it (a go-ahead line could be anyone near the mic). Otherwise it runs when the card does.
     const lookOk = earlyLookOk({ trusted: turnTrusted.current, needsOk: !!pendingRef.current?.needsOk });
@@ -8529,7 +8549,7 @@ export default function App() {
       // the picture and the small locate call run; nothing shows until the card ends, and cancel throws both away.
       if (!lookOk) return void bb("look_early_held", {});
       void window.milo.lookPrepare?.(stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'))).catch(() => {});
-    } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
+    } else if (lookOk && likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
       const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
       const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: openAsk() }).kind;
@@ -8605,6 +8625,7 @@ export default function App() {
     return true;
   }
   const talk = useCallback(() => {
+    unasked.current = false;
     const e = ears.current!;
     typedAsk.current = micStopped.current = false;
     e.timeUp = false;
@@ -8919,7 +8940,13 @@ export default function App() {
 
   // (new Home base: the shortcut opens the same small card as a click on him)
   useEffect(() => window.milo.onSummon(() => (lesson ? undefined : newBase ? (setOffer(null), setChatOpen(false), setMenu(true)) : openChat())), [openChat, lesson, newBase]);
-  useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
+  useEffect(() => window.milo.onTeachScreen(() => ((unasked.current = false), look(mode, ""))), [look, mode]);
+  useEffect(() => {
+    // (a press on anything of his here is asking: a card's button, a lesson, his menu)
+    const on = (e: Event) => void ((e.target as Element | null)?.closest?.("button, [role=button], input, textarea, .milo-wrap") && (unasked.current = false));
+    window.addEventListener("pointerdown", on, true);
+    return () => window.removeEventListener("pointerdown", on, true);
+  }, []);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
 
   useEffect(() => {
@@ -9202,7 +9229,8 @@ export default function App() {
     }
     setNudge(n);
     bb("nudge", { id: n.id.split("-")[0] });
-    sfx.chime();
+    if (newBaseRef.current) unasked.current = true;
+    else sfx.chime();
     setMood("happy");
     say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
@@ -9458,6 +9486,7 @@ export default function App() {
         />
       )}
 
+      {schoolPage && !signIn && <SignInPanel url={schoolPage} style={{ right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 }} hover={hover} onDone={() => (setSchoolPage(""), hover(false), window.milo.home.echo("school_closed", null))} />}
       {quiz && (
         <QuizPanel
           ref={quizRef}
@@ -9657,7 +9686,7 @@ export default function App() {
         className="milo-wrap"
         data-home={drawnOnScreen(homeNow) ? undefined : ""}
         data-seat={seat ? "" : undefined}
-        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, ...(seat ? { left: cardSpot.x, top: cardSpot.y, translate: `${seat.x - cardSpot.x - MILO_W / 2}px 0`, transform: `translateY(${seat.y - cardSpot.y - MILO_H + 10}px)` } : {}), visibility: setup ? "hidden" : undefined }}
+        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, ...(seat ? { left: cardSpot.x, top: cardSpot.y, translate: `${seat.x - cardSpot.x - MILO_W / 2}px 0`, transform: `translateY(${seat.y - cardSpot.y - MILO_H + 10}px)` } : {}), visibility: setup && !newBase ? "hidden" : undefined }}
         onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
         onMouseLeave={() => !chatOpen && hover(false)}
         onClick={() => {
@@ -9910,7 +9939,7 @@ export default function App() {
           New Milo ready{updateReady !== "new" ? ` (v${updateReady})` : ""} · <b>Restart</b>
         </button>
       )}
-      {setup && (
+      {setup && lookKnown && !newBase && (
         <FirstRun
           name={name}
           setName={setNameState}

@@ -26,11 +26,11 @@ describe("the turn-in button on a class site is never Milo's", () => {
     ["Submit Quiz", "https://tcu.brightspace.com/d2l/lms/quizzing/user/attempt/quiz_start_frame_auto.d2l"],
     ["Turn in", "https://tcu.instructure.com/courses/1/assignments/2"],
     ["Finish attempt", "https://moodle.school.edu/mod/quiz/attempt.php"],
+    ["Submit", "https://forms.gle/abc"], // (Dec 30: a class form and a club form look the same, so both are the student's press)
     ["Save and Submit", "https://www.webassign.net/web/Student/Assignment-Responses/submit"],
   ])("held: %s", (label, url) => expect(turnsInGradedWork(label, url)).toBe(true));
   it.each([
     ["Next page", "https://tcu.brightspace.com/d2l/lms/quizzing/user/attempt/quiz_start_frame_auto.d2l"],
-    ["Submit", "https://forms.gle/abc"], // a club sign-up form: the normal ask-first rule, not this one
     ["Save", "https://tcu.brightspace.com/d2l/le/content/1/Home"],
   ])("not this rule: %s", (label, url) => expect(turnsInGradedWork(label, url)).toBe(false));
   it.each([

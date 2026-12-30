@@ -55,7 +55,8 @@ export default function WeekDays({ due, trouble, pending, now, classes, choice, 
       ) : null}
       {more && !n && <div className="bw-ahead">{ahead.map((a) => <Fragment key={a.label}><button aria-expanded={a.due ? early === a.label : undefined} onClick={a.due ? () => setEarly(early === a.label ? "" : a.label) : a.go}><span>{a.label}</span><em>{a.hint}</em></button>{a.due && early === a.label && <div className="bw-pick">{choice(a.due, () => setEarly(""))}</div>}</Fragment>)}</div>}
       {on && !later.includes(on) && <div className="bw-pick"><b>{on.title}</b>{choice(on, () => setPick(null))}</div>}
-      <section aria-label="The next seven days">
+      {/* (nothing could be read: the card above says why, and what to do. Once is enough) */}
+      {!(trouble && !n) && <section aria-label="The next seven days">
         <h2>{trouble && !n ? "I can't see your due dates" : !due ? "Checking what's due" : pending > 0 ? "What I've found so far" : n ? `${n} thing${n === 1 ? "" : "s"} due` : "Nothing due"}</h2>
         {trouble && <p className="bx-sub">{n ? `This may be out of date. ${trouble}` : trouble}</p>}
         {!(trouble && !n) && (
@@ -82,7 +83,7 @@ export default function WeekDays({ due, trouble, pending, now, classes, choice, 
             </div>
           </>
         )}
-      </section>
+      </section>}
       {classes.length > 0 && (
         <section className="bw-grades" aria-label="Grades">
           <h2>Grades{graded.length > 1 && <em>{(graded.reduce((a, b) => a + b, 0) / graded.length).toFixed(1)}% on average</em>}</h2>

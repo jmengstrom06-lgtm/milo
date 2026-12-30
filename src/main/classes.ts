@@ -6,8 +6,9 @@ import path from "node:path";
 import { callTool, persona, type ApiErr, type ApiOk } from "./brain";
 import { resolveClass } from "./classResolve";
 import { readSafe, writeSafe } from "./safeFile";
+import { COLORS, MAX_CLASSES, SUBJECT_WORDS, type Subject } from "./subjects";
+export { COLORS, SUBJECT_WORDS, type Subject };
 
-export type Subject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
 type Store = { classes: Klass[]; active: string | null; updated?: number };
 // sync: told when the class list changes (not when you just switch classes)
@@ -18,7 +19,6 @@ const savedListeners: (() => void)[] = [];
 export const onClassesSaved = (fn: () => void) => savedListeners.push(fn);
 
 export const SUBJECTS: Subject[] = ["math", "stats", "science", "english", "history", "language", "cs", "business", "arts", "other"];
-export const COLORS = ["#a78bfa", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#fb923c", "#60a5fa"];
 
 const file = () => path.join(app.getPath("userData"), "classes.json");
 export function loadClasses(): Store {
@@ -28,7 +28,7 @@ export function loadClasses(): Store {
 export function saveClasses(s: Store, fromSync?: number) {
   const before = loadClasses();
   const clean: Store = {
-    classes: s.classes.slice(0, 8).map((c, i) => ({
+    classes: s.classes.slice(0, MAX_CLASSES).map((c, i) => ({
       id: String(c.id || `c${Date.now().toString(36)}${i}`),
       name: String(c.name || "").slice(0, 80),
       code: String(c.code || "").slice(0, 24),
@@ -51,18 +51,6 @@ export function saveClasses(s: Store, fromSync?: number) {
   return clean;
 }
 
-export const SUBJECT_WORDS: Record<Subject, RegExp> = {
-  stats: /\b(stats?|statistics|probability|biostat)/i,
-  math: /\b(math|calc(ulus)?|algebra|trig|geometry|precalc|linear algebra|differential)/i,
-  science: /\b(bio(logy)?|chem(istry)?|physics|anatomy|science|geology|astronomy|neuro|lab)\b/i,
-  english: /\b(english|writing|comp(osition)?|lit(erature)?|essay|rhetoric|poetry)\b/i,
-  history: /\b(history|hist|government|gov|poli ?sci|political|civics|religion|theology|philosophy)\b/i,
-  language: /\b(spanish|french|german|italian|chinese|mandarin|japanese|latin|arabic|portuguese|language)\b/i,
-  cs: /\b(computer science|cs|coding|programming|python|java|software)\b/i,
-  business: /\b(business|econ(omics)?|accounting|finance|marketing|management|supply chain)\b/i,
-  arts: /\b(art|music|design|film|theat(er|re)|drawing)\b/i,
-  other: /$^/,
-};
 
 /** Topics that clearly belong to one subject ("quiz me on z-scores" is stats even with English open). */
 export const TOPIC_WORDS: Partial<Record<Subject, RegExp>> = {
