@@ -75,6 +75,12 @@ function restoreReqs(p: Para, offset: number, runs: { from: number; to: number; 
   return out;
 }
 
+/** What's next to a blank line on one side: the nearest text (null = the paper ends there), `n` lines away. */
+type Beside = { text: string | null; n: number };
+/** Which blank line: what's above and below it when the change was made (first), then what would be there with some
+ *  of the earlier changes turned off. `at` is its number then, used only to choose between equally good matches. */
+type BlankSpot = { up: Beside[]; down: Beside[]; at: number };
+
 /** A change Milo made, in the shape the cards already show (find → replace, why), plus what undo needs. */
 export type Change = {
   op: "replace" | "insert" | "delete" | "style" | "format";
@@ -82,7 +88,8 @@ export type Change = {
   replace: string; // text after ("" for a delete)
   why: string;
   kind?: string;
-  anchor?: string; // insert/delete: the paragraph it sits after ("" = top of the doc)
+  anchor?: string; // insert/delete: the paragraph it sits after ("" = top of the doc, unless `blank` is set)
+  blank?: BlankSpot; // insert/delete: it sits after a blank line, known by the text around it
   styles?: Style[]; // insert/delete: each paragraph's style
   style?: Style; // style change: new
   oldStyle?: Style; // style change: old
@@ -197,6 +204,39 @@ export function findRun(ps: Para[], texts: string[]): Para[] | null {
   for (let i = 0; i + want.length <= ps.length; i++) if (want.every((w, k) => norm(ps[i + k].text) === w)) return ps.slice(i, i + want.length);
   return null;
 }
+/** The nearest text above (-1) or below (1) paragraph i. (pure) */
+function beside(ps: Para[], i: number, dir: -1 | 1): Beside {
+  let k = i + dir;
+  while (ps[k] && !norm(ps[k].text)) k += dir;
+  return { text: ps[k]?.text ?? null, n: Math.abs(k - i) };
+}
+/** The blank line a change sits after: text on both sides matching beats one side; no text matching = not found. (pure) */
+function findBlank(ps: Para[], b: BlankSpot): Para | null {
+  const noText = b.up[0].text === null && b.down[0].text === null; // the paper was only blank lines then
+  let best: { p: Para; score: number; off: number } | null = null;
+  for (const [i, p] of ps.entries()) {
+    if (norm(p.text)) continue;
+    let score = 0;
+    let sure = noText;
+    for (const [want, got] of [[b.up, beside(ps, i, -1)], [b.down, beside(ps, i, 1)]] as const) {
+      const k = want.findIndex((w) => w.n === got.n && (w.text === null || got.text === null ? w.text === got.text : norm(w.text) === norm(got.text)));
+      if (k < 0) continue;
+      score += k === 0 ? 3 : 2;
+      if (got.text !== null) sure = true;
+    }
+    const off = Math.abs(i + 1 - b.at);
+    if (score && sure && (!best || score > best.score || (score === best.score && off < best.off))) best = { p, score, off };
+  }
+  return best?.p ?? null;
+}
+/** Where a stored change goes: the paragraph it sits after, null = the top of the doc, undefined = that spot is gone. (pure) */
+function spotOf(ps: Para[], c: Change): Para | null | undefined {
+  if (c.blank) return findBlank(ps, c.blank) ?? undefined;
+  if (!c.anchor) return null;
+  return findPara(ps, c.anchor) ?? (c.anchorIndex ? ps[c.anchorIndex - 1] : undefined);
+}
+/** A move is stored as two changes in a row: take out, then put in. (pure) */
+const isMove = (out?: Change, put?: Change) => out?.op === "delete" && put?.op === "insert" && out.kind === "move" && put.kind === "move" && out.group === put.group;
 
 const styleReq = (start: number, end: number, style: Style) => ({ updateParagraphStyle: { range: { startIndex: start, endIndex: end }, paragraphStyle: { namedStyleType: style }, fields: "namedStyleType" } });
 
@@ -290,10 +330,12 @@ function within(p: Para, find: string): { from: number; to: number } | null {
 export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) => void, opts?: { groupBase?: number }) {
   let cur = new Map<number, string | null>(); // the doc's paragraphs as planned, by number: their text now (null = deleted)
   let occ = new Map<number, number>();
+  let orig: string[] = []; // the paragraphs as planned, never updated
   let ready: Promise<void> | null = null;
   const init = () =>
     (ready ??= (async () => {
       const start = paragraphs((await io.read()).content);
+      orig = start.map((p) => p.text);
       cur = new Map<number, string | null>(start.map((p) => [p.n, p.text]));
       occ = new Map<number, number>(start.map((p) => [p.n, start.filter((q) => q.n < p.n && norm(q.text) === norm(p.text)).length]));
     })());
@@ -322,6 +364,28 @@ export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) =>
       if (p) return { para: p, text: p.text };
     }
     return { para: null, text: "" };
+  };
+
+  /** How to find blank line p again (undefined when p isn't one: its text is enough). */
+  const blankSpot = (ps: Para[], p?: Para | null): BlankSpot | undefined => {
+    if (!p || p.text) return undefined;
+    const i = ps.indexOf(p);
+    const num = orig.findIndex((t, k) => !t && cur.get(k + 1) === "" && locateOrig(ps, k + 1) === p);
+    const side = (dir: -1 | 1): Beside[] => {
+      const out = [beside(ps, i, dir)];
+      if (num < 0) return out;
+      // the planned text on this side, past each paragraph taken out since, up to one that's still there
+      for (let k = num + dir, n = 1; ; k += dir) {
+        const text = orig[k] ?? null;
+        if (text !== null && !norm(text)) {
+          n++;
+          continue;
+        }
+        if (!out.some((x) => x.text === text && x.n === n)) out.push({ text, n });
+        if (text === null || cur.get(k + 1) !== null) return out;
+      }
+    };
+    return { up: side(-1), down: side(1), at: i + 1 };
   };
 
   /** Apply one action (they can arrive one at a time while the AI is still writing the rest). */
@@ -364,7 +428,7 @@ export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) =>
           const styles = items.map((x) => asStyle(x.style));
           await io.batch(insertRequests(ps, a?.para ?? null, texts, styles, items));
           tail.set(op.after ?? ps.length, texts[texts.length - 1]);
-          changes.push({ op: "insert", find: "", replace: texts.join("\n"), why, kind: "add", anchor: a?.text ?? "", styles, fmts: items.map((x) => ({ align: x.align, bold: x.bold, italic: x.italic, underline: x.underline, hanging: x.hanging, list: x.list })), anchorIndex: a?.para ? ps.indexOf(a.para) + 1 : 0, group: gid(i) });
+          changes.push({ op: "insert", find: "", replace: texts.join("\n"), why, kind: "add", anchor: a?.text ?? "", blank: blankSpot(ps, a?.para), styles, fmts: items.map((x) => ({ align: x.align, bold: x.bold, italic: x.italic, underline: x.underline, hanging: x.hanging, list: x.list })), anchorIndex: a?.para ? ps.indexOf(a.para) + 1 : 0, group: gid(i) });
         } else if (op.op === "delete") {
           const p = locateOrig(ps, op.para);
           if (!p) {
@@ -374,7 +438,7 @@ export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) =>
           const idx = ps.indexOf(p);
           await io.batch(deleteRequests(ps, [p]));
           cur.set(op.para!, null);
-          changes.push({ op: "delete", find: p.text, replace: "", why, kind: "cut", anchor: ps[idx - 1]?.text ?? "", styles: [p.style], oldRuns: runsIn(p, 0, p.text.length), oldProps: pick(p.props, PARA_FIELDS), oldList: p.bullet });
+          changes.push({ op: "delete", find: p.text, replace: "", why, kind: "cut", anchor: ps[idx - 1]?.text ?? "", blank: p.text ? blankSpot(ps.filter((q) => q !== p), ps[idx - 1]) : undefined, styles: [p.style], oldRuns: runsIn(p, 0, p.text.length), oldProps: pick(p.props, PARA_FIELDS), oldList: p.bullet });
         } else if (op.op === "move") {
           const p = locateOrig(ps, op.para);
           if (!p || op.after === op.para) {
@@ -386,8 +450,8 @@ export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) =>
           const keepProps = pick(p.props, PARA_FIELDS);
           const keepList = p.bullet;
           await io.batch(deleteRequests(ps, [p]));
-          changes.push({ op: "delete", find: p.text, replace: "", why, kind: "move", anchor: ps[idx - 1]?.text ?? "", styles: [p.style], oldRuns: keepRuns, oldProps: keepProps, oldList: keepList });
           cur.set(op.para!, null);
+          changes.push({ op: "delete", find: p.text, replace: "", why, kind: "move", anchor: ps[idx - 1]?.text ?? "", blank: blankSpot(ps.filter((q) => q !== p), ps[idx - 1]), styles: [p.style], oldRuns: keepRuns, oldProps: keepProps, oldList: keepList });
           const ps2 = paragraphs((await io.read()).content);
           const a = anchorFor(ps2, op.after ?? 0);
           await io.batch(insertRequests(ps2, a?.para ?? null, [p.text], [p.style]));
@@ -396,7 +460,7 @@ export function opApplier(io: DocIO, live?: (c: Change, i: number, n: number) =>
             const at = a?.para ? ps3.findIndex((q) => q.start >= (a.para as Para).end - 1 && norm(q.text) === norm(p.text)) : ps3.findIndex((q) => norm(q.text) === norm(p.text));
             if (at >= 0) await io.batch(restoreReqs(ps3[at], 0, keepRuns, keepProps, keepList));
           }
-          changes.push({ op: "insert", find: "", replace: p.text, why, kind: "move", anchor: a?.text ?? "", styles: [p.style], oldRuns: keepRuns, oldProps: keepProps, oldList: keepList, anchorIndex: a?.para ? ps2.indexOf(a.para) + 1 : 0 });
+          changes.push({ op: "insert", find: "", replace: p.text, why, kind: "move", anchor: a?.text ?? "", blank: blankSpot(ps2, a?.para), styles: [p.style], oldRuns: keepRuns, oldProps: keepProps, oldList: keepList, anchorIndex: a?.para ? ps2.indexOf(a.para) + 1 : 0 });
           tail.set(op.after ?? 0, p.text);
         } else if (op.op === "format") {
           const d = fmtToDocs(op.format ?? {});
@@ -495,8 +559,18 @@ export async function applyPlan(io: DocIO, plan: Plan, live?: (c: Change, i: num
 export async function undoChanges(io: DocIO, changes: Change[]): Promise<{ undone: number; missed: number }> {
   let undone = 0;
   let missed = 0;
-  for (const c of [...changes].reverse()) {
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const c = changes[i];
     const ps = paragraphs((await io.read()).content);
+    // a move goes back whole or not at all
+    if (isMove(changes[i - 1], c)) {
+      const run = findRun(ps, c.replace.split("\n"));
+      if (!run || spotOf(ps.filter((p) => !run.includes(p)), changes[i - 1]) === undefined) {
+        missed += 2;
+        i--;
+        continue;
+      }
+    }
     const op = c.op ?? "replace";
     let ok = false;
     if (op === "replace") {
@@ -519,8 +593,8 @@ export async function undoChanges(io: DocIO, changes: Change[]): Promise<{ undon
         ok = true;
       }
     } else if (op === "delete") {
-      const after = c.anchor ? findPara(ps, c.anchor) : null;
-      if (!c.anchor || after) {
+      const after = spotOf(ps, c);
+      if (after !== undefined) {
         await io.batch(insertRequests(ps, after, c.find.split("\n"), c.styles ?? []));
         if (c.oldRuns || c.oldProps) {
           const ps2 = paragraphs((await io.read()).content);
@@ -568,8 +642,17 @@ export async function undoChanges(io: DocIO, changes: Change[]): Promise<{ undon
 export async function redoChanges(io: DocIO, changes: Change[]): Promise<{ done: Change[]; missed: Change[] }> {
   const done: Change[] = [];
   const missed: Change[] = [];
-  for (const c of changes) {
+  for (let i = 0; i < changes.length; i++) {
+    const c = changes[i];
     const ps = paragraphs((await io.read()).content);
+    // a move happens whole or not at all
+    if (isMove(c, changes[i + 1])) {
+      const p = findPara(ps, c.find);
+      if (!p || spotOf(ps.filter((q) => q !== p), changes[i + 1]) === undefined) {
+        missed.push(c, changes[++i]);
+        continue;
+      }
+    }
     let ok = false;
     if (c.op === "replace") {
       const hits = ps.map((p) => ({ p, loc: within(p, c.find) })).filter((h) => h.loc);
@@ -580,13 +663,12 @@ export async function redoChanges(io: DocIO, changes: Change[]): Promise<{ done:
         ok = true;
       }
     } else if (c.op === "insert") {
-      let after: Para | null = null;
-      if (c.anchor) after = findPara(ps, c.anchor) ?? (c.anchorIndex && ps[c.anchorIndex - 1] ? ps[c.anchorIndex - 1] : null);
-      if (!c.anchor || after) {
+      const after = spotOf(ps, c);
+      if (after !== undefined) {
         await io.batch(insertRequests(ps, after, c.replace.split("\n"), c.styles ?? [], c.fmts ?? []));
         if (c.oldRuns || c.oldProps) {
           const ps2 = paragraphs((await io.read()).content);
-          const back = after ? ps2.find((q) => q.start === after!.end) : ps2[0];
+          const back = after ? ps2.find((q) => q.start === after.end) : ps2[0];
           if (back) await io.batch(restoreReqs(back, 0, c.oldRuns ?? [], c.oldProps, c.oldList ?? null));
         }
         ok = true;
