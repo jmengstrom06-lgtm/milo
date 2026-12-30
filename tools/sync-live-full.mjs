@@ -16,7 +16,7 @@ const rows = (who, q) => go(`/rest/v1/sync_items?${q}`, who.t, undefined, { meth
 const put = (who, l) => go("/rest/v1/sync_items?on_conflict=user_id,kind,item_id&select=item_id,rev", who.t, l, { headers: { Prefer: "resolution=ignore-duplicates,return=representation" } });
 const patch = (who, q, body) => go(`/rest/v1/sync_items?${q}&select=item_id,rev`, who.t, body, { method: "PATCH", headers: { Prefer: "return=representation" } });
 const file = (who, name, type, bytes, headers = {}) => raw(`/storage/v1/object/chat-files/${name}`, who.t, { type, body: bytes, headers: { "cache-control": "no-store", ...headers } }); // (as the app does)
-const down = (who, name) => raw(`/storage/v1/object/authenticated/chat-files/${name}`, who.t, { method: "GET" });
+const down = (who, name, q = "") => raw(`/storage/v1/object/authenticated/chat-files/${name}${q}`, who.t, { method: "GET" });
 const drop = (who, l) => go("/storage/v1/object/chat-files", who.t, { prefixes: l }, { method: "DELETE" });
 
 const a = await guest(), b = await guest(), f = randomUUID();
@@ -60,7 +60,11 @@ r = await patch(a, "kind=eq.chat&item_id=eq.c1", { deleted: true, data: null });
 r = await rpc(a, "chat_files_spare"); check("the server names its file as not used any more", Array.isArray(r.d) && r.d.includes(f), r.d);
 r = await drop(a, [`${at}/original`, `${at}/kept.json`]); check("the app deletes it", r.s === 200 && r.d?.length === 2, r.d);
 r = await rpc(a, "chat_file_gone", { p_ids: [f] }); check("and nothing of it is left", Array.isArray(r.d) && r.d.includes(f), r.d);
-r = await down(a, `${at}/original`); check("the file is really gone", r.s >= 400, r.s);
+r = await down(a, `${at}/original`, `?at=${Date.now()}`); check("the file is really gone", r.s >= 400, r.s);
+// Supabase's own network may still have a copy for a moment, for the student who had just opened it and nobody else.
+const from = Date.now(); for (r = await down(a, `${at}/original`); r.s === 200 && Date.now() - from < 90_000; r = await down(a, `${at}/original`)) await new Promise((ok) => setTimeout(ok, 5000));
+check("and any copy on the way is gone within 90 seconds", r.s >= 400, r.s); console.log(`(it took ${Math.round((Date.now() - from) / 1000)} s)`);
+r = await down(b, `${at}/original`); check("another student never got that copy", r.s >= 400, r.s);
 r = await patch(a, "kind=eq.chat&item_id=eq.c1", { deleted: false, data: chat("back?") }); check("a deleted chat never comes back", (r.d?.length ?? 0) === 0, r.d);
 console.log(bad ? `FULL FAILED ${bad}` : "FULL OK");
 process.exit(bad ? 1 : 0);
