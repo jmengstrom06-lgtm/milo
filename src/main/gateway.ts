@@ -159,8 +159,9 @@ function kept(body: ReadableStream<Uint8Array>, stop: AbortController, ms: numbe
   });
 }
 
-/** How long a call waits at most for his other calls to end. */
-export const BUSY_MS = 120_000;
+/** How long a call waits at most for his other calls to end: two minutes, and a whole answer as long as it may take itself (the
+ *  third wave of a paper's parts waits for two others). (pure) */
+export const busyMs = (body: Body): number => (body.stream ? 120_000 : Math.max(120_000, answerMs(body)));
 /** The server says "busy": how long to wait before asking again. 0: it said something else. */
 async function busyFor(res: Response): Promise<number> {
   if (res.status !== 429 || !res.headers.has("retry-after")) return 0;
@@ -197,7 +198,7 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
       throw e;
     }
     // his other calls are still running and hold what is left this month: this one waits for them, then runs as it is
-    const wait = Date.now() - from < BUSY_MS ? await busyFor(res) : 0;
+    const wait = Date.now() - from < busyMs(full) ? await busyFor(res) : 0;
     if (!wait) break;
     clearTimeout(limit);
     bb("gateway", "waits_its_turn", { ms: wait });

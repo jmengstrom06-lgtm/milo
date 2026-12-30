@@ -134,14 +134,22 @@ describe("a month_limit", () => {
     await vi.advanceTimersByTimeAsync(1000);
     stop.abort();
     expect(await s).toBe("Stopped.");
-    const late = ask(m); // never free: it is said after two minutes
-    await vi.advanceTimersByTimeAsync(130_000);
+    const late = ask(m); // never free: it is said after its own time
+    await vi.advanceTimersByTimeAsync(150_000);
     expect(await m.limitText(await late)).toMatch(/Give me a second/);
     // the AI service's own "too many requests" is not this
     h.sent = [];
     h.reply = () => new Response('{"error":{"type":"rate_limit_error"}}', { status: 429, headers: { "retry-after": "3" } });
     expect((await ask(m)).status).toBe(429);
     expect(h.sent).toHaveLength(1);
+  });
+  it("a paper's part waits as long as it may take itself, so a third wave still runs", async () => {
+    const m = await load();
+    const from = Date.now();
+    h.reply = () => (Date.now() - from < 400_000 ? new Response('{"error":"busy"}', { status: 429, headers: { "retry-after": "10" } }) : new Response('{"content":[]}'));
+    const r = m.anthropic({ max_tokens: 12_000, messages: [{ role: "user", content: "part 9" }] });
+    await vi.advanceTimersByTimeAsync(420_000);
+    expect((await r).status).toBe(200);
   });
   it("a PDF the server couldn't read, or too much at once: said in its words", async () => {
     const m = await load();

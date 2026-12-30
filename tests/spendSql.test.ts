@@ -120,7 +120,7 @@ describe.runIf(!!pgBin())("the monthly limit, in the database", () => {
       expect(all.filter((r) => r.state === "busy")).toHaveLength(20);
       await Promise.all(all.filter((r) => r.id).map((r) => settle(r.id, 100_000)));
       expect(await pg.pool()).toMatchObject({ spent: 1_000_000 });
-      expect(await as(ids[29], 1)).toMatchObject({ state: "month_limit", why: "guest", percent: 0 });
+      expect(await as(ids[29], 1)).toMatchObject({ state: "month_limit", why: "guest" });
       expect((await hold("a", 100_000)).state).toBe("ok");
       // deleted and made again: the pool remembers, also for a call that was still running
       await pg.sql("update public.spend_pools set limit_micros = 2000000");
@@ -155,12 +155,26 @@ describe.runIf(!!pgBin())("the monthly limit, in the database", () => {
       expect(await pg.pool()).toMatchObject({ spent: 350_000 });
       expect((await pg.month("a"))[0].spent).toBe(550_000);
     });
+    it("speech that was never settled goes to the pool too, and leaves their own month alone", async () => {
+      await pg.guest("a");
+      await pg.rpc("spend_hold", { p_user: id("a"), p_feature: "tts", p_model: "tts", p_held: 9000, p_small_model: null, p_small_held: null, p_most_open: 24, p_kind: "tts_chars", p_amount: 225 });
+      expect(await pg.month("a")).toMatchObject([{ spent: 0, held: 0 }]);
+      await pg.sql("update public.spend_calls set at = now() - interval '16 minutes'");
+      await pg.rpc("spend_state", { p_user: id("a") });
+      expect(await pg.month("a")).toMatchObject([{ spent: 0, held: 0 }]);
+      expect(await pg.pool()).toMatchObject({ spent: 9000 });
+    });
     it("have a guest's day for voice", async () => {
       await pg.guest("a");
       const say = (n: string, k: string, v: number) => pg.rpc("bump_usage", { p_user: id(n), p_kind: k, p_amount: v });
       expect([await say("a", "tts_chars", 8000), await say("a", "tts_chars", 1), await say("b", "tts_chars", 40_000)]).toEqual([true, false, true]);
       expect([await say("a", "deepgram_token", 24), await say("a", "deepgram_token", 1), await say("a", "stt", 201)]).toEqual([true, false, false]);
     });
+  });
+
+  it("listening passes: 100 a day", async () => {
+    const pass = (n: number) => pg.rpc("bump_usage", { p_user: id("a"), p_kind: "deepgram_token", p_amount: n });
+    expect([await pass(100), await pass(1)]).toEqual([true, false]);
   });
 
   it("a new month starts empty, and a call from the old one stays in the old one", async () => {

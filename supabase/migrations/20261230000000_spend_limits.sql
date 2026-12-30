@@ -7,7 +7,8 @@
 -- back for (a crash) is charged that after 15 minutes.
 --
 -- Guests (every first launch is one, with no email) have a small month of their own, and all of them together share one pool: a
--- new guest account is free to make, so their own limit alone would stop nobody. This is read from auth.users here, never from the app.
+-- new guest account is free to make, so their own limit alone would stop nobody. A guest's speech counts in the pool and in
+-- their day, not in their own month: it would leave too little to think with. This is read from auth.users here, never from the app.
 --
 -- Order: run this BEFORE deploying the milo function that uses it (that function refuses every AI call without it).
 -- To undo: first deploy the old milo function again, then:
@@ -21,6 +22,7 @@
 --   drop function public.spend_call_gone();
 --   run "create or replace function public.bump_usage" from 20261130000100_policies_functions.sql again; drop function public.is_guest(uuid);
 --   delete from public.plan_limits where plan = 'guest';
+--   update public.plan_limits set daily_limit = 300 where plan = 'beta' and kind = 'deepgram_token';
 --   (Leave the revokes: students never needed those.)
 
 create table public.spend_limits (
@@ -65,6 +67,7 @@ create table public.spend_calls (
   feature text not null,
   model text not null,
   pool boolean not null default false, -- made as a guest: it counts in the guests' pool too
+  own boolean not null default true, -- counts in the student's own month (a guest's speech does not)
   held_micros bigint not null check (held_micros >= 0),
   running_micros bigint check (running_micros >= 0), -- what it can have cost so far
   cost_micros bigint check (cost_micros >= 0),
@@ -95,6 +98,8 @@ $$;
 -- while a class is recorded), and stt is only the way back when that fails.
 insert into public.plan_limits (plan, kind, daily_limit) values ('guest', 'claude', 400), ('guest', 'deepgram_token', 24), ('guest', 'stt', 200), ('guest', 'tts_chars', 8000)
   on conflict (plan, kind) do update set daily_limit = excluded.daily_limit;
+-- A pass is kept for its 10 minutes: 10 hours of talking (60) and 4 hours of class (27) in one day stay under this.
+update public.plan_limits set daily_limit = 100 where plan = 'beta' and kind = 'deepgram_token';
 create or replace function public.bump_usage(p_user uuid, p_kind text, p_amount bigint)
  returns boolean
  language plpgsql
@@ -144,8 +149,8 @@ begin
   with old as (
     update public.spend_calls set status = 'expired', cost_micros = least(held_micros, coalesce(running_micros, held_micros))
     where user_id = p_user and status = 'held' and at < now() - interval '15 minutes'
-    returning month, held_micros, cost_micros, pool
-  ), sums as (select month, sum(held_micros)::bigint as h, sum(cost_micros)::bigint as c, coalesce(sum(cost_micros) filter (where pool), 0)::bigint as p from old group by month),
+    returning month, held_micros, cost_micros, pool, own
+  ), sums as (select month, coalesce(sum(held_micros) filter (where own), 0)::bigint as h, coalesce(sum(cost_micros) filter (where own), 0)::bigint as c, coalesce(sum(cost_micros) filter (where pool), 0)::bigint as p from old group by month),
   pools as (update public.spend_pools g set spent_micros = g.spent_micros + s.p from sums s where g.month = s.month and s.p > 0)
   update public.spend_months m set held_micros = greatest(0, m.held_micros - s.h), spent_micros = m.spent_micros + s.c
   from sums s where m.user_id = p_user and m.month = s.month;
@@ -162,7 +167,7 @@ create function public.spend_hold(p_user uuid, p_feature text, p_model text, p_h
 language plpgsql security definer set search_path to '' as $$
 declare
   mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
-  look jsonb; lim bigint; spent bigint; held bigint; new_id uuid; guest boolean;
+  look jsonb; lim bigint; spent bigint; held bigint; new_id uuid; guest boolean; own boolean;
   pool_left bigint; pool_held bigint := 0;
   use_model text := p_model; use_held bigint := p_held;
 begin
@@ -173,6 +178,8 @@ begin
   look := public.spend_look(p_user, mon);
   if look is null then raise exception 'no_limit_for_user'; end if;
   lim := (look ->> 'limit')::bigint; spent := (look ->> 'spent')::bigint; held := (look ->> 'held')::bigint; guest := (look ->> 'guest')::boolean;
+  own := not (guest and p_feature in ('tts', 'stt'));
+  if not own then lim := 9000000000000; spent := 0; held := 0; end if; -- (only the pool and the day stop it)
   if guest then
     insert into public.spend_pools (month) values (mon) on conflict do nothing;
     select g.limit_micros - g.spent_micros into pool_left from public.spend_pools g where g.month = mon for update;
@@ -191,8 +198,8 @@ begin
     return look || jsonb_build_object('state', 'busy');
   end if;
   if not public.bump_usage(p_user, p_kind, p_amount) then return look || jsonb_build_object('state', 'day_limit'); end if;
-  update public.spend_months set held_micros = held_micros + use_held where user_id = p_user and month = mon;
-  insert into public.spend_calls (user_id, month, feature, model, pool, held_micros) values (p_user, mon, p_feature, use_model, guest, use_held) returning id into new_id;
+  if own then update public.spend_months set held_micros = held_micros + use_held where user_id = p_user and month = mon; end if;
+  insert into public.spend_calls (user_id, month, feature, model, pool, own, held_micros) values (p_user, mon, p_feature, use_model, guest, own, use_held) returning id into new_id;
   return look || jsonb_build_object('state', 'ok', 'id', new_id, 'model', use_model);
 end $$;
 
@@ -216,10 +223,10 @@ begin
   select * into c from public.spend_calls where id = p_id for update;
   if c.id is null or c.status not in ('held', 'expired') then return false; end if;
   add := p_cost - case when c.status = 'expired' then c.cost_micros else 0 end;
-  update public.spend_months set
+  if c.own then update public.spend_months set
     held_micros = case when c.status = 'held' then greatest(0, held_micros - c.held_micros) else held_micros end,
     spent_micros = greatest(0, spent_micros + add)
-  where user_id = who and month = mon;
+  where user_id = who and month = mon; end if;
   if c.pool then update public.spend_pools set spent_micros = greatest(0, spent_micros + add) where month = mon; end if;
   update public.spend_calls set status = p_status, cost_micros = p_cost, in_tokens = p_in, out_tokens = p_out, read_tokens = p_read, write_tokens = p_write, searches = p_searches where id = p_id;
   return true;

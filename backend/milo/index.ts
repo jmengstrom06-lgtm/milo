@@ -63,9 +63,9 @@ async function counted(body: Body, ms: number): Promise<number | null> {
 /** A refusal for this month. An app from before the monthly limit knows only "limit", and then says our words; any other word
  *  there made it say "give me a second". The new one says who it is. */
 const noMonth = (req: Request, m: Month) => withMonth(json(429, { error: req.headers.has(MONTH_HEADER) ? "month_limit" : "limit", why: "month_limit", text: monthText(m), resets: m.resets }), m);
-const busy = (m: Month | null) => {
+const busy = (m: Month | null, seconds = 3) => {
   const res = withMonth(json(429, { error: "busy", text: "I'm doing a lot at once. Give me a second." }), m);
-  res.headers.set("retry-after", "3");
+  res.headers.set("retry-after", String(seconds));
   return res;
 };
 type Ask = { feature: string; model: string; most: number; small?: string | null; smallMost?: number | null; kind: string; amount: number };
@@ -134,7 +134,7 @@ async function claude(req: Request, uid: string) {
     // Counted while it is read: the length it says it has may be missing on its way here, and a small one must never wait for that.
     let full = false;
     const raw = await readBody(req.body, () => (full = bigOpen >= MOST.bigAtOnce) ? false : (bigOpen++, (mine = true)));
-    if (raw === null) return full ? busy(null) : tooBig();
+    if (raw === null) return full ? busy(null, 10) : tooBig();
     return await claudeBody(req, uid, raw, sent);
   } finally {
     sent();

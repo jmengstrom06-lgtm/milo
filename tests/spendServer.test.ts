@@ -276,6 +276,20 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect(voice).toEqual([]);
   });
 
+  it("a guest's speech is paid by the guests' pool, not by their half dollar, and stops at their day", async () => {
+    await pg.guest("a");
+    await spend(500_000);
+    const say = (n: number) => post({ text: "a".repeat(n) }, { route: "tts" });
+    expect((await say(2000)).status).toBe(200);
+    expect((await post(wav(10), { route: "stt" })).status).toBe(200);
+    expect(await settled()).toMatchObject([{ spent: 500_000, held: 0 }]);
+    expect(await pg.pool()).toMatchObject({ spent: 81_200 });
+    await pg.sql("update public.usage set amount = 7000 where kind = 'tts_chars'");
+    expect((await say(2000)).status).toBe(403);
+    await pg.sql("update public.usage set amount = 0; update public.spend_pools set limit_micros = 81200");
+    expect((await say(1)).status).toBe(403);
+  });
+
   it("two big requests at once, not three; the place is free again after", async () => {
     let go = () => {};
     const open = new Promise<void>((ok) => (go = ok));
@@ -284,7 +298,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     const two = [post(big), post(big)];
     while (sent.length < 2) await tick();
     const third = await post(big);
-    expect([third.status, third.headers.get("retry-after"), (await third.json()).error]).toEqual([429, "3", "busy"]);
+    expect([third.status, third.headers.get("retry-after"), (await third.json()).error]).toEqual([429, "10", "busy"]);
     expect((await Promise.race([post(ask()), tick(300)]))).toBeUndefined(); // (a small one is taken: it waits for the AI only)
     expect(sent).toHaveLength(3);
     go();
