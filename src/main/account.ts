@@ -446,6 +446,8 @@ export async function googleBackend(route: "config" | "token" | "refresh", body?
 
 /** The server said there is no room for more of the student's things. Until they delete something, or the next start. */
 let full = false;
+/** Only his own word for it: a proxy or a school's network can say 413 to anything. */
+const noteFull = (status: number, data: unknown) => { if (status === 413 && (data as { message?: unknown } | null)?.message === "full") full = true; };
 export const accountFull = () => full;
 export const roomAgain = () => void (full = false);
 /** Read/write the student's own rows (row-level security keeps it to them). */
@@ -464,7 +466,7 @@ export async function rest(pathAndQuery: string, init: { method?: string; body?:
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!res.ok) {
-    if (res.status === 413) full = true;
+    if (res.status === 413) noteFull(413, await res.json().catch(() => null));
     bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
     return null;
   }
@@ -508,7 +510,7 @@ export async function restAs(pathAndQuery: string, init: { method?: string; body
     } catch {
       /* not JSON (a proxy's page): the status says enough */
     }
-    if (res.status === 413) full = true;
+    noteFull(res.status, data);
     if (!res.ok) bb("account", "rest_error", { path: pathAndQuery.split("?")[0], status: res.status });
     return { status: res.status, data };
   } catch {

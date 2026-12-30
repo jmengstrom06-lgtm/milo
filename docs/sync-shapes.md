@@ -84,11 +84,13 @@ then `data` only for the rows whose `rev` is new. A 400 means the server isn't u
 ```json
 { "v": 1, "id": "w1x...", "title": "Problem set 4", "course": "Physics", "classId": null,
   "said": "what the student asked for", "at": 1798600000000, "updated": 1798600000000, "solved": true,
-  "lines": [{ "label": "Problem 1", "answer": "4 N", "filled": true, "check": true }] }
+  "lines": [{ "label": "Problem 1", "answer": "4 N", "filled": true, "check": true, "at": 1798600000000 }] }
 ```
 
-Same reading, writing (`rev`) and deleting as a chat. Joining two copies: the one with the later `updated` counts, plus the lines
-only the other has, put before them. 200 lines at most. `at`: the earlier. `check`: the student should look at this one.
+Same reading, writing (`rev`) and deleting as a chat. A line's `at`: when it was answered (none: the homework's `updated`).
+Joining two copies: title and the rest from the one with the later `updated`; for each question the line with the later `at`. A line only
+one copy has stays, unless both had it at the last sync, the other copy was changed since, and the line wasn't: then it was taken out there.
+Shared lines keep the newer copy's order; what only one has goes between them, by question number. 200 lines at most. `at`: the earlier. `check`: the student should look at this one.
 
 ## "Forget everything": `kind = 'chat'`, `item_id = '~forgot'`
 

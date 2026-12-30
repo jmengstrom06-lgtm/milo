@@ -8,7 +8,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { readSafe, writeSafe } from "./safeFile";
 
-export type WorkLine = { label: string; answer: string; filled: boolean; /** he wants the student to look at this one */ check?: boolean };
+export type WorkLine = { label: string; answer: string; filled: boolean; /** he wants the student to look at this one */ check?: boolean; /** when it was answered (not there: when the homework was last changed) */ at?: number };
 export type WorkItem = {
   id: string;
   title: string;
@@ -40,7 +40,8 @@ export function cleanLines(raw: unknown, check: unknown = []): WorkLine[] {
     const label = text((r as WorkLine)?.label, 200);
     if (!label) continue;
     const answer = text((r as WorkLine)?.answer, 8000);
-    out.set(label, { label, answer, filled: !!(r as WorkLine)?.filled, ...(look.has(label) || !answer ? { check: true } : {}) });
+    const at = (r as WorkLine)?.at;
+    out.set(label, { label, answer, filled: !!(r as WorkLine)?.filled, ...(typeof at === "number" && at > 0 ? { at } : {}), ...(look.has(label) || !answer ? { check: true } : {}) });
   }
   return [...out.values()].slice(0, MAX_LINES);
 }
@@ -49,7 +50,7 @@ export function cleanLines(raw: unknown, check: unknown = []): WorkLine[] {
 export function cleanItem(v: unknown, id?: string): WorkItem | null {
   const x = v as Partial<WorkItem> | null, num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? n : 0);
   if (!x || typeof x !== "object" || typeof (id ?? x.id) !== "string" || !Array.isArray(x.lines)) return null;
-  const lines = cleanLines(x.lines, x.lines.flatMap((l) => (l?.check ? [l.label] : [])));
+  const lines = cleanLines(x.lines, x.lines.flatMap((l) => (l?.check ? [l.label] : []))).map((l) => ({ ...l, at: l.at ?? num(x.updated) }));
   return lines.length ? { id: id ?? x.id!, title: text(x.title, 160) || "Homework", course: text(x.course, 120), classId: typeof x.classId === "string" ? x.classId : null, of: text(x.of, 500), said: text(x.said, 400), lines, at: num(x.at) || num(x.updated), updated: num(x.updated), ...(x.solved ? { solved: true } : {}) } : null;
 }
 
@@ -72,8 +73,9 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
     save(s: WorkSaid): { ok: boolean; item: WorkItem } | null {
       const lines = cleanLines(s.lines, s.check);
       if (!lines.length) return null;
-      const t = now(), of = text(s.of, 500);
-      const old = of ? items().find((x) => x.of === of && t - x.updated < SAME_MS) : undefined;
+      const from = now(), of = text(s.of, 500);
+      const old = of ? items().find((x) => x.of === of && from - x.updated < SAME_MS) : undefined;
+      const t = Math.max(from, (old?.updated ?? 0) + 1); // (after what is there, also when that came from a device whose clock is ahead)
       const labels = new Set(lines.map((l) => l.label));
       const item: WorkItem = {
         id: old?.id ?? `w${t.toString(36)}${(n++).toString(36)}`,
@@ -84,7 +86,7 @@ export function makeWork(disk: Disk, o: { now?: () => number; onChange?: () => v
         said: text(s.said, 400),
         ...(s.solved ? { solved: true } : {}),
         // "only problem 16", then "now do the rest": both are there, in the order he did them
-        lines: [...(old?.lines ?? []).filter((l) => !labels.has(l.label)), ...lines].slice(-MAX_LINES),
+        lines: [...(old?.lines ?? []).filter((l) => !labels.has(l.label)).map((l) => ({ ...l, at: l.at ?? old!.updated })), ...lines.map((l) => ({ ...l, at: t }))].slice(-MAX_LINES),
         at: old?.at ?? t,
         updated: t,
       };
@@ -129,9 +131,7 @@ export const work = makeWork(
     },
     save: (all) => {
       try {
-        const tmp = file() + ".tmp";
-        fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-        fs.renameSync(tmp, file()); // never a half-written file
+        writeSafe(file(), JSON.stringify(all)); // (on the disk before the account's side of it is written down)
         return true;
       } catch (e) {
         bb("work", "save_failed", { error: (e as Error).message });

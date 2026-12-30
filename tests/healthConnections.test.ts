@@ -85,6 +85,104 @@ async function start() {
 }
 const of = (rows: { user_id: string; data: unknown }[], id: string) => JSON.stringify(rows.filter((r) => r.user_id === id));
 
+describe("the server's clock", () => {
+  it("is read from the Date on its answers, both ways, and a second or two is no difference", async () => {
+    const a = await import("../src/main/account");
+    let off = 86400e3;
+    globalThis.fetch = (async (u: string) => new Response(JSON.stringify(String(u).includes("/signup") ? { access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "g", is_anonymous: true } } : []), { status: 200, headers: { date: new Date(Date.now() + off).toUTCString() } })) as typeof fetch;
+    expect(a.clockAhead()).toBeUndefined();
+    for (const x of [86400e3, -86400e3]) {
+      off = x;
+      await a.restAs("sync_items?select=item_id");
+      expect(Math.abs(a.clockAhead()! - x)).toBeLessThan(2000);
+    }
+    off = 1500;
+    await a.restAs("sync_items?select=item_id");
+    expect(a.clockAhead()).toBe(0);
+  });
+
+  it("forget everything, with this Mac's clock a day behind: the server is told its own time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const real = Date.UTC(2026, 11, 30, 18), disk = new Map<string, string>(), told: number[] = [];
+    vi.setSystemTime(real - 86400e3);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) });
+    try {
+      globalThis.fetch = (async (u: string, i: RequestInit = {}) => {
+        const body = i.body ? JSON.parse(String(i.body)) : null, date = new Date(Date.now() + 86400e3).toUTCString(), out = (d: unknown) => new Response(JSON.stringify(d), { headers: { date } });
+        if (String(u).includes("/verify")) return new Response(JSON.stringify({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "id-a", email: "a@tcu.edu" } })); // (no Date yet)
+        if (i.method === "POST" && body?.[0]?.item_id === "~forgot") return told.push(body[0].updated), out([{ updated: body[0].updated }]);
+        return out([]);
+      }) as typeof fetch;
+      const m = await start(), { forgotNow, forgotAt } = await import("../src/renderer/home/base/chats"), { chatDriver } = await import("../src/renderer/home/base/chatDriver"), { askFrom } = await import("../src/main/chatSync");
+      await m.account.verifyCode("a@tcu.edu", "123456");
+      forgotNow();
+      expect(forgotAt()).toBe(real - 86400e3);
+      await chatDriver({ ask: (a) => m.sync.chats.exchange(askFrom(a)), chats: () => [], room: () => ({ most: 400, oldest: 0 }), take: (_d, _g, done) => done() }).now();
+      expect(told).toHaveLength(1); // (never the wrong time first)
+      expect(Math.abs(told[0] - real)).toBeLessThan(2000);
+      expect(forgotAt()).toBe(told[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("no room in the account", () => {
+  const setup = async (guest: boolean, say: (rows: { item_id: string; deleted: boolean }[]) => Response) => {
+    const posts: string[][] = [];
+    globalThis.fetch = (async (u: string, i: RequestInit = {}) => {
+      const url = String(u), body = i.body ? JSON.parse(String(i.body)) : null;
+      if (url.includes("/signup")) return json({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "g1", is_anonymous: true } });
+      if (url.includes("/verify")) return json({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "id-a", email: "a@tcu.edu" } });
+      if (url.includes("sync_items") && i.method === "POST") return posts.push(body.map((r: { item_id: string }) => r.item_id)), say(body);
+      return json([]);
+    }) as typeof fetch;
+    const m = await start();
+    if (guest) await m.account.ensureAccount();
+    else await m.account.verifyCode("a@tcu.edu", "123456");
+    return { m, posts };
+  };
+  const ask = { have: {}, chats: [], gone: [], files: [], forgot: 0, most: 400, oldest: 0 };
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, updated: 5, data: { i } }));
+  const full = () => json({ message: "full" }, 413);
+
+  it("a guest's things that weren't taken are not sent again, the others are, and nobody tells a guest to delete chats", async () => {
+    const { m, posts } = await setup(true, (l) => (l.some((r) => r.item_id === "s1") ? full() : new Response("", { status: 201 })));
+    await m.sync.exchange("library", rows(3));
+    expect(posts).toEqual([["s0", "s1", "s2"], ["s0"], ["s1"], ["s2"]]);
+    posts.length = 0;
+    await m.sync.exchange("library", rows(3).filter((r) => r.id === "s1"));
+    expect(posts).toEqual([]);
+    await m.sync.exchange("library", [{ id: "s1", updated: 6, data: 1 }]); // (they changed it: once more)
+    expect(posts.length).toBeGreaterThan(0);
+    expect(m.account.accountFull()).toBe(true);
+    expect(await m.sync.syncChats(ask)).not.toHaveProperty("full");
+  });
+  it("hundreds that don't fit: a few tries, not one each; with an email the line is said, and a delete starts afresh", async () => {
+    const { m, posts } = await setup(false, (l) => (l.every((r) => r.deleted) ? new Response("", { status: 201 }) : full()));
+    await m.sync.exchange("library", rows(40));
+    expect(posts).toHaveLength(11);
+    await m.sync.exchange("library", rows(40));
+    expect(posts).toHaveLength(11);
+    expect(await m.sync.syncChats(ask)).toMatchObject({ state: "ok", full: true });
+    await m.sync.exchange("library", [{ id: "s0", updated: 9, deleted: true }]);
+    expect(m.account.accountFull()).toBe(false);
+    await m.sync.exchange("library", rows(2));
+    expect(posts.at(-1)).toEqual(["s1"]);
+  });
+  it("only the server's own word counts: a 413 from a proxy in between is no full account", async () => {
+    for (const r of [() => new Response("<html>too large</html>", { status: 413 }), () => json({ message: "Payload too large" }, 413)]) {
+      const { m } = await setup(false, r);
+      await m.account.rest("sync_items?x", { method: "POST", body: [{}] });
+      await m.account.restAs("sync_items?x", { method: "POST", body: [{}] });
+      expect(m.account.accountFull()).toBe(false);
+    }
+    const { m } = await setup(false, full);
+    await m.account.rest("sync_items?x", { method: "POST", body: [{}] });
+    expect(m.account.accountFull()).toBe(true);
+  });
+});
+
 describe("1. two students on one Mac", () => {
   it("the second one gets none of the first one's things, here or in the cloud, and each gets their own back", async () => {
     const s = server();
@@ -806,21 +904,4 @@ describe("7. a discussion post nobody confirmed", () => {
     expect(asked.find((j) => j.includes('method: "POST"'))).toMatch(/setTimeout\(\(\) => c\.abort\(\), 25000\)/);
   }, 20_000);
   it("main.ts tells them to look first", () => expect(src("src/main/main.ts")).toMatch(/main === "unsure"[\s\S]{0,200}check if it's there first/));
-});
-
-describe("the server's clock", () => {
-  it("is read from the Date on its answers, both ways, and a second or two is no difference", async () => {
-    const a = await import("../src/main/account");
-    let off = 86400e3;
-    globalThis.fetch = (async (u: string) => new Response(JSON.stringify(String(u).includes("/signup") ? { access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "g", is_anonymous: true } } : []), { status: 200, headers: { date: new Date(Date.now() + off).toUTCString() } })) as typeof fetch;
-    expect(a.clockAhead()).toBeUndefined();
-    for (const x of [86400e3, -86400e3]) {
-      off = x;
-      await a.restAs("sync_items?select=item_id");
-      expect(Math.abs(a.clockAhead()! - x)).toBeLessThan(2000);
-    }
-    off = 1500;
-    await a.restAs("sync_items?select=item_id");
-    expect(a.clockAhead()).toBe(0);
-  });
 });
