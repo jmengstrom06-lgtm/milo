@@ -81,7 +81,7 @@ jobs:
           retention-days: 40
           if-no-files-found: ignore
   preflight:
-    if: inputs.bench != 'rooms'
+    if: inputs.bench == 'preflight' || inputs.bench == 'aevos' # (by name: a new bench must never start a paid one)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
