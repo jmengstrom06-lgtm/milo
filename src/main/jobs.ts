@@ -30,6 +30,8 @@ export type Job = {
   createdAt: number;
   updatedAt: number;
   replans: number;
+  /** he asked before using up one of their tries */
+  tryAsked?: boolean;
   approved: boolean; // the student already said yes to submitting / sending / buying
   question?: string; // what Milo needs from you (needs_you / stuck)
   summary?: string; // what he did (done)
@@ -406,7 +408,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           save(j, deps);
           // The whole goal is NOT shown here: seeing it, his hands ran ahead and did the next steps too.
           const context = `(This is ONE step of a bigger job. Do only this step, exactly as written, then finish with done. Don't do anything the step doesn't say, even if it looks like the obvious next thing. Leave other apps, windows and files alone unless this step says otherwise; if you're lost, finish and say what you see.)`;
-          const permission = j.approved ? "\n(The student already approved submitting / sending / buying for this job: go ahead without asking.)" : "";
+          const permission = j.approved ? "\n(The student already approved submitting / sending / buying for this job: go ahead without asking.)" + (j.tryAsked ? "\n(Approved using a try: press Check when this step needs it.)" : "") : "";
           const retry =
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
@@ -426,6 +428,25 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             j.summary = r.text || IS_IT_REAL;
             save(j, deps);
             bb("job", "their_test_left", { step: i + 1 });
+            return j;
+          }
+          if (r.status === "ask" && r.text === TURN_IN_LINE) {
+            // he is at the button that hands it in: that is where his part ends
+            for (const s of j.steps.slice(i)) s.status = "skipped";
+            j.status = "done";
+            j.summary = TURN_IN_LINE;
+            save(j, deps);
+            bb("job", "graded_turn_in_left", { step: i + 1, at: "button" });
+            return j;
+          }
+          if (r.status === "ask" && /may use up one of your tries/.test(r.text ?? "")) {
+            step.status = "todo";
+            step.tries = attempt;
+            j.status = "needs_you";
+            j.question = r.text!;
+            j.tryAsked = true;
+            save(j, deps);
+            bb("job", "needs_you", { step: i + 1, tries: true });
             return j;
           }
           if (r.status === "blocked") {

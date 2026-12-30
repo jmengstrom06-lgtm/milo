@@ -1098,6 +1098,8 @@ export type Action = {
   action: "open_app" | "open_url" | "click" | "double_click" | "type" | "key" | "scroll" | "wait" | "ask" | "done";
   x?: number;
   y?: number;
+  /** the words on what is clicked */
+  target?: string;
   text?: string;
   keys?: string;
   app?: string;
@@ -1126,6 +1128,7 @@ const STEP_PROPS = {
   app: { type: "string", description: 'For open_app: exact macOS app name, e.g. "Claude", "Google Chrome", "Notes", "Safari".' },
   url: { type: "string", description: "For open_url: a full https:// URL." },
   direction: { type: "string", enum: ["up", "down"], description: "For scroll." },
+  target: { type: "string", description: "For click/double_click: the exact words written on the thing you click ('Next', 'Submit quiz'). Empty when it has none." },
   say: { type: "string", description: "Tiny status shown while doing it, 2-5 words: 'Opening Notes', 'Pasting it'." },
 };
 

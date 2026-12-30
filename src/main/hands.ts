@@ -128,12 +128,12 @@ const KEYSTROKE = ["-e", "on run argv", "-e", 'tell application "System Events" 
  * Type text so it visibly appears character by character (it looks great on video).
  * Long or non-English text falls back to a paste.
  */
-export async function typeText(text: string) {
+export async function typeText(text: string, /** in one piece, never key by key */ whole = false) {
   // Native typing handles any character (accents, math symbols, emoji) and looks smooth on video.
-  if (text.length <= 2500 && (await viaNative("type", { text: text.replace(/\r\n?/g, "\n"), delayMs: 10 }, 15000 + text.length * 40))) return;
+  if (!whole && text.length <= 2500 && (await viaNative("type", { text: text.replace(/\r\n?/g, "\n"), delayMs: 10 }, 15000 + text.length * 40))) return;
   const t = plainify(text);
   try {
-    if (/^[\x20-\x7E\n\t]*$/.test(t) && t.length <= 2500) {
+    if (!whole && /^[\x20-\x7E\n\t]*$/.test(t) && t.length <= 2500) {
       const lines = t.split("\n");
       for (let li = 0; li < lines.length; li++) {
         const line = lines[li];

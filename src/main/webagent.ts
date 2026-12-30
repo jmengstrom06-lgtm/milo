@@ -10,7 +10,8 @@ import { detectBlocker } from "./blockers";
 import { noteLine, wantsAnswer } from "./taskLoop";
 import { liveAttempt, onlyHomework, onlyPractice } from "./theirTest";
 import { IS_IT_REAL, wordFor } from "./testWord";
-import { chatbotSend, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { chatbotSend, keyTurnsIn, TRY_LINE, TRY_OK, TURN_IN_LINE, turnsInGradedWork, usesATry, wordsOn } from "./commit";
+import { focusOf } from "./pressGuard";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -150,10 +151,20 @@ export async function runWebTask(
       lastSig = sig;
       const el = a.id ? snap.elements.find((e) => e.id === a.id) : undefined;
       // Graded work: never turned in by Milo, even with a yes. The student clicks that button.
-      if (a.action === "click" && el && turnsInGradedWork(el.label, snap.url)) {
-        bb("web", "graded_turn_in_held", { label: el.label.slice(0, 40), url: snap.url.slice(0, 80) });
+      if (a.action === "click" && el && wordsOn(el).some((w) => turnsInGradedWork(w, snap.url, snap.title))) {
+        bb("web", "graded_turn_in_held", { label: (el.label || "").slice(0, 40), url: snap.url.slice(0, 80) });
         return { status: "ask", text: TURN_IN_LINE };
       }
+      if (a.action === "key" && /(?:^|\+)\s*(?:enter|return|space|spacebar)\s*$/i.test(a.keys ?? "enter")) {
+        const now = (await snapNow()) ?? snap; // (what the keyboard is on NOW: a step before this one may have moved it)
+        if (keyTurnsIn(a.keys ?? "enter", now.url, now.title, focusOf(now) ?? (now.focused == null && el ? el : null))) {
+          bb("web", "graded_key_held", { url: now.url.slice(0, 80) });
+          return { status: "ask", text: TURN_IN_LINE };
+        }
+      }
+      // one of their tries is theirs to spend
+      const tries = a.action === "click" && el && !TRY_OK.test(task) ? wordsOn(el).find((w) => usesATry(w, snap.url, snap.title)) : undefined;
+      if (tries) return { status: "ask", text: TRY_LINE(tries) };
       // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
       const commit = a.action === "click" && el && !APPROVED.test(task) && !chatbotSend(el.label, snap.url, task) ? needsYes(el.label, snap.url) : null;
       if (commit) {
@@ -344,6 +355,8 @@ async function replay(
         continue;
       }
       if (st.action === "key" && !st.el) {
+        const s0 = await snapNow();
+        if (!s0 || keyTurnsIn(st.keys ?? "enter", s0.url, s0.title, focusOf(s0))) return { ok: false, at: i, why: "risky" };
         await activateApp("Google Chrome");
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
@@ -356,6 +369,7 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      if (st.action === "click" ? wordsOn(el).some((w) => turnsInGradedWork(w, snap.url, snap.title) || usesATry(w, snap.url, snap.title)) : st.action === "key" && keyTurnsIn(st.keys ?? "enter", snap.url, snap.title, el)) return { ok: false, at: i, why: "risky" };
       if (liveAttempt(snap.url, snap.title)) return { ok: false, at: i, why: "missing" }; // (a test: nothing from memory. The page is read, and he says so)
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
