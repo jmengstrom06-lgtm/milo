@@ -58,6 +58,11 @@ describe("their name and classes", () => {
     expect(withClasses(more, "abcdefghijklmn".split("").map((x) => `Class ${x}`))).toHaveLength(MOST);
     expect(subjectFor("Basket weaving")).toBe("other");
   });
+  it("only a class typed there and then can be taken out in the welcome, also when it is shown again", () => {
+    const first = src("src/renderer/home/base/First.tsx");
+    expect(first).toContain("{added.current.has(c.id) && <button aria-label={`Take out");
+    expect(first).toContain("useRef(new Set<string>())");
+  });
   it("finds the class in a syllabus, or says nothing", () => {
     expect(classInSyllabus("Texas Christian University\nFall 2026\nECON 10223 Principles of Microeconomics\nInstructor: A. Smith", "x.pdf")).toBe("Principles of Microeconomics");
     expect(classInSyllabus("MATH 10043-015\nELEMENTARY STATISTICS\nSyllabus", "x.pdf")).toBe("Elementary Statistics");
@@ -86,6 +91,8 @@ describe("long names, many classes", () => {
     expect(long.length).toBeGreaterThanOrEqual(88);
     expect(SAY.inside(long).length).toBeLessThanOrEqual(64);
     expect(SAY.inside("Statistics")).toBe("Everything for Statistics lives here");
+    expect(shortName(long)).toBe("Principles of Microeconomics…");
+    expect(shortName("Introduction to Psychology and Human Behavior")).toBe("Introduction to Psychology and…");
     expect(shortName("x".repeat(90))).toBe(`${"x".repeat(34)}…`);
   });
   it("more classes than he holds: the school's number is said", async () => {
