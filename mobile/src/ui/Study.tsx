@@ -5,14 +5,13 @@ import { ScrollView, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Animated, { interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { core, type Klass, type LibItem, type StudyItem } from "@/core";
 import type { StudyStep } from "../../../src/main/kit";
 import { cleanProgress } from "../../../src/renderer/kit/studyProgress";
 import { setOf } from "../../../src/renderer/home/base/madeList";
 import Graph from "./Graph";
 import { Icon } from "./Icon";
-import { Btn, Card, Dots, Field, H2, Link, Press, tap, Txt } from "./kit";
+import { Btn, Card, Dots, Field, H2, Link, Press, tap, Txt, useFoot } from "./kit";
 import { C, edge } from "./look";
 import { makeSheet } from "./Make";
 import { Milo } from "./Milo";
@@ -39,7 +38,7 @@ export const Worked = ({ steps }: { steps: StudyStep[] }) => (
     ))}
   </View>
 );
-const Foot = ({ children }: { children: React.ReactNode }) => { const inset = useSafeAreaInsets(); return <View style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: Math.max(14, inset.bottom + 2), gap: 10 }}>{children}</View>; };
+const Foot = ({ children }: { children: React.ReactNode }) => { const under = useFoot(14); return <View style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: under, gap: 10 }}>{children}</View>; };
 
 export default function StudySet({ it, classes }: { it: LibItem; classes: Klass[] }) {
   const set = setOf(it.data), items = set?.items ?? [], lesson = set?.lesson?.points ?? [], mode = modeOf(it);
@@ -103,8 +102,8 @@ function Cards({ it, items, classes, over, start }: P & { start: number }) {
 }
 
 // ---------- one question ----------
-function Answer({ q, value, onChange, onGo, off }: { q: ReturnType<typeof choicesIn>; value: string; onChange: (t: string) => void; onGo?: () => void; off?: boolean }) {
-  if (!q.picks.length) return <Field id="answer" placeholder="Your answer" value={value} onChangeText={onChange} editable={!off} multiline style={{ minHeight: 54, maxHeight: 150 }} onSubmitEditing={onGo} />;
+function Answer({ q, value, onChange, onFocus, off }: { q: ReturnType<typeof choicesIn>; value: string; onChange: (t: string) => void; /** the keyboard comes up: bring the field over it */ onFocus: () => void; off?: boolean }) {
+  if (!q.picks.length) return <Field id="answer" placeholder="Your answer" value={value} onChangeText={onChange} editable={!off} multiline style={{ minHeight: 54, maxHeight: 150 }} onFocus={onFocus} />;
   return (
     <View style={{ gap: 9 }}>
       {q.picks.map((p) => (
@@ -161,7 +160,7 @@ function Practice({ it, items, classes, over, points, start, skip }: P & { point
         {q.graph && <Graph spec={q.graph} />}
         {example ? <><Worked steps={q.steps} /><Card lead><Words text={q.answer} s={17.5} w={5} /></Card></> : (
           <>
-            {!(how && !text.trim()) && <Answer q={c} value={text} onChange={(t) => (setText(t), setNo(""))} off={busy || !!said?.right || how} />}
+            {!(how && !text.trim()) && <Answer onFocus={() => setTimeout(end, 260)} q={c} value={text} onChange={(t) => (setText(t), setNo(""))} off={busy || !!said?.right || how} />}
             {hint && !!q.hint && <View style={{ flexDirection: "row", gap: 10 }}><View style={{ paddingTop: 3 }}><Icon k="bolt" size={17} c={C.lilac} /></View><View style={{ flex: 1 }}><Words text={q.hint} s={16} c={C.text2} /></View></View>}
             {!!no && <Txt s={15} c={C.warn} accessibilityRole="alert">{no}</Txt>}
             {said && !!said.say && <View testID="said-check" accessibilityLiveRegion="polite" style={[{ padding: 15, borderRadius: 7, gap: 5, backgroundColor: said.right ? "#12261d" : "#2a1f14" }, edge(said.right ? "#3f6b56" : "#6b5030")]}><Txt s={17} w={6} c={said.right ? C.good : C.warn}>{said.right ? "Right" : "Not yet"}</Txt><Words text={said.say} s={16} /></View>}
@@ -171,7 +170,7 @@ function Practice({ it, items, classes, over, points, start, skip }: P & { point
       </ScrollView>
       <Foot>
         {example || said?.right || how ? <Btn id="set-next" label={i + 1 < items.length ? (example ? "Your turn" : "Next") : "Finish"} kind="go" wide onPress={next} /> : <Btn id="answer-go" label={net.online ? (said ? "Check again" : "Check it") : "Checking needs internet"} kind="go" wide busy={busy} off={!text.trim() || !net.online} onPress={() => void go()} />}
-        {!example && !said?.right && !how && <View style={{ flexDirection: "row", justifyContent: "center", gap: 18 }}>{!!q.hint && !hint && <Link id="answer-hint" label="Give me a hint" onPress={() => (setHint(true), end())} />}<Link id="answer-how" label="Show me how" onPress={showHow} /></View>}
+        {!example && !said?.right && !how && <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", columnGap: 18 }}>{!!q.hint && !hint && <Link id="answer-hint" label="Give me a hint" onPress={() => (setHint(true), end())} />}<Link id="answer-how" label="Show me how" onPress={showHow} /></View>}
       </Foot>
     </KeyboardAvoidingView>
   );
@@ -179,7 +178,7 @@ function Practice({ it, items, classes, over, points, start, skip }: P & { point
 
 // ---------- a test: quiet until the end ----------
 function Test({ it, items, classes, over }: P) {
-  const key = `test:${it.id}`, [t, setT] = useState<{ i: number; answers: string[]; over?: boolean; said: Said[] }>(() => { try { const v = JSON.parse(core.keep.get(key) ?? "") as { answers: string[]; said: Said[]; i: number }; if (Array.isArray(v.answers) && Array.isArray(v.said)) return v; } catch { /* a new one */ } return { i: 0, answers: [], said: [] }; });
+  const page = useRef<ComponentRef<typeof ScrollView>>(null), key = `test:${it.id}`, [t, setT] = useState<{ i: number; answers: string[]; over?: boolean; said: Said[] }>(() => { try { const v = JSON.parse(core.keep.get(key) ?? "") as { answers: string[]; said: Said[]; i: number }; if (Array.isArray(v.answers) && Array.isArray(v.said)) return v; } catch { /* a new one */ } return { i: 0, answers: [], said: [] }; });
   const [busy, setBusy] = useState(false), [open, setOpen] = useState<number | null>(null), q = items[t.i], c = useMemo(() => choicesIn(q?.prompt ?? ""), [q]), net = core.net.use(), left = items.filter((_, k) => !t.answers[k]?.trim()).length;
   const put = (v: Partial<typeof t>) => setT((o) => ({ ...o, ...v }));
   useEffect(() => core.keep.set(key, JSON.stringify(t)), [t, key]);
@@ -217,11 +216,11 @@ function Test({ it, items, classes, over }: P) {
   return (
     <KeyboardAvoidingView testID="test" behavior="padding" style={{ flex: 1 }}>
       <Along at={t.i} of={items.length} />
-      <ScrollView key={t.i} style={{ flex: 1 }} contentContainerStyle={{ padding: 18, gap: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+      <ScrollView ref={page} key={t.i} style={{ flex: 1 }} contentContainerStyle={{ padding: 18, gap: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
         <Txt s={15} c={C.text2}>{`Question ${t.i + 1} of ${items.length}. Answers come at the end.`}</Txt>
         <Words text={c.ask} s={20} lh={29} w={5} />
         {q.graph && <Graph spec={q.graph} />}
-        <Answer q={c} value={t.answers[t.i] ?? ""} onChange={answer} />
+        <Answer onFocus={() => setTimeout(() => page.current?.scrollToEnd({ animated: true }), 340)} q={c} value={t.answers[t.i] ?? ""} onChange={answer} />
         {last && left > 0 && <Txt s={15} c={C.warn}>{`${n(left, "question")} still open. You can go back.`}</Txt>}
         {last && !net.online && <Txt s={15} c={C.warn}>Checking needs internet. Your answers are kept.</Txt>}
       </ScrollView>

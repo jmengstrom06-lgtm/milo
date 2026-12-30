@@ -139,7 +139,7 @@
         "expo-speech-recognition",
         {
           "microphonePermission": "Aevos listens only while you see that it is listening, so you can talk instead of type.",
-          "speechRecognitionPermission": "Your phone turns what you say into words. The sound is never kept."
+          "speechRecognitionPermission": "Your iPhone turns what you say into words by itself. The sound isn't kept and isn't sent to anyone."
         }
       ],
       [

@@ -9,7 +9,7 @@ import { Icon } from "./Icon";
 import { askText, Btn, Dots, IcBtn, menu, Press, say, Txt, x } from "./kit";
 import { C, edge } from "./look";
 import Rich from "./Rich";
-import { agoDay, clock, fileIcon } from "./words";
+import { agoDay, clock, fileIcon, n } from "./words";
 
 export const openFile = (f: FileRow) => {
   if (f.state === "away") return say("This one is on your computer. It comes here when Aevos is open there.");
@@ -27,7 +27,7 @@ export const FileChip = ({ f, onDrop }: { f: FileRow; onDrop?: () => void }) => 
 
 type Acts = { onAgain?: () => void; chatId: string; speaking: boolean; onSpeak: (m: Msg) => void };
 const report = async (chatId: string, m: Msg) => {
-  const why = await askText({ id: "wrong", title: "What did he get wrong?", text: "This answer and your note go to the people who make Aevos, so they can fix it.", hint: "The answer should be 12", yes: "Send it", multi: true, max: 1000 });
+  const why = await askText({ id: "wrong", title: "What did he get wrong?", text: "Your question, this answer and your note go to the people who make Aevos, so they can fix it.", hint: "The answer should be 12", yes: "Send it", multi: true, max: 300 });
   if (!why) return;
   const r = await core.chats.wrong(chatId, m.id ?? "", why);
   say(r.ok ? "Sent. Thank you." : r.text);
@@ -117,6 +117,7 @@ export function MacCard({ offer, mac, onNo }: { offer: Offer; mac: MacState; onN
     <View testID="mac-card" style={[{ marginTop: 14, padding: 16, gap: 13, borderRadius: 8, backgroundColor: "#1b1238" }, edge("#6f4fd0", 0.24)]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Icon k="mac" size={21} c={C.lilac} /><Txt s={17} w={6} style={{ flex: 1 }}>Do it on my Mac</Txt></View>
       <View style={{ paddingLeft: 13, borderLeftWidth: 2, borderLeftColor: "#8f6bff" }}><Txt s={16.5} lh={24} testID="mac-words">{offer.text}</Txt></View>
+      {!!offer.files && <View testID="mac-files" style={{ flexDirection: "row", gap: 9, alignItems: "center" }}><Icon k="file" size={18} c={C.lilac} /><Txt s={15} style={{ flex: 1 }}>{`With ${n(offer.files, "file")} from this chat`}</Txt></View>}
       {!mac.linked ? <Txt s={15} c={C.text2}>Your Mac isn't connected to this phone yet. It takes a minute, once.</Txt> : !mac.on ? <Txt s={15} c={C.warn} testID="mac-asleep">{asleep}</Txt> : <Txt s={15} c={C.text2}>He works in your own browser on {mac.name}. You check it, and you turn it in.</Txt>}
       {!!no && <Txt s={15} c={C.warn} accessibilityRole="alert">{no}</Txt>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -142,14 +143,15 @@ export function JobCard({ job, mac }: { job: JobNow; mac: MacState }) {
       </View>
       <View style={{ padding: 15, gap: 13 }}>
         <Txt s={15} c={C.text2} numberOfLines={4}>{job.text}</Txt>
-        {!end && (!mac.on ? <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt> : !!job.line && !job.steps.length && <Txt s={15} testID="job-line">{job.line}</Txt>)}
+        {!end && (!mac.on ? <Txt s={15} c={C.warn} testID="job-asleep">{job.state === "waiting" ? asleep : "Your Mac went quiet. This is the last I heard from it."}</Txt> : !!job.line && !job.steps.length && !job.answered && <Txt s={15} testID="job-line">{job.line}</Txt>)}
         {job.steps.length > 0 && <Steps list={job.steps.slice(-6)} />}
-        {q && !end && (job.answered ? <Txt s={15.5} c={C.text2} testID="job-answered">Your answer is on its way to your Mac.</Txt> : (
+        {!end && job.answered && <Txt s={15.5} testID="job-answered">{job.line || "Your answer is on its way to your Mac."}</Txt>}
+        {q && !end && !job.answered && (
           <View style={{ gap: 10, paddingTop: 2 }}>
             <Txt s={16.5} w={5} testID="job-question">{q.text}</Txt>
             {q.choices.map((c, i) => <Btn key={c} id={`job-choice-${i}`} label={c} kind={i ? "quiet" : "go"} wide busy={busy === c} off={!!busy} onPress={() => void run(c, () => core.mac.answer(job.id, q.id, c))} />)}
             <Btn id="job-answer" label={q.choices.length ? "Say something else" : "Answer"} kind={q.choices.length ? "quiet" : "go"} wide off={!!busy} onPress={() => void type()} />
-          </View>))}
+          </View>)}
         {!!job.end && <Txt s={15.5} testID="job-end">{job.end}</Txt>}
       </View>
     </View>

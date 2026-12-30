@@ -54,7 +54,7 @@ export const useFailed = (id: string | null) => useSyncExternalStore((f) => (fhe
 export const clearFail = (id: string) => failed[id] && fail(id, null);
 
 /** Apple's rule and ours: nothing goes to the AI service before they said yes to that, once. */
-export const CONSENT = "When you ask Milo something, your words and the files you add go to an AI service (Anthropic's Claude) that writes the answer. It isn't used to train AI, and nothing is sent until you ask.";
+export const CONSENT = "Milo's answers are written by Claude, an AI service made by Anthropic. When you ask, it gets your question, your files, and what the answer needs from your chats, notes, classes and what Milo remembers about you. It isn't used to train AI.";
 /** Runs it, once they said yes. Everything that asks the AI goes through here. */
 export function useYes() {
   const yes = core.account.useConsent();

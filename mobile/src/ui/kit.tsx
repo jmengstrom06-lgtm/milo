@@ -1,13 +1,13 @@
 // The parts every screen is made of. Touch targets are 44 points or more, text grows with the phone's own size setting.
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown, useReducedMotion } from "react-native-reanimated";
+import { KeyboardAvoidingView, KeyboardAwareScrollView, useKeyboardState } from "react-native-keyboard-controller";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, { FadeIn, FadeOut, runOnJS, SlideInDown, SlideOutDown, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { C, edge, FONT, GROW, px, webScale, type Weight } from "./look";
 import { Icon, type IconName } from "./Icon";
 import { Nebula } from "./Milo";
@@ -20,7 +20,7 @@ export const tap = (kind: "light" | "good" | "bad" = "light") => {
 export type TxtProps = TextProps & { s?: number; w?: Weight; c?: string; lh?: number; center?: boolean; tight?: boolean };
 export function Txt({ s = 16, w = 4, c = C.text, lh, center, tight, style, ...p }: TxtProps) {
   const g = Math.min(webScale, p.maxFontSizeMultiplier ?? (s > 22 ? 1.25 : GROW)); // (1 on a phone: it grows the words itself)
-  return <Text maxFontSizeMultiplier={s > 22 ? 1.25 : GROW} {...p} style={[{ fontFamily: FONT[w], fontSize: s * g, lineHeight: (lh ?? Math.round(s * (s > 22 ? 1.18 : 1.42))) * g, color: c, letterSpacing: (tight ?? s > 20) ? -s * 0.022 : 0 }, center && { textAlign: "center" }, style]} />;
+  return <Text maxFontSizeMultiplier={s > 22 ? 1.25 : GROW} lineBreakStrategyIOS={center ? "push-out" : undefined} {...p} style={[{ fontFamily: FONT[w], fontSize: s * g, lineHeight: (lh ?? Math.round(s * (s > 22 ? 1.18 : 1.42))) * g, color: c, letterSpacing: (tight ?? s > 20) ? -s * 0.022 : 0 }, center && x.center, style]} />;
 }
 export const H2 = (p: TxtProps) => <Txt s={18.5} w={5} tight accessibilityRole="header" {...p} />;
 
@@ -33,16 +33,9 @@ export function Press({ id, label, style, down, children, ...p }: PressProps) {
     </Pressable>
   );
 }
-/** From one colour to the next, top to bottom. (An id of its own: two screens can be there at once.) */
-export function Grad({ a, b, r = 0, from = 1 }: { a: string; b: string; r?: number; from?: number }) {
-  const id = `g${useId().replace(/\W/g, "")}`;
-  return (
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" preserveAspectRatio="none">
-      <Defs><LinearGradient id={id} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={a} stopOpacity={from} /><Stop offset="1" stopColor={b} /></LinearGradient></Defs>
-      <Rect width="100%" height="100%" rx={r} fill={`url(#${id})`} />
-    </Svg>
-  );
-}
+/** From one colour to the next, top to bottom: the phone's own gradient. (An Svg of "100%" is measured without its parent's padding.) */
+export const Grad = ({ a, b, r = 0 }: { a: string; b: string; r?: number }) => <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: r }, GRADIENT(a, b)]} />;
+const GRADIENT = (a: string, b: string): ViewStyle => (Platform.OS === "web" ? { backgroundImage: `linear-gradient(180deg, ${a}, ${b})` } : { experimental_backgroundImage: `linear-gradient(180deg, ${a}, ${b})` });
 export type BtnKind = "go" | "quiet" | "lead" | "stop" | "bad";
 export function Btn({ id, label, onPress, kind = "quiet", icon, busy, off, wide, small, say: spoken, style }: { id: string; label: string; onPress: () => void; kind?: BtnKind; icon?: IconName; busy?: boolean; off?: boolean; wide?: boolean; small?: boolean; /** what VoiceOver says, when it is more than the words on it */ say?: string; style?: StyleProp<ViewStyle> }) {
   const dead = !!off || !!busy, ink = dead ? C.muted : kind === "bad" ? C.bad : "#fff";
@@ -80,14 +73,16 @@ export const FarSky = () => (
   <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 262, overflow: "hidden" }} pointerEvents="none" accessibilityElementsHidden>
     <Image source={require("../../assets/look/sky.webp")} style={{ position: "absolute", top: -330, left: 0, right: 0, height: 1560, opacity: 0.6 }} contentFit="cover" contentPosition="top" />
     <Nebula dim={0.4} />
-    <Grad a={C.bg} b={C.bg} from={0.25} />
+    <Grad a="rgba(11,9,16,0.25)" b="rgba(11,9,16,1)" />
   </View>
 );
 
+/** The room under what stands at the bottom: the phone's own edge, and nothing extra over the keyboard. */
+export const useFoot = (least = 10) => { const inset = useSafeAreaInsets(), keys = useKeyboardState((k) => k.isVisible); return keys ? least : Math.max(least, inset.bottom); };
 export const goBack = () => (router.canGoBack() ? router.back() : router.replace("/"));
 /** A page with a name, a way back and one thing that scrolls. `foot`: stays above the keyboard. */
 export function Page({ id, title, sub, back, right, under, children, foot, scroll = true, tab }: { id: string; title: string; sub?: string; back?: boolean; right?: ReactNode; under?: ReactNode; children: ReactNode; foot?: ReactNode; scroll?: boolean; /** the bottom bar is under it already */ tab?: boolean }) {
-  const inset = useSafeAreaInsets();
+  const inset = useSafeAreaInsets(), under1 = useFoot(10);
   const body = scroll ? <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: foot ? 20 : 28 + (tab ? 0 : inset.bottom) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">{children}</KeyboardAwareScrollView> : <View style={{ flex: 1 }}>{children}</View>;
   return (
     <View testID={id} style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
@@ -103,7 +98,7 @@ export function Page({ id, title, sub, back, right, under, children, foot, scrol
         </View>
         {under}
       </View>
-      {foot ? <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{body}<View style={{ paddingBottom: tab ? 8 : Math.max(10, inset.bottom) }}>{foot}</View></KeyboardAvoidingView> : body}
+      {foot ? <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{body}<View style={{ paddingBottom: tab ? 8 : under1 }}>{foot}</View></KeyboardAvoidingView> : body}
     </View>
   );
 }
@@ -247,15 +242,17 @@ export function Host() {
     hears.add(f);
     return () => void hears.delete(f);
   }, []);
-  const u = up;
+  const u = up, pull = useSharedValue(0), pulled = useAnimatedStyle(() => ({ transform: [{ translateY: pull.value }] }));
+  // (the handle on top: pulled down, it goes away)
+  const drag = Gesture.Pan().onUpdate((e) => { pull.value = Math.max(0, e.translationY); }).onEnd((e) => { if (e.translationY > 70 || e.velocityY > 700) runOnJS(closeUp)(); pull.value = withTiming(0, { duration: 160 }); });
   return (
     <>
       {u && (
         <KeyboardAvoidingView key={u.n} behavior="padding" style={[StyleSheet.absoluteFill, { zIndex: 50, justifyContent: "flex-end" }]} accessibilityViewIsModal>
           <Animated.View entering={calm ? undefined : FadeIn.duration(140)} exiting={calm ? undefined : FadeOut.duration(120)} style={StyleSheet.absoluteFill}><Pressable testID="sheet-close" accessibilityLabel="Close" accessibilityRole="button" onPress={closeUp} style={{ flex: 1, backgroundColor: "rgba(5,3,9,0.68)" }} /></Animated.View>
-          <Animated.View testID="sheet" entering={calm ? undefined : SlideInDown.duration(220)} exiting={calm ? undefined : SlideOutDown.duration(160)} style={[{ maxHeight: "86%", backgroundColor: "#120d1f", borderTopLeftRadius: 12, borderTopRightRadius: 12 }, edge("#54447e", 0.16)]}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: 14 + inset.bottom }} style={{ flexGrow: 0 }}>
-              <View style={{ alignSelf: "center", width: 36, height: 3, marginBottom: 10, backgroundColor: "#54447e" }} />
+          <Animated.View testID="sheet" entering={calm ? undefined : SlideInDown.duration(220)} exiting={calm ? undefined : SlideOutDown.duration(160)} style={{ maxHeight: "86%", flexShrink: 1 }}><Animated.View style={[{ flexShrink: 1, backgroundColor: "#120d1f", borderTopLeftRadius: 12, borderTopRightRadius: 12 }, edge("#54447e", 0.16), pulled]}>
+            <GestureDetector gesture={drag}><View style={{ height: 28, alignItems: "center", paddingTop: 10 }}><View style={{ width: 36, height: 3, backgroundColor: "#54447e" }} /></View></GestureDetector>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 14 + inset.bottom }} style={{ flexGrow: 0 }}>
               {!!u.title && <Txt s={19} w={6} tight accessibilityRole="header" numberOfLines={3} style={{ paddingVertical: 4 }}>{u.title}</Txt>}
               {!!u.text && <Txt s={15.5} c={C.text2} style={{ paddingBottom: 8 }}>{u.text}</Txt>}
               {u.items?.map((i, k) => (
@@ -267,7 +264,7 @@ export function Host() {
               ))}
               {u.body?.(closeUp)}
             </ScrollView>
-          </Animated.View>
+          </Animated.View></Animated.View>
         </KeyboardAvoidingView>
       )}
       {!!line && (
@@ -295,5 +292,7 @@ export const x = StyleSheet.create({
   tile: { width: 34, height: 34, borderRadius: 4, alignItems: "center", justifyContent: "center", backgroundColor: C.raise, boxShadow: "inset 0 0 0 1px #4a3a78, inset 0 1px 0 rgba(255,255,255,0.12)" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 58, paddingVertical: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 54, paddingVertical: 8 },
+  /** (and no single word left alone on the last line) */
+  center: { textAlign: "center", ...(Platform.OS === "web" ? ({ textWrap: "balance" } as object) : {}) },
   noRing: Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {},
 });

@@ -1,5 +1,5 @@
 // The Mac's own graphs (src/renderer/kit/Graph.tsx draws them), put on the phone's canvas: the same lines, the same numbers.
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { useState, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { View } from "react-native";
 import Svg, { Circle, G, Line, Path, Rect, Text } from "react-native-svg";
 import type { GraphSpec } from "../../../src/main/kit";
@@ -32,10 +32,10 @@ function native(n: ReactNode, key: string, group = ""): ReactNode {
   });
 }
 export default function Graph({ spec, label }: { spec: GraphSpec; label?: string }) {
-  const body = render(spec);
+  const body = render(spec), [w, set] = useState(0);
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={label ?? "A graph"} style={{ borderRadius: 7, backgroundColor: C.panel, paddingVertical: 10, paddingRight: 6, alignSelf: "stretch" }}>
-      <Svg width="100%" viewBox="-10 0 570 314" style={{ aspectRatio: 570 / 314 }}>{body ? native(body, "g") : <Text x={280} y={150} textAnchor="middle" fontSize={20} fill={C.text2} fontFamily={FONT[4]}>This graph couldn't be drawn.</Text>}</Svg>
+    <View accessible accessibilityRole="image" accessibilityLabel={label ?? "A graph"} onLayout={(e) => set(Math.floor(e.nativeEvent.layout.width) - 6)} style={{ borderRadius: 7, backgroundColor: C.panel, paddingVertical: 10, minHeight: w ? (w * 314) / 570 + 20 : 180, alignSelf: "stretch" }}>
+      {w > 0 && <Svg width={w} height={(w * 314) / 570} viewBox="-10 0 570 314">{body ? native(body, "g") : <Text x={280} y={150} textAnchor="middle" fontSize={20} fill={C.text2} fontFamily={FONT[4]}>This graph couldn't be drawn.</Text>}</Svg>}
     </View>
   );
 }
