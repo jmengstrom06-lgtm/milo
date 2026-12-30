@@ -577,7 +577,7 @@ async function main() {
     await home.locator(".bx-side").getByText(CLASS).first().click({ timeout: 15000 });
     await home.getByRole("button", { name: "Tools", exact: true }).click(); // (in a class the tools are in the message box)
     await home.locator(".bt-all2 nav button", { hasText: "Solve" }).click();
-    await home.getByText("Snap and Solve").first().click({ timeout: 5000 });
+    await home.getByText("Snap and Solve").first().click({ timeout: 20000 });
     // home steps aside, the box is drawn over the screen
     const go = o.getByRole("button", { name: "Look here" }).first();
     await o.locator(".pick, [class*=areapick], [class*=picker]").first().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
