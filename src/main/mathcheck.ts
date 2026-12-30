@@ -125,7 +125,7 @@ export function runMath(code: string): Promise<MathRun> {
   if (typeof code !== "string" || code.length > 20_000) return Promise.resolve({ ok: false, error: "code too long" });
   return new Promise<MathRun>((resolve) => {
     let worker: Worker | null = null;
-    let timer: NodeJS.Timeout | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
     const finish = (r: MathRun) => {
       if (done) return;
@@ -162,7 +162,7 @@ export function runMath(code: string): Promise<MathRun> {
         if (typeof m?.fail === "string") finish({ ok: false, error: m.fail });
         else finish(typeof m?.out === "string" ? decode(m.out) : { ok: false, error: "bad result" });
       });
-      worker.on("error", (e) => finish({ ok: false, error: `sandbox error: ${String(e?.message ?? e).slice(0, 200)}` }));
+      worker.on("error", (e) => finish({ ok: false, error: `sandbox error: ${String((e as Error)?.message ?? e).slice(0, 200)}` }));
       worker.on("exit", () => finish({ ok: false, error: "sandbox stopped" }));
     } catch (e) {
       finish({ ok: false, error: `sandbox unavailable: ${String((e as Error)?.message ?? e).slice(0, 200)}` });

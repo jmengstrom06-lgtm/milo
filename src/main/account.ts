@@ -226,7 +226,7 @@ async function verifyHash(tokenHash: string, type: string, email?: string): Prom
 
 export const PAIR_URL = `${SUPABASE_URL}/functions/v1/milo-auth`;
 const b64url = (b: Buffer) => b.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-let waiting: { email: string; pair: string; verifier: string; until: number; timer: NodeJS.Timeout | null } | null = null;
+let waiting: { email: string; pair: string; verifier: string; until: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
 function stopWaiting() {
   if (waiting?.timer) clearTimeout(waiting.timer);

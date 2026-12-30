@@ -29,6 +29,8 @@ export type Note = { id: string; title: string; classId: string | null; course: 
 
 export interface Core {
   start(): Promise<void>;
+  /** small things the screens remember (a draft, "seen this"). In memory after start(); emptied when they sign out */
+  keep: { get(k: string): string | null; set(k: string, v: string | null): void };
   account: {
     use(): Account;
     setName(n: string): void;
