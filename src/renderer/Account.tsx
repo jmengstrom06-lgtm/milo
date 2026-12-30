@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { OUT_ASK, OUT_DONE, OUT_FAILED } from "./home/AccountCard";
 
 // Milo account: sign in with a 6-digit email code. Lives as a chip in the chat header.
 // Signed in = Milo's brain and voice run through the backend (no keys on the Mac) and his memory syncs.
@@ -58,9 +59,13 @@ export default function AccountChip() {
       setStep("email");
     }
   };
+  const [leave, setLeave] = useState(false);
   const out = async () => {
-    setAcct(await window.milo.accountSignOut());
-    setMsg("Signed out.");
+    if (!leave) return setLeave(true), setMsg(OUT_ASK); // (said first, done at the second press)
+    setLeave(false);
+    const now = await window.milo.accountSignOut();
+    setAcct(now);
+    setMsg(now.signedIn && !now.guest ? OUT_FAILED : now.restarting ? OUT_DONE : "Signed out.");
   };
   const forget = async () => {
     await window.milo.forgetAll();

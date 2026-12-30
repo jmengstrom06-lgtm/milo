@@ -347,7 +347,7 @@ declare global {
       stt: (audio: ArrayBuffer) => Promise<{ ok: true; text: string } | Err>;
       micAccess: () => Promise<boolean>;
       tts: (text: string, urgent?: boolean, around?: { previous?: string; next?: string }) => Promise<{ ok: true; audio: string; engine?: "kokoro" | "elevenlabs" } | Err>;
-      account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean; /** the email of a sign-in that ran out */ again?: string }>;
+      account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean; /** the email of a sign-in that ran out */ again?: string; /** about to start again, for someone else */ restarting?: true; /** another student's things are kept on this Mac */ others?: true }>;
       accountSend: (email: string) => Promise<{ ok: boolean; text: string }>;
       perms: () => Promise<{ mic: boolean; screen: boolean; hands: boolean }>;
       profileGet: () => Promise<Record<string, string>>;
@@ -365,7 +365,7 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "mic_off" } | /** Home is drawn and listening / it went where Milo sent it (src/renderer/aevosGo.ts) */ { kind: "ready" } | { kind: "went"; id: number } | /** Snap and Solve was pressed on this class's page: what he solves next can be saved there */ { kind: "snap_for"; id: string; name: string } | { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean; /** where they are in it (src/renderer/landing.ts) */ at?: unknown } | /** what a screen was told to do is over */ { kind: "screen_done"; id: number; ok: boolean; say: string } | /** something from the Library, in the small app it was made with */ { kind: "open_item"; id: string } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
+        action: (a: { kind: "mic_off" } | /** Stop him: everything he is doing */ { kind: "stop" } | /** Home is drawn and listening / it went where Milo sent it (src/renderer/aevosGo.ts) */ { kind: "ready" } | { kind: "went"; id: number } | /** Snap and Solve was pressed on this class's page: what he solves next can be saved there */ { kind: "snap_for"; id: string; name: string } | { kind: "where"; here: boolean; front: boolean; reads: boolean; out: boolean; rec: boolean; open: boolean; /** where they are in it (src/renderer/landing.ts) */ at?: unknown } | /** what a screen was told to do is over */ { kind: "screen_done"; id: number; ok: boolean; say: string } | /** something from the Library, in the small app it was made with */ { kind: "open_item"; id: string } | { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
@@ -503,7 +503,7 @@ declare global {
       permAsk: (kind: "mic" | "screen" | "hands" | "automation") => Promise<boolean>;
       relaunch: () => Promise<void>;
       accountVerify: (email: string, code: string) => Promise<{ ok: boolean; text: string }>;
-      accountSignOut: () => Promise<{ signedIn: boolean; email: string }>;
+      accountSignOut: () => Promise<{ signedIn: boolean; email: string; guest?: boolean; again?: string; restarting?: true; others?: true }>;
       memories: () => Promise<string[]>;
       prefs: {
         get: () => Promise<MiloPrefs>;

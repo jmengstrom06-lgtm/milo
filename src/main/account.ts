@@ -6,7 +6,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
-import { isSomeoneElse, ownedBy, settleOwner, takeOver, type Who } from "./owner";
+import { isSomeoneElse, othersHere, ownedBy, putAway, settleOwner, takeOver, type Who } from "./owner";
 import { readSafe, writeSafe } from "./safeFile";
 import { resolveSupabaseTarget } from "./supabaseTarget";
 
@@ -51,12 +51,14 @@ function save() {
 const OWNED = TARGET.mode !== "test";
 const dir = () => app.getPath("userData");
 const whoIs = (s: Session): Who => ({ id: s.user_id, guest: !!s.guest || !s.email });
-/** First thing at startup, before any file of the student's is read. */
-export function settleAccount(): void {
+/** First thing at startup, before any file of the student's is read. False: someone's things could not be put away or brought
+ *  back, and nothing may be opened yet. */
+export function settleAccount(): boolean {
   load();
-  if (!OWNED) return;
+  if (!OWNED) return true;
   const how = settleOwner(dir(), session && session.user_id ? whoIs(session) : null);
   if (how !== "same") bb("account", "owner", { how });
+  return how !== "failed";
 }
 /** Are the things on this Mac this account's? Only then do they go to it. */
 export const mine = () => (load(), !leaving) && (!OWNED || ownedBy(dir(), session?.user_id ?? null));
@@ -89,9 +91,10 @@ function take(data: Record<string, any>) {
   if (!OWNED || !session.user_id) return;
   try {
     if (isSomeoneElse(dir(), whoIs(session))) {
+      const already = leaving;
       leaving = true;
       bb("account", "other_student", {});
-      onSwitch();
+      if (!already) onSwitch();
     } else takeOver(dir(), whoIs(session));
   } catch (e) {
     bb("account", "owner_failed", { error: (e as Error).message }); // (then nothing here is theirs yet: nothing is sent)
@@ -297,11 +300,12 @@ let guestTry: Promise<boolean> | null = null;
 export function ensureAccount(): Promise<boolean> {
   load();
   if (session) return Promise.resolve(true);
-  if (lapsed) return Promise.resolve(false); // (they have an account: they sign in to it again)
+  if (lapsed || leaving) return Promise.resolve(false); // (they have an account: they sign in to it again)
   return (guestTry ??= (async () => {
     try {
       const r = await auth("signup", { data: { via: "milo-app" } });
       if (session) return true; // (they signed in with their email meanwhile)
+      if (leaving) return false;
       if (r.ok && r.data.access_token) {
         take(r.data);
         bb("account", "guest_ok", {});
@@ -321,21 +325,39 @@ export function ensureAccount(): Promise<boolean> {
   })());
 }
 
-export function signOut() {
+/** They pressed Sign out. Their things are put away first, whole, which takes a restart (owner.ts). False: this Mac couldn't
+ *  write that down (it may be full), and they are still signed in. */
+export function signOut(): boolean {
+  load();
+  let away = false;
+  try {
+    away = OWNED && !!session && putAway(dir(), whoIs(session));
+  } catch (e) {
+    bb("account", "put_away_failed", { error: (e as Error).message });
+    return false;
+  }
+  stopWaiting();
+  if (away) leaving = true;
+  dropSession();
+  if (away) onSwitch();
+  return true;
+}
+function dropSession() {
   session = null;
   lapsed = "";
   save();
 }
 
-/** again: the email of an account whose sign-in ran out ("sign in again"). */
-export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string } {
+/** again: the email of an account whose sign-in ran out ("sign in again"). restarting: signed out or in as someone else, and
+ *  about to start again. others: another student's things are kept on this Mac. */
+export function account(): { signedIn: boolean; email: string; guest: boolean; again?: string; restarting?: true; others?: true } {
   load();
-  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}) };
+  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest, ...(lapsed ? { again: lapsed } : {}), ...(leaving ? { restarting: true as const } : {}), ...(OWNED && othersHere(dir()) ? { others: true as const } : {}) };
 }
 /** Why Milo has no pass to his server right now, in words for the student. */
 export function noPassText(): string {
   if (lapsed) return "Your sign-in ran out. Sign in again in Aevos: Settings, Account.";
-  if (leaving) return "Milo is restarting for the new student. Try again in a moment.";
+  if (leaving) return "Milo is restarting. Try again in a moment.";
   if (why === "offline") return OFFLINE;
   if (session || why === "server") return "My server is having a hiccup. Try again in a moment.";
   return "Sign in to Milo to wake up my brain.";
@@ -366,7 +388,7 @@ async function renew(was: Session): Promise<string | null> {
     if (r.status === 400 || r.status === 401) {
       // revoked or expired. What is on this Mac stays as it is; a real account is asked to sign in again
       const email = whoIs(was).guest ? "" : was.email;
-      signOut();
+      dropSession();
       if (email) ((lapsed = email), save(), onChange());
     }
     return null;
