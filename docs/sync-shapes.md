@@ -72,3 +72,39 @@ then `data` only for the rows whose `rev` is new. A 400 means the server isn't u
 ## "Forget everything": `kind = 'chat'`, `item_id = '~forgot'`
 
 `updated` is the moment. Milo never looks back, in any chat, at what was said before it (the chats themselves stay). Only ever move it forward.
+
+## Files in a chat: the private bucket `chat-files`
+
+`<user id>/<file id>/original` is the file itself (its Content-Type says what it is). `<user id>/<file id>/kept.json` is what Milo reads:
+
+```json
+{ "v": 1, "id": "<uuid>", "title": "Lab 3", "kind": "pdf", "ext": "pdf", "at": 1798600000000, "original": true,
+  "parts": [{ "label": "Page 1", "text": "..." }], "pics": ["data:image/jpeg;base64,..."] }
+```
+
+- `kind`: `pdf`, `slides`, `word`, `sheet`, `text`, `picture`. `original` false (or no `original` in the bucket): only the words
+  were kept (over 20 MB, or added before Dec 30 2026). Say: "The file itself is on the computer you added it on."
+- `kept.json` goes up last: a file is in the account when that one is. No `kept.json` yet: it is still on its way.
+- 20 MB each, 500 MB a student (`chat_files_most()`), the kinds listed on the bucket. Nothing is ever written over.
+
+**Adding.** First write the chat's row with the file in `files`. Then `rpc/chat_file_start { p_id, p_bytes }`: `ok` (one hour to put it
+up), `have` (it is there), `full`, `no_chat`, `guest`. Put up `original`, then `kept.json`
+(`POST /storage/v1/object/chat-files/<path>`; "Duplicate" means it is there). Then `rpc/chat_file_done { p_id }`: false means the
+chat was deleted meanwhile, so delete what went up.
+
+**Reading.** `GET /storage/v1/object/authenticated/chat-files/<path>`, only when the student opens it or asks about it.
+
+**Deleting.** After a chat is deleted or a file is taken out of one, once at every start, and once a day: `rpc/chat_files_spare` gives the
+files no chat uses. Delete both names of each through the Storage API (`DELETE /storage/v1/object/chat-files { "prefixes": [...] }`),
+then `rpc/chat_file_gone { p_ids }`. Never delete one the list doesn't name: another chat may use it.
+
+## Deleting an account
+
+Deleting the row in `auth.users` takes `sync_items` and `chat_files` along. **The files in the bucket stay**, and then nobody can
+reach them. There is no "delete my account" in the app today. Whatever does it (a server function with the service role) must, in
+this order: end the student's sign-ins, list everything under `<user id>/` in `chat-files`, delete it through the Storage API until
+the list is empty, and only then delete the user.
+
+## What doesn't travel yet
+
+Notes (`made.app = "note"`), saved homework (`work`), and the student's own Word file behind a paper that was changed from it.

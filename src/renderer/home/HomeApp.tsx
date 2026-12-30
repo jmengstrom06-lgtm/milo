@@ -2535,7 +2535,7 @@ export default function HomeApp() {
                 <span>Milo beta. Billing and plans turn on at launch.</span>
               </div>
             </div>
-            {base && kept && (
+            {base && kept && kept !== "guest" && (
               <div className="hb-set">
                 <div>
                   <b>Your chats</b>

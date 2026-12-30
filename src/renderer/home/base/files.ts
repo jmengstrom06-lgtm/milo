@@ -1,5 +1,6 @@
 // A file from the student's Mac, picked, dropped or pasted: read by the main process (words), and its pages drawn here as
-// pictures when that is what they want to show. Nothing is uploaded by adding it.
+// pictures when that is what they want to show. Adding it uploads nothing; once it is sent in a chat it is kept
+// in the student's account too (src/main/chatFileSync.ts).
 import type { FileWords, Part } from "../../../main/fileWords";
 import { shrink } from "./boardDraw";
 

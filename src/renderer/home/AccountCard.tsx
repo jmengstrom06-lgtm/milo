@@ -88,7 +88,7 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
         <form className="hb-signin" onSubmit={(e) => (e.preventDefault(), step === "email" ? send() : verify())}>
           <div>
             <b>{acct.again ? "Sign in again" : "Sign in to sync"}</b>
-            <span>{acct.again ? "Your sign-in ran out. Everything on this Mac is still here." : `Your memory, classes and plans follow you to any Mac.${acct.others ? " Signed in here before? Your own things come back, and what's here now stays for when nobody is signed in. New here? It comes with you." : acct.guest ? " You keep everything you have here." : ""}`}</span>
+            <span>{acct.again ? "Your sign-in ran out. Everything on this Mac is still here." : `Sign in to see your chats on every device. Your files, classes and plans come along.${acct.others ? " Signed in here before? Your own things come back, and what's here now stays for when nobody is signed in. New here? It comes with you." : acct.guest ? " You keep everything you have here." : ""}`}</span>
           </div>
           <div className="hb-teach">
             {step === "email" ? (

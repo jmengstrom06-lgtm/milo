@@ -16,7 +16,7 @@ import { readDeck, readDoc } from "../../../main/docShape";
 
 type Milo = Window["milo"];
 
-/** The thing behind a mark in a chat, read from this Mac. undefined: still looking. null: it was deleted. */
+/** The thing behind a mark in a chat, read from this Mac. undefined: still looking. null: it was deleted, or it is on another device. */
 export function useMade(M: Milo, m: Made | null, again = 0): LibItem | Note | null | undefined {
   const [it, setIt] = useState<LibItem | Note | null | undefined>(undefined);
   useEffect(() => {
@@ -108,7 +108,7 @@ export function MadeCard({ M, made, className, ways, onLink, again, onReady }: {
   useEffect(() => {
     if (it) ready.current?.();
   }, [!!it]);
-  if (it === null) return <p className="bx-sub">“{made.title}” was deleted.</p>;
+  if (it === null) return <p className="bx-sub">{made.app === "note" ? `“${made.title}” isn't here. It was deleted, or it's on the computer it was made on.` : `“${made.title}” isn't here. It was deleted, or it's still on its way from your other device.`}</p>;
   if (!it) return <div className="bm-card" aria-busy="true"><header><h2>{made.title}</h2></header></div>;
   const data = made.app === "note" ? it : (it as LibItem).data;
   const doc = made.app === "note" ? (it as Note).doc : undefined;

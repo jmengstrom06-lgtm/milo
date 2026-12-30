@@ -106,7 +106,7 @@ function ChatRow({ c, on, classes, at, onOpen, onFile, onName, onDrop }: { c: Pa
             <>
               <button onClick={() => setMenu("class")}>Move to a class</button>
               <button onClick={() => (setMenu(""), setName(c.title))}>Rename</button>
-              <button onClick={() => (setMenu(""), window.confirm(`Delete "${c.title}"? This can't be undone.`) && onDrop())}>Delete</button>
+              <button onClick={() => (setMenu(""), window.confirm(`Delete "${c.title}"? It goes on all your devices. This can't be undone.`) && onDrop())}>Delete</button>
             </>
           ) : (
             <>
