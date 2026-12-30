@@ -8,13 +8,31 @@ on:
     inputs:
       bench:
         type: choice
-        options: [preflight, aevos, rooms]
+        options: [preflight, aevos, rooms, limits]
         default: preflight
       only:
         description: "aevos: only the questions matching this (empty = all)"
         default: ""
 
 jobs:
+  # The spending limits on the test server. Free: no AI key here, and every request is refused before any AI is asked.
+  limits:
+    if: inputs.bench == 'limits'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Spending limits on the test server
+        env:
+          MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
+          MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
+          MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
+        run: node tools/limits-live.mjs
   rooms:
     if: inputs.bench == 'rooms'
     runs-on: ubuntu-latest
