@@ -106,14 +106,15 @@ export async function signIn(p: Phone, email: string): Promise<void> {
 // ---------- the student's Mac ----------
 export type Mac = { x: any; dir: string; sync: () => Promise<void>; close: () => void; g: any };
 /** The Mac's real files (account, sync, library, classes, the window's chatDriver ...) in Node, with a folder of their own. */
-export async function macApp(server: string, email: string, dir = fs.mkdtempSync(path.join(os.tmpdir(), "aevos-mac-"))): Promise<Mac> {
+/** `as`: a session that is there already, on a server with a key of its own (tools/phone-live.mjs). */
+export async function macApp(server: string, email: string, dir = fs.mkdtempSync(path.join(os.tmpdir(), "aevos-mac-")), as?: { anon: string; session: object }): Promise<Mac> {
   const s = await script("mac", () => build({
     entryPoints: [path.join(here, "macApp.ts")], bundle: true, write: false, format: "cjs", platform: "node", target: "es2022", logLevel: "error", packages: "external", supported: { "dynamic-import": false },
     plugins: [{ name: "mac", setup(b) { b.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "e" })); b.onLoad({ filter: /.*/, namespace: "e" }, () => ({ contents: "const w={isDestroyed:()=>false,webContents:{send:(...a)=>globalThis.__told?.(...a)}};export const app={getPath:()=>globalThis.__dir,isPackaged:true,getAppPath:()=>'/',on(){},getVersion:()=>'1'},ipcMain={handle(){},on(){}},BrowserWindow={getAllWindows:()=>[]},dialog={},shell={},nativeImage={},clipboard={},safeStorage={isEncryptionAvailable:()=>false},screen={},net={},session={},desktopCapturer={},systemPreferences={},powerMonitor={},globalShortcut={},Tray={},Menu={},Notification={},utilityProcess={}", loader: "js" })); } }],
   }));
   const keep = new Map<string, string>(), g: any = {
     console, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, queueMicrotask, Buffer, URL, URLSearchParams, Headers, Response, Request, ReadableStream, AbortController, AbortSignal, DOMException, TextEncoder, TextDecoder, performance, structuredClone, crypto: webcrypto, atob, btoa, fetch, Blob,
-    process: { env: { MILO_SUPABASE_URL: server, MILO_SUPABASE_ANON: "anon", HOME: dir, NODE_ENV: "production" }, platform: "darwin", cwd: () => dir, on() {}, versions: process.versions, arch: "arm64", nextTick: process.nextTick },
+    process: { env: { MILO_SUPABASE_URL: server, MILO_SUPABASE_ANON: as?.anon ?? "anon", HOME: dir, NODE_ENV: "production" }, platform: "darwin", cwd: () => dir, on() {}, versions: process.versions, arch: "arm64", nextTick: process.nextTick },
     localStorage: { getItem: (k: string) => keep.get(k) ?? null, setItem: (k: string, v: string) => void keep.set(k, String(v)), removeItem: (k: string) => void keep.delete(k) },
     require: createRequire(path.join(root, "package.json")), __dir: dir, __dirname: dir, __filename: path.join(dir, "x.js"),
   };
@@ -121,7 +122,8 @@ export async function macApp(server: string, email: string, dir = fs.mkdtempSync
   vm.runInContext("globalThis.global = globalThis; globalThis.module = { exports: {} }; globalThis.exports = module.exports;", ctx);
   s.runInContext(ctx);
   const x = ctx.module.exports;
-  await x.signIn(email);
+  if (as) fs.writeFileSync(path.join(dir, "account.json"), JSON.stringify(as.session)), x.seated();
+  else await x.signIn(email);
   return { x, dir, g, sync: () => x.sync(), close: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 export const until = async (what: () => unknown, ms = 8000, step = 20): Promise<void> => { for (const from = Date.now(); !(await what()); await new Promise((r) => setTimeout(r, step))) if (Date.now() - from > ms) throw new Error(`waited ${ms} ms for ${what}`); };

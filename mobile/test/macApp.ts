@@ -1,4 +1,5 @@
 // The Mac's half in the tests: its own files, put together as main.ts and HomeApp.tsx do (test/phone.ts, macApp).
+import { randomBytes } from "node:crypto";
 import { account, clockAhead, onAccountChange, restAs, sendCode, settleAccount, userId, verifyCode } from "../../src/main/account";
 import { askFrom } from "../../src/main/chatSync";
 import { chatFileStore, chatFileSync, syncChats, syncNow } from "../../src/main/sync";
@@ -11,9 +12,11 @@ import * as library from "../../src/main/library";
 import * as study from "../../src/main/studyStore";
 import { work } from "../../src/main/work";
 import { syncMemories, memories } from "../../src/main/memory";
+import { voiceBook } from "../../src/main/ownVoiceIpc";
+import { makePhoneLink, type PhoneDeps, type PhoneKept } from "../../src/main/phoneLink";
 import { chatDriver, noteGone } from "../../src/renderer/home/base/chatDriver";
 import { followClasses } from "../../src/renderer/home/base/chats";
-export { library, study, work, chatFileStore, chatFileSync, memories, addDate, tick, schoolFrom, withSchool, dueItems, putNote, loadClasses, saveClasses, account, onAccountChange };
+export { library, study, work, chatFileStore, chatFileSync, memories, addDate, tick, schoolFrom, withSchool, dueItems, putNote, loadClasses, saveClasses, account, onAccountChange, voiceBook };
 
 export let list: Chat[] = [];
 export const books = { due: emptyDue() as DueBook, notes: emptyNotes() as NoteBook };
@@ -28,6 +31,13 @@ const driver = chatDriver({
 export async function signIn(email: string) {
   settleAccount();
   if (!(await sendCode(email)).ok || !(await verifyCode(email, "123456")).ok) throw new Error("the Mac couldn't sign in");
+}
+/** The sign-in is in the folder already. */
+export function seated() { if (!settleAccount() || !account().signedIn) throw new Error("the Mac isn't signed in"); }
+/** The Mac's own side of the phone link, over the real account. Its "window" is the test's. */
+export function phoneLink(home: PhoneDeps["home"]) {
+  let kept: PhoneKept | null = null;
+  return makePhoneLink({ who, rest: (p, i) => restAs(p, i), now: () => Date.now() + (clockAhead() ?? 0), load: () => kept, save: (k) => ((kept = JSON.parse(JSON.stringify(k))), true), random: () => new Uint8Array(randomBytes(32)), macName: () => "Test Mac", here: () => true, cant: () => "", home, changed: () => {} });
 }
 export async function sync() {
   await driver.now();

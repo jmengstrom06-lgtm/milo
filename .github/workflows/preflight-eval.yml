@@ -8,7 +8,7 @@ on:
     inputs:
       bench:
         type: choice
-        options: [preflight, aevos, rooms, limits, sync]
+        options: [preflight, aevos, rooms, limits, sync, phone]
         default: preflight
       only:
         description: "aevos: only the questions matching this (empty = all)"
@@ -51,6 +51,30 @@ jobs:
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
         run: node tools/sync-live.mjs && node tools/sync-live-full.mjs
+  # Aevos on iPhone and the Mac on one account, on the test server, with the real code of both. Free: no AI key here, and no AI is asked.
+  phone:
+    if: inputs.bench == 'phone'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm ci
+        working-directory: mobile
+      - name: The phone and the Mac on the test server
+        env:
+          MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
+          MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
+          MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
+        run: node tools/phone-live.mjs
   rooms:
     if: inputs.bench == 'rooms'
     runs-on: ubuntu-latest
