@@ -1,0 +1,44 @@
+# The iPhone app, built and used in the simulator on GitHub's Mac, against a stand-in server. No accounts, keys, real AI or signing.
+name: phone
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feat/phone", "ci/phone", "team/block-milo"]
+    paths: ["mobile/**", "src/main/**", ".github/workflows/phone.yml"]
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      MAESTRO_CLI_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - run: npm ci
+        working-directory: mobile
+      - name: Make the Xcode project
+        working-directory: mobile
+        run: npx expo prebuild --platform ios --no-install && cd ios && pod install
+      - name: Build for the simulator
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          W=$(ls -d *.xcworkspace); S=${W%.xcworkspace}
+          xcodebuild -workspace "$W" -scheme "$S" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO | tee xcode.log | grep -E "error:|warning: .*Aevos|BUILD|note: Using" || (grep -n "error" xcode.log | head -40; exit 1)
+      - name: Use it
+        run: bash mobile/test/simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone
+          path: |
+            test-results/phone
+            mobile/ios/xcode.log
+          if-no-files-found: ignore
