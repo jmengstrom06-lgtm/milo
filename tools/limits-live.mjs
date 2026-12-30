@@ -21,7 +21,9 @@ check("a new guest sees their month: 0%, a guest, a reset date", r.s === 200 && 
 check("no dollars are told to the app", r.s === 200 && !/spent|micros|"limit"|"held"/.test(JSON.stringify(r.d.month)), r.d?.month);
 for (const m of ["claude-opus-5-5", "claude-sonnet-9", "gpt-5"]) { r = await milo(a.t, "claude", say("hi", m)); check(`${m} is refused`, r.s === 400, r); }
 r = await milo(a.t, "claude", "{nope"); check("a broken request is refused", r.s === 400, r);
-r = await milo(a.t, "claude", say("x".repeat(26_000_000))); check("a 26 MB request is refused", r.s === 413, r);
+r = await milo(a.t, "claude", say("x".repeat(26_000_000))); // (413 from us, or 502 when Supabase's own door drops the line because we answered before reading it all)
+check("a 26 MB request is refused", r.s === 413 || r.s === 502, r);
+r = await milo(a.t, "usage", {}); check("and the server still answers right after it", r.s === 200, r);
 // about 2 million tokens: more than a guest's whole month on either model, so it stops before the AI
 r = await milo(a.t, "claude", say("lorem ipsum dolor sit amet ".repeat(300_000)));
 check("an ask that costs more than what is left: month_limit, kind words, a date", r.s === 429 && r.d.error === "month_limit" && /email/i.test(r.d.text) && !!r.d.resets && !!r.h, r);
