@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   phone:
-    runs-on: macos-26 # (xcode-27 has too few free Macs; Expo 58 needs Xcode 26.4 or newer)
+    runs-on: macos-latest # (Expo 58 needs Xcode 26.4 or newer; xcode-27 has too few free Macs)
     timeout-minutes: 60
     env:
       EXPO_NO_TELEMETRY: "1"
