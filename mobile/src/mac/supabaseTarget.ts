@@ -11,3 +11,5 @@ export function target(url: string, anon: string) {
 /** "same": the web page asks the address it came from, and whatever serves it there passes it on (trying the app over Wi-Fi). */
 const said = () => { const s = process.env.EXPO_PUBLIC_AEVOS_SERVER || ""; return s === "same" ? (globalThis as { location?: { origin?: string } }).location?.origin || TEST : s || TEST; };
 export const resolveSupabaseTarget = () => target(said(), process.env.EXPO_PUBLIC_AEVOS_ANON || TEST_ANON);
+/** (a word of the Mac: its test copy keeps a sign-in of its own. The phone has one server, the one of its build) */
+export const onTestServer = () => false;

@@ -387,6 +387,34 @@ describe("the iPhone's own parts (made up here)", () => {
   });
 });
 
+describe("write like me", () => {
+  it("what they say on the phone is learned from, goes to their other phone, and into what he writes; taken out is out", async () => {
+    const p = await maya(), q = await maya("maya@tcu.edu", newWorld("Second"));
+    expect(await p.core.memory.addTalk("too short")).toMatchObject({ ok: false });
+    expect(await p.core.memory.addTalk("I think the main point is simple. You work, you rest, and then you see what stuck. I don't like long words. I just say it.")).toEqual({ ok: true });
+    await until(() => p.core.memory.useVoice().card.length === 1);
+    await p.core.net.syncNow(), await q.core.net.syncNow();
+    expect(q.core.memory.useVoice()).toMatchObject({ on: true, card: ["Short sentences."], samples: [{ words: 26 }] });
+    await q.core.chats.send({ text: "write a paragraph on rest" }).done;
+    expect(JSON.stringify(S.bodies.at(-1).system)).toContain("HOW THIS STUDENT WRITES");
+    q.core.memory.dropSample(q.core.memory.useVoice().samples[0].id);
+    await q.core.net.syncNow(), await p.core.net.syncNow();
+    expect(p.core.memory.useVoice().samples).toEqual([]);
+  });
+  it("forget everything: gone here, on the account and on the other phone, and he doesn't look back", async () => {
+    const p = await maya();
+    await p.core.chats.send({ text: "remember that I like tuition examples first" }).done;
+    await until(() => S.memories.length === 1);
+    expect(await p.core.memory.forgetAll()).toEqual({ ok: true });
+    expect(p.core.memory.use()).toEqual([]);
+    expect(S.memories).toEqual([]);
+    await p.core.chats.send({ text: "tell me about tuition examples" }).done;
+    expect(JSON.stringify(S.bodies.at(-1).messages)).not.toContain("remember that I like");
+    await p.core.net.syncNow();
+    expect([...S.rows.values()].some((r: any) => r.item_id === "~forgot")).toBe(true);
+  });
+});
+
 describe("whose things are these", () => {
   it("a guest who signs in keeps everything, and it goes to their account", async () => {
     const p = await open();

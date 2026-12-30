@@ -12,6 +12,7 @@ import { memories, forget, forgetAll } from "../../../src/main/memory";
 import { addDate, dropDate, editDate, tick } from "../../../src/main/dueSync";
 import { dropNote, putNote } from "../../../src/main/noteSync";
 import { sendWrongReport } from "../../../src/main/wrongReport";
+import { learnCard } from "../../../src/main/voiceCard";
 import { work } from "../../../src/main/work";
 import { newChatId, type Chat } from "../../../src/main/chatShape";
 import { findChats, forgotNow } from "../../../src/renderer/home/base/chats";
@@ -20,7 +21,7 @@ import * as who from "./account";
 import { alike, box } from "./box";
 import { openFile } from "./files";
 import { endLink, macCore, start as startMac } from "./mac";
-import { again, keepNow, lives, offers, pickUp, send, stop } from "./milo";
+import { again, cantAsk, keepNow, lives, offers, pickUp, send, stop } from "./milo";
 import { fileOf } from "./made";
 import { pageOf } from "./page";
 import { remind, reset, setRemind, start as startRemind } from "./remind";
@@ -167,7 +168,13 @@ export const real: Core = {
       return ok;
     },
     useVoice: () => voiceKept.part("v", (v) => ({ on: v ? v.on !== false : true, card: v?.card ?? none, samples: (v?.samples ?? []).map((s) => ({ id: s.id, title: s.title, words: s.words })) })),
-    async addTalk(text) { const r = voiceStore().add("talk", "From your iPhone", text); return r.ok ? ok : no(r.why.replace("this Mac", "this phone")); },
+    async addTalk(text) {
+      const r = voiceStore().add("talk", "From your iPhone", text);
+      if (!r.ok) return no(r.why.replace("this Mac", "this phone"));
+      // (what he notices about it comes a moment later. A card they changed by hand stays theirs)
+      if (!cantAsk() && !voiceStore().get().edited) void learnCard(voiceStore().get().samples).then((c) => c.ok && !voiceStore().get().edited && voiceStore().learned(c.card)).catch(() => {});
+      return ok;
+    },
     setVoice: (on) => void voiceStore().set({ on }), dropSample: (id) => void voiceStore().remove(id),
   },
   shared: { use: shared.use, clear: () => { shared.set(null); try { native.sharing?.clearSharedPayloads(); } catch { /* none */ } } },
