@@ -256,7 +256,10 @@ describe.runIf(!!pgBin())("Aevos on iPhone, the account", () => {
     await pg.sql(`alter table public.mac_links disable trigger mac_links_write; update public.mac_links set created_at = now() - interval '6 minutes' where link_id = '${late.linkId}'; alter table public.mac_links enable trigger mac_links_write`);
     expect(await claim(late)).toBe(0);
     const j = (await send(one)).job, two = await link();
-    expect((await look(one))!.ended).toBe(true);
+    // (a claim ends nobody: anyone signed in could make one up. The Mac does, once it saw that the phone knows the secret)
+    expect((await look(one))!.ended).toBe(false);
+    await as("a")(`mac_links?link_id=neq.${two.linkId}&ended_at=is.null`, { method: "PATCH", body: { ended_at: new Date().toISOString() } });
+    expect([(await look(one))!.ended, (await look(two))!.ended]).toEqual([true, false]);
     expect((await get(j.id)).state).toBe("stopped");
     expect(await claim(two)).toBe(1); // (the very same words again, when the phone didn't hear the answer: fine)
     clock += 5;
@@ -282,6 +285,16 @@ describe.runIf(!!pgBin())("Aevos on iPhone, the account", () => {
     expect(await patch(job.id, { state: "waiting" })).toBe(0);
     expect(await patch(job.id, says(4, "done"))).toBe(1);
     expect(await patch(job.id, says(5, "working"))).toBe(0);
+    expect(await patch(job.id, says(6, "done"))).toBe(0); // (its last word was said)
+    // a number no Mac would ever get to is refused
+    const k = (await send(l)).job;
+    expect(await patch(k.id, { says: { v: 1, k: "says", n: 9007199254740991, at: 1, body: {}, sig: "" }, state: "working" })).toBe(-1);
+    // Stop that no longer fits in the list: the phone ends it on the account, the Mac sees it, and signs its last word, once
+    expect(await patch(k.id, { state: "stopped" })).toBe(1);
+    expect((await look(l))!.jobs.map((j) => [j.id, j.state])).toEqual([[k.id, "stopped"]]);
+    expect(await patch(k.id, { ask: withStop(l, await get(k.id), clock) })).toBe(0);
+    expect(await patch(k.id, { says: macSays(l, k.id, 0, clock, { state: "stopped", steps: [], question: null, end: "Okay, I stopped." }), state: "stopped" })).toBe(1);
+    expect((await look(l))!.jobs).toEqual([]);
     for (const body of [{ chat_id: "c2" }, { link_id: randomUUID() }, { rev: 1 }, { expires_at: "2099-01-01" }]) expect((await as("a")(`mac_jobs?id=eq.${job.id}`, { method: "PATCH", body })).status).toBe(403);
     expect((await as("a")(`mac_links?link_id=eq.${l.linkId}`, { method: "PATCH", body: { linked_at: "2099-01-01" } })).status).toBe(403);
     // times are the server's

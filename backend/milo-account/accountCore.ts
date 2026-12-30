@@ -1,7 +1,8 @@
 // "Delete my account": the steps and their order (docs/phone.md, section 5). Pure: Supabase is handed in, so it can be tested.
 // 1. Every other device is signed out (this one stays until the end: when a step fails, the student can simply ask again).
 // 2. Every file under <user id>/ in chat-files goes, through the Storage API, until the list is empty.
-// 3. The user goes, and with it every row that is theirs. 4. A file another device put up meanwhile goes too.
+// 3. How much AI this month used is kept under a mark of the email until the month is over, so a new sign-up isn't a new month.
+// 4. The user goes, and with it every row that is theirs. 5. A file another device put up meanwhile goes too.
 // A step that fails stops it, and nothing is ever told as done that isn't.
 export const WORDS = "delete my account";
 /** Typed by the student: capitals, spaces around it and a full stop at the end don't matter. */
@@ -13,6 +14,8 @@ export type Steps = {
   list: (prefix: string, most: number) => Promise<string[] | null>;
   /** delete these files. false: it didn't work */
   remove: (names: string[]) => Promise<boolean>;
+  /** the month's AI, kept under a mark of the email. When it can't be, the account is deleted all the same */
+  keepSpend: () => Promise<void>;
   /** true also when there is no such user any more */
   deleteUser: () => Promise<boolean>;
   now?: () => number;
@@ -46,6 +49,7 @@ export async function deleteAccount(d: Steps, uid: string): Promise<Deleted> {
   if (!(await d.signOutOthers())) return { ok: false, step: "signins" };
   const files = await clearFiles(d, uid, until, now);
   if (files !== "empty") return { ok: false, step: "files", ...(files === "time" ? { more: true as const } : {}) };
+  await d.keepSpend().catch(() => {});
   if (!(await d.deleteUser())) return { ok: false, step: "account" };
   return (await clearFiles(d, uid, until + 20_000, now)) === "empty" ? { ok: true } : { ok: true, left: true };
 }
@@ -56,3 +60,9 @@ export const SAID: Record<"signins" | "files" | "account" | "more", string> = {
   more: "You have a lot of files, and I'm not through yet. Your account is still there. Press delete again and I'll go on.",
   account: "Your files are deleted, but I couldn't delete the account itself. Try again in a minute.",
 };
+/** What is kept of a deleted account's email for the rest of the month: a mark nobody can turn back, made with the key the server's
+ *  functions have anyway (nothing new to set). The same in backend/milo and backend/milo-account (a test checks). */
+export async function emailMark(key: string, email: string): Promise<string> {
+  const e = new TextEncoder(), k = await crypto.subtle.importKey("raw", e.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, e.encode(`aevos month ${email.trim().toLowerCase()}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

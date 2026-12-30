@@ -2,13 +2,16 @@
 // student would see here (his steps, his words in the chat, what he asks). Pure (tests/phoneRun.test.ts).
 import { idOf } from "../../../main/chatShape";
 import type { SaysBody, Step } from "../../../main/phoneJobs";
+import { sha256, toHex, utf8 } from "../../../main/phoneSeal";
 import { IS_IT_REAL } from "../../../main/testWord";
 import type { ChatMsg } from "./chats";
 
-export type Run = { id: string; chatId: string; text: string; steps: Step[]; /** when it was sent */ started: number; /** since when his next words count: when it was sent, or their last answer */ from: number; /** what was in the chat already */ before: Set<string>; /** he is held: the student used their Mac, or it locked */ held: { id: string; text: string } | null; /** the question that is open, and since when */ asked: { id: string; text: string; at: number } | null; over: boolean; /** Stop came */ stopped: boolean };
-export const newRun = (id: string, chatId: string, text: string, now: number, before: ChatMsg[]): Run => ({ id, chatId, text, steps: [], started: now, from: now, before: new Set(before.map(idOf)), held: null, asked: null, over: false, stopped: false });
+export type Run = { id: string; chatId: string; text: string; steps: Step[]; /** when it was sent */ started: number; /** since when his next words count: when it was sent, or their last answer */ from: number; /** he is held: the student used their Mac, or it locked */ held: { id: string; text: string } | null; /** the question that is open, and since when */ asked: { id: string; text: string; at: number } | null; over: boolean; /** Stop came */ stopped: boolean };
+export const newRun = (id: string, chatId: string, text: string, now: number): Run => ({ id, chatId, text, steps: [], started: now, from: now, held: null, asked: null, over: false, stopped: false });
 export type Now = {
-  msgs: ChatMsg[];
+  /** What Milo on THIS Mac wrote in the chat since the job came, as he wrote it. Never the chat itself: a line can come into that from
+   *  another device, or from anyone who is signed in as them, and the Mac would sign it as its own word. */
+  wrote: ChatMsg[];
   /** he is doing something, anywhere */ busy: boolean;
   /** how long nothing has changed */ quiet: number;
   steps: { text: string; state: string; wait?: true }[];
@@ -52,13 +55,13 @@ export function sayOf(r: Run, now: Now): SaysBody {
   const at = (state: SaysBody["state"], o: Partial<SaysBody> = {}): SaysBody => ({ state, steps: r.steps.map((s) => ({ ...s, state: state === "working" || s.state !== "doing" ? s.state : state === "failed" ? "failed" : "done" })), question: null, end: "", ...o });
   const end = (state: SaysBody["state"], words: string) => ((r.over = true), at(state, { end: words }));
   if (r.held) return at("asks", { question: { id: r.held.id, text: r.held.text, choices: [KEEP, STOP] } });
-  const his = n.msgs.filter((m) => m.role === "milo" && !r.before.has(idOf(m)) && m.at >= r.from - 50), last = his.at(-1);
+  const his = n.wrote.filter((m) => m.role === "milo" && m.at >= r.from - 50), last = his.at(-1) ?? (n.job?.status === "needs_you" && n.job.question && (n.job.at ?? 0) >= r.from ? { role: "milo" as const, text: n.job.question, at: n.job.at! } : undefined);
   if (r.stopped) return n.busy && n.quiet < 10_000 ? at("working") : end("stopped", last && STOPPED.test(last.text) ? last.text : "Okay, I stopped.");
   if (n.quiet > NO_WORD) return end("failed", LOST);
   if (n.busy || n.quiet < SETTLE || !last) return (r.asked = null), at("working");
   const q = askOf(last.text, n.job);
   if (q) {
-    const id = `q${idOf(last)}`.slice(0, 60);
+    const id = `q${toHex(sha256(utf8(JSON.stringify([idOf(last), q.text, r.from])))).slice(0, 24)}`; // (another question, or the same one after an answer, is another one)
     if (r.asked?.id !== id) r.asked = { id, text: q.text, at: n.now };
     if (n.now - r.asked.at > NO_ANSWER) return end("done", UNHEARD);
     return at("asks", { question: { id, ...q } });
@@ -69,5 +72,12 @@ export function sayOf(r: Run, now: Now): SaysBody {
  *  the whole ask is said again with the answer in it. */
 export function answerWords(r: Run, text: string, now: number): string {
   return r.asked?.text.includes(TEST) && now - r.asked.at > 2.5 * 60e3 ? `${r.text.replace(/[.\s]+$/, "")}. ${text}` : text;
+}
+/** "Keep going", after he stepped aside: on from where he was. The whole ask again only when nothing was made of it yet. */
+export function goOn(r: Run, n: Pick<Now, "wrote" | "job">): { say: string } | { end: string } {
+  if (n.job && (n.job.at ?? 0) >= r.started && ["stopped", "paused"].includes(n.job.status)) return { say: KEEP };
+  if (n.wrote.some((m) => m.made)) return { end: "What you asked for was already made before I stopped. It's in the chat." };
+  const done = r.steps.map((s) => /^Answering your homework: (\d+) of/.exec(s.text)).find((m) => m && Number(m[1]) > 0);
+  return { say: done ? "Now do the rest of it." : r.text }; // (homeworkAsk.ts knows what "the rest" is; filled in answers are left alone)
 }
 export const OPENED = "That's open on your Mac now.";

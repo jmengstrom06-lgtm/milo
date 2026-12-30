@@ -147,7 +147,7 @@ export function DeleteAccount({ M, email }: { M: Pick<Window["milo"], "accountDe
       <div className="hb-set">
         <div>
           <b>Delete my account</b>
-          <span>{open ? `This deletes ${email}, for good, on every device: your chats and the files in them, notes, cards, papers, homework, dates, what you put in study rooms, and what Milo learned about you. It clears them from this Mac too. Google Docs you made stay in your Google Drive. Nobody can bring it back.` : "Everything in it goes, on every device."}</span>
+          <span>{open ? `This deletes ${email}, for good, on every device: your chats and the files in them, notes, cards, papers, homework, dates, what you put in study rooms, and what Milo learned about you. It clears them from this Mac too. Google Docs you made stay in your Google Drive. One number stays until the month is over: how much AI you used, without your name or email. Nobody can bring it back.` : "Everything in it goes, on every device."}</span>
         </div>
         {!open && <button className="hb-ghost hb-sm" onClick={() => (setMsg(""), setOpen(true))}>Delete</button>}
       </div>
