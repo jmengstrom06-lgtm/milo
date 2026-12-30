@@ -27,7 +27,7 @@ jobs:
         working-directory: mobile
       # The app's native half takes 25 minutes to build and rarely changes: kept, and only our own code is put in again.
       - id: app
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: mobile/app-built
           key: phone-app-1-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json', 'mobile/plugins/**', 'mobile/assets/**') }}
@@ -41,6 +41,11 @@ jobs:
           W=$(ls -d *.xcworkspace); S=${W%.xcworkspace}
           xcodebuild -workspace "$W" -scheme "$S" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO > xcode.log || { grep -nE "error" xcode.log | head -40; exit 1; }
           rm -rf ../app-built && mkdir ../app-built && cp -R build/Build/Products/Release-iphonesimulator/*.app ../app-built/
+      - uses: actions/cache/save@v4 # (now: a flow that fails later must not cost another 25 minutes)
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          path: mobile/app-built
+          key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Put in the code of this commit
         working-directory: mobile
         run: |
