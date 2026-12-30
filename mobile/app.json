@@ -92,6 +92,11 @@
             ]
           }
         ]
+      },
+      "entitlements": {
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)com.aevos.app"
+        ]
       }
     },
     "web": {

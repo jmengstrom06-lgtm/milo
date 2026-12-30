@@ -18,11 +18,12 @@ for t in 1 2 3 4; do maestro --device "$DEV" test /tmp/warm.yaml > "$OUT/warm.lo
 for f in "$HERE"/flows/*.yaml; do
   [ $bad = 1 ] && { echo "PHONE SKIP $(basename "$f" .yaml): the one before it failed"; continue; }
   n=$(basename "$f" .yaml); from=$SECONDS
-  if (cd "$OUT" && maestro --device "$DEV" test -e SERVER=http://127.0.0.1:8787 "$f" > "$n.log" 2>&1); then echo "PHONE PASS $n $((SECONDS - from))s"; else
+  if (cd "$OUT" && maestro --device "$DEV" test -e SERVER=http://127.0.0.1:8787 --test-output-dir "$OUT/m" "$f" > "$n.log" 2>&1); then echo "PHONE PASS $n $((SECONDS - from))s"; else
     echo "PHONE FAIL $n $((SECONDS - from))s"; grep -vE "✅|^ *$" "$OUT/$n.log" | tail -25; xcrun simctl io "$DEV" screenshot "$OUT/FAIL-$n.png" >/dev/null 2>&1; bad=1; fi
 done
 kill $SERVER $LOG 2>/dev/null
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i aevos && { echo "PHONE FAIL it crashed"; bad=1; }
+find ~/.maestro/tests -name "[0-3][0-9]-*.png" -exec cp {} "$OUT/" \; 2>/dev/null
 echo "server said:"; tail -c 6000 "$OUT/server.log"
-for p in $(find "$OUT" -maxdepth 3 -name "*.png" | sort); do sips -Z 760 -s format jpeg -s formatOptions 55 "$p" --out /tmp/p.jpg >/dev/null 2>&1 && echo "PIC $(basename "$p" .png) $(base64 -i /tmp/p.jpg | tr -d '\n')"; done
+for p in $(find "$OUT" -name "*.png" | grep -E '/([0-3][0-9]-|FAIL)[^/]*$' | sort -u -t/ -k99); do sips -Z 760 -s format jpeg -s formatOptions 55 "$p" --out /tmp/p.jpg >/dev/null 2>&1 && echo "PIC $(basename "$p" .png) $(base64 -i /tmp/p.jpg | tr -d '\n')"; done
 exit $bad

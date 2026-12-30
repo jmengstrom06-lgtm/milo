@@ -41,6 +41,8 @@ jobs:
           W=$(ls -d *.xcworkspace); S=${W%.xcworkspace}
           xcodebuild -workspace "$W" -scheme "$S" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO > xcode.log || { grep -nE "error" xcode.log | head -40; exit 1; }
           rm -rf ../app-built && mkdir ../app-built && cp -R build/Build/Products/Release-iphonesimulator/*.app ../app-built/
+          # without this right there is no Keychain, and nobody stays signed in
+          A=$(ls -d ../app-built/*.app); segedit "$A/Aevos" -extract __TEXT __entitlements /dev/stdout | tee /tmp/ent.txt; grep -q keychain-access-groups /tmp/ent.txt
       - uses: actions/cache/save@v4 # (now: a flow that fails later must not cost another 25 minutes)
         if: steps.app.outputs.cache-hit != 'true'
         with:
