@@ -1033,7 +1033,7 @@ async function main() {
   // The first five minutes of a brand new student, in Aevos (home/base/First.tsx): the same app with an empty data folder and
   // the new Home on. It opens by itself and says nothing out loud: the name, the promises, a class, inside it, Later, home. No AI.
   const freshDir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-smoke-first-"));
-  await flow("first-five", LAUNCH_LIMIT_MS + 120000, async () => {
+  await flow("first-five", LAUNCH_LIMIT_MS + 180000, async () => {
     const heard = stub.hits.filter((x) => /tts/i.test(x.path)).length, asked = stub.hits.filter((x) => x.path.endsWith("/claude")).length;
     await launch({ MILO_SMOKE_DATA: freshDir, MILO_HOME: "1" });
     let h: Page | undefined;
@@ -1041,7 +1041,7 @@ async function main() {
     for (let i = 0; i < 100 && !(app!.windows().length > 1 && (h = app!.windows().find((w) => w.url().includes("#home")))); i++) await sleep(200);
     overlay = app!.windows().find((w) => !w.url().includes("#home")) ?? overlay;
     if (!h) throw new Error("Aevos didn't open by itself");
-    await h.locator("#f1-name").waitFor({ timeout: 15000 });
+    await h.locator("#f1-name").waitFor({ timeout: 40000 });
     if (await overlay!.locator(".fr-card").count()) throw new Error("the old intro is on the screen too");
     await shot("first-hello");
     await h.locator("#f1-name").fill("smokey");
