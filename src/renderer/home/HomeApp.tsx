@@ -1140,6 +1140,23 @@ export default function HomeApp() {
     // they went somewhere by themselves: that is fine, and Home keeps the short list of what is left
     if (first.stage ? was === "home" : view !== "chat" && view !== "class") first.end();
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // closed inside their first class: it is opened again, with its three choices (or, when he helped already, what comes after)
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (reopened.current || !base || DEMO) return;
+    reopened.current = true;
+    const f = first.f;
+    if (!f || f.step !== "inside") return;
+    if (f.helped) return first.go("desk");
+    void M.kit.classes().then((s: { classes?: Klass[] }) => {
+      const l = s?.classes ?? [], at = l.find((c) => c.id === f.classId) ?? l[0];
+      if (!at) return first.go("classes");
+      setClasses(l);
+      viewWas.current = "class";
+      setClassId(at.id);
+      setView("class");
+    }, () => first.go("classes"));
+  }, [base]); // eslint-disable-line react-hooks/exhaustive-deps
   /** One of the three things for their first class. Each one is what Aevos does for anyone who asks for it. */
   const tryOne = (c: Choice, k: Klass) => {
     if (c.id === "photo") return setDraft(PHOTO_ASK), files.pick();
@@ -1360,7 +1377,7 @@ export default function HomeApp() {
     const title = ({ today: "My week", did: "What Milo did", tools: "All tools", voice: "Write Like Me", friends: "Study Rooms", library: "Library", settings: "Settings", milo: "Milo" } as Record<string, string>)[place] ?? "";
     const name = localStorage.getItem("milo.name") || "You";
     return (
-      <div className="hb hb--base" data-place={place} data-open={inClass ? "" : undefined} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && (place === "home" || inClass) ? "" : undefined} data-first={first.stage ?? undefined} data-aside={aside ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
+      <div className="hb hb--base" data-place={place} data-open={inClass ? "" : undefined} data-room={place === "friends" && inRoom ? "" : undefined} data-deploy={deploying && (place === "home" || inClass) ? "" : undefined} data-first={first.stage ?? undefined} data-inside={inClass && first.inside && !first.f?.helped ? "" : undefined} data-aside={aside ? "" : undefined} style={{ "--u": `${unit}px`, "--drop": `${dropFor(winH.h)}px` } as React.CSSProperties}>
         <Side
           open={sideOpen}
           place={place}

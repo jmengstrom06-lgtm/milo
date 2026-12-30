@@ -3788,11 +3788,11 @@ ipcMain.handle("milo:classes-sync", async (_e, portal: string) => {
     const before = loadClasses();
     const r = mergeD2l(before.classes, list, SUBJECT_WORDS, COLORS, (i) => `d2l${Date.now().toString(36)}${i}`);
     const changed = JSON.stringify(r.classes) !== JSON.stringify(before.classes);
-    if (!changed) return { ok: true, changed: false, added: [], renamed: [] };
+    if (!changed) return { ok: true, changed: false, added: [], renamed: [], more: r.more };
     saveClasses({ classes: r.classes, active: before.active });
     did({ kind: "classes", title: `Matched your classes to D2L${r.added.length ? ` (added ${r.added.join(", ")})` : ""}`, detail: r.renamed.map((x) => `${x.from} → ${x.to}`).join("\n"), undo: { type: "classes_restore", data: { classes: before.classes } } });
     bb("classes", "d2l_sync", { added: r.added.length, renamed: r.renamed.length });
-    return { ok: true, changed: true, added: r.added, renamed: r.renamed, names: r.classes.map((c) => c.name) };
+    return { ok: true, changed: true, added: r.added, renamed: r.renamed, names: r.classes.map((c) => c.name), more: r.more };
   } catch (e) {
     return { ok: false, changed: false, text: (e as Error).message };
   }
@@ -4224,7 +4224,7 @@ app.whenReady().then(() => {
   followScreen(screen, () => overlay);
   upSince = Date.now();
   // The student opened the app: it opens to Home. The Mac started it at login: it stays quiet until they come.
-  if (withEnv(prefs()).newHome && !smokeOn() && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
+  if (withEnv(prefs()).newHome && (!smokeOn() || process.env.MILO_HOME === "1") && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
   if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)

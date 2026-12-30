@@ -361,7 +361,7 @@ declare global {
       startupCheck: (portal?: string) => Promise<{ problems: { kind: string; text: string }[] }>;
       d2lCheck: (portal: string) => Promise<{ ok: boolean; signin: boolean; text: string; via?: "chrome" | "milo"; chrome: boolean }>;
       d2lOpenChrome: (url: string) => Promise<boolean>;
-      classesSync: (portal: string) => Promise<{ ok: boolean; changed: boolean; added?: string[]; renamed?: { from: string; to: string }[]; names?: string[]; text?: string }>;
+      classesSync: (portal: string) => Promise<{ ok: boolean; changed: boolean; added?: string[]; renamed?: { from: string; to: string }[]; names?: string[]; /** how many the school lists, when that is more than are kept */ more?: number; text?: string }>;
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;

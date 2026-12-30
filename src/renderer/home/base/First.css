@@ -43,6 +43,12 @@
 .hb--base[data-first="classes"] .bx-class { animation: f1land 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .hb--base[data-first="classes"] .bx-class .bx-tick::before { background: var(--c, #6a5f82); box-shadow: 0 0 8px var(--c, transparent); }
 @keyframes f1land { from { opacity: 0; translate: -14px 0; } }
+/* while they add classes, the left side is only that */
+.hb--base[data-first="classes"] .bx-side > :is(nav:not([aria-label="Classes"]), .bx-me), .hb--base[data-first="classes"] .bx-side > h2:not(.bx-classes) { display: none; }
+/* the first time in a class: the box and the three choices, nothing else */
+.hb--base[data-inside] :is(.bt-in, .bx-withmilo, .bx-cut, .bd[data-mood="rest"], .bc-all, .bc-due, .bc-menu) { display: none; }
+.hb--base[data-inside] .bx-hero h1, .f1 .bx-hero h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0.08em; }
+.f1-try .bx-room :is(b, small) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* one real thing, under the box of their first class */
 .f1-try { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; animation: f1in 0.5s 0.5s backwards; }
 .f1-try .bx-room { width: 100%; max-width: 744px; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); margin-top: 14px; animation: none; }

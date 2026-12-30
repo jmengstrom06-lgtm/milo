@@ -574,7 +574,9 @@ export default function App() {
   // Lecture listener: in class, Milo records quietly and makes notes after.
   const inClassRef = useRef(false);
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
-  const unaskedUntil = useRef(0); // he starts by himself (good morning, a heads-up): with Aevos that is shown, never said. They may be in a library
+  // With Aevos he is silent until they ask him something: what he starts by himself (good morning, a heads-up) is shown, never
+  // said. They may be in a library. No clock ends it: only they do, by typing, talking or pressing something of his.
+  const unasked = useRef(true);
   const fromHome = useRef(false);
   const newBaseRef = useRef(false);
   // Moving around in Aevos (aevosGo.ts): their classes there, the place he is on his way to, and his question about it
@@ -1066,7 +1068,7 @@ export default function App() {
       /* preload not ready */
     }
     // In class, or answering something typed in Home base: on screen only.
-    if ((inClassRef.current && !opts.loud) || (newBaseRef.current && Date.now() < unaskedUntil.current) || Date.now() < homeQuietUntil.current) {
+    if ((inClassRef.current && !opts.loud) || (newBaseRef.current && unasked.current) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
@@ -4068,7 +4070,8 @@ export default function App() {
     const open = pa.every((a) => doneNow(a.item, now) === false); // D2L just said not turned in: "Heads up"
     setRadarView({ mode: "alert", rows: pa.map((a) => ({ item: a.item, why: a.why })), title: pa.length > 1 ? `${pa.length} things coming up` : open ? "Heads up" : ON_CALENDAR.replace(/:$/, "") });
     bb("radar_alert", { items: pa.map((a) => ({ title: a.item.title, why: a.why })) });
-    sfx.chime();
+    if (newBaseRef.current) unasked.current = true; // (nobody asked: shown, never said)
+    else sfx.chime();
     setMood("happy");
     say(alertLine(pa, now)).then(() => setBubble(null));
   };
@@ -4864,7 +4867,7 @@ export default function App() {
     ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 })),
   ];
   const startBrief = (spoken: boolean) => {
-    if (!spoken) unaskedUntil.current = Date.now() + 60e3;
+    if (!spoken) unasked.current = true;
     if (!portal && !spoken && newBaseRef.current) return; // (no school yet: Aevos offers it, quietly)
     if (!portal) {
       setBrief({ phase: "setup" });
@@ -5037,7 +5040,6 @@ export default function App() {
         const it = firstOffer(st.items);
         if (it) await offerStart(it);
       }
-      unaskedUntil.current = 0;
     } else if (st.phase === "signin") {
       setBrief(null);
       if (await fixD2l()) startBrief(false);
@@ -5694,7 +5696,7 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
-    unaskedUntil.current = 0; // (they asked for something: out loud again, as they like it)
+    unasked.current = false; // (they asked for something: out loud again, as they like it)
     // "Want me to open it?" is answered by the very next line, or it is over
     const mayOpen = guideOpen.current && Date.now() - guideOpen.current.at < 60e3 ? guideOpen.current.place : null;
     guideOpen.current = null;
@@ -7174,6 +7176,7 @@ export default function App() {
         if (where) return setHome(where); // first: anything unknown below is read as "do it for me"
         if ((a as { kind: string }).kind === "stop") return void ((homeQuietUntil.current = Date.now() + 120e3), (typedAsk.current = true), stopRun.current++, stopHereRef.current()); // (his Stop button there: never the word "stop", which a lock-in or a waiting email would take)
         homeQuietUntil.current = Date.now() + 120e3;
+        unasked.current = false;
         typedAsk.current = true; // clicked
         if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
@@ -8622,6 +8625,7 @@ export default function App() {
     return true;
   }
   const talk = useCallback(() => {
+    unasked.current = false;
     const e = ears.current!;
     typedAsk.current = micStopped.current = false;
     e.timeUp = false;
@@ -8936,7 +8940,13 @@ export default function App() {
 
   // (new Home base: the shortcut opens the same small card as a click on him)
   useEffect(() => window.milo.onSummon(() => (lesson ? undefined : newBase ? (setOffer(null), setChatOpen(false), setMenu(true)) : openChat())), [openChat, lesson, newBase]);
-  useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
+  useEffect(() => window.milo.onTeachScreen(() => ((unasked.current = false), look(mode, ""))), [look, mode]);
+  useEffect(() => {
+    // (a press on anything of his here is asking: a card's button, a lesson, his menu)
+    const on = (e: Event) => void ((e.target as Element | null)?.closest?.("button, [role=button], input, textarea, .milo-wrap") && (unasked.current = false));
+    window.addEventListener("pointerdown", on, true);
+    return () => window.removeEventListener("pointerdown", on, true);
+  }, []);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
 
   useEffect(() => {
@@ -9219,7 +9229,7 @@ export default function App() {
     }
     setNudge(n);
     bb("nudge", { id: n.id.split("-")[0] });
-    if (newBaseRef.current) unaskedUntil.current = Date.now() + 15e3;
+    if (newBaseRef.current) unasked.current = true;
     else sfx.chime();
     setMood("happy");
     say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)

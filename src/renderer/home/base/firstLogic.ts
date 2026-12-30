@@ -1,7 +1,7 @@
 // The first five minutes of Aevos (Jake, Dec 30 2026): hello, safe, their classes, inside one, one real thing, Milo on the
 // screen, home. What happens when, and every word of it. Pure but for the two that read and write; tests/firstFive.test.ts.
 import { outOfAI } from "../../../main/limitWords";
-import { COLORS, SUBJECT_WORDS, type Subject } from "../../../main/subjects";
+import { COLORS, MAX_CLASSES, SUBJECT_WORDS, type Subject } from "../../../main/subjects";
 import type { PastChat } from "./chats";
 
 export type Step = "hello" | "safe" | "classes" | "inside" | "desk" | "home";
@@ -74,7 +74,9 @@ export function classNames(raw: string): string[] {
   return out;
 }
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
-export const MOST = 8; // (what main keeps)
+export const MOST = MAX_CLASSES;
+/** A class name that fits in a headline: a whole one, or cut at a word. */
+export const shortName = (n: string, most = 34): string => (n.length <= most ? n : `${n.slice(0, most).replace(/[\s,:;&-]+\S*$/, "") || n.slice(0, most)}…`);
 export const subjectFor = (name: string): Subject => (Object.keys(SUBJECT_WORDS) as Subject[]).find((s) => SUBJECT_WORDS[s].test(name)) ?? "other";
 /** The list with these added. A class that is there already is not added twice. */
 export function withClasses(had: Klass[], names: string[], now = Date.now()): Klass[] {
@@ -169,14 +171,16 @@ export function todos(f: First, d: { name: string; classes: number; helped: bool
 export const PROMISES: { icon: "screen" | "mic" | "check"; text: string; kept: [file: string, words: string][] }[] = [
   { icon: "screen", text: "I look at your screen only when you ask.", kept: [["src/renderer/App.tsx", "if (!watching) return;"], ["src/renderer/App.tsx", "const [watching, setWatching] = useState(false)"]] },
   { icon: "mic", text: "My mic is off until you turn it on.", kept: [["src/renderer/micPolicy.ts", 'return stored === "on";'], ["src/renderer/App.tsx", "const [handsFree, setHandsFree] = useState(false)"]] },
-  { icon: "check", text: "I never turn in your work. You do.", kept: [["src/main/webagent.ts", "turnsInGradedWork(el.label, snap.url)"], ["src/main/jobs.ts", "turnInStep(action, j.goal)"]] },
+  { icon: "check", text: "I never turn in your work. You do.", kept: [["src/main/webagent.ts", "wordsOn(el).some((w) => turnsInGradedWork(w, snap.url, snap.title))"], ["src/main/main.ts", "await clickHeld(screenPt,"], ["src/main/jobs.ts", "turnInStep(action, j.goal)"]] },
 ];
 export const SEES: { what: string; how: string; kept: [string, string][] }[] = [
   { what: "Your screen", how: "Only when you ask, or in a job you started. macOS asks you first.", kept: [["src/main/main.ts", 'getMediaAccessStatus("screen") !== "granted"']] },
   { what: "What you say", how: "Only while the mic is on. You see a Stop button.", kept: [["src/renderer/home/HomeApp.tsx", "bx-mic"]] },
-  { what: "Your school site", how: "Classes, due dates and grades, once you connect it.", kept: [["src/renderer/home/HomeApp.tsx", 'if (!portal) return setDueErr("setup")']] },
+  { what: "Your school site", how: "Classes, due dates, grades and class files, once you connect it.", kept: [["src/renderer/home/HomeApp.tsx", 'if (!portal) return setDueErr("setup")']] },
   { what: "What you ask", how: "Your questions go to an AI service, which writes the answers.", kept: [["src/main/brain.ts", "callTool"]] },
-  { what: "Chats and files", how: "Kept in your account. You can delete any chat.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
+  { what: "Files and pages", how: "Files you add, and pages open in a job you started.", kept: [["src/main/webagent.ts", 'call<Snap>("snapshot"']] },
+  { what: "What you copied", how: "Only when you ask for help that can use it, like a rubric.", kept: [["src/main/main.ts", "looksLikeRubric(clip)"]] },
+  { what: "Your chats", how: "On this Mac, and in your account once you sign in. You can delete any.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
   { what: "All of it, off", how: "Pause Milo in Settings. He stops looking and listening.", kept: [["src/main/pause.ts", "While paused he doesn't look at the screen"]] },
 ];
 export const SAY = {
@@ -187,7 +191,7 @@ export const SAY = {
   skip: "Skip all this",
   safe: (n: string) => (n ? `This is your space, ${n}` : "This is your space"),
   safeSub: "Three promises before we start.",
-  sees: "See exactly what Milo can see",
+  sees: "See what Milo can see",
   safeGo: "Sounds good",
   classes: "What are you taking?",
   addOne: "Add a class",
@@ -199,7 +203,8 @@ export const SAY = {
   syllabus: "Add a syllabus",
   later: "Later",
   classesGo: "That's all of them",
-  full: "Eight is the most I can hold right now.",
+  full: `${MAX_CLASSES} is the most I can hold.`,
+  cut: (n: number) => `Your school lists ${n}. I can hold ${MAX_CLASSES}, so I took the first ones.`,
   isIt: "Is this the class? Fix it if not, then press Add.",
   noName: "I couldn't tell which class it is. Type its name.",
   where: "Where do you go to school?",
@@ -210,11 +215,11 @@ export const SAY = {
   signIn: "I'll notice when you're in.",
   inNow: "You're in",
   reading: "Getting your classes.",
-  noRead: "I couldn't read your classes yet. Type one for now.",
+  noRead: "Your school is taking its time. Type a class for now.",
   notIn: "I couldn't get in yet. Try again, or type your classes.",
   typeIt: "Type them instead",
   offline: "You're offline. Type your classes, and connect later.",
-  inside: (c: string) => `Everything for ${c} lives here`,
+  inside: (c: string) => `Everything for ${shortName(c)} lives here`,
   insideSub: "Pick one and watch. Or ask me anything below.",
   insideOff: "You're offline, but these still work.",
   desk: "I can come with you",
@@ -228,7 +233,7 @@ export const SAY = {
   eyesNo: "That's fine. Give me a picture of it any time.",
   notNow: "Not now",
   toHome: "Take me home",
-  helped: (c: string) => (c ? `That stays in ${c}. Want me on your screen too?` : "That stays here for you. Want me on your screen too?"),
+  helped: (c: string) => (c ? `That stays in ${shortName(c, 24)}. Want me on your screen too?` : "That stays here for you. Want me on your screen too?"),
   helpedGo: "Show me",
   limit: "Signing in gives you your own AI for the month.",
   signin: "Sign in",

@@ -25,7 +25,7 @@ export type FirstRun = {
   add: (how: "add" | "school") => void;
 };
 export function useFirst(on: boolean, chats: PastChat[]): FirstRun {
-  const [f, setF] = useState<First | null>(() => (on ? readFirst(localStorage) : null));
+  const [f, setF] = useState<First | null>(() => readFirst(localStorage)); // (read whatever `on` says: on a brand new Mac the first frame does not know yet which look it is)
   const now = useRef(f);
   now.current = f;
   const [solo, setSolo] = useState<FirstRun["solo"]>(null);
@@ -141,11 +141,16 @@ function Safe(p: Stage) {
   );
 }
 
+const READ_MS = 25_000; // his classes are waited for this long
+const SIGN_MS = 6 * 60_000; // and a sign-in this long: then it is said, and they can type
+/** This, or `fallback` when it takes too long or breaks. */
+const soon = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => window.setTimeout(() => r(fallback), ms))]);
 type Phase = "type" | "where" | "looking" | "sign" | "reading";
 function Classes(p: Stage) {
   const { M, classes } = p;
   const solo = p.first.solo;
-  const before = useRef(new Set(classes.map((c) => c.id))); // (by itself, only what is added now can be taken out here)
+  const before = useRef(new Set(classes.map((c) => c.id))); // (there already: only what is added now can be taken out here)
+  const mine = (c: Klass) => !before.current.has(c.id) && !c.id.startsWith("d2l"); // (typed here, now: what was there before is never taken out from here)
   const chips = solo ? classes.filter((c) => !before.current.has(c.id)) : classes;
   const [text, setText] = useState(""), [say, setSay] = useState(""), [phase, setPhase] = useState<Phase>(solo === "school" ? "where" : "type"), [where, setWhere] = useState(SCHOOLS.find((s) => s.d2l)?.name ?? "");
   const [syllabus, setSyllabus] = useState<{ file: File; id: string } | null>(null); // added, and the class it is for
@@ -198,9 +203,10 @@ function Classes(p: Stage) {
   const connect = async () => {
     const url = schoolUrl(where);
     if (!url) return setSay(SAY.notSchool);
-    const mine = ++run.current, left = () => mine !== run.current, inYet = () => M.d2lCheck(url).then((c) => !!c?.ok, () => false);
+    const mine = ++run.current, left = () => mine !== run.current, inYet = () => soon(M.d2lCheck(url).then((c) => !!c?.ok), 10_000, false);
     setSay("");
     setPhase("looking");
+    const from = Date.now();
     let ok = await inYet();
     if (left()) return;
     if (!ok) {
@@ -213,6 +219,7 @@ function Classes(p: Stage) {
         if (left()) return;
         ok = await inYet();
         if (left()) return;
+        if (!ok && Date.now() - from > SIGN_MS) return back(), setSay(SAY.notIn);
       }
       up.current = false;
       M.home.action({ kind: "school", on: false });
@@ -222,8 +229,8 @@ function Classes(p: Stage) {
     const s = SCHOOLS.find((x) => x.d2l === url);
     if (s) saveSchool({ id: s.id, scarf: true });
     p.onSchool(url);
-    for (let i = 0; i < 4; i++) {
-      const r = await M.classesSync(url).catch(() => null);
+    for (const until = Date.now() + READ_MS; Date.now() < until; ) {
+      const r = await soon(M.classesSync(url), Math.max(1000, until - Date.now()), null);
       if (left()) return;
       if (r?.ok) {
         const l = ((await M.kit.classes().catch(() => null))?.classes ?? []) as Klass[];
@@ -237,8 +244,9 @@ function Classes(p: Stage) {
             if (left()) return void p.onClasses(l);
           }
           p.onClasses(l);
-          if (solo === "school") return p.onHome(); // (they came to connect: that is done)
-          return setPhase("type");
+          if (solo === "school" && !r.more) return p.onHome(); // (they came to connect: that is done)
+          setPhase("type");
+          return setSay(r.more ? SAY.cut(r.more) : "");
         }
       }
       await new Promise((done) => setTimeout(done, 3000));
@@ -269,7 +277,7 @@ function Classes(p: Stage) {
         <div className="f1-ask f1-wait" role="status">
           <i className="hb-spin" aria-hidden="true" />
           <span>{phase === "looking" ? SAY.looking : phase === "sign" ? SAY.signIn : SAY.reading}</span>
-          {phase !== "reading" && <button className="bx-quiet" onClick={back}>{SAY.typeIt}</button>}
+          <button className="bx-quiet" onClick={back}>{SAY.typeIt}</button>
         </div>
       ) : asking ? (
         <form className="f1-ask" onSubmit={(e) => (e.preventDefault(), void connect())}>
@@ -288,7 +296,7 @@ function Classes(p: Stage) {
       {say && <p className="f1-say" role="status">{say}</p>}
       {!busy && !asking && chips.length > 0 && (
         <div className="f1-chips">
-          {chips.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}<button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button></span>)}
+          {chips.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}{mine(c) && <button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button>}</span>)}
         </div>
       )}
       {!busy && !asking && (

@@ -2,7 +2,7 @@
 // promise in it is kept by code that is really there.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { choicesFor, classInSyllabus, classNames, going, gotHelp, keepFirst, newcomer, nextStep, PROMISES, readFirst, REMOVE_ASK, SAY, SEES, STEPS, subjectFor, tidyName, todos, topicFor, typedClass, withClasses, MOST, type First } from "../src/renderer/home/base/firstLogic";
+import { choicesFor, classInSyllabus, classNames, going, gotHelp, keepFirst, newcomer, nextStep, PROMISES, readFirst, REMOVE_ASK, SAY, SEES, shortName, STEPS, subjectFor, tidyName, todos, topicFor, typedClass, withClasses, MOST, type First } from "../src/renderer/home/base/firstLogic";
 
 const store = (o: Record<string, string> = {}) => ({ o, getItem: (k: string) => o[k] ?? null, setItem: (k: string, v: string) => void (o[k] = v) });
 const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -33,6 +33,8 @@ describe("who sees it, and where it goes on", () => {
     expect(s.o["milo.lastBrief"]).toBe(new Date().toDateString()); // (no spoken good morning right after)
     expect(going(readFirst(s))).toBe(false);
   });
+  it("a brand new Mac doesn't know yet, for one frame, that it has Aevos: the welcome still comes (found by the smoke test)", () =>
+    expect(src("src/renderer/home/base/First.tsx")).toContain("useState<First | null>(() => readFirst(localStorage))"));
   it("the steps go in order and end at home", () => {
     let at: First["step"] = "hello";
     const seen = [at];
@@ -48,12 +50,12 @@ describe("their name and classes", () => {
     expect(classNames("stats, us history and bio")).toEqual(["Stats", "US History and Bio"]); // (one with "and" in it can be one class)
     expect(classNames("microeconomics; intro to psychology\nbis 20263, Stats, stats, 123")).toEqual(["Microeconomics", "Intro to Psychology", "BIS 20263", "Stats"]);
   });
-  it("adds each once, with a color of its own, and stops at eight", () => {
+  it("adds each once, with a color of its own, and stops at the most there are", () => {
     const l = withClasses([], ["Stats", "Biology"], 1), more = withClasses(l, ["stats", "Spanish I"], 2);
     expect(more.map((c) => [c.name, c.subject])).toEqual([["Stats", "stats"], ["Biology", "science"], ["Spanish I", "language"]]);
     expect(new Set(more.map((c) => c.color)).size).toBe(3);
     expect(new Set(more.map((c) => c.id)).size).toBe(3);
-    expect(withClasses(more, "abcdefghij".split("").map((x) => `Class ${x}`))).toHaveLength(MOST);
+    expect(withClasses(more, "abcdefghijklmn".split("").map((x) => `Class ${x}`))).toHaveLength(MOST);
     expect(subjectFor("Basket weaving")).toBe("other");
   });
   it("finds the class in a syllabus, or says nothing", () => {
@@ -74,10 +76,28 @@ describe("a class they typed", () => {
   });
 });
 describe("opening the app", () => {
-  it("opens to Home, and stays quiet when the Mac started it", () => expect(src("src/main/main.ts")).toMatch(/newHome && !smokeOn\(\) && !selfTestOn\(\) && !jobBenchOn\(\) && !startedAtLogin\(\)\) openHome\(isDev\)/));
+  it("opens to Home, and stays quiet when the Mac started it", () => expect(src("src/main/main.ts")).toMatch(/newHome && \(!smokeOn\(\) \|\| process\.env\.MILO_HOME === "1"\) && !selfTestOn\(\) && !jobBenchOn\(\) && !startedAtLogin\(\)\) openHome\(isDev\)/));
   it("no early picture of the screen for a line nobody surely said to him", () => expect(src("src/renderer/App.tsx")).toContain("else if (lookOk && likelyScreen(text, ctx)) void window.milo.precapture"));
 });
 
+describe("long names, many classes", () => {
+  const long = "202710-ECON-10223-045 Principles of Microeconomics: Markets, Prices and Public Policy Honors";
+  it("a headline holds any name", () => {
+    expect(long.length).toBeGreaterThanOrEqual(88);
+    expect(SAY.inside(long).length).toBeLessThanOrEqual(64);
+    expect(SAY.inside("Statistics")).toBe("Everything for Statistics lives here");
+    expect(shortName("x".repeat(90))).toBe(`${"x".repeat(34)}…`);
+  });
+  it("more classes than he holds: the school's number is said", async () => {
+    const { mergeD2l } = await import("../src/main/classSync");
+    const { SUBJECT_WORDS, COLORS } = await import("../src/main/subjects");
+    const list = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Class ${i}`, short: `Topic${"abcdefghijklmnopq"[i]}`, code: "", subject: "" }));
+    const go = (n: number) => mergeD2l([], list(n), SUBJECT_WORDS, COLORS, (i) => `d2l${i}`);
+    expect([go(9).classes.length, go(9).more]).toEqual([9, undefined]);
+    expect([go(15).classes.length, go(15).more]).toEqual([MOST, 15]);
+    expect(SAY.cut(15)).toBe("Your school lists 15. I can hold 12, so I took the first ones.");
+  });
+});
 describe("one real thing", () => {
   const d = { name: "Microeconomics", online: true, files: false, due: [] };
   it("comes from their class", () => {
@@ -105,7 +125,7 @@ describe("the list on Home", () => {
 });
 
 describe("the words", () => {
-  const all = [...Object.values(SAY).map((x) => (typeof x === "function" ? x("Statistics") : x)), ...PROMISES.map((x) => x.text), ...SEES.flatMap((x) => [x.what, x.how]), ...[true, false].flatMap((online) => [true, false].flatMap((files) => choicesFor({ name: "Statistics", online, files, due: [{ title: "Quiz 2" }] }).flatMap((c) => [c.label, c.hint])))];
+  const all = [...Object.values(SAY).map((x) => (typeof x === "function" ? (x as (s: never) => string)("Statistics" as never) : x)), ...PROMISES.map((x) => x.text), ...SEES.flatMap((x) => [x.what, x.how]), ...[true, false].flatMap((online) => [true, false].flatMap((files) => choicesFor({ name: "Statistics", online, files, due: [{ title: "Quiz 2" }] }).flatMap((c) => [c.label, c.hint])))];
   it("are short and plain", () => {
     for (const t of all) {
       expect(t.split(/\s+/).length, t).toBeLessThanOrEqual(18);
@@ -131,8 +151,12 @@ describe("Milo never speaks first in Aevos", () => {
   const app = src("src/renderer/App.tsx");
   it("the spoken intro is only for the look without Aevos", () => expect(app).toContain("{setup && lookKnown && !newBase && (\n        <FirstRun"));
   it("a good morning and a heads-up are shown, not said", () => {
-    expect(app).toContain("newBaseRef.current && Date.now() < unaskedUntil.current");
-    expect(app).toMatch(/const startBrief = \(spoken: boolean\) => \{\n\s*if \(!spoken\) unaskedUntil\.current/);
+    // silent from the first moment, and again whenever he starts by himself: ended by the student, never by a clock
+    expect(app).toContain("const unasked = useRef(true);");
+    expect(app).toContain("(newBaseRef.current && unasked.current)");
+    expect(app).toMatch(/const startBrief = \(spoken: boolean\) => \{\n\s*if \(!spoken\) unasked\.current = true/);
+    expect(app.match(/unasked\.current = false/g)!.length).toBeGreaterThanOrEqual(5); // typed, talked to, the look key, a click in Aevos, a press on his cards
+    expect(app).not.toMatch(/setTimeout\([^\n]*unasked/);
   });
   it("a thing started off the due list keeps what D2L says it is", () => expect(app).toContain("...(r.item.kind ? { kind: r.item.kind } : {})"));
 });
