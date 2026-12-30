@@ -50,6 +50,7 @@ function ClassFilesSwitch({ id, name }: { id: string; name: string }) {
 
 export function ClassesEditor({ store, seed, courses, onSave, say }: { store: ClassStore; seed?: string; courses: string[]; onSave: (s: ClassStore) => void; say: (t: string) => void }) {
   const [list, setList] = useState<Klass[]>(store.classes.length ? store.classes : []);
+  const knew = useRef(new Set(store.classes.map((c) => c.id)));
   const [busy, setBusy] = useState<string | null>(null);
   const [text, setText] = useState(seed ?? "");
   const COLORS = ["#a78bfa", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#fb923c", "#60a5fa"];
@@ -117,7 +118,9 @@ export function ClassesEditor({ store, seed, courses, onSave, say }: { store: Cl
           className="kit-btn kit-btn--primary"
           disabled={!list.some((c) => c.name.trim())}
           onClick={async () => {
-            const saved = await window.milo.kit.saveClasses(list, store.active);
+            // (one that came from another device while this was open is neither here nor removed)
+            const now = await window.milo.kit.classes().catch(() => null), came = (now?.classes ?? []).filter((c: Klass) => !knew.current.has(c.id) && !list.some((x) => x.id === c.id));
+            const saved = await window.milo.kit.saveClasses([...list, ...came], store.active);
             onSave(saved);
             say(`Saved your ${saved.classes.length} classes. Tap one and every app fits it.`);
           }}

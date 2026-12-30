@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import type { SyncRow } from "./library";
+import { nowId } from "./classMerge";
 import { topicKey } from "./topicKey";
 
 /** time, topic key, right?, item id */
@@ -344,16 +345,21 @@ export function recordAnswer(a: { classId: string | null; topic: string; right: 
   }
 }
 
+/** Classes that go by another id now (classMerge.ts). The answers stay where each Mac wrote them, and are read as one class's. */
+let aka: Record<string, string> = {};
+export const studyAka = (a: Record<string, string>) => void (aka = a);
+const isOf = (l: DeviceLog, classId: string | null) => l.classId === classId || (!!l.classId && !!classId && nowId(aka, l.classId) === nowId(aka, classId));
+
 /** Every topic of one class (null: work with no class), from all the student's Macs. */
 export function topicStates(classId: string | null, now: number = Date.now()): TopicState[] {
-  return replay(store().logs.filter((l) => l.classId === (classId || null)), now);
+  return replay(store().logs.filter((l) => isOf(l, classId || null)), now);
 }
 
 /** The last answer to each question of one class: when, and was it right. (Old answers that became counts have none.) */
 export function lastAnswers(classId: string): Map<string, { at: number; right: boolean }> {
   const last = new Map<string, { at: number; right: boolean }>();
   for (const l of store().logs)
-    if (l.classId === classId) for (const a of l.log) if (a.i && a.t >= (last.get(a.i)?.at ?? -Infinity)) last.set(a.i, { at: a.t, right: a.r === 1 });
+    if (isOf(l, classId)) for (const a of l.log) if (a.i && a.t >= (last.get(a.i)?.at ?? -Infinity)) last.set(a.i, { at: a.t, right: a.r === 1 });
   return last;
 }
 

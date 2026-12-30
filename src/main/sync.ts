@@ -1,13 +1,15 @@
 // Sync: a student's class folders, class list, game plans and chats follow them to any device they sign in on.
 // One row per item in Supabase (sync_items, each student sees only their own). Newest edit wins.
-// (Chats are never "newest wins": chatSync.ts.)
+// (Chats, homework and the class list are never "newest wins": chatSync.ts, workSync.ts, classMerge.ts.)
 // Runs after sign-in, at startup, a few seconds after any change, and every 5 minutes.
 
 import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
 import path from "node:path";
 import { account, accountFull, clockAhead, mine, onAccountChange, rest, restAs, roomAgain, storageAs, userId } from "./account";
-import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
+import { nowId, syncClasses } from "./classMerge";
+import { moveClassFiles, renameNotes } from "./classMove";
+import { applyLibraryRows, librarySyncRows, moveClass, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
 import { chatFiles } from "./chatFiles";
 import { makeFileSync } from "./chatFileSync";
@@ -15,9 +17,9 @@ import { askFrom, makeChatSync, type ChatAsk, type ChatSay } from "./chatSync";
 import { readSafe, writeSafe } from "./safeFile";
 import { MAX_ITEMS, onWorkChange, work, workGone, workGoneOk } from "./work";
 import { makeWorkSync } from "./workSync";
-import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
+import { applyStudyRows, onStudyChange, studyAka, studySyncRows } from "./studyStore";
 
-type Kind = "library" | "classes" | "gameplan";
+type Kind = "library" | "gameplan";
 type Remote = { item_id: string; updated: number | string; deleted: boolean; data?: unknown };
 
 const q = (id: string) => `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -130,6 +132,30 @@ let home: () => BrowserWindow | null = () => null;
 let running = false;
 let again = false;
 
+/** The class list, joined with the account's (classMerge.ts). */
+export const classesNow = () =>
+  syncClasses({
+    uid: () => (mine() ? userId() : null),
+    rest,
+    load: loadClasses,
+    keep: (l, moved, renamed) => {
+      // what is filed goes first: saving the list sweeps away what belongs to no class
+      for (const [from, to] of Object.entries(moved)) moveClassFiles(from, to);
+      for (const [from, to] of renamed) renameNotes(from, to);
+      saveClasses({ ...l, active: l.active }, l.updated ?? 1);
+      bb("sync", "classes", { n: l.classes.length, moved: Object.keys(moved).length, renamed: renamed.length });
+    },
+    now: () => Date.now() + (clockAhead() ?? 0),
+  });
+/** What is filed under an id that is another class's now goes along, also what a device that was offline sends later. */
+function moveAlong(): boolean {
+  const aka = loadClasses().aka ?? {};
+  let n = 0;
+  if (Object.keys(aka).length) studyAka(aka);
+  for (const id of Object.keys(aka)) (n += moveClass(id, nowId(aka, id))), work.moveClass(id, nowId(aka, id));
+  return n > 0;
+}
+
 /** Library + classes here in the main process; game plans live in the window, so it's told to sync its own. */
 export async function syncNow(reason: string) {
   if (!account().signedIn || !mine()) return;
@@ -139,21 +165,14 @@ export async function syncNow(reason: string) {
   }
   running = true;
   try {
-    const changed: (Kind | "study")[] = [];
+    const changed: (Kind | "classes" | "study")[] = [];
     // the study memory's rows travel as "library" rows (ids "sm2:..."): each side takes only its own
     const lib = await exchange("library", [...librarySyncRows(), ...studySyncRows()]);
     if (lib && applyLibraryRows(lib)) changed.push("library");
     if (lib && applyStudyRows(lib)) changed.push("study");
 
-    const c = loadClasses();
-    // classes set up before sync existed have no edit time: count them as very old, so a newer list elsewhere wins
-    const stamp = c.updated || (c.classes.length ? 1 : 0);
-    const cls = await exchange("classes", stamp ? [{ id: "all", updated: stamp, data: { classes: c.classes } }] : []);
-    const newer = cls?.find((r) => r.id === "all" && !r.deleted);
-    if (newer && Array.isArray((newer.data as { classes?: unknown })?.classes)) {
-      saveClasses({ classes: (newer.data as { classes: never[] }).classes, active: c.active }, newer.updated);
-      changed.push("classes");
-    }
+    if ((await classesNow()) === "changed") changed.push("classes");
+    if (moveAlong() && !changed.includes("library")) changed.push("library");
     if (lib === null) bb("sync", "offline", { reason });
     home()?.webContents.send("milo:sync-now", changed); // (Aevos: something Milo made on another device can be shown now)
     win?.webContents.send("milo:sync-now", changed); // the window syncs its game plans, and refreshes what changed
@@ -172,6 +191,7 @@ export async function syncNow(reason: string) {
 export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | null = () => null) {
   win = w;
   home = homeWindow;
+  if (Object.keys(loadClasses().aka ?? {}).length) moveAlong();
   let debounce: ReturnType<typeof setTimeout> | null = null;
   const soon = (reason: string) => {
     if (debounce) clearTimeout(debounce);

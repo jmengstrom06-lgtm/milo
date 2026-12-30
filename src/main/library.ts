@@ -203,19 +203,20 @@ export function counts(): Record<string, Record<LibApp, number>> {
   return out;
 }
 
-/** A class was deleted: its things become unfiled instead of disappearing. */
-export function unfileMissing(classIds: string[]) {
-  const keep = new Set(classIds);
+/** These classes were removed: their things become unfiled instead of disappearing. */
+export function unfileClasses(classIds: string[]) {
+  const off = new Set(classIds);
   let changed = false;
-  for (const it of all()) {
-    if (it.classId && !keep.has(it.classId)) {
-      it.classId = null;
-      changed = true;
-    }
-  }
+  for (const it of all()) if (it.classId && off.has(it.classId)) (it.classId = null), it.updated++, (changed = true); // (one more, so the other devices hear of it, and anything changed there since still counts)
   if (changed) persist();
 }
-
+/** This class goes by another id now (classMerge.ts): what is filed under it goes along. How many. */
+export function moveClass(from: string, to: string): number {
+  const l = all().filter((x) => x.classId === from);
+  for (const it of l) (it.classId = to), it.updated++;
+  if (l.length) persist();
+  return l.length;
+}
 
 export function registerLibrary() {
   ipcMain.handle("lib:save", (_e, item) => {

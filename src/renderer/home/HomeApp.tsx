@@ -25,7 +25,8 @@ import type { Moment as MiloMoment } from "../newmilo/moments";
 import { chatDriver, dueLook, keptLine, noteGone, ROOM_LINE, type Driver } from "./base/chatDriver";
 import { newChatId, putRight, settle, takeIn, tidy } from "../../main/chatShape";
 import type { ChatSay } from "../../main/chatSync";
-import { answersTest, asksTest, clockAhead, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
+import { nowId } from "../../main/classMerge";
+import { answersTest, asksTest, clockAhead, classIn, classOfChat, findChats, followClasses, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
 import Rich, { isRich } from "./base/Rich";
@@ -598,6 +599,24 @@ export default function HomeApp() {
   // ---- the same chats on every device they sign in on (base/chatDriver.ts, src/main/chatSync.ts) ----
   const [kept, setKept] = useState<ChatSay["state"] | "">(""), [noRoom, setNoRoom] = useState(false);
   const stay = useRef<{ id: string; n: number } | null>(null); // something came in from another device while they were reading further up: the page stays where it is
+  /** The class list as it is in all of their devices now, and what goes along with a class that got another id (src/main/classMerge.ts). */
+  const [classAka, setClassAka] = useState<Record<string, string>>({});
+  const followAka = (aka: Record<string, string>) =>
+    setChats((all) => {
+      const next = followClasses(all, aka);
+      if (next !== all) saveChats(next);
+      return next;
+    });
+  const lineUpClasses = async () => {
+    const s = await M.kit.classes().catch(() => null);
+    if (!s) return;
+    const aka = s.aka ?? {};
+    setClasses(s.classes);
+    setClassAka(aka);
+    followAka(aka);
+    setClassId((id) => (id ? nowId(aka, id) : id));
+    if (onClass.current && !s.classes.some((c) => c.id === nowId(aka, onClass.current!))) setView("home"); // (removed on another device)
+  };
   const driver = useRef<Driver | null>(null), looks = useRef({ used: 0, last: 0 });
   useEffect(() => {
     if (!base) return;
@@ -638,10 +657,18 @@ export default function HomeApp() {
     window.addEventListener("focus", back);
     window.addEventListener("online", look);
     document.addEventListener("visibilitychange", shown);
-    const offNow = M.onSyncNow((changed) => (look(), changed.includes("library") && setMadeN((x) => x + 1)));
+    const offNow = M.onSyncNow((changed) => {
+      look();
+      if (changed.includes("library")) setMadeN((x) => x + 1);
+      if (changed.includes("classes")) void lineUpClasses();
+    });
+    void lineUpClasses();
     return () => (d.stop(), window.clearInterval(t), window.removeEventListener("focus", back), window.removeEventListener("online", look), document.removeEventListener("visibilitychange", shown), offNow());
   }, [base]);
   // (something changed, here or there: look often again for a while)
+  useEffect(() => {
+    if (chats.some((c) => c.classId && classAka[c.classId])) followAka(classAka); // (one that came in just now, from a device that hasn't heard yet)
+  }, [chats, classAka]);
   useEffect(() => ((looks.current.used = Date.now()), driver.current?.changed()), [chats]);
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
@@ -1654,7 +1681,7 @@ export default function HomeApp() {
   }
 
   // ---------- the same next steps on anything he made ----------
-  const nameOfClass = (id: string | null) => classes.find((c) => c.id === id)?.name ?? "";
+  const nameOfClass = (id: string | null) => classes.find((c) => c.id === (id && nowId(classAka, id)))?.name ?? "";
   const jobId = () => Date.now();
   const inClassWords = (say: (c: string) => string, id: string | null) => say(nameOfClass(id) ? ` for ${nameOfClass(id)}` : "");
   /** Words he wrote (an answer, homework he worked out): onto a screen, into the notes, into practice. */

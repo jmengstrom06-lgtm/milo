@@ -11,7 +11,7 @@ One row per thing, only ever the student's own (`user_id = auth.uid()`). Key: `u
 
 | column | what it is |
 | --- | --- |
-| `kind` | `library`, `classes`, `gameplan` (newest edit wins), `chat`, `work` |
+| `kind` | `library`, `gameplan` (newest edit wins), `classes`, `chat`, `work` (joined) |
 | `item_id` | the thing's id |
 | `updated` | milliseconds, set by the app. For a chat: when something was last said in it |
 | `deleted` | true: deleted. `data` is null then |
@@ -26,6 +26,21 @@ A guest account (no email) can't write `chat` or `work` rows (403), and keeps it
 
 **Time.** A device's clock can be wrong. Take the server's from the `Date` of its answers, and use that for `t`, `titleAt`, `classAt` and
 "forget everything".
+
+## The class list: `kind = 'classes'`
+
+`item_id = 'list'` is the truth. `item_id = 'all'` (`{ "classes": [...] }`) says the same for Aevos from before Dec 30 2026, which writes its whole list there.
+
+```json
+{ "v": 1, "seq": 7, "all": 1798600000000,
+  "classes": [{ "id": "k1", "name": "Biology", "code": "BIOL 101", "subject": "science", "color": "#a78bfa", "at": 1798600000000, "seq": 3, "was": ["..."] }],
+  "gone": { "k0": 1798600000000 }, "aka": { "y1": "k1" } }
+```
+
+Join, never replace (`src/main/classMerge.ts`, word for word): the later `at` has the name; one in `gone` never comes back; a class with a new
+id and the same name (and no other code) is the same class, so its id goes in `aka` and everything filed under it is read as, and moved to,
+the id it points to. Write each row only over the `updated` that was read, with a higher one; `all` in `list` is the `updated` of the `all` row
+written with it. When they differ, an older Aevos wrote: read its list in, and keep a class it doesn't have unless it surely knew it.
 
 ## A chat: `kind = 'chat'`, `item_id` = the chat's id
 
