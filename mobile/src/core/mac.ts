@@ -10,8 +10,8 @@ import type { Core, JobNow, MacState, Say } from "./api";
 import { account, userId } from "./account";
 import { alike, box } from "./box";
 import { offers, setMac } from "./milo";
-import { chatOf, serverNow } from "./store";
-import { alsoLook, inFront, look as lookAll, use } from "./sync";
+import { chatOf, editChats, serverNow } from "./store";
+import { alsoLook, chatFileSync, inFront, look as lookAll, use } from "./sync";
 
 const NONE: MacState = { linked: false, name: "", on: false, seen: 0 };
 export const mac = box<MacState>(NONE, alike), jobs = box<JobNow[]>([], alike);
@@ -109,17 +109,22 @@ export const macCore: Core["mac"] = {
     use();
     const k = kept(), uid = userId();
     if (!k || !uid) return { ok: false, text: UNLINKED };
+    const files = o.files ?? chatOf(o.chatId)?.files?.map((f) => f.id) ?? [];
     let j: ReturnType<typeof newJob>;
     try {
-      j = newJob(k, randomUUID(), { chatId: o.chatId, text: o.text, classId: chatOf(o.chatId)?.classId ?? null, files: o.files ?? chatOf(o.chatId)?.files?.map((f) => f.id) }, serverNow());
+      j = newJob(k, randomUUID(), { chatId: o.chatId, text: o.text, classId: chatOf(o.chatId)?.classId ?? null, files }, serverNow());
     } catch {
       return { ok: false, text: "That's too long to send in one go. Say it in fewer words." };
     }
-    await lookAll(); // (the chat goes up first: the Mac answers in it)
+    // the chat goes up first, and the files in it: the Mac answers in that one, and waits only a moment for them
+    await lookAll();
+    if (files.length) await Promise.race([chatFileSync.look(files), new Promise((r) => setTimeout(r, 25_000))]);
     const w = await restAs(`mac_jobs?select=${JOBS}`, { method: "POST", body: [{ ...j, user_id: uid }], prefer: "return=representation" }), got = good(w) ? first<JobRow>(w.data) : undefined;
     if (!got) return { ok: false, text: w.status === 413 ? "That's a lot of work waiting for your Mac already. Let it finish some first." : w.status === 400 || w.status === 403 ? UNLINKED : OFF };
     rows.set(got.id, got);
     offers.set(({ [o.chatId]: _o, ...l }) => l);
+    // what they sent, in its chat. The Mac writes the same line under the same name, so it is there once
+    editChats((l) => l.map((c) => (c.id === o.chatId && !c.messages.some((m) => m.id === `job-${got.id}`) ? { ...c, at: Date.now(), messages: [...c.messages, { id: `job-${got.id}`, role: "user" as const, text: o.text, at: Date.now() }] } : c)));
     show();
     return { ok: true };
   },

@@ -50,7 +50,7 @@ export function around(w: World, server: string, env: Record<string, string> = {
   const calls = new Set<AbortController>();
   Object.assign(g, {
     console, setTimeout: wrap(setTimeout), setInterval: wrap(setInterval), clearTimeout: (t: NodeJS.Timeout) => (timers.delete(t), clearTimeout(t)), clearInterval: (t: NodeJS.Timeout) => (timers.delete(t), clearInterval(t)), queueMicrotask,
-    URL, URLSearchParams, Headers, ReadableStream, AbortController, DOMException, TextEncoder, performance, MessageChannel, Blob,
+    URL, URLSearchParams, Headers, ReadableStream, AbortController, DOMException, TextEncoder, performance,
     fetch: async (u: string, i: RequestInit = {}) => {
       if (!w.online || dead) throw new TypeError("Network request failed");
       if (!String(u).startsWith(server)) throw new Error(`the phone asked ${u}, which isn't the stand-in`);

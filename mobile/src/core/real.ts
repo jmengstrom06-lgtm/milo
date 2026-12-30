@@ -79,7 +79,7 @@ const saved = (l: { id: string }[], want: boolean, id: string): Say => (l.some((
 export const real: Core = {
   start: () => (started ??= begin()),
   keep: { get: (k) => keys.get(`k ${k}`), set: (k, v) => keys.set(`k ${k}`, v, true) },
-  account: { use: who.account.use, setName: who.setName, guest: who.guest, sendCode: who.send, verify: who.verify, useConsent: who.consentAt.use, consent: who.consent, useMonth: who.month.use, signOut: () => who.leave(notUpYet, endLink), remove: async () => (await endLink().catch(() => {}), who.remove()) },
+  account: { use: who.account.use, setName: who.setName, guest: who.guest, sendCode: who.send, verify: who.verify, useConsent: who.consentAt.use, consent: who.consent, useMonth: who.month.use, signOut: () => who.leave(notUpYet, endLink), remove: who.remove },
   net: { use: net.use, syncNow: look },
   chats: {
     use: chats.use, useLive: (c) => lives.part(`l${c}`, (l) => (c && l[c]) || null), useOffer: (c) => offers.part(`o${c}`, (l) => (c && l[c]) || null),

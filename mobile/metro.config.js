@@ -7,7 +7,10 @@ const config = getDefaultConfig(__dirname);
 config.watchFolders = [path.join(__dirname, "../src")];
 config.resolver.nodeModulesPaths = [path.join(__dirname, "node_modules")];
 config.resolver.disableHierarchicalLookup = false;
+// (tslib's door for "import" hands on a default its own file doesn't have: pdf-lib would fall over at the first line)
+const tslib = path.join(path.dirname(require.resolve("tslib", { paths: [__dirname] })), "tslib.es6.js");
 config.resolver.resolveRequest = (ctx, name, platform) => {
+  if (name === "tslib") return { type: "sourceFile", filePath: tslib };
   const filePath = instead(name, ctx.originModulePath);
   return filePath ? { type: "sourceFile", filePath } : ctx.resolveRequest(ours(name, ctx.originModulePath) ? { ...ctx, originModulePath: app } : ctx, name, platform);
 };

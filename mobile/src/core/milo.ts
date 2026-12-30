@@ -137,7 +137,7 @@ function start(id: string, files: NewFile[], how?: How): Promise<Say> {
 export const stop = (id: string) => going.get(id)?.ctl.abort();
 /** Their last question, once more: what came after it goes. */
 export function again(id: string): void {
-  const c = chatOf(id), at = c ? c.messages.map((m) => m.role).lastIndexOf("user") : -1;
+  const c = chatOf(id), at = c ? c.messages.map((m) => (m.id?.startsWith("job-") ? "work" : m.role)).lastIndexOf("user") : -1; // (what went to the Mac isn't asked of him here)
   if (!c || at < 0 || going.has(id)) return;
   use();
   if (c.messages.length > at + 1) editChats((l) => l.map((x) => (x.id === id ? { ...x, messages: x.messages.slice(0, at + 1) } : x)));

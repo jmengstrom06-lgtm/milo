@@ -322,6 +322,71 @@ describe("the same on every device", () => {
   });
 });
 
+describe("the iPhone's own parts (made up here)", () => {
+  it("a photo from the camera (HEIC) goes as a small JPEG; without that part it is said", async () => {
+    const w = newWorld(), did: any[] = [], jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200, 1)]).toString("base64");
+    w.native.pictures = { SaveFormat: { JPEG: "jpeg" }, manipulateAsync: async (uri: string, how: any[], o: any) => (did.push([uri, how, o.format]), { uri: "small", width: 4032, height: 3024, ...(o.base64 ? { base64: jpeg } : {}) }) };
+    const p = await maya("maya@tcu.edu", w), r = p.core.chats.send({ text: "", how: "teach", files: [{ uri: "file:///x.heic", name: "IMG_1.HEIC", type: "image/heic" }] });
+    expect(await r.done).toEqual({ ok: true });
+    expect(did.map((d) => d[1])).toContainEqual([{ resize: { width: 1568 } }]);
+    expect(p.core.files.use(r.chatId)).toMatchObject([{ title: "IMG_1.HEIC", kind: "picture" }]);
+    const b = S.bodies.at(-1), img = b.messages.at(-1).content.find((x: any) => x.type === "image");
+    expect(img.source).toMatchObject({ media_type: "image/jpeg", data: jpeg });
+    expect(JSON.stringify(b.system)).toContain("TEACH ME: teach the method");
+    expect(texts(p, r.chatId)![0]).toBe("Teach me this");
+    const q = await maya("b@tcu.edu"), s = q.core.chats.send({ text: "x", files: [{ uri: "data:image/heic;base64,AAAA", name: "a.heic" }] });
+    expect(await s.done).toMatchObject({ ok: false, text: expect.stringMatching(/screenshot/) });
+  });
+
+  it("reminders: off until turned on, only with leave, set again when a date changes", async () => {
+    const w = newWorld(), set: any[] = [];
+    let may = false;
+    w.native.reminders = { SchedulableTriggerInputTypes: { DATE: "date", DAILY: "daily" }, setNotificationHandler() {}, getPermissionsAsync: async () => ({ granted: false, canAskAgain: true }), requestPermissionsAsync: async () => ({ granted: may }), cancelAllScheduledNotificationsAsync: async () => void (set.length = 0), scheduleNotificationAsync: async (x: any) => void set.push(x) };
+    const p = await maya("maya@tcu.edu", w), due = (d: number) => new Date(Date.now() + d * 86400e3).toISOString();
+    p.core.due.add({ title: "Secret essay", classId: null, due: due(3), allDay: false });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(set).toHaveLength(0);
+    expect(await p.core.due.setRemind({ on: true, before: 24, study: false })).toMatchObject({ ok: false, text: expect.stringMatching(/iPhone's Settings/) });
+    expect(p.core.due.useRemind().on).toBe(false);
+    may = true;
+    expect(await p.core.due.setRemind({ on: true, before: 24, study: false })).toEqual({ ok: true });
+    expect(set).toHaveLength(1);
+    expect(JSON.stringify(set)).not.toContain("Secret");
+    p.core.due.add({ title: "Lab", classId: null, due: due(5), allDay: false });
+    await until(() => set.length === 2);
+    p.core.due.done(p.core.due.use().items[0].key, true);
+    await until(() => set.length === 1);
+    await p.core.due.setRemind({ on: false, before: 24, study: false });
+    expect(set).toHaveLength(0);
+  });
+
+  it("speech: words come as they are said, a no is said plainly, nothing is kept; what is shared into the app waits for a chat", async () => {
+    const w = newWorld(), on: Record<string, (e: any) => void> = {}, asked: any[] = [];
+    let granted = false;
+    w.native.hearing = { ExpoSpeechRecognitionModule: { requestPermissionsAsync: async () => ({ granted }), supportsOnDeviceRecognition: () => true, addListener: (n: string, f: any) => ((on[n] = f), { remove() { delete on[n]; } }), start: (o: any) => asked.push(o), stop: () => on.end?.({}) } };
+    w.native.sharing = { getSharedPayloads: () => [{}], clearSharedPayloads() {}, getResolvedSharedPayloadsAsync: async () => [{ value: "read this", shareType: "text", contentType: "text" }, { value: "x", shareType: "file", contentUri: "file:///a.pdf", contentType: "file", originalName: "a.pdf", contentMimeType: "application/pdf" }] };
+    const p = await maya("maya@tcu.edu", w), heard: any[] = [];
+    let why: any = "none";
+    const hear = { words: (t: string, f: boolean) => heard.push([t, f]), end: (x?: string) => (why = x) };
+    await p.core.voice.listen(hear);
+    expect(why).toMatch(/may not use the microphone/);
+    granted = true;
+    const l = await p.core.voice.listen(hear);
+    expect(asked[0]).toMatchObject({ requiresOnDeviceRecognition: true, interimResults: true, recordingOptions: { persist: false } });
+    on.result({ isFinal: false, results: [{ transcript: "what is" }] }), on.result({ isFinal: true, results: [{ transcript: "what is inertia" }] }), on.result({ isFinal: false, results: [{ transcript: "exactly" }] });
+    expect(heard).toEqual([["what is", false], ["what is inertia", true], ["what is inertia exactly", false]]);
+    l.stop();
+    expect(why).toBeUndefined();
+    await until(() => p.core.shared.use());
+    expect(p.core.shared.use()).toEqual({ text: "read this", files: [{ uri: "file:///a.pdf", name: "a.pdf", type: "application/pdf" }] });
+    p.core.shared.clear();
+    expect(p.core.shared.use()).toBeNull();
+    const none = await maya("c@tcu.edu");
+    await none.core.voice.listen(hear);
+    expect(why).toMatch(/no microphone/);
+  });
+});
+
 describe("whose things are these", () => {
   it("a guest who signs in keeps everything, and it goes to their account", async () => {
     const p = await open();
@@ -443,6 +508,7 @@ describe("their Mac, from the phone", () => {
     expect(S.jobs).toHaveLength(0);
     expect(await p.core.mac.start(offer)).toEqual({ ok: true });
     expect(p.core.mac.useJobs()).toMatchObject([{ state: "waiting", text: offer.text }]);
+    expect(p.core.chats.use()[0].messages.at(-1)).toMatchObject({ id: `job-${S.jobs[0].id}`, role: "user", text: offer.text });
     expect((await M({ do: "on" })).took).toMatchObject([{ chatId: c.chatId, text: offer.text }]);
     const id = p.core.mac.useJobs()[0].id;
     await M({ do: "say", state: "asks", steps: [{ text: "Reading it", state: "done" }], question: { id: "q1", text: "Which one?", choices: ["A", "B"] } });
