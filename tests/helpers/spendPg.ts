@@ -18,6 +18,7 @@ export function startSpend() {
   const read = (f: string) => fs.readFileSync(path.join(__dirname, "../..", f), "utf8");
   run("psql", PSQL, [
     read("supabase/tests/supabase-shim.sql"),
+    "alter table auth.users add column is_anonymous boolean not null default false;", // (as Supabase has it)
     "alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;",
     read("supabase/migrations/20261130000000_baseline.sql").replace(/^create extension.*$/m, ""), // (pg_net: only on Supabase)
     read("supabase/migrations/20261130000100_policies_functions.sql"),
@@ -35,9 +36,11 @@ export function startSpend() {
   /** As the server's own client runs one. */
   const rpc = async (name: string, a: Record<string, unknown>) => JSON.parse((await asUser("a", `select to_json(public.${name}(${Object.entries(a).map(([k, v]) => `${k} => ${lit(v)}`).join(", ")}))`, "service_role")) || "null");
   const month = async (n: string) => JSON.parse(await sql(`select coalesce(json_agg(json_build_object('month', month, 'spent', spent_micros, 'held', held_micros) order by month), '[]') from public.spend_months where user_id = '${id(n)}'`)) as { month: string; spent: number; held: number }[];
+  const guest = (n: string, on = true) => sql(`update auth.users set is_anonymous = ${on} where id = '${id(n)}'`);
+  const pool = async () => JSON.parse((await sql("select json_build_object('spent', spent_micros, 'limit', limit_micros) from public.spend_pools")) || "null") as { spent: number; limit: number } | null;
   return {
-    sql, asUser, rpc, month,
-    clear: () => sql("delete from public.spend_calls; delete from public.spend_months; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
+    guest, pool, sql, asUser, rpc, month,
+    clear: () => sql("delete from public.spend_calls; delete from public.spend_months; delete from public.spend_pools; update auth.users set is_anonymous = false; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
     stop: () => {
       try {
         run("pg_ctl", ["-D", data, "-m", "immediate", "stop"]);
