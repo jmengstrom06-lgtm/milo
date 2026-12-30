@@ -217,6 +217,13 @@ describe.runIf(!!pgBin())("files in a chat, on every device", () => {
     expect((await rb("rpc/chat_files_spare", { method: "POST", body: {} })).data).toEqual([]);
     expect((await rb("rpc/chat_file_start", { method: "POST", body: { p_id: g, p_bytes: 1 } })).data).toBe("no_chat");
     expect((await rb("chat_files?select=id")).data).toEqual([]);
+    // someone who learned the file's id, and made a chat of their own that names it: still only their own folder
+    const thief = device(pg, "b");
+    thief.say("c1", "x"), thief.edit("c1", (c) => ({ ...c, files: [{ id: g, title: "mine now" }] }));
+    await thief.sync();
+    expect((await rb("rpc/chat_file_start", { method: "POST", body: { p_id: g, p_bytes: 1 } })).data).toBe("ok");
+    expect((await post("b", `${A}/${g}/original`)).status).toBe(400);
+    expect((await as("b")(`object/authenticated/chat-files/${A}/${g}/original`, { method: "GET" })).status).toBe(400);
     // tricks with the path, in their own name (g may go up right now)
     for (const name of [`${A}/${g}/other`, `${A}/${g}/original/x`, `${A}/../${B}/${g}/original`, `${A}/${g}/../../${B}/original`, `${A}//${g}/original`, `/${A}/${g}/original`, `${A}/${g.toUpperCase()}/original`, `${A}/${g}/original\n`, `${B}/${g}/original`, `${A}/original`]) expect((await post("a", encodeURIComponent(name))).status, name).toBe(400);
     expect((await post("a", `${A}/${g}/original`, Buffer.alloc(20 * 1024 * 1024 + 1), "application/pdf")).body.toString()).toContain("413");

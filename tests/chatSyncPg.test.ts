@@ -65,7 +65,7 @@ describe.runIf(!!pgBin())("chats on every device", () => {
       Array.from({ length: 8 }, async (_, i) => {
         const s = makeChatSync({ who: () => ({ id: id("a"), guest: false }), rest, load: () => null, save: () => {} }), had = tidy(structuredClone(a.chat("c1")!));
         const c = settle(had, { ...had, at: Date.now() + i, messages: [...had.messages, { role: "user", text: `d${i}`, at: Date.now() + i }] });
-        for (let k = 0; k < 4; k++) await s.exchange({ have: { c1: stamp(c) }, chats: [c], gone: [], forgot: 0, most: 400, oldest: 0 });
+        for (let k = 0; k < 4; k++) await s.exchange({ have: { c1: stamp(c) }, chats: [c], gone: [], files: [], forgot: 0, most: 400, oldest: 0 });
       })
     );
     await a.sync();
@@ -264,6 +264,20 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     expect([...b.texts("c1")!].sort()).toEqual(["one", "three", "two"]);
     same(a, b, "c1");
   }, 20_000);
+
+  it("joined on the account while it was sending, and closed before the window heard: what the other one said still arrives", async () => {
+    const { makeChatSync } = await import("../src/main/chatSync"), a = device(pg, "a"), b = device(pg, "a");
+    a.say("c1", "one");
+    await a.sync(), await b.sync();
+    b.say("c1", "from b");
+    const real = restOn(pg, () => "a");
+    let state = b.state, once = true;
+    const start = () => makeChatSync({ who: () => ({ id: id("a"), guest: false }), load: () => JSON.parse(state!), save: (s) => void (state = JSON.stringify(s)), rest: async (p, i) => (i?.method === "PATCH" && once && ((once = false), a.say("c1", "from a"), await a.sync()), real(p, i)) });
+    const c = b.chat("c1")!, ask = { have: { c1: stamp(c) }, gone: [], files: [], forgot: 0, most: 400, oldest: 0 };
+    expect((await start().exchange({ ...ask, chats: [c] })).down).toHaveLength(1); // (and nobody was there to take it)
+    expect(once).toBe(false);
+    expect((await start().exchange({ ...ask, chats: [] })).down[0].messages.map((m) => m.text).sort()).toEqual(["from a", "from b", "one"]);
+  });
 
   it("the server of before: asked once, then left alone; the chats stay as they are", async () => {
     const old = await startSync(false);

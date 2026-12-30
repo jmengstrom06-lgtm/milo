@@ -155,7 +155,7 @@ export function storeOn(pg: Pg, who: () => string | null, blobs: Map<string, Buf
     if (!k.allowed_mime_types.includes(init.type ?? "")) return no(415, "mime type not supported");
     if (b.length > k.file_size_limit) return no(413, "too large");
     try {
-      await as(`insert into storage.objects (bucket_id, name, owner_id) values (${lit(m[1])}, ${lit(name)}, ${lit(id(n ?? "a"))})${init.over ? " on conflict (bucket_id, name) do update set owner_id = excluded.owner_id" : ""} returning name`);
+      await pg.asUser(n ?? "a", `insert into storage.objects (bucket_id, name, owner_id) values (${lit(m[1])}, ${lit(name)}, ${lit(id(n ?? "a"))})${init.over ? " on conflict (bucket_id, name) do update set owner_id = excluded.owner_id" : ""}`, n ? "authenticated" : "anon"); // (only the rule for adding is asked)
     } catch (e) {
       return /duplicate key/.test((e as Error).message) ? no(409, "Duplicate") : no(403, "row-level security");
     }
