@@ -702,6 +702,8 @@ describe("cross check", () => {
       await m.memory.forgetAll();
       m = await start();
       await m.account.verifyCode("a@tcu.edu", "123456");
+      expect(m.restarted()).toBe(how === "out" ? 1 : 0);
+      if (how === "out") m = await start(); // (signing out put their things away: coming back starts Milo again, with them)
       await m.memory.syncMemories();
       expect([how, m.memory.memories(), kept]).toEqual([how, [], []]);
     }

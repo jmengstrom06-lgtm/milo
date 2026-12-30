@@ -83,7 +83,7 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBase } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
-import { asksForRest } from "../main/limitWords";
+import { asksForRest, talkBefore, talkThatFits } from "../main/limitWords";
 import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, namedIn, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
@@ -5276,16 +5276,16 @@ export default function App() {
     bb("cost_extra_call", { why: `early_chat_unused_${why}` });
   };
   /** The history chat() would send for these words (also used to start an answer early). */
-  const chatHistory = (text: string, msgs: Msg[]) => {
+  const chatHistory = (text: string, msgs: { role: Msg["role"]; content: string }[]) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
-    const next: Msg[] = [...msgs, { role: "user", content }];
-    return (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
+    return talkThatFits([...msgs.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content }]);
   };
   const chat = async (text: string, spoken = false, o: { inLesson?: boolean; /** his whole answer, only when he really gave one */ onAnswer?: (t: string) => void } = {}) => {
-    const history = chatHistory(text, messages);
     // (typed in Aevos too: without their own line, the next thing they typed went out with his last answer cut off the front)
     const typedThere = !spoken && newBaseRef.current && Date.now() < homeQuietUntil.current;
+    // typed in a chat in Aevos: that chat is what goes along, never what they said in another one (a new chat starts with nothing)
+    const history = chatHistory(text, typedThere ? talkBefore(chatNow(text)?.messages ?? []) : messages);
     if (spoken || typedThere) setMessages((m) => (typedThere && m.at(-1)?.role === "user" && m.at(-1)?.content === text ? m : [...m, { role: "user", content: text, at: Date.now() }]));
     setBusy(true);
     setMood("thinking");

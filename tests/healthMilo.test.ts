@@ -289,6 +289,26 @@ describe("after the merge", () => {
     expect(chat).toContain("if (spoken || typedThere) setMessages(");
     expect(APP.indexOf("asksForRest(text, lastReply.current)")).toBeLessThan(APP.indexOf("if (jobVoice(text)) return;"));
   });
+  it("a question typed in one chat in Aevos never takes another chat along, and what goes along stays bounded", async () => {
+    const { talkBefore, talkThatFits } = await import("../src/main/limitWords");
+    const body = cut("const chatHistory = (text: string", "const chat = async").split("\n").slice(1).join("\n").replace(/ as const/g, "").replace(/\};\s*(const chat = async)?$/, "");
+    const pick = /const history = (chatHistory\(text, .*\));/.exec(cut("const chat = async (text: string", "setBusy(true);"))![1];
+    type M = { role: string; content: string };
+    const ask = new Function("talkBefore", "talkThatFits", "lessonRef", "typedThere", "messages", "chatNow", "text", `const chatHistory = (text, msgs) => {${body}}; return ${pick};`) as (...a: unknown[]) => M[];
+    const everything = [{ role: "user", content: "something private in nursing" }, { role: "assistant", content: "ok" }];
+    const send = (typed: boolean, chat: unknown, text = "and the median?") => ask(talkBefore, talkThatFits, { current: null }, typed, everything, () => chat, text);
+    const stats = { messages: [{ role: "user", text: "what is a mean" }, { role: "work", text: "Looking" }, { role: "milo", text: "The average." }, { role: "user", text: "and the median?" }] };
+    expect(send(true, stats)).toEqual([{ role: "user", content: "what is a mean" }, { role: "assistant", content: "The average." }, { role: "user", content: "and the median?" }]);
+    expect(send(true, { messages: [{ role: "user", text: "and the median?" }] })).toEqual([{ role: "user", content: "and the median?" }]); // a new chat
+    expect(send(true, null)).toHaveLength(1);
+    expect(send(false, null)).toHaveLength(3); // out loud: the one conversation, as before
+    // pasted papers are not sent again and again, but the last answer always goes ("go on" needs it)
+    const long = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "x".repeat(20_000) }));
+    const fits = talkThatFits([...long, { role: "user", content: "go on" }]);
+    expect(fits.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(48_000);
+    expect(fits[0].role).toBe("user");
+    expect(talkThatFits([{ role: "user", content: "p".repeat(40_000) }, { role: "assistant", content: "y".repeat(16_000) }, { role: "user", content: "go on" }])).toHaveLength(3);
+  });
   it("Stop on Home goes past the lock-in and the waiting email", () => {
     expect(cut('.kind === "stop") return void', "\n")).toContain("stopRun.current++, stopHereRef.current()"); // (an answer still being written is dropped too)
     const all = cut("const stopHere = () => {", "\n  };");
