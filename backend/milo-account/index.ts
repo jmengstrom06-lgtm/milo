@@ -4,7 +4,7 @@
 // Run migration 20270101000000_phone.sql FIRST: without it the oldest tables keep a user from being deleted.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { deleteAccount, SAID, typedIt } from "./accountCore.ts";
+import { deleteAccount, emailMark, SAID, typedIt } from "./accountCore.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const json = (status: number, obj: unknown) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -24,6 +24,7 @@ Deno.serve(async (req: Request) => {
         signOutOthers: async () => say("sign out", (await admin.auth.admin.signOut(token, "others")).error),
         list: async (prefix, most) => { const x = await files.list(prefix, { limit: most }); return say("list", x.error) ? (x.data ?? []).map((f) => f.name) : null; },
         remove: async (names) => say("remove", (await files.remove(names)).error),
+        keepSpend: async () => { if (data.user.email) say("keep spend", (await admin.rpc("spend_keep", { p_user: uid, p_who: await emailMark(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, data.user.email) })).error); },
         deleteUser: async () => { const { error: e } = await admin.auth.admin.deleteUser(uid); return e?.status === 404 || say("delete user", e); },
       },
       uid,

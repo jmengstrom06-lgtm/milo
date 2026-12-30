@@ -5,6 +5,7 @@
 -- Safe to run while older apps are in use: every row they read and write works exactly as before.
 --
 -- To undo (dates, notes and voices stay on every device that has them; what is in the account is gone, and phones are disconnected):
+--   drop function public.spend_keep(uuid, text); drop function public.spend_take(uuid, text); drop table public.spend_left;
 --   drop function public.mac_look(uuid, boolean); drop table public.mac_jobs; drop table public.mac_links;
 --   drop function public.mac_jobs_write(); drop function public.mac_links_write();
 --   delete from public.sync_items where kind in ('due', 'voice', 'note');
@@ -89,13 +90,52 @@ begin
   end loop;
 end $$;
 
+-- >>> spend_left
+-- A deleted account that signs up again with the same email doesn't get a new month of AI. All that is kept is a mark of the email
+-- (HMAC-SHA256 with a key only the server's functions have: nobody can read the email out of it, or try emails against it with
+-- this database alone) and how much of the month was used. No id, no words. It goes at the next sign-up, or when the month is over.
+create table public.spend_left (
+  who text primary key check (who ~ '^[0-9a-f]{64}$'),
+  month date not null,
+  spent_micros bigint not null check (spent_micros >= 0)
+);
+alter table public.spend_left enable row level security;
+revoke all on public.spend_left from public, anon, authenticated;
+grant all on public.spend_left to service_role;
+-- Right before the account is deleted (backend/milo-account). What calls that still run are holding counts as used.
+create function public.spend_keep(p_user uuid, p_who text) returns void
+language plpgsql security definer set search_path to '' as $$
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
+begin
+  delete from public.spend_left where month < mon;
+  insert into public.spend_left (who, month, spent_micros)
+    select p_who, mon, m.spent_micros + m.held_micros from public.spend_months m where m.user_id = p_user and m.month = mon and m.spent_micros + m.held_micros > 0
+    on conflict (who) do update set month = excluded.month, spent_micros = greatest(public.spend_left.spent_micros, excluded.spent_micros);
+end $$;
+-- Before an account's first AI call (backend/milo). The larger of the two, never the sum: an account that wasn't deleted after all
+-- still has its own.
+create function public.spend_take(p_user uuid, p_who text) returns void
+language plpgsql security definer set search_path to '' as $$
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; was bigint;
+begin
+  delete from public.spend_left where month < mon;
+  delete from public.spend_left where who = p_who returning spent_micros into was;
+  if was is null then return; end if;
+  insert into public.spend_months (user_id, month, spent_micros) values (p_user, mon, was)
+    on conflict (user_id, month) do update set spent_micros = greatest(public.spend_months.spent_micros, excluded.spent_micros);
+end $$;
+revoke all on function public.spend_keep(uuid, text), public.spend_take(uuid, text) from public, anon, authenticated;
+grant execute on function public.spend_keep(uuid, text), public.spend_take(uuid, text) to service_role;
+-- <<< spend_left
+
 -- ================= Work on my Mac =================
 -- What is here is a letter box between two devices of ONE student. It isn't what keeps them safe: every order is signed with a
 -- secret that never comes here, and so is everything the Mac says back (src/main/phoneSeal.ts). Both devices sign in as the same
 -- student, so this database can't tell them apart: a phone could write "seen_at" or "state". It would fool nobody but itself: a
 -- phone shows only what the Mac signed, and a Mac does only what the phone signed.
--- What the server does make sure of: own rows only, email accounts only, one connected phone, a code that is good for 5 minutes and
--- one phone, orders are only ever added to, nothing changes once a job is over, sizes and numbers, times by the server's clock.
+-- For the same reason a claim on a code ends nobody: the server can't see if it is signed right. The Mac can, and ends the phone
+-- before (every link but the new one) only then.
+-- What the server does make sure of: own rows only, email accounts only, a code that is good for 5 minutes and one phone, orders are only ever added to, nothing changes once a job is over, sizes and numbers, times by the server's clock.
 create table public.mac_links (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   link_id uuid not null,
@@ -111,8 +151,7 @@ create table public.mac_links (
   ended_at timestamptz,
   primary key (user_id, link_id)
 );
--- one connected phone, and one code on a screen, at most
-create unique index mac_links_one on public.mac_links (user_id) where ended_at is null and linked_at is not null;
+-- one code on a screen at most
 create unique index mac_links_one_code on public.mac_links (user_id) where ended_at is null and linked_at is null;
 
 create table public.mac_jobs (
@@ -153,8 +192,6 @@ begin
   if (new.claim, new.phone_name) is distinct from (old.claim, old.phone_name) then
     -- the code: once, and not after 5 minutes
     if old.linked_at is not null or new.claim is null or new.ended_at is not null or old.created_at < now() - interval '5 minutes' then return null; end if;
-    perform pg_advisory_xact_lock(hashtextextended('mac ' || new.user_id::text, 0));
-    update public.mac_links l set ended_at = now() where l.user_id = new.user_id and l.link_id <> new.link_id and l.ended_at is null and l.linked_at is not null; -- (the phone before)
     new.linked_at := now(); new.phone_at := now();
   end if;
   if new.ended_at is not null then
@@ -183,7 +220,12 @@ begin
     update public.mac_links l set phone_at = now() where l.user_id = new.user_id and l.link_id = new.link_id;
     return new;
   end if;
-  if old.state not in ('waiting', 'got', 'working', 'asks') then return null; end if; -- over is over
+  if new.says is distinct from old.says and new.says is not null and (jsonb_typeof(new.says -> 'n') is distinct from 'number' or (new.says ->> 'n')::numeric not between 0 and 1000000000 or (new.says ->> 'n')::numeric % 1 <> 0) then raise exception 'bad number' using errcode = '22023'; end if;
+  if old.state not in ('waiting', 'got', 'working', 'asks') then
+    -- over is over. Only the Mac's last word still comes in, once: the phone ends a job here when its Stop didn't fit in the list
+    if coalesce(old.says -> 'body' ->> 'state', '') in ('done', 'stopped', 'failed', 'refused', 'late') or new.ask is distinct from old.ask or new.says is not distinct from old.says
+      or new.state in ('waiting', 'got', 'working', 'asks') then return null; end if;
+  end if;
   if new.state = 'waiting' and old.state <> 'waiting' then return null; end if;
   if new.ask is distinct from old.ask then
     -- only ever added to: what was there is there still, in the same place
@@ -228,7 +270,9 @@ begin
   return jsonb_build_object('claim', l.claim, 'linked', l.linked_at is not null, 'ended', l.ended_at is not null, 'phone', coalesce(l.phone_at > now() - interval '10 minutes', false),
     'jobs', case when l.linked_at is null then '[]'::jsonb else (select coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb) from (
       select j.id, j.link_id, j.chat_id, j.created_at, j.expires_at, j.ask, j.says, j.state, j.rev from public.mac_jobs j
-      where j.user_id = (select auth.uid()) and j.link_id = p_link and j.state in ('waiting', 'got', 'working', 'asks') order by j.created_at, j.id limit 10) x) end);
+      where j.user_id = (select auth.uid()) and j.link_id = p_link and (j.state in ('waiting', 'got', 'working', 'asks')
+        -- (ended on the account, and the Mac hasn't said its last word)
+        or (j.state = 'stopped' and j.updated_at > now() - interval '1 day' and coalesce(j.says -> 'body' ->> 'state', '') not in ('done', 'stopped', 'failed', 'refused', 'late'))) order by j.created_at, j.id limit 10) x) end);
 end $$;
 revoke all on function public.mac_links_write(), public.mac_jobs_write(), public.mac_look(uuid, boolean) from public, anon, authenticated;
 grant execute on function public.mac_look(uuid, boolean) to authenticated;

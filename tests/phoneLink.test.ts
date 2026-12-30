@@ -179,7 +179,58 @@ describe.runIf(!!pgBin())("the Mac and the student's iPhone", () => {
     m.ahead = 0;
     await m.link.connect(), await m.link.cancel();
     expect(await pg.sql("select count(*) from public.mac_links where ended_at is null and linked_at is null")).toBe("0");
-    expect(p.l.linkId).toBeTruthy();
+    // all that time, the real phone stayed connected and its work is done
+    expect((await p.linkRow()).ended_at).toBeNull();
+    expect(m.link.said().linked?.name).toBe("Jake's iPhone");
+    await p.send("still here"), await m.link.tick();
+    expect(m.did).toEqual(["start still here"]);
+    // a phone that knows the secret: then the one before is over
+    const q = await phone(m);
+    expect([(await p.linkRow()).ended_at === null, (await q.linkRow()).ended_at]).toEqual([false, null]);
+  });
+
+  it("a list so full of junk that Stop doesn't fit: ended on the account, the work stops here, and the Mac says so, signed", async () => {
+    const m = mac(), p = await phone(m), j = await p.send("do hw");
+    await m.link.tick();
+    await p.add(j, (r) => [...r.ask, ...Array(199).fill({ k: "junk" })]);
+    expect((await p.stop(j)).data).toEqual([]);
+    await as()(`mac_jobs?id=eq.${j}`, { method: "PATCH", body: { state: "stopped" } });
+    await m.link.tick();
+    expect([m.did, m.link.said().job]).toEqual([["start do hw", "stop"], null]);
+    expect(await p.see(j)).toMatchObject({ state: "stopped", over: true });
+    // ended before the Mac ever saw it: never started, and said
+    const k = await p.send("do hw 2");
+    await as()(`mac_jobs?id=eq.${k}`, { method: "PATCH", body: { state: "stopped" } });
+    await m.link.tick(), await m.link.tick();
+    expect(m.did).toHaveLength(2);
+    expect((await p.see(k)).state).toBe("stopped");
+  });
+
+  it("the sign-in runs out or changes in the middle: the work stops at once, since nobody would hear Stop any more", async () => {
+    for (const change of [(m: Mac) => (m.who = null), (m: Mac) => (m.who = "b"), (m: Mac) => (m.guest = true)]) {
+      const m = mac(), p = await phone(m);
+      await p.send("do hw");
+      await m.link.tick();
+      change(m);
+      await m.link.tick();
+      expect([m.did, m.link.said().job]).toEqual([["start do hw", "stop"], null]);
+      await pg.sql("delete from public.mac_links");
+    }
+  });
+
+  it("words that aren't the Mac's in its place: he doesn't work where nobody could hear him, before he starts or in the middle", async () => {
+    const m = mac(), p = await phone(m), j = await p.send("do hw"), junk = (id: string, n: unknown) => as()(`mac_jobs?id=eq.${id}&select=rev`, { method: "PATCH", body: { says: { v: 1, k: "says", n, at: 1, body: { state: "done", end: "x" }, sig: "00" }, state: "working" }, prefer: "return=representation" });
+    for (const n of [9007199254740991, 1e300, "x", -4, 1.5]) expect((await junk(j, n)).status, String(n)).toBe(400);
+    expect((await junk(j, 41)).status).toBe(200);
+    await m.link.tick();
+    expect(m.did).toEqual([]);
+    expect((await p.row(j)).state).toBe("refused");
+    const k = await p.send("do hw 2");
+    await m.link.tick();
+    await junk(k, 900);
+    m.link.hear(k, { state: "working", steps: [], question: null, end: "" });
+    await new Promise((r) => setTimeout(r, 2000)), await m.link.tick();
+    expect([m.did, m.link.said().job]).toEqual([["start do hw 2", "stop"], null]);
   });
 
   it("no email, signed out, someone else signed in, no internet: nothing is asked or shown that isn't theirs", async () => {

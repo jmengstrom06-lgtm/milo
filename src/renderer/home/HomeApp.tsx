@@ -387,6 +387,7 @@ export default function HomeApp() {
         } else if (e.kind === "whole") {
           // his whole answer, in place of the first lines of it that came while he was still writing
           const text = String(e.payload ?? "").trim(), id = Date.now() - askedAt.current < 20 * 60_000 && askedIn.current ? askedIn.current : chatIdRef.current;
+          if (text && id && id === heardFor.current) wroteFor.current.push({ role: "milo", text, at: Date.now() }); // (the last one counts)
           if (text && id) editChats((all) => all.map((c) => (c.id === id ? { ...c, at: Date.now(), messages: whole(c.messages, text, Date.now()) } : c)));
           setSteps((s) => (s.every((x) => x.wait) ? [] : s));
         } else if (e.kind === "made") {
@@ -590,6 +591,8 @@ export default function HomeApp() {
   chatsRef.current = chats;
   const chatIdRef = useRef<string | null>(null);
   chatIdRef.current = chatId;
+  /** While something from their phone runs: its chat, and what Milo wrote in it here (base/phoneRun.ts). */
+  const heardFor = useRef<string | null>(null), wroteFor = useRef<Msg[]>([]);
   /** `into`: the chat this belongs to, when it was asked a while ago and they may be in another one by now. */
   const startIn = useRef<string | null>(null); // the class page a new chat is started from
   const appendToChat = (m: Msg, into?: string | null) => {
@@ -606,6 +609,7 @@ export default function HomeApp() {
       startIn.current = null; // for this one only
     }
     const target = id;
+    if (m.role === "milo" && heardFor.current === target) wroteFor.current.push(m);
     setChats((all) => {
       const list = fresh && !all.some((c) => c.id === target) ? [fresh, ...all] : all;
       const next = list.map((c) => (c.id === target ? settle(c === fresh ? undefined : c, { ...c, at: Date.now(), messages: [...c.messages, m] }, Date.now(), clockAhead()) : c));
@@ -1342,6 +1346,8 @@ export default function HomeApp() {
       window.setTimeout(() => sendRef.current(text, undefined, name), 200); // (once that chat is the one that is open, for the screen too)
     },
     stop: () => stopAll(),
+    listen: (id) => ((heardFor.current = id), (wroteFor.current = [])),
+    wrote: () => wroteFor.current,
     now: () => atNow.current(),
   });
   const toAccount = () => (setView("settings"), window.setTimeout(() => (document.getElementById("hb-email")?.scrollIntoView({ block: "center" }), document.getElementById("hb-email")?.focus()), 250));

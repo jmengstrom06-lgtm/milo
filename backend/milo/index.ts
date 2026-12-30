@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { BEAT_MS, cleanBody, costMicros, forSmall, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, worst, type Month, type Size, type Tokens } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, costMicros, forSmall, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, worst, type Month, type Size, type Tokens, emailMark } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -69,6 +69,20 @@ const busy = (m: Month | null, seconds = 3) => {
   return res;
 };
 type Ask = { feature: string; model: string; most: number; small?: string | null; smallMost?: number | null; kind: string; amount: number };
+const looked = new Set<string>();
+/** This email had an account that was deleted this month: its month goes on (milo-account, spend_left). Looked up once for each
+ *  account while this function lives, before its first AI. It can't be looked up: he answers all the same. */
+async function sameMonth(uid: string, email: string | undefined): Promise<void> {
+  if (!email || looked.has(`${uid} ${email}`)) return;
+  try {
+    const { error } = await admin.rpc("spend_take", { p_user: uid, p_who: await emailMark(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, email) });
+    if (error) return console.error("spend_take", error.message);
+    if (looked.size > 20_000) looked.clear();
+    looked.add(`${uid} ${email}`);
+  } catch (e) {
+    console.error("spend_take", (e as Error).message);
+  }
+}
 /** Holds this much, and counts it for today, in one step. Waits a little while calls that are still running are in the way. */
 async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Response } | { id: string; model: string; held: number; month: Month }> {
   for (const from = Date.now(); ; ) {
@@ -455,6 +469,7 @@ Deno.serve(async (req: Request) => {
   if (error || !user) return json(401, { error: "signed_out", text: "Sign in to Milo first." });
 
   try {
+    if (["claude", "tts", "stt", "usage", "room"].includes(route ?? "")) await sameMonth(user.id, user.email);
     switch (route) {
       case "claude": return await claude(req, user.id);
       case "tts": return await tts(req, user.id);

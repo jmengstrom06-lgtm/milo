@@ -92,6 +92,7 @@ export function makeRowSync<B, T>(d: RowHost, r: RowRules<B, T>): RowSync {
         const w = seen
           ? await rest(`sync_items?${own}&item_id=eq.${id}&rev=eq.${seen.rev}&select=item_id,rev`, { method: "PATCH", body: row, prefer: "return=representation" })
           : await rest("sync_items?on_conflict=user_id,kind,item_id&select=item_id,rev", { method: "POST", body: [{ user_id: me.id, kind: r.kind, item_id: id, ...row }], prefer: "resolution=ignore-duplicates,return=representation" });
+        if (w.status === 400 && /kind_check/.test(JSON.stringify(w.data))) return (oldAt = now()), done("old"); // (the server doesn't know this kind yet: not one try for each)
         if ([400, 403, 413].includes(w.status)) { refused.set(id, { is, at: now() }); full ||= w.status === 413; log(`${r.kind}_refused`, { status: w.status }); continue; }
         if (!ok(w)) return done("off");
         const got = (w.data as Row[] | null)?.[0];

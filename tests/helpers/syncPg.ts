@@ -25,7 +25,7 @@ const split = (s: string) => {
 };
 const bare = (s: string) => (s.startsWith('"') ? s.slice(1, -1) : s);
 const cond = (col: string, op: string, v: string): string =>
-  op === "in" ? `${col} in (${split(v.slice(1, -1)).map((x) => lit(bare(x))).join(",")})` : op === "like" ? `${col} like ${lit(bare(v).replace(/\*/g, "%"))}` : `${col} ${{ eq: "=", gt: ">", gte: ">=", lt: "<" }[op]} ${lit(bare(v))}`;
+  op === "is" ? `${col} is ${v === "null" ? "null" : "not null"}` : op === "neq" ? `${col} <> ${lit(bare(v))}` : op === "in" ? `${col} in (${split(v.slice(1, -1)).map((x) => lit(bare(x))).join(",")})` : op === "like" ? `${col} like ${lit(bare(v).replace(/\*/g, "%"))}` : `${col} ${{ eq: "=", gt: ">", gte: ">=", lt: "<" }[op]} ${lit(bare(v))}`;
 const tree = (s: string): string => {
   const m = /^(and|or)\((.*)\)$/s.exec(s);
   if (m) return `(${split(m[2]).map(tree).join(` ${m[1]} `)})`;

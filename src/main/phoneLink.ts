@@ -4,7 +4,7 @@
 // - Only what the phone signed with the secret of this link is obeyed. The secret is in the Mac's safe storage, nowhere else.
 // - A job's id is on the disk before it starts, so it is never done twice, whatever crashes.
 // - What can't be done now is said as it is (paused, locked), and tried again until its time is up.
-import { cleanSays, emptyLog, JOB, logged, macSays, mayStart, NO_WORDS, orders, OVER, type JobRow, type MacLog, type SaysBody, type StartBody } from "./phoneJobs";
+import { cleanSays, emptyLog, JOB, logged, macSays, mayStart, NO_WORDS, orders, OVER, saidN, type JobRow, type MacLog, type SaysBody, type StartBody } from "./phoneJobs";
 import { CODE_GOOD_MS, linkedName, newCode, type Envelope, type Link } from "./phoneSeal";
 
 type Res = { status: number; data: unknown };
@@ -66,6 +66,11 @@ export function makePhoneLink(d: PhoneDeps) {
     kept = next;
     return true;
   };
+  /** Every other phone of theirs, now that this one showed it knows the secret. Not told: the one before is remembered. */
+  const endOthers = async (linkId: string, before?: string): Promise<void> => {
+    const ok = rowsOf(await patch(`mac_links?link_id=neq.${linkId}&ended_at=is.null&select=link_id`, { ended_at: new Date(d.now()).toISOString() })) >= 0;
+    if (!ok && before && before !== linkId) keep({ ends: [...without(before), before].slice(-20) });
+  };
   const without = (id: string) => (mine()?.ends ?? []).filter((x) => x !== id);
   const patch = (path: string, body: object) => d.rest(path, { method: "PATCH", body, prefer: "return=representation" });
   const rowsOf = (r: Res) => (r.status >= 200 && r.status < 300 && Array.isArray(r.data) ? r.data.length : r.status >= 200 && r.status < 300 ? 0 : -1);
@@ -91,7 +96,12 @@ export function makePhoneLink(d: PhoneDeps) {
       const n = rowsOf(await patch(`mac_jobs?id=eq.${j.row.id}&select=rev`, { says: macSays(l, j.row.id, j.n + 1, d.now(), j.says), state: j.says.state }));
       if (n < 0) return; // (no internet: the next look tries again)
       j.n++, (j.sent = now);
-      if (n === 0) return log("not_taken", {}); // (it is over on the account already)
+      if (n === 0) {
+        // over on the account, or something that isn't his word stands in its place: nobody hears him, so he doesn't go on
+        log("not_taken", {});
+        if (job === j && !OVER.has(j.says.state)) (job = null), d.home.stop(j.row.id), d.changed();
+        return;
+      }
     }
   };
   const say = (): Promise<void> => {
@@ -101,7 +111,7 @@ export function makePhoneLink(d: PhoneDeps) {
   };
   /** One word about a job that isn't going: refused, too late, or waiting for something here. */
   const tell = async (l: Link, r: JobRow, b: SaysBody): Promise<void> => {
-    const n = 1 + Math.max(-1, Number.isSafeInteger(r.says?.n) ? r.says!.n : -1);
+    const n = 1 + (saidN(l, r) ?? -1);
     await patch(`mac_jobs?id=eq.${r.id}&select=rev`, { says: macSays(l, r.id, n, d.now(), b), state: b.state });
   };
   const bare = (state: SaysBody["state"], end: string): SaysBody => ({ state, steps: [], question: null, end });
@@ -124,6 +134,8 @@ export function makePhoneLink(d: PhoneDeps) {
   async function waiting(l: Link, jobs: JobRow[]) {
     for (const r of jobs) {
       if (job?.row.id === r.id) continue;
+      if (OVER.has(r.state)) { await tell(l, r, bare("stopped", NO_WORDS.stopped)); continue; } // (stopped on the phone before he saw it)
+      if (saidN(l, r) === null) { log("job_no", { why: "not_his_word" }); await patch(`mac_jobs?id=eq.${r.id}&select=rev`, { state: "refused" }); continue; }
       const g = mine()?.log ?? emptyLog(), may = mayStart(l, r, g, d.now(), !!job);
       if (may.do === "wait") continue;
       if (may.do === "no") {
@@ -140,7 +152,7 @@ export function makePhoneLink(d: PhoneDeps) {
       }
       if (!keep({ log: logged(g, r.id, d.now()) })) { await tell(l, r, bare("failed", "I couldn't write this down on your Mac, so I didn't start it. The disk may be full.")); continue; }
       const last = Math.max(0, ...(orders(l, r, 0).map((o) => o.n)));
-      const j = (job = { row: r, body: may.body, last, n: Number.isSafeInteger(r.says?.n) ? r.says!.n : -1, says: bare("got", ""), sent: "" });
+      const j = (job = { row: r, body: may.body, last, n: saidN(l, r) ?? -1, says: bare("got", ""), sent: "" });
       log("job_start", { files: may.body.files.length });
       d.changed();
       await say();
@@ -157,6 +169,11 @@ export function makePhoneLink(d: PhoneDeps) {
     busy = true;
     try {
       const me = d.who();
+      if (job && (!me || me.guest || !mine()?.link)) {
+        // signed out, run out, or someone else: nobody could stop him from the phone any more
+        d.home.stop(job.row.id);
+        (job = null), d.changed();
+      }
       if (!me || me.guest) return code && ((code = null), d.changed()), null;
       // a code from before Aevos was closed (nobody here knows its secret any more), or a link turned off without internet
       for (const id of mine()?.ends ?? []) if (id !== code?.linkId) await endLink(id);
@@ -166,8 +183,9 @@ export function makePhoneLink(d: PhoneDeps) {
         const name = l?.linked && l.claim ? linkedName(c, l.claim) : null;
         if (name) {
           if (job) d.home.stop(job.row.id), (job = null);
+          const before = mine()?.link?.linkId;
           if (!keep({ link: { secret: c.secret, linkId: c.linkId, name, since: d.now() }, ends: without(c.linkId) })) (why = WHY.safe), void endLink(c.linkId);
-          else log("linked", {});
+          else log("linked", {}), await endOthers(c.linkId, before);
           code = null;
           d.changed();
         } else if (l?.linked) (why = WHY.wrong), (code = null), await endLink(c.linkId), d.changed();
@@ -182,7 +200,7 @@ export function makePhoneLink(d: PhoneDeps) {
       soon = s.phone;
       if (job) {
         const r = s.jobs.find((x) => x.id === job!.row.id);
-        if (r) {
+        if (r && !OVER.has(r.state)) {
           for (const o of orders(l, r, job.last)) {
             job.last = o.n;
             log("order", { k: o.k });
@@ -190,10 +208,12 @@ export function makePhoneLink(d: PhoneDeps) {
             else if (job.says.question?.id === o.to) d.home.answer(r.id, o.to, o.text); // (an answer to a question that is gone is no answer)
           }
         } else if (!OVER.has(job.says.state) && job.sent) {
-          // it is over on the account (turned off, or changed by something): then it is over here too
+          // it is over on the account (Stop that didn't fit in the list, turned off, or changed by something): then it is over here too
+          const { steps } = job.says;
           d.home.stop(job.row.id);
           job = null;
           d.changed();
+          if (r) await tell(l, r, { ...bare("stopped", "Okay, I stopped."), steps }), (s.jobs = s.jobs.filter((x) => x !== r));
         }
         await say();
         over();

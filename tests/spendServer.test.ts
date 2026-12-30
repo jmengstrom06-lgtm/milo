@@ -7,6 +7,7 @@ import * as reportCore from "../backend/milo/reportCore";
 import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
 import * as spendCore from "../backend/milo/spendCore";
+import * as accountCore from "../backend/milo-account/accountCore";
 import { pgBin } from "./helpers/roomsPg";
 import { id, startSpend, wav } from "./helpers/spendPg";
 
@@ -19,6 +20,7 @@ const tick = (ms = 20) => new Promise((go) => setTimeout(go, ms));
 
 describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   let pg: ReturnType<typeof startSpend>, handler: (r: Request) => Promise<Response>;
+  let emails: Record<string, string>;
   type Sent = { url: string; body: Record<string, unknown> & { model: string }; signal?: AbortSignal };
   let sent: Sent[], ai: (s: Sent) => Promise<Response> | Response, down: string, after: Promise<unknown>[], count: () => Response, voice: { url: string; body: unknown }[], speaks: number;
   const answer = (usage?: object) => () => new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], ...(usage ? { usage } : {}) }), { headers: { "content-type": "application/json" } });
@@ -38,7 +40,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
         }
       },
       from: () => ({ select: () => eq }),
-      auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)) } }, error: null } : { data: null, error: { message: "bad" } }) },
+      auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)), email: emails[t.slice(-1)] } }, error: null } : { data: null, error: { message: "bad" } }) },
     });
     const fetchAi = async (url: string, i: { body: string; signal?: AbortSignal }) => {
       if (/elevenlabs|deepgram/.test(url)) return voice.push({ url, body: typeof i.body === "string" ? JSON.parse(i.body) : null }), new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] }, access_token: "t" }), { status: speaks });
@@ -52,6 +54,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   }, 60_000);
   afterAll(() => pg?.stop());
   beforeEach(async () => {
+    emails = { a: "a@x.edu", b: "b@x.edu", c: "c@x.edu" };
     [sent, down, after, voice, speaks] = [[], "", [], [], 200];
     ai = answer({ input_tokens: 1000, output_tokens: 100 });
     count = () => new Response(JSON.stringify({ input_tokens: 5000 }));
@@ -84,6 +87,38 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect(await calls()).toMatchObject([{ status: "done", feature: "claude", model: "claude-sonnet-5-5", in_tokens: 1000, out_tokens: 100 }]);
     await spend(4_800_000);
     expect(await (await post({}, { route: "usage" })).json()).toMatchObject({ month: { percent: 80, level: "warn" } });
+  });
+
+  it("deleted and signed up again with the same email: the month goes on where it was; no email and no words are kept, and nothing after the month", async () => {
+    // (what the phone's migration adds for this, the part of it that stands alone)
+    await pg.sql(/-- >>> spend_left[^]*?-- <<< spend_left/.exec(readFileSync(new URL("../supabase/migrations/20270101000000_phone.sql", import.meta.url), "utf8"))![0]);
+    const who = await accountCore.emailMark("service", " A@x.edu "), rows = () => pg.sql("select who, spent_micros from public.spend_left"), keep = (n: string, w: string) => pg.asUser("a", `select public.spend_keep('${id(n)}', '${w}')`, "service_role");
+    expect(who).toBe(await spendCore.emailMark("service", "a@x.edu"));
+    expect(who).not.toBe(await spendCore.emailMark("another key", "a@x.edu"));
+    await spend(5_999_000);
+    await keep("a", who);
+    expect(await rows()).toBe(`${who}|5999000`);
+    expect(who).toMatch(/^[0-9a-f]{64}$/);
+    // (c stands in for the new account: another id, the same email)
+    emails.c = "A@X.edu";
+    const no = await post(ask({ max_tokens: 20000 }), { who: "c" });
+    expect([no.status, (await no.json()).why]).toEqual([429, "month_limit"]);
+    expect((await pg.month("c"))[0].spent).toBe(5_999_000);
+    expect(await rows()).toBe("");
+    // the account wasn't deleted after all: nothing is counted twice
+    await keep("a", who);
+    expect((await post({}, { route: "usage" })).status).toBe(200);
+    expect((await pg.month("a"))[0].spent).toBe(5_999_000);
+    // another month, or another email: a new start
+    await pg.sql(`insert into public.spend_left values ('${await accountCore.emailMark("service", "b@x.edu")}', date '2020-01-01', 5999000), ('${"f".repeat(64)}', date '2020-01-01', 1)`);
+    expect((await post(ask(), { who: "b" })).status).toBe(200);
+    expect(await pg.sql("select count(*) from public.spend_left where month < date '2026-01-01'")).toBe("0");
+    await expect(pg.asUser("a", "select * from public.spend_left")).rejects.toThrow(/permission denied/);
+    await expect(pg.asUser("a", `select public.spend_take('${id("a")}', '${who}')`)).rejects.toThrow(/permission denied/);
+    // it can't be looked up: he still answers
+    down = "spend_take";
+    emails.b = "new@x.edu";
+    expect((await post(ask(), { who: "b" })).status).toBe(200);
   });
 
   it("a stream goes through byte for byte, each piece at once, and is counted after", async () => {

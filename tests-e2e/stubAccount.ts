@@ -11,6 +11,8 @@ export function makeAccount() {
       if (["select", "order", "limit", "on_conflict", "or"].includes(k)) return true;
       const op = v.slice(0, v.indexOf(".")), x = v.slice(v.indexOf(".") + 1), have = String(r[k] ?? "");
       if (op === "eq") return have === x;
+      if (op === "is") return (r[k] ?? null) === null;
+      if (op === "neq") return have !== x;
       if (op === "in") return x.slice(1, -1).split(",").map((s) => s.replace(/^"|"$/g, "")).includes(have);
       if (op === "like") return new RegExp(`^${x.replace(/[.\\]/g, (c) => (c === "\\" ? "" : "\\.")).replace(/\*/g, ".*")}$`).test(have);
       const [a, b] = k === "synced_at" ? [Date.parse(have), Date.parse(x)] : isNaN(Number(x)) ? [have, x] : [Number(have), Number(x)];
@@ -30,7 +32,7 @@ export function makeAccount() {
   function change(name: string, r: Row, b: Row): Row | null {
     if (name === "mac_links") {
       if (r.ended_at) return null;
-      if (b.claim) { if (r.linked_at) return null; for (const l of t.mac_links) if (l !== r) l.ended_at ??= iso(); r.linked_at = r.phone_at = iso(); }
+      if (b.claim) { if (r.linked_at) return null; r.linked_at = r.phone_at = iso(); }
       return Object.assign(r, b);
     }
     if (name === "mac_jobs") {

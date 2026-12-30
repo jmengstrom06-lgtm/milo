@@ -403,3 +403,12 @@ log shows `barge_dropped`, no `lesson_line`).
   `src/main/roomMilo.ts` (a test keeps them the same). Only the server writes as Milo.
 - **Switching it on (Jake's call, together):** the migrations `20261226000000_study_rooms.sql` and `20261228000000_study_room_board.sql`, then the `milo` function with the `room` route,
   on the test copy first. Until then the page offers a practice room with Sam, who is pretend.
+
+### Aevos on iPhone, the Mac's half (docs/phone.md)
+- **Tests:** `tests/phoneSeal.test.ts` (the signature, the code, the rules of one job), `tests/phonePg.test.ts` (dates, notes and Write Like Me on
+  two devices, the letter box, over the real tables), `tests/phoneLink.test.ts` (the Mac: only signed orders, once, one at a time),
+  `tests/phoneRun.test.ts` (what the phone is told), `tests/dueList.test.ts` (typed dates and ticks), `tests/accountDelete.test.ts`. Mac smoke
+  flow "phone" (`MILO_SMOKE_ONLY=phone` runs it alone).
+- **Try it on the test server:** `npm run dev:test` (its own sign-in and folder; quit the real one first: both listen to the same Chrome helper).
+- **By hand on a Mac (not done yet):** a real homework sent from the phone, start to end; move the mouse while he fills it in: he stops and
+  the phone asks; lock the Mac: it says so; close Aevos in the middle: the phone says it stopped; restart the Mac: still connected.

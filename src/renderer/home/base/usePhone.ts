@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PhoneSaid } from "../../../main/phoneLink";
 import type { StartBody } from "../../../main/phoneJobs";
-import { answerWords, KEEP, newRun, sayOf, STOP, type Now, type Run } from "./phoneRun";
+import { answerWords, goOn, newRun, sayOf, STOP, type Now, type Run } from "./phoneRun";
 import type { PastChat } from "./chats";
 
 type Bridge = Pick<Window["milo"], "phone" | "onPhone">;
@@ -18,7 +18,11 @@ type Deps = {
   /** show that chat and say this in it. `id`: the name of their message, the same on the phone */
   say: (chatId: string, text: string, id: string) => void;
   stop: () => void;
-  now: () => Omit<Now, "msgs" | "quiet" | "now">;
+  /** from now on, what Milo on this Mac writes in that chat is kept apart (null: no more) */
+  listen: (chatId: string | null) => void;
+  /** and this is it */
+  wrote: () => Now["wrote"];
+  now: () => Omit<Now, "wrote" | "quiet" | "now">;
 };
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 /** The name their words go by in the chat, on both devices, so they are there once. */
@@ -41,7 +45,8 @@ export function usePhone(deps: Deps): PhoneSaid | null {
       if (gone) return;
       if (!has() && b.body.files.length) return void ready("The files didn't reach your Mac yet. Try again in a minute.");
       if (!d.current.chat(b.body.chatId)) d.current.make(b.body);
-      run.current = newRun(b.id, b.body.chatId, b.body.text, Date.now(), d.current.chat(b.body.chatId)?.messages ?? []);
+      run.current = newRun(b.id, b.body.chatId, b.body.text, Date.now());
+      d.current.listen(b.body.chatId);
       (seen = ""), (since = Date.now()), (told = "");
       void ready(true);
       d.current.say(b.body.chatId, b.body.text, saidId(b.id));
@@ -57,10 +62,11 @@ export function usePhone(deps: Deps): PhoneSaid | null {
       if (r.held?.id === a.to) {
         r.held = null;
         if (a.text === STOP || /^(?:no|stop)\b/i.test(a.text)) return void ((r.stopped = true), (since = Date.now()));
-        // a long computer task picks up where it was; anything else is asked again
-        const j = d.current.now().job;
-        return go(j && (j.at ?? 0) >= r.started && ["stopped", "paused"].includes(j.status) ? KEEP : r.text);
+        const on = goOn(r, { wrote: d.current.wrote(), job: d.current.now().job });
+        if ("end" in on) return void ((r.over = true), (run.current = null), d.current.listen(null), M.phone({ do: "say", id: r.id, onScreen: false, says: { state: "done", steps: r.steps.map((s) => ({ ...s, state: "done" as const })), question: null, end: on.end } }));
+        return go(on.say);
       }
+      if (r.asked?.id !== a.to) return; // (that question is gone: its answer is no answer to anything else)
       if (a.text === STOP) return (r.stopped = true), (since = Date.now()), d.current.stop();
       go(answerWords(r, a.text, Date.now()));
     });
@@ -69,11 +75,11 @@ export function usePhone(deps: Deps): PhoneSaid | null {
     const t = window.setInterval(() => {
       const r = run.current;
       if (!r) return;
-      const n = d.current.now(), msgs = d.current.chat(r.chatId)?.messages ?? [], mark = JSON.stringify([n.busy, n.steps, n.sweep, n.job, msgs.length, msgs.at(-1)?.text.length]);
+      const n = d.current.now(), wrote = d.current.wrote(), mark = JSON.stringify([n.busy, n.steps, n.sweep, n.job, wrote.length, wrote.at(-1)?.text.length]);
       if (mark !== seen) (seen = mark), (since = Date.now());
-      const s = sayOf(r, { ...n, msgs, quiet: Date.now() - since, now: Date.now() }), words = JSON.stringify(s);
+      const s = sayOf(r, { ...n, wrote, quiet: Date.now() - since, now: Date.now() }), words = JSON.stringify(s);
       if (words !== told) (told = words), void M.phone({ do: "say", id: r.id, says: s, onScreen: !r.held && !r.over && (!!n.sweep || !!n.job && ["planning", "running", "checking"].includes(n.job.status)) });
-      if (r.over) run.current = null;
+      if (r.over) (run.current = null), d.current.listen(null);
     }, 700);
     return () => ((gone = true), offDo(), window.clearInterval(t));
   }, [deps.on]);

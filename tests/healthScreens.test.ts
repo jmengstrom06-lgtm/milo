@@ -83,7 +83,7 @@ describe("S4: in a chat with files, what is for Milo goes to Milo", () => {
   });
   it("send asks it before files get the line, both times", () => {
     const send = between(HOME, "const send = (raw", "// ---- files from the Mac");
-    expect(send).toMatch(/files\.list\.length && !toHim/);
+    expect(send).toMatch(/filesHere && !toHim/);
     expect(send).toMatch(/using = !go && !makes && !toHim/);
   });
 });
