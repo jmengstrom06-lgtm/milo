@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   phone:
-    runs-on: xcode-27
+    runs-on: macos-26 # (xcode-27 has too few free Macs; Expo 58 needs Xcode 26.4 or newer)
     timeout-minutes: 60
     env:
       EXPO_NO_TELEMETRY: "1"
@@ -23,6 +23,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
       - run: npm ci
         working-directory: mobile
+      - name: The newest Xcode that is here
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)" && xcodebuild -version
       - name: Make the Xcode project
         working-directory: mobile
         run: npx expo prebuild --platform ios --no-install && cd ios && pod install
