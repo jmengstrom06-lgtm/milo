@@ -9,27 +9,40 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { fileKind, looksLikeText } from "./officeText";
+import { clockAhead } from "./account";
 import { canHear, localEars } from "./onDevice";
-import { changes, countWords, LIMITS, makeVoice, NOT_SAVED, paragraphs, setOwnVoice, voicePrompt, type Change, type VoiceState } from "./ownVoice";
+import { changes, countWords, EMPTY, LIMITS, makeVoice, NOT_SAVED, paragraphs, setOwnVoice, voicePrompt, type Change, type VoiceState } from "./ownVoice";
 import { isPaused } from "./pause";
 import { pdfPages } from "./pdfText";
 import { readSafe, writeSafe } from "./safeFile";
 import { docxText } from "./syllabus";
+import { voiceChanged, type VoiceKept } from "./voiceSync";
 import { SPEECH_RMS, wavRms } from "./whisper";
 
 const file = () => path.join(app.getPath("userData"), "voice.json");
+let voiceChange: () => void = () => {};
+/** Something of theirs was added, taken out or set here. */
+export const onVoiceChange = (fn: () => void) => void (voiceChange = fn);
+const put = (v: VoiceKept): boolean => {
+  try {
+    writeSafe(file(), JSON.stringify(v));
+    return true;
+  } catch (e) {
+    bb("voice", "save_failed", { error: (e as Error).message.slice(0, 80) });
+    return false;
+  }
+};
+const kept = (): VoiceKept => { const k = readSafe<VoiceKept>(file); return { ...EMPTY, ...k, samples: Array.isArray(k?.samples) ? k.samples : [] }; };
 export const voice = makeVoice({
   load: () => readSafe(file),
   save: (v) => {
-    try {
-      writeSafe(file(), JSON.stringify(v));
-      return true;
-    } catch (e) {
-      bb("voice", "save_failed", { error: (e as Error).message.slice(0, 80) });
-      return false;
-    }
+    const ok = put(voiceChanged(kept(), v, Date.now() + (clockAhead() ?? 0)));
+    if (ok) voiceChange();
+    return ok;
   },
 });
+/** The same file, as the account's side reads and writes it (voiceSync.ts). */
+export const voiceBook = { get: kept, set: (v: VoiceKept) => put(v) && (voice.again(), true) };
 const MAX_FILE = 20e6;
 async function readPaper(f: string): Promise<{ ok: true; text: string } | { ok: false; why: string }> {
   try {

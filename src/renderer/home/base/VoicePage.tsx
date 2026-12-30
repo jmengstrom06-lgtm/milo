@@ -482,7 +482,7 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
           )}
         </section>
       )}
-      <p className="bx-fine">Kept in one file on this Mac. Milo's AI reads your pieces when you press Learn, and a few passages each time he writes for you. Read every change before you use it, and follow your class's rules on AI.</p>
+      <p className="bx-fine">Kept on this Mac, and in your account once you sign in with your email, so it works on your phone too. Milo's AI reads your pieces when you press Learn, and a few passages each time he writes for you. Read every change before you use it, and follow your class's rules on AI.</p>
     </div>
   );
 }

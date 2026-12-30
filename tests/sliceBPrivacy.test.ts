@@ -266,7 +266,10 @@ describe("P5: runTool.ts is pure, if it exists", () => {
 // Mac, never sent). They only save, list and delete it.
 // Dec 26 2026, 8:56 pm: Jake said yes to milo:class-about (reads what is on this Mac), own-voice (Write Like Me, one private file)
 // and own-voice-hear (a recorded answer into words on this Mac, the sound deleted).
+// Dec 30 2026: Jake said yes to Aevos on iPhone (docs/phone.md): milo:due (dates the student types and ticks off), milo:phone (their
+// connected iPhone: the code, what it sent, how it goes) and milo:account-delete ("Delete my account", after they type the words).
 const CHANNELS_TODAY = [
+  // added for the study kit (S2, S3 and S4), waiting for Jake's OK
   "kit:check",
   "kit:class-active",
   "kit:class-for",
@@ -298,7 +301,6 @@ const CHANNELS_TODAY = [
   "kit:save-image",
   "kit:sketch",
   "kit:study",
-  // added for the study kit (S2, S3 and S4), waiting for Jake's OK
   "kit:study-file-add",
   "kit:study-file-remove",
   "kit:study-files",
@@ -324,6 +326,7 @@ const CHANNELS_TODAY = [
   "lib:move",
   "lib:save",
   "milo:account",
+  "milo:account-delete",
   "milo:account-ensure",
   "milo:account-send",
   "milo:account-signout",
@@ -374,6 +377,7 @@ const CHANNELS_TODAY = [
   "milo:discussion-draft",
   "milo:discussion-guard",
   "milo:discussion-post",
+  "milo:due",
   "milo:echo",
   "milo:exam",
   "milo:extension-folder",
@@ -458,6 +462,7 @@ const CHANNELS_TODAY = [
   "milo:pause-set",
   "milo:perm-ask",
   "milo:perms",
+  "milo:phone",
   "milo:practice",
   "milo:precapture",
   "milo:preflight",

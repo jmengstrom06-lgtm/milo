@@ -184,7 +184,7 @@ export const SEES: { what: string; how: string; kept: [string, string][] }[] = [
   { what: "What you ask", how: "Your questions go to an AI service, which writes the answers.", kept: [["src/main/brain.ts", "callTool"]] },
   { what: "Files and pages", how: "Files you add, and pages you ask about or start a job on.", kept: [["src/main/webagent.ts", 'call<Snap>("snapshot"']] },
   { what: "What you copied", how: "Only when you ask for help that can use it, like a rubric.", kept: [["src/main/main.ts", "looksLikeRubric(clip)"]] },
-  { what: "Your chats", how: "On this Mac, and in your account once you sign in. You can delete any.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
+  { what: "Your chats, notes and dates", how: "On this Mac, and in your account once you sign in. You can delete any.", kept: [["src/main/owner.ts", '"Local Storage"'], ["src/renderer/home/base/Shell.tsx", "This can't be undone."]] },
   { what: "All of it, off", how: "Pause Milo in Settings. He stops looking and listening.", kept: [["src/main/pause.ts", "While paused he doesn't look at the screen"]] },
 ];
 export const SAY = {

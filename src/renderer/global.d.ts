@@ -482,6 +482,11 @@ declare global {
         hear: (wav: ArrayBuffer) => Promise<import("../main/ownVoiceIpc").Heard>;
       };
       /** the homework Milo brought home (src/main/work.ts): saved on this Mac, and in the student's account (src/main/workSync.ts) */
+      /** What is due besides what the school says: typed dates, ticks, and what another Mac read (src/main/dueStore.ts). */
+      due: {
+        do: (a: { do: "list" } | { do: "add"; typed: { title: string; classId: string | null; due: string; allDay: boolean; kind?: string } } | { do: "edit"; id: string; typed: { title?: string; classId?: string | null; due?: string; allDay?: boolean } } | { do: "drop"; id: string } | { do: "tick"; key: string; done: boolean }) => Promise<{ ok: boolean; said: import("../main/dueStore").DueSaid }>;
+        onChange: (cb: () => void) => () => void;
+      };
       work: {
         list: () => Promise<import("../main/work").WorkItem[]>;
         save: (w: { lines: { label: string; answer: string; filled: boolean }[]; check: string[]; said: string; whole: boolean } | { solved: true; lines: import("../main/work").WorkLine[]; said: string; title: string; course: string; classId: string | null }) => Promise<string | boolean>;

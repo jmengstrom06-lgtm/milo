@@ -227,6 +227,10 @@ contextBridge.exposeInMainWorld("milo", {
     ask: (a: unknown) => ipcRenderer.invoke("milo:own-voice", a),
     hear: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:own-voice-hear", wav),
   },
+  due: {
+    do: (a: unknown) => ipcRenderer.invoke("milo:due", a),
+    onChange: (cb: () => void) => on("milo:due-changed", cb),
+  },
   work: {
     list: () => ipcRenderer.invoke("milo:work-list"),
     save: (w: unknown) => ipcRenderer.invoke("milo:work-save", w),

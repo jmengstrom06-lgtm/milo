@@ -47,6 +47,7 @@ import { prebuild } from "./studyToday";
 import { screenSeen, seenFromLocate } from "./taskClass";
 import { listItems, registerLibrary } from "./library";
 import { loadIndex } from "./classFiles";
+import { registerDue, schoolRead, withoutTicked } from "./dueStore";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
 import { registerFriends, saveScreens, stopMaking } from "./friendsIpc";
@@ -2361,12 +2362,17 @@ ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolea
   // never states them as due; the full list follows on "milo:d2l-due-later" when those reads are over.
   const quick = !!opts?.quick;
   // `closing`: quizzes that only say when they close (their attempts read), apart from the due list
-  const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
+  const later = (whole: DueResult) => {
+    schoolRead(String(portal), whole);
+    const full = withoutTicked(whole);
+    if (!e.sender.isDestroyed()) e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
+  };
   // a read with no deadline (the brief, the first run, a background scan) that hits the status cutoff answers with
   // `pending` too (never stating its list as whole): its full list follows the same way
   const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true, later } : { later };
   try {
-    const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
+    const whole = await dueRead(String(portal), Date.now(), o), r = withoutTicked(whole); // the class store: same items and counts as every other answer
+    schoolRead(String(portal), whole);
     return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending, ...(r.closing ? { closing: r.closing } : {}) };
   } catch (err) {
     const text = (err as Error).message;
@@ -3616,6 +3622,7 @@ ipcMain.handle("milo:clips-delete", () => {
 ipcMain.handle("milo:bridge-status", () => bridgeConnected());
 
 registerLibrary();
+registerDue();
 // ---------- "What Milo did": the timeline, and how each kind of thing gets undone ----------
 registerActivity();
 // The homework he just answered: its name and its class, as D2L has them. (The overlay sends the answers; it doesn't know either.)

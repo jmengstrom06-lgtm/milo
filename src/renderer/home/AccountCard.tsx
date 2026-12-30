@@ -65,7 +65,7 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
               <i className="hb-dot ok" aria-hidden="true" />
               {acct.email || "This Mac"}
             </b>
-            <span>{leave && real ? OUT_ASK : acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
+            <span>{leave && real ? OUT_ASK : acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your classes, notes, dates and plans are on every device you sign in on."}</span>
           </div>
           {!acct.guest && !leave && (
             <button className="hb-ghost hb-sm" disabled={busy} onClick={() => (setMsg(""), setLeave(true))}>
