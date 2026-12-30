@@ -226,7 +226,7 @@ async function verifyHash(tokenHash: string, type: string, email?: string): Prom
 
 export const PAIR_URL = `${SUPABASE_URL}/functions/v1/milo-auth`;
 const b64url = (b: Buffer) => b.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-let waiting: { email: string; pair: string; verifier: string; until: number; timer: NodeJS.Timeout | null } | null = null;
+let waiting: { email: string; pair: string; verifier: string; until: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
 function stopWaiting() {
   if (waiting?.timer) clearTimeout(waiting.timer);
@@ -254,6 +254,22 @@ async function pollPair() {
     bb("account", "pair_poll_error", { error: (e as Error).message });
   }
   if (waiting === w) w.timer = setTimeout(pollPair, 2000);
+}
+
+/** The sign-in that waits for its email, to be kept by an app that can be closed meanwhile (the phone). The verifier is a secret. */
+export const signInWaits = () => (waiting && Date.now() < waiting.until ? { email: waiting.email, pair: waiting.pair, verifier: waiting.verifier, until: waiting.until } : null);
+/** It goes on after the app was opened again. */
+export function signInGoesOn(w: { email: string; pair: string; verifier: string; until: number }): void {
+  if (waiting || Date.now() > w.until) return;
+  waiting = { ...w, timer: null };
+  void pollPair();
+}
+/** The email's link, opened in this app itself. Only while a sign-in that was started here waits, and only for that email. */
+export async function signInLink(tokenHash: string, type: string): Promise<{ ok: boolean; text: string }> {
+  if (!signInWaits()) return { ok: false, text: "Send yourself a new sign-in email first." };
+  const r = await verifyHash(tokenHash, type || "magiclink", waiting!.email).catch(() => ({ ok: false, text: OFFLINE }));
+  if (r.ok) (stopWaiting(), onChange());
+  return r;
 }
 
 /** Step 1: email the student a sign-in link. Tapping it on any device signs Milo in here. */

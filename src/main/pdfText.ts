@@ -135,7 +135,7 @@ function inWorker(buf: Buffer, lim: Limits): Promise<PdfPages> {
     let whole = 0;
     let over = false;
     let worker: Worker | null = null;
-    let timer: NodeJS.Timeout | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const end = (r: PdfPages) => {
       if (over) return;
       over = true;

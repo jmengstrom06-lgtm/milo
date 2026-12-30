@@ -1,0 +1,31 @@
+appId: com.aevos.app
+---
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
+- tapOn: { id: "box" }
+- inputText: "What is marginal cost?"
+- takeScreenshot: 10-typing
+- tapOn: { id: "box-send" }
+- extendedWaitUntil: { visible: ".*11th mug.*", timeout: 20000 }
+- extendedWaitUntil: { notVisible: { id: "box-stop" }, timeout: 15000 }
+- takeScreenshot: 11-answer
+# closed and opened again: it is all still there
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "menu" }, timeout: 20000 }
+- tapOn: { id: "menu" }
+- extendedWaitUntil: { visible: ".*marginal cost.*", timeout: 8000 }
+- takeScreenshot: 12-chats
+- tapOn: ".*marginal cost.*"
+- extendedWaitUntil: { visible: ".*11th mug.*", timeout: 8000 }
+# something he makes
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
+- tapOn: { id: "box" }
+- inputText: "make me 4 flashcards on the mean"
+- tapOn: { id: "box-send" }
+- extendedWaitUntil: { visible: ".*Statistics: the basics.*", timeout: 30000 }
+- takeScreenshot: 13-cards
+- tapOn: ".*Statistics: the basics.*"
+- extendedWaitUntil: { visible: { id: "card-flip" }, timeout: 8000 }
+- tapOn: { id: "card-flip" }
+- takeScreenshot: 14-card
