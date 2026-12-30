@@ -127,32 +127,40 @@ const settleWhole = (c: Call, d: unknown) => {
 let bigOpen = 0; // (big requests held in this function's memory right now)
 async function claude(req: Request, uid: string) {
   if (!ANTHROPIC()) return json(503, { error: "not_configured", text: "Milo's brain isn't set up on the server yet." });
-  const long = req.headers.get("content-length");
-  if (Number(long ?? 0) > MOST.body) return tooBig();
-  const big = long === null || !(Number(long) <= MOST.big); // (no length said: it can be anything)
-  if (!big) return await claudeBody(req, uid, MOST.big, () => {});
-  if (bigOpen >= MOST.bigAtOnce) return busy(null);
-  bigOpen++;
-  let open = true;
-  const sent = () => (open && bigOpen--, (open = false)); // once
+  if (Number(req.headers.get("content-length") ?? 0) > MOST.body) return tooBig();
+  let mine = false; // (it has one of the big places)
+  const sent = () => (mine && bigOpen--, (mine = false)); // once
   try {
-    return await claudeBody(req, uid, MOST.body, sent);
+    // Counted while it is read: the length it says it has may be missing on its way here, and a small one must never wait for that.
+    let full = false;
+    const raw = await readBody(req.body, () => (full = bigOpen >= MOST.bigAtOnce) ? false : (bigOpen++, (mine = true)));
+    if (raw === null) return full ? busy(null) : tooBig();
+    return await claudeBody(req, uid, raw, sent);
   } finally {
     sent();
   }
 }
 const tooBig = () => json(413, { error: "too_big", text: "That's too much for me to read at once. Send me a smaller piece." });
+/** The whole body, or null: too big, or `more` said no when it turned out to be a big one. */
+async function readBody(body: ReadableStream<Uint8Array> | null, more: () => boolean): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader(), parts: Uint8Array[] = [];
+  for (let n = 0, big = false; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > MOST.body || (!big && n > MOST.big && !(big = more()))) return (void reader.cancel().catch(() => {}), null);
+    parts.push(value);
+  }
+  return await new Blob(parts as BlobPart[]).text();
+}
 
-async function claudeBody(req: Request, uid: string, most: number, sent: () => void) {
+async function claudeBody(req: Request, uid: string, raw: string, sent: () => void) {
   let clean: ReturnType<typeof cleanBody>;
-  {
-    const raw = await readCapped(req.body, most);
-    if (raw === null) return tooBig();
-    try {
-      clean = cleanBody(JSON.parse(raw));
-    } catch {
-      return json(400, { error: "bad_messages" });
-    }
+  try {
+    clean = cleanBody(JSON.parse(raw));
+  } catch {
+    return json(400, { error: "bad_messages" });
   }
   if (!clean.ok) return json(400, { error: clean.error });
   const h = await hold(req, uid, "claude", clean.body);

@@ -162,13 +162,13 @@ function look(body: Obj): Seen {
 
 export type Size = { base: number; cache: "" | "5m" | "1h"; searches: number; maxTokens: number };
 /** How big a (clean) request is. `exact`: worth asking the AI service for its own free count first. A PDF must be counted (nobody
- *  can tell its pages from its bytes). A longer text is, unless its answer is streamed: there the student is watching, and only a
- *  very long one is. `pictures`: it can't go to the small model. */
+ *  can tell its pages from its bytes). A longer text is, unless its answer is streamed or short: there the student is waiting, and only
+ *  a very long one is. `pictures`: it can't go to the small model. */
 export function sizeOf(body: Obj): Size & { exact: "" | "must" | "try"; pictures: boolean } {
   const s = look(body);
   const base = s.tokens + s.pictures * PICTURE + s.pdfs * PDF_GUESS;
   const web = Array.isArray(body.tools) ? (body.tools as Obj[]).find((t) => t.type === "web_search_20250305") : undefined;
-  return { base, cache: s.hour ? "1h" : s.cached ? "5m" : "", searches: web ? num(web.max_uses) : 0, maxTokens: num(body.max_tokens), exact: s.pdfs ? "must" : base > (body.stream ? 40_000 : 3000) ? "try" : "", pictures: s.pictures > 0 };
+  return { base, cache: s.hour ? "1h" : s.cached ? "5m" : "", searches: web ? num(web.max_uses) : 0, maxTokens: num(body.max_tokens), exact: s.pdfs ? "must" : base > (body.stream || num(body.max_tokens) <= 1000 ? 40_000 : 3000) ? "try" : "", pictures: s.pictures > 0 };
 }
 const FOUND = 9000; // tokens one search brings back
 /** With searches the model reads everything again after each one, what it found before too. */

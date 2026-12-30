@@ -80,10 +80,11 @@ describe("the most it can cost", () => {
     const one = C.sizeOf(body({ messages: [{ role: "user", content: [pic] }] }));
     expect(one.base).toBeGreaterThan(4800);
     expect(one.base).toBeLessThan(5000);
-    expect([one.exact, one.pictures]).toEqual(["try", true]);
+    expect([one.exact, one.pictures]).toEqual(["", true]);
     expect(C.sizeOf(body({ messages: [{ role: "user", content: [{ ...pic, type: "document" }] }] })).exact).toBe("must");
     const long = (n: number, o = {}) => C.sizeOf(body({ system: "word ".repeat(n), ...o })).exact;
-    expect([long(500), long(2000), long(2000, { stream: true }), long(30_000, { stream: true })]).toEqual(["", "try", "", "try"]); // (a short chat, or a streamed answer, never waits for a count)
+    const work = { max_tokens: 4000 };
+    expect([long(500, work), long(2000, work), long(2000), long(2000, { ...work, stream: true }), long(30_000), long(30_000, { stream: true })]).toEqual(["", "try", "", "", "try", "try"]); // (a short chat, or a streamed answer, never waits for a count)
     expect(C.sizeOf(body({ system: [{ type: "text", text: "x", cache_control: { type: "ephemeral" } }] })).cache).toBe("5m");
     expect(C.sizeOf(body({ tools: [{ name: "x", cache_control: { type: "ephemeral", ttl: "1h" } }] })).cache).toBe("1h");
     expect(C.worst(SONNET, { ...Z, cache: "1h" })).toBe(58_000);

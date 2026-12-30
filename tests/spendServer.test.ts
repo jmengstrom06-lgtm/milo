@@ -58,7 +58,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     await pg.clear();
   });
   const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal; old?: boolean } = {}) =>
-    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }), ...(typeof b === "string" || b instanceof Uint8Array ? {} : { "content-length": String(JSON.stringify(b).length) }) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
+    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
   const ask = (o: object = {}) => ({ model: "claude-sonnet-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
   const settled = async () => (await Promise.all(after), await pg.month("a"));
   const calls = async () => JSON.parse(await pg.sql("select coalesce(json_agg(c order by at), '[]') from public.spend_calls c")) as Record<string, unknown>[];
@@ -298,7 +298,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     count = () => new Response("no", { status: 500 });
     const no = await post(pdf);
     expect([no.status, (await no.json()).text]).toEqual([422, "I couldn't read that PDF just now. Try again in a minute, or send me fewer pages."]);
-    expect((await post(ask({ system: "word ".repeat(3000) }))).status).toBe(200);
+    expect((await post(ask({ system: "word ".repeat(3000), max_tokens: 2000 }))).status).toBe(200);
     await settled();
     const held = (await calls()).map((c) => Number(c.held_micros));
     expect(held).toHaveLength(2);
