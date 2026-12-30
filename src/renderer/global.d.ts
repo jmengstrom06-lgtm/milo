@@ -498,7 +498,11 @@ declare global {
       };
       updateInstall: () => Promise<void>;
       onUpdateReady: (cb: (version: string) => void) => () => void;
-      syncExchange: (kind: "gameplan", rows: { id: string; updated: number; deleted?: boolean; data?: unknown }[]) => Promise<{ id: string; updated: number; deleted?: boolean; data?: unknown }[] | null>;
+      syncExchange: {
+        (kind: "gameplan", rows: { id: string; updated: number; deleted?: boolean; data?: unknown }[]): Promise<{ id: string; updated: number; deleted?: boolean; data?: unknown }[] | null>;
+        /** the student's chats and their account (src/main/chatSync.ts) */
+        (kind: "chat", ask: import("../main/chatSync").ChatAsk): Promise<import("../main/chatSync").ChatSay | null>;
+      };
       onSyncNow: (cb: (changed: string[]) => void) => () => void;
       permAsk: (kind: "mic" | "screen" | "hands" | "automation") => Promise<boolean>;
       relaunch: () => Promise<void>;

@@ -1,12 +1,16 @@
-// Sync: a student's class folders, class list and game plans follow them to any Mac they sign in on.
+// Sync: a student's class folders, class list, game plans and chats follow them to any device they sign in on.
 // One row per item in Supabase (sync_items, each student sees only their own). Newest edit wins.
+// (Chats are never "newest wins": chatSync.ts.)
 // Runs after sign-in, at startup, a few seconds after any change, and every 5 minutes.
 
-import { ipcMain, type BrowserWindow } from "electron";
+import { app, ipcMain, type BrowserWindow } from "electron";
 import { log as bb } from "./blackbox";
-import { account, mine, onAccountChange, rest, userId } from "./account";
+import path from "node:path";
+import { account, mine, onAccountChange, rest, restAs, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
+import { askFrom, makeChatSync } from "./chatSync";
+import { readSafe, writeSafe } from "./safeFile";
 import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
 
 type Kind = "library" | "classes" | "gameplan";
@@ -14,6 +18,9 @@ type Remote = { item_id: string; updated: number | string; deleted: boolean; dat
 
 const q = (id: string) => `"${id.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
+/** Papers and slides too big for a server that hasn't been brought up to date: tried once each as they are, by themselves, so
+ *  they never hold up the rest. */
+const tooBig = new Set<string>();
 /** Push what's newer here, pull what's newer there. Returns what came down (or null if offline / signed out). */
 export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] | null> {
   const uid = userId();
@@ -36,7 +43,12 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
   };
   for (const l of up) {
     const row = { user_id: uid, kind, item_id: l.id, updated: l.updated, deleted: !!l.deleted, data: l.deleted ? null : (l.data ?? null) };
-    const size = JSON.stringify(row).length;
+    const size = JSON.stringify(row).length, as = `${uid} ${kind} ${l.id} ${l.updated}`;
+    if (tooBig.has(as)) continue;
+    if (size > 350_000) {
+      if ((await restAs("sync_items?on_conflict=user_id,kind,item_id", { method: "POST", body: [row], prefer: "resolution=merge-duplicates,return=minimal" })).status === 400) tooBig.add(as), bb("sync", "too_big", { kind, size });
+      continue;
+    }
     if (bytes + size > 1_500_000 || batch.length >= 40) if (!(await flush())) return null;
     batch.push(row);
     bytes += size;
@@ -56,7 +68,26 @@ export async function exchange(kind: Kind, local: SyncRow[]): Promise<SyncRow[] 
   return got;
 }
 
+/** The student's chats. The window that has them asks (chatSync.ts); what was sent and seen is written down beside them. */
+export const chats = makeChatSync({
+  who: () => {
+    const id = userId();
+    return id && mine() ? { id, guest: account().guest || !account().email } : null;
+  },
+  rest: (p, i) => restAs(p, i),
+  load: () => readSafe(path.join(app.getPath("userData"), "chat-sync.json")),
+  save: (s) => {
+    try {
+      writeSafe(path.join(app.getPath("userData"), "chat-sync.json"), JSON.stringify(s));
+    } catch (e) {
+      bb("sync", "chat_state_failed", { error: (e as Error).message }); // (then it is looked at again next time: nothing is lost)
+    }
+  },
+  log: (what, d) => bb("sync", what, d),
+});
+
 let win: BrowserWindow | null = null;
+let home: () => BrowserWindow | null = () => null;
 let running = false;
 let again = false;
 
@@ -85,6 +116,7 @@ export async function syncNow(reason: string) {
       changed.push("classes");
     }
     if (lib === null) bb("sync", "offline", { reason });
+    home()?.webContents.send("milo:sync-now", changed); // (Aevos: something Milo made on another device can be shown now)
     win?.webContents.send("milo:sync-now", changed); // the window syncs its game plans, and refreshes what changed
   } catch (e) {
     bb("sync", "error", { reason, error: (e as Error).message });
@@ -97,8 +129,9 @@ export async function syncNow(reason: string) {
   }
 }
 
-export function startSync(w: BrowserWindow) {
+export function startSync(w: BrowserWindow, homeWindow: () => BrowserWindow | null = () => null) {
   win = w;
+  home = homeWindow;
   let debounce: ReturnType<typeof setTimeout> | null = null;
   const soon = (reason: string) => {
     if (debounce) clearTimeout(debounce);
@@ -111,7 +144,7 @@ export function startSync(w: BrowserWindow) {
   setTimeout(() => void syncNow("startup"), 6000);
   setInterval(() => void syncNow("every_5_min"), 5 * 60e3);
   // the window's own kinds (game plans) go through the same exchange
-  ipcMain.handle("milo:sync-exchange", (_e, kind: Kind, rows: SyncRow[]) =>
-    kind === "gameplan" && Array.isArray(rows) ? exchange(kind, rows.slice(0, 200)) : null
+  ipcMain.handle("milo:sync-exchange", (_e, kind: Kind | "chat", rows: SyncRow[]) =>
+    kind === "chat" ? chats.exchange(askFrom(rows)) : kind === "gameplan" && Array.isArray(rows) ? exchange(kind, rows.slice(0, 200)) : null
   );
 }

@@ -1,0 +1,139 @@
+// The account's side of the chats on a throwaway Postgres: the real tables, rules and triggers, spoken to with the very
+// addresses the app sends (PostgREST's), and pretend devices that run the app's own two halves. Never touches a Supabase project.
+import fs from "node:fs";
+import path from "node:path";
+import { makeChatSync, type ChatState } from "../../src/main/chatSync";
+import { settle, takeIn, tidy, type Chat, type Msg } from "../../src/main/chatShape";
+import { chatDriver } from "../../src/renderer/home/base/chatDriver";
+import { id, startSpend } from "./spendPg";
+
+export { id };
+export const MIGRATION = path.join(__dirname, "../../supabase/migrations/20261231000000_chats_everywhere.sql");
+const lit = (v: unknown) => (v === null || v === undefined ? "null" : `'${(typeof v === "string" ? v : JSON.stringify(v)).replace(/'/g, "''")}'`);
+const split = (s: string) => {
+  const out: string[] = [];
+  let deep = 0, quoted = false, cur = "";
+  for (const c of s) {
+    if (c === '"') quoted = !quoted;
+    if (!quoted && c === "(") deep++;
+    if (!quoted && c === ")") deep--;
+    if (c === "," && !deep && !quoted) (out.push(cur), (cur = ""));
+    else cur += c;
+  }
+  return cur ? [...out, cur] : out;
+};
+const bare = (s: string) => (s.startsWith('"') ? s.slice(1, -1) : s);
+const cond = (col: string, op: string, v: string): string =>
+  op === "in" ? `${col} in (${split(v.slice(1, -1)).map((x) => lit(bare(x))).join(",")})` : op === "like" ? `${col} like ${lit(bare(v).replace(/\*/g, "%"))}` : `${col} ${{ eq: "=", gt: ">", gte: ">=", lt: "<" }[op]} ${lit(bare(v))}`;
+const tree = (s: string): string => {
+  const m = /^(and|or)\((.*)\)$/s.exec(s);
+  if (m) return `(${split(m[2]).map(tree).join(` ${m[1]} `)})`;
+  const [col, op, ...v] = s.split(".");
+  return cond(col, op, v.join("."));
+};
+export type Pg = ReturnType<typeof startSpend>;
+/** One request to /rest/v1, answered by the database as PostgREST would. */
+export function restOn(pg: Pg, who: () => string | null) {
+  return async (p: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<{ status: number; data: unknown }> => {
+    const n = who();
+    if (!n) return { status: 401, data: null };
+    const u = new URL(`http://x/${p}`), t = u.pathname.slice(1), get = (k: string) => u.searchParams.get(k), rows = (init.prefer ?? "").includes("representation");
+    const where = [...u.searchParams].flatMap(([k, v]) => (["select", "order", "limit", "on_conflict"].includes(k) ? [] : k === "or" ? [tree(`or${v}`)] : [cond(k, v.slice(0, v.indexOf(".")), v.slice(v.indexOf(".") + 1))])).join(" and ") || "true";
+    let sql: string;
+    if (t.startsWith("rpc/")) sql = `select coalesce(to_json(x), 'null'::json) from (select public.${t.slice(4)}(${Object.entries((init.body ?? {}) as object).map(([k, v]) => `${k} => ${Array.isArray(v) ? `array[${v.map(lit).join(",")}]::text[]` : lit(v)}`).join(", ")}) as x) s`;
+    else if (init.method === "POST") {
+      const l = init.body as Record<string, unknown>[], cols = Object.keys(l[0]);
+      sql = `with d as (insert into public.${t} (${cols}) select ${cols} from json_populate_recordset(null::public.${t}, ${lit(l)}) on conflict (${get("on_conflict")}) do ${init.prefer?.includes("ignore") ? "nothing" : `update set ${cols.map((c) => `${c} = excluded.${c}`)}`} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
+    } else if (init.method === "PATCH") sql = `with d as (update public.${t} set ${Object.entries(init.body as object).map(([k, v]) => `${k} = ${lit(v)}`).join(", ")} where ${where} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
+    else sql = `select coalesce(json_agg(d), '[]') from (select ${get("select")} from public.${t} where ${where}${get("order") ? ` order by ${get("order")!.replace(/\./g, " ")}` : ""}${get("limit") ? ` limit ${get("limit")}` : ""}) d`;
+    try {
+      const out = await pg.asUser(n, sql);
+      return { status: 200, data: init.method && !rows && !t.startsWith("rpc/") ? null : JSON.parse(out || "null") };
+    } catch (e) {
+      return { status: /42501|row-level security|permission denied/.test((e as Error).message) || /ERROR:\s+guest/.test((e as Error).message) ? 403 : 400, data: { message: (e as Error).message } };
+    }
+  };
+}
+
+/** What a window keeps on its own disk. The driver reads it as `localStorage`, so only one device runs at a time in one tick:
+ *  each call of a device puts its own in place first. */
+class Disk {
+  m = new Map<string, string>();
+  getItem = (k: string) => this.m.get(k) ?? null;
+  setItem = (k: string, v: string) => void this.m.set(k, v);
+  removeItem = (k: string) => void this.m.delete(k);
+}
+export type Device = ReturnType<typeof device>;
+/** One computer: its chats, its clock, its internet, and the app's own two halves of the sync. */
+export function device(pg: Pg, student: string, o: { clock?: number; most?: number; chats?: Chat[]; rest?: ReturnType<typeof restOn> } = {}) {
+  const disk = new Disk(), d = {
+    student: student as string | null, online: true, guest: false, list: (o.chats ?? []).map(tidy) as Chat[], state: null as string | null, saves: 0, asked: [] as string[], sent: 0, said: "" as string,
+    /** something that happens in the middle of the n-th request from here */ during: null as null | ((path: string, method: string) => Promise<void> | void),
+    /** the window closed before it could write down what came in */ deaf: false,
+  };
+  const now = () => Date.now() + (o.clock ?? 0), rest = o.rest ?? restOn(pg, () => d.student);
+  let sync = make();
+  function make() {
+    return makeChatSync({
+      who: () => (d.student ? { id: id(d.student), guest: d.guest } : null),
+      now,
+      load: () => (d.state ? JSON.parse(d.state) : null),
+      save: (s: ChatState) => ((d.state = JSON.stringify(s)), d.saves++),
+      rest: async (p, i) => {
+        d.asked.push(`${i?.method ?? "GET"} ${p}`);
+        d.sent += i?.body ? JSON.stringify(i.body).length : 0;
+        await d.during?.(p, i?.method ?? "GET");
+        return d.online ? rest(p, i) : { status: 0, data: null };
+      },
+    });
+  }
+  const own = async <T>(f: () => T | Promise<T>): Promise<T> => {
+    (globalThis as { localStorage?: unknown }).localStorage = disk;
+    return f();
+  };
+  const most = o.most ?? 400;
+  const driver = () =>
+    chatDriver({
+      ask: async (a) => {
+        const r = await sync.exchange(structuredClone(a));
+        (globalThis as { localStorage?: unknown }).localStorage = disk;
+        return structuredClone(r);
+      },
+      chats: () => d.list,
+      room: () => ({ most, oldest: d.list.length >= most ? [...d.list].sort((a, b) => b.at - a.at)[most - 1].at : 0 }),
+      state: (s) => void (d.said = s),
+      take: (down, gone, done) => {
+        if (d.deaf) return;
+        d.list = takeIn(d.list, down, gone);
+        if (d.list.length > most) d.list = [...d.list].sort((a, b) => b.at - a.at).slice(0, most);
+        done();
+      },
+    });
+  const edit = (cid: string, f: (c: Chat) => Chat) => void (d.list = d.list.map((c) => (c.id === cid ? settle(c, f(c), now()) : c)));
+  return Object.assign(d, {
+    disk,
+    edit,
+    say: (cid: string, text: string, role: Msg["role"] = "user") => {
+      const at = now();
+      if (!d.list.some((c) => c.id === cid)) d.list = [settle(undefined, { id: cid, title: text.slice(0, 60), classId: null, at, messages: [{ role, text, at }] }, at), ...d.list];
+      else edit(cid, (c) => ({ ...c, at, messages: [...c.messages, { role, text, at }] }));
+    },
+    drop: (cid: string) =>
+      own(async () => {
+        const { noteGone } = await import("../../src/renderer/home/base/chatDriver");
+        d.list = d.list.filter((c) => c.id !== cid);
+        noteGone([cid]);
+      }),
+    own,
+    sync: () => own(() => driver().now()),
+    /** Milo is started again: only what is on the disk is left. */
+    restart: () => void ((sync = make()), (d.list = JSON.parse(JSON.stringify(d.list)))),
+    texts: (cid: string) => d.list.find((c) => c.id === cid)?.messages.map((m) => m.text) ?? null,
+    chat: (cid: string) => d.list.find((c) => c.id === cid),
+  });
+}
+export async function startSync(migrate = true): Promise<Pg> {
+  const pg = startSpend();
+  if (migrate) await pg.sql(fs.readFileSync(MIGRATION, "utf8"));
+  return pg;
+}

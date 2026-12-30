@@ -4172,7 +4172,7 @@ app.whenReady().then(() => {
   createOverlay();
   followScreen(screen, () => overlay);
   upSince = Date.now();
-  if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
+  if (overlay) startSync(overlay, homeWin); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)
   void refreshGoogleConfig().catch(() => false); // is Google sign-in available from Milo's server?

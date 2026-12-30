@@ -109,8 +109,9 @@ export type RecLine =
 
 /** One session's file stops growing at this size (a Milo left running for days never fills the disk). */
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
-/** Channels whose arguments and answers are never kept (a sign-in code, a calendar feed link with its key in it). */
-export const NEVER_KEEP = new Set(["milo:account-verify", "milo:account-signin", "milo:d2l-feed-url", "milo:feed-connect", "milo:feed-fetch"]);
+/** Channels whose arguments and answers are never kept (a sign-in code, a calendar feed link with its key in it, and
+ *  whole chats on their way to the account: once more, every few seconds, for nothing). */
+export const NEVER_KEEP = new Set(["milo:account-verify", "milo:account-signin", "milo:d2l-feed-url", "milo:feed-connect", "milo:feed-fetch", "milo:sync-exchange"]);
 
 export class SessionRecord {
   readonly file: string;

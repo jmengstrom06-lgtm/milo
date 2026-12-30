@@ -453,7 +453,7 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:update-ready", l);
     return () => ipcRenderer.removeListener("milo:update-ready", l);
   },
-  syncExchange: (kind: string, rows: unknown[]) => ipcRenderer.invoke("milo:sync-exchange", kind, rows),
+  syncExchange: (kind: string, rows: unknown) => ipcRenderer.invoke("milo:sync-exchange", kind, rows),
   onSyncNow: (cb: (changed: string[]) => void) => {
     const l = (_e: unknown, changed: string[]) => cb(Array.isArray(changed) ? changed : []);
     ipcRenderer.on("milo:sync-now", l);

@@ -22,6 +22,9 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
+import { chatDriver, keptLine, noteGone, type Driver } from "./base/chatDriver";
+import { settle, takeIn, tidy } from "../../main/chatShape";
+import type { ChatSay } from "../../main/chatSync";
 import { answersTest, asksTest, classIn, classOfChat, findChats, forgotNow, ownWords, whole, type ChatMsg, type PastChat } from "./base/chats";
 import { freshWork, forClass, toolWords, seaWords, workLine, type Tool, type ToolGroup } from "./base/data";
 import Scene, { dropFor, unitFor } from "./base/Scene";
@@ -212,7 +215,7 @@ export default function HomeApp() {
   const [steps, setSteps] = useState<Step[]>([]);
   /** he is answering homework on the student's screen right now (the overlay tells us) */
   const [sweep, setSweep] = useState<{ done: number; of: number } | null>(null);
-  const [chats, setChats] = useState<Chat[]>(loadChats);
+  const [chats, setChats] = useState<Chat[]>(() => loadChats().map(tidy));
   const [chatId, setChatId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [toast, setToast] = useState<MiloActivity | null>(null);
@@ -572,17 +575,60 @@ export default function HomeApp() {
     const target = id;
     setChats((all) => {
       const list = fresh && !all.some((c) => c.id === target) ? [fresh, ...all] : all;
-      const next = list.map((c) => (c.id === target ? { ...c, at: Date.now(), messages: [...c.messages, m] } : c));
+      const next = list.map((c) => (c.id === target ? settle(c === fresh ? undefined : c, { ...c, at: Date.now(), messages: [...c.messages, m] }) : c));
       saveChats(next);
       return next;
     });
   };
+  /** Every change they make to their chats goes through here: it is written down so the other devices can follow (chatShape.ts). */
   const editChats = (f: (all: Chat[]) => Chat[]) =>
     setChats((all) => {
-      const next = f(all);
+      const was = new Map(all.map((c) => [c.id, c])), next = f(all).map((c) => settle(was.get(c.id), c)), left = new Set(next.map((c) => c.id));
+      noteGone(all.filter((c) => !left.has(c.id)).map((c) => c.id));
       saveChats(next);
       return next;
     });
+  // ---- the same chats on every device they sign in on (base/chatDriver.ts, src/main/chatSync.ts) ----
+  const [kept, setKept] = useState<ChatSay["state"] | "">("");
+  const stay = useRef(false); // something came in from another device while they were reading further up: the page stays where it is
+  const driver = useRef<Driver | null>(null);
+  useEffect(() => {
+    if (!base) return;
+    const d = (driver.current = chatDriver({
+      ask: (a) => M.syncExchange("chat", a),
+      chats: () => chatsRef.current,
+      room: () => ({ most: KEEP, oldest: chatsRef.current.length >= KEEP ? [...chatsRef.current].sort((a, b) => b.at - a.at)[KEEP - 1].at : 0 }),
+      state: setKept,
+      take: (down, gone, done) => {
+        const end = endRef.current?.getBoundingClientRect().top, open = chatIdRef.current;
+        if (open && down.some((c) => c.id === open) && end !== undefined && end > window.innerHeight + 80) (stay.current = true), window.setTimeout(() => (stay.current = false), 400);
+        const left = chatsRef.current.filter((c) => !gone.includes(c.id)), files = chatsRef.current.filter((c) => gone.includes(c.id)).flatMap((c) => c.files?.map((f) => f.id) ?? []).filter((id) => !left.some((c) => c.files?.some((f) => f.id === id)));
+        if (files.length) void M.friends({ do: "file_drop", ids: files }).catch(() => {});
+        setChats((all) => {
+          const next = takeIn(all, down, gone);
+          if (next !== all) saveChats(next);
+          window.setTimeout(done, 0);
+          return next;
+        });
+        if (open && gone.includes(open)) {
+          // (what they were typing stays in the box)
+          setChatId(null);
+          chatIdRef.current = null;
+          setNotice("That chat was deleted on another device.");
+        }
+      },
+    }));
+    const look = () => void d.now(), shown = () => document.visibilityState === "visible" && look();
+    look();
+    let n = 0;
+    const t = window.setInterval(() => document.visibilityState === "visible" && (document.hasFocus() || ++n % 3 === 0) && look(), 20e3);
+    window.addEventListener("focus", look);
+    window.addEventListener("online", look);
+    document.addEventListener("visibilitychange", shown);
+    const offNow = M.onSyncNow((changed) => (look(), changed.includes("library") && setMadeN((x) => x + 1)));
+    return () => (d.stop(), window.clearInterval(t), window.removeEventListener("focus", look), window.removeEventListener("online", look), document.removeEventListener("visibilitychange", shown), offNow());
+  }, [base]);
+  useEffect(() => driver.current?.changed(), [chats]);
   const chat = chats.find((c) => c.id === chatId) ?? null;
   /** `tool`: one of his tools was clicked. It is never a question about the files this chat already has. */
   const send = (raw: string, tool?: unknown) => {
@@ -661,12 +707,17 @@ export default function HomeApp() {
     if (!list) return; // (it says why, and the words stay in the box)
     const here = at0 && loadChats().some((c) => c.id === at0) ? at0 : null;
     const id = here ?? `c${Date.now().toString(36)}`, cls = view === "class" ? classId : null;
-    const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list].slice(-10);
+    const had = loadChats().find((c) => c.id === id)?.files ?? [], all = [...had, ...list.map((f, i) => ({ ...f, at: Date.now() + i }))].slice(-10);
     if (had.length + list.length > 10) void M.friends({ do: "file_drop", ids: [...had, ...list].slice(0, -10).map((f) => f.id) }).catch(() => {});
     const words = text || (list.length > 1 ? "What are these, and what matters most?" : `What matters most in ${list[0].title}?`), l = loadChats(), at = Date.now();
-    const next: Chat[] = here ? l.map((c) => (c.id === id ? { ...c, files: all, filesAt: at } : c)) : [{ id, filesAt: at, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all }, ...l];
-    saveChats(next);
-    setChats(next);
+    const fresh: Chat | null = here ? null : { id, filesAt: at, title: words.slice(0, 60), classId: cls ?? classIn(`${text} ${list.map((f) => f.title).join(" ")}`, classes), at, messages: [], files: all };
+    const put = (l: Chat[]): Chat[] => (fresh ? (l.some((c) => c.id === id) ? l : [fresh, ...l]) : l.map((c) => (c.id === id ? settle(c, { ...c, files: all, filesAt: at }) : c)));
+    saveChats(put(l)); // (written down now: the next lines read it there)
+    setChats((now) => {
+      const next = put(now);
+      saveChats(next);
+      return next;
+    });
     chatIdRef.current = id;
     setChatId(id);
     if (!paused?.on && (fileAsk(words) || changesFile(words))) {
@@ -800,6 +851,7 @@ export default function HomeApp() {
     setTrips((n) => n + 1);
   };
   useEffect(() => {
+    if (stay.current) return void (stay.current = false);
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [chat?.messages.length, steps.length]);
 
@@ -1929,16 +1981,16 @@ export default function HomeApp() {
             {base && !!chat?.files?.length && <p className="bx-using">Using {chat.files.map((f) => f.title).join(", ")}</p>}
             {chat?.messages.map((m, i) =>
               m.role === "user" ? (
-                <div key={i} className="hb-you">
+                <div key={m.id ?? i} className="hb-you">
                   {base ? ownWords(m.text, classes) : m.text}
                 </div>
               ) : m.role === "work" ? (
-                <div key={i} className="hb-workdone">
+                <div key={m.id ?? i} className="hb-workdone">
                   <Ico d={I.check} size={13} w={2.4} />
                   {m.text}
                 </div>
               ) : (
-                <div key={i} className="hb-milo">
+                <div key={m.id ?? i} className="hb-milo">
                   <div className="hb-mav" aria-hidden="true">
                     <MiloFrog size={34} mood="happy" outfit={outfit} />
                   </div>
@@ -2473,6 +2525,14 @@ export default function HomeApp() {
                 <span>Milo beta. Billing and plans turn on at launch.</span>
               </div>
             </div>
+            {base && kept && (
+              <div className="hb-set">
+                <div>
+                  <b>Your chats</b>
+                  <span>{keptLine(kept)}</span>
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="hb-card" aria-label="What Milo knows about you">
@@ -2481,7 +2541,7 @@ export default function HomeApp() {
               <button
                 className="hb-link hb-danger"
                 onClick={() => {
-                  if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) (forgotNow(), void M.forgetAll().then(() => setMems([])));
+                  if (window.confirm("Make Milo forget everything he's learned about you? Your classes and files stay. This can't be undone.")) (forgotNow(), driver.current?.changed(), void M.forgetAll().then(() => setMems([])));
                 }}
               >
                 Forget everything

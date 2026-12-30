@@ -1,8 +1,9 @@
 // Past chats: which class each belongs to, and finding one again. Pure (tests/chats.test.ts).
 import { IS_IT_REAL, testReply } from "../../../main/testWord";
-import type { Made } from "./madeList";
-export type ChatMsg = { role: "user" | "milo" | "work"; text: string; at: number; /** something he made with it, shown under it */ made?: Made };
-export type PastChat = { id: string; title: string; classId: string | null; at: number; messages: ChatMsg[]; /** they chose the class themselves (or "no class"): never guessed again */ set?: true; /** files from the Mac this chat uses (kept in main: chatFiles.ts) */ /** when the last of them was added */ filesAt?: number; files?: { id: string; title: string }[] };
+import type { Chat, Msg } from "../../../main/chatShape";
+// (what a chat is, on every device: src/main/chatShape.ts)
+export type ChatMsg = Msg;
+export type PastChat = Chat;
 type Cls = { id: string; name: string };
 const plain = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 // words many class names share: one of these alone says nothing about which class it is
@@ -64,16 +65,17 @@ export const answersTest = (l: ChatMsg[], text: string): boolean =>
  *  after it), and only as long as he still waits for it (App.tsx testAsked: 3 minutes; `now` here can be half a minute old). */
 export const asksTest = (l: ChatMsg[], i: number, now: number): boolean =>
   l[i]?.role === "milo" && l[i].text.includes(IS_IT_REAL.split(". ")[1]) && now - l[i].at < 2.5 * 60e3 && l.slice(i + 1).every((m) => m.role === "work");
-/** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it. */
+/** "Forget everything": the chats stay in their list, but he doesn't look back at what was said before it.
+ *  The moment travels with the chats, so it counts on every device. */
 const FORGOT = "milo.forgot.at";
-export const forgotNow = () => {
+export const forgotNow = (at = Date.now()) => {
   try {
-    localStorage.setItem(FORGOT, String(Date.now()));
+    localStorage.setItem(FORGOT, String(at));
   } catch {
     /* (nothing to write to) */
   }
 };
-const forgotAt = (): number => {
+export const forgotAt = (): number => {
   try {
     return Number(localStorage.getItem(FORGOT)) || 0;
   } catch {
