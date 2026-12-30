@@ -3513,11 +3513,6 @@ export default function App() {
   const doItForMeRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   const teachFirstRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   /** Teach the material behind an assignment first (a short lesson + practice), then they can do it. */
-  /** A test, however he was asked for it: he says why, then gets them ready. */
-  const readyFor = async (item: { title: string; course: string; due: string }) => {
-    await say("You take this one yourself. I'll get you ready for it.");
-    await teachFirst(item);
-  };
   const teachFirst = async (item: { title: string; course: string; due: string }) => {
     bb("assign_teach", { course: item.course });
     let about = "";
@@ -3557,19 +3552,20 @@ export default function App() {
   };
   /** Any assignment, three clear ways: Milo does it, Milo helps them do it, or Milo teaches it first.
    *  Buttons on screen, and they can just say it. They always turn it in themselves. */
-  const chooseHow = (item: { title: string; course: string; due: string }, spoken = true) => {
+  const chooseHow = (item: { title: string; course: string; due: string }, spoken = true, test = onlyTeach(item)) => {
     setMood("happy");
     bb("assign_choose", { course: item.course });
     offerRef.current = { item, at: Date.now(), mode: "full" };
     setOffer({
       seen: `${item.title}${item.course ? ` · ${item.course}` : ""}`,
       options: [
-        { label: "Help me do it", say: "", run: () => ((offerRef.current = null), void startHomework(`${item.title} ${item.course}`.trim(), true, { target: "", here: false }, item)) },
+        ...(test ? [{ label: "Get me ready", say: "", run: () => ((offerRef.current = null), void teachFirst(item)) }] : []),
+        ...(test ? [] : [{ label: "Help me do it", say: "", run: () => ((offerRef.current = null), void startHomework(`${item.title} ${item.course}`.trim(), true, { target: "", here: false }, item)) }]),
         { label: "Do it for me", say: "", run: () => ((offerRef.current = null), void doItForMe(item)) },
-        { label: "Teach me first", say: "", run: () => ((offerRef.current = null), void teachFirst(item)) },
+        ...(test ? [] : [{ label: "Teach me first", say: "", run: () => ((offerRef.current = null), void teachFirst(item)) }]),
       ],
     });
-    if (spoken) void say(`${item.title}: want help doing it, want me to do it, or teach it first?`).then(() => setBubble(null));
+    if (spoken) void say(test ? `${item.title}: want me to get you ready, or do it?` : `${item.title}: want help doing it, want me to do it, or teach it first?`).then(() => setBubble(null));
   };
   /** "Want to start on X?" The same three ways. */
   const offerStart = async (item: { title: string; course: string; due: string }) => {
@@ -4227,8 +4223,7 @@ export default function App() {
     if (!item) return askRadar(Infinity);
     bb("radar_start", { title: item.title, course: item.course });
     const it = { title: item.title, course: item.course, due: item.due };
-    if (theirTest(item)) return void readyFor(it); // (a test is theirs alone)
-    chooseHow(it);
+    chooseHow(it, true, theirTest(item));
   };
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
   useEffect(() => {
@@ -7163,8 +7158,7 @@ export default function App() {
         if ((a as { kind: string }).kind === "stop") return void ((homeQuietUntil.current = Date.now() + 120e3), (typedAsk.current = true), stopRun.current++, stopHereRef.current()); // (his Stop button there: never the word "stop", which a lock-in or a waiting email would take)
         homeQuietUntil.current = Date.now() + 120e3;
         typedAsk.current = true; // clicked
-        if ((a.kind === "together" || a.kind === "do") && a.item && onlyTeach(a.item)) void teachFirstRef.current(a.item); // (a test is theirs alone, whichever button it came from)
-        else if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
+        if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
         else if (a.kind === "study_today")
           // Today's 10: the Study app opens as at every door (toolHost's own way), then today's questions for that class
@@ -9751,8 +9745,7 @@ export default function App() {
             if (!cardDue) return;
             typedAsk.current = true; // a click: he never opens the mic for it
             const item = { title: cardDue.title, course: cardDue.course, due: cardDue.due };
-            if (cardTest) void readyFor(item);
-            else chooseHow(item);
+            chooseHow(item, true, cardTest);
           }}
           onDrop={(e) => (setMenu(false), hover(false), onDropToMilo(e))}
           onGaze={(at) => setNewMiloLive({ attend: at })}

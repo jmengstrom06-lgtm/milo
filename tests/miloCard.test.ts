@@ -48,7 +48,7 @@ describe("what the panel shows", () => {
     expect(card()).not.toContain("data-awake");
     expect(readFileSync(new URL("../src/renderer/miloCard.css", import.meta.url), "utf8")).toContain(".mcard:not([data-awake]) button { pointer-events: none; }");
   });
-  it("what is due next, and a test is never something he starts", () => {
+  it("what is due next, and a test starts at getting ready", () => {
     expect(card()).not.toContain("mcard__due");
     expect(card({ due: { title: "Problem Set 6", course: "Statistics", when: "due Friday", test: false } })).toContain("<em>Start<");
     const exam = card({ due: { title: "Exam 2", course: "Statistics", when: "Friday", test: true } });

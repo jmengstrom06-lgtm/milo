@@ -25,13 +25,13 @@ export function weekSpan(now: number): string {
   return `${f(a)} to ${f(b)}`;
 }
 const time = (t: number) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-export default function WeekDays({ due, trouble, pending, now, classes, choice, onReady, onClass, ahead, first, children }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; /** a test: he gets them ready */ onReady: (d: Due) => void; onClass: (id: string) => void; /** a week with nothing in it: what they could do instead */ ahead: { label: string; hint: string; go: () => void }[]; /** the one to do first */ first: Due | null; /** between the week and the grades */ children?: ReactNode }) {
+export default function WeekDays({ due, trouble, pending, now, classes, choice, onClass, ahead, first, children }: { /** null: not known yet */ due: Due[] | null; /** why the due dates can't be read right now, or "" */ trouble: string; /** how many dates the school is still being asked about */ pending: number; now: number; classes: { id: string; name: string; grade: number | null }[]; choice: (d: Due, done: () => void) => ReactNode; /** a test: he gets them ready */ onClass: (id: string) => void; /** a week with nothing in it: what they could do instead */ ahead: { label: string; hint: string; go: () => void }[]; /** the one to do first */ first: Due | null; /** between the week and the grades */ children?: ReactNode }) {
   const [pick, setPick] = useState<string | null>(null), [more, setMore] = useState(false);
   const { days, later } = daysOf(due ?? [], now), all = [...days.flatMap((d) => d.items), ...later], key = (d: Due) => `${d.course}|${d.title}|${d.due_iso}|${all.indexOf(d)}`, on = all.find((d) => key(d) === pick);
   const lead = first && days.flatMap((d) => d.items).find((d) => d.title === first.title && d.course === first.course && d.due_iso === first.due_iso);
   const graded = classes.flatMap((c) => (c.grade == null ? [] : [c.grade]));
   const n = days.reduce((k, d) => k + d.items.length, 0), known = !!due && pending === 0 && !trouble;
-  const press = (d: Due) => (onlyTeach(d) ? onReady(d) : setPick(pick === key(d) ? null : key(d)));
+  const press = (d: Due) => setPick(pick === key(d) ? null : key(d));
   const here = spot(now, now);
   return (
     <div className="bw">
@@ -42,7 +42,7 @@ export default function WeekDays({ due, trouble, pending, now, classes, choice, 
             <h2>{lead.title}</h2>
             <p>{lead.course}. {Date.parse(lead.due_iso!) < now ? "Past due" : `Due ${dueWords(lead.due_iso!, now)}`}.</p>
           </div>
-          <button className="bx-go" aria-expanded={onlyTeach(lead) ? undefined : pick === key(lead)} onClick={() => press(lead)}>{onlyTeach(lead) ? "Get ready" : "Start"}<Icon k="next" size={15} w={2.2} /></button>
+          <button className="bx-go" aria-expanded={pick === key(lead)} onClick={() => press(lead)}>{onlyTeach(lead) ? "Get ready" : "Start"}<Icon k="next" size={15} w={2.2} /></button>
         </section>
       ) : known && !n ? (
         <section className="bw-lead" aria-label="Nothing due">

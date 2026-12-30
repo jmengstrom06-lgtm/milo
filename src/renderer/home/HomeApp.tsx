@@ -19,6 +19,7 @@ import WeekPanel from "./WeekPanel";
 import AccountCard, { connectGoogle, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
+import { IS_IT_REAL } from "../../main/testWord";
 import type { WorkItem } from "../../main/work";
 import type { LibItem, Note } from "../kit/types";
 import type { Moment as MiloMoment } from "../newmilo/moments";
@@ -1126,7 +1127,7 @@ export default function HomeApp() {
   /** Start any assignment: show it in the chat, and Milo takes it from there. */
   const startItem = (how: "together" | "do" | "teach", next: { title: string; course: string; due: string; kind?: string }) => {
     const words = (k: typeof how) => (k === "together" ? `Help me do ${next.title}` : k === "teach" ? `Teach me what I need for ${next.title}` : `Do ${next.title} for me`);
-    const kind = onlyTeach(next) ? "teach" : how; // (a test is theirs alone)
+    const kind = how; // ("do" on a quiz or a test: he asks first if it is practice or allowed, App.tsx doItForMe)
     startIn.current = classOf(next.course)?.id ?? null;
     setPicking(null);
     setView("chat");
@@ -1359,7 +1360,7 @@ export default function HomeApp() {
               <BaseIcon k="menu" />
             </button>
             {k ? (
-              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
+              <ClassTop key={k.id} M={M} cls={k} code={k.code} grade={gradeOf(k.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === k.id)} trouble={trouble} fix={wrong ? { label: school === "School signed out" ? "Sign back in" : "Connect my school", go: connect } : dueErr === "offline" ? { label: trying ? "Checking" : "Try again", go: () => void tryAgain() } : null} checking={!due && !dueErr ? 1 : dueChecking.filter((d) => classOf(d.course)?.id === k.id).length} now={now} rows={classRows} chatHits={(q) => new Set(findChats(chats, q).map((f) => f.chat.id))} rules={<RulesCard cls={k} />} choice={(d, done) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(how, i) => (done(), startItem(how, i))} />} home={place === "class"} onClass={() => (setClassId(k.id), setView("class"))} onRow={(x) => openRow(x, place === "class" ? { view: "class", name: k.name } : { view: "chat", name: chat?.title ?? "Chat" })} onScreen={() => void myScreen(k.id)} onAsk={send} onAll={() => (setLibClass(k.id), setView("library"))} />
             ) : (
               <>
                 <h1>{place === "chat" ? chat?.title ?? "New chat" : title}</h1>
@@ -1778,7 +1779,6 @@ export default function HomeApp() {
               now={now}
               classes={classes.map((c) => ({ id: c.id, name: c.name, grade: gradeOf(c.name) }))}
               choice={(d, over) => <StartChoice item={{ title: d.title, course: d.course, due: d.due, kind: d.kind }} onPick={(k, i) => (over(), startItem(k, i))} />}
-              onReady={(d) => startItem("teach", { title: d.title, course: d.course, due: d.due, kind: d.kind })}
               onClass={(id) => (setClassId(id), setView("class"))}
               first={next && next.due_iso ? next : null}
               ahead={[
@@ -1946,6 +1946,11 @@ export default function HomeApp() {
                   <div className="hb-mtext">
                     {base && isRich(m.text) ? <Rich text={m.text} onLink={(u) => M.openUrl(u)} /> : <p>{m.text}</p>}
                     {base && m.made && <MadeCard M={M} made={m.made} className={nameOfClass(m.made.classId)} ways={waysFor(m.made)} onLink={(u) => M.openUrl(u)} again={madeN} onReady={i === chat.messages.length - 1 ? () => endRef.current?.scrollIntoView({ block: "end" }) : undefined} />}
+                    {base && i === chat.messages.length - 1 && m.text.includes(IS_IT_REAL.split(". ")[1]) && (
+                      <div className="hb-choice" style={{ padding: "8px 0 4px" }} role="group" aria-label="Is it practice?">
+                        {["It's practice", "My teacher allows it", "It's a real test"].map((t) => <button key={t} className="hb-ghost" onClick={() => send(t, true)}>{t}</button>)}
+                      </div>
+                    )}
                     {base && !m.made && i === chat.messages.length - 1 && m.text.length > 160 && <Ways list={wordWays(chat.title, m.text, classOfChat(chat, classes))} />}
                     <div className="hb-tools">
                       <button className="hb-ico" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(m.text)}>
@@ -3235,7 +3240,7 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
     return (
       <div className="hb-choice" role="group" aria-label={`Get ready for ${item.title}`}>
         <button className="hb-primary" onClick={() => go("teach")}>Get me ready for it</button>
-        <span className="hb-muted">You take this one yourself.</span>
+        <button className="hb-ghost" onClick={() => go("do")}>Do it for me</button>
       </div>
     );
   return (

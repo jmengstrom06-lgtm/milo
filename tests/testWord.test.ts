@@ -1,5 +1,6 @@
 // He asks once about what looks like a real quiz, and takes the student's word (Jake, Dec 29 2026): practice, homework or allowed
 // is a go. Real and not allowed is theirs alone. And he remembers their other chats.
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { quizKey, takeWord, testReply, testWord, wordFor, wordGiven } from "../src/main/testWord";
 import { asksToTake, liveAttempt, onlyHomework } from "../src/main/theirTest";
@@ -61,5 +62,19 @@ describe("he remembers their other chats", () => {
     expect(elsewhere(many, null, "gatsby", () => "", 5000, 0).length).toBeLessThanOrEqual(5000);
     expect(elsewhere(l, null, "gatsby thesis", () => "", 5000, 1e6)).toBe("");
     expect(elsewhere([], null, "x")).toBe("");
+  });
+});
+describe("the buttons on a quiz offer Do it too, and he asks first (Jake, Dec 29)", () => {
+  const src = (f: string) => readFileSync(new URL(`../src/renderer/${f}`, import.meta.url), "utf8");
+  it("Home hands the job over as pressed, and only the asking door does it", () => {
+    const home = src("home/HomeApp.tsx"), app = src("App.tsx");
+    expect(home).toMatch(/if \(onlyTeach\(item\)\)[\s\S]{0,300}go\("teach"\)[\s\S]{0,200}go\("do"\)}>Do it for me/);
+    expect(home).toContain("M.home.action({ kind, item:");
+    const from = app.indexOf("const doItForMe = async");
+    expect(app.slice(from, from + 600)).toMatch(/if \(onlyTeach\(item\) && !takesWord\(item\)\) return theirsAlone\(IS_IT_REAL/);
+    expect(app).not.toMatch(/a\.item && onlyTeach\(a\.item\)/);
+  });
+  it("his question has its buttons in the chat, and each is an answer", () => {
+    for (const [t, w] of [["It's practice", "ok"], ["My teacher allows it", "ok"], ["It's a real test", "no"]]) (expect(src("home/HomeApp.tsx")).toContain(`"${t}"`), expect(testReply(t)).toBe(w));
   });
 });

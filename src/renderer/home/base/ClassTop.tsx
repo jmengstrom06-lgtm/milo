@@ -48,7 +48,6 @@ type Props = {
   onClass: () => void;
   onRow: (r: Row) => void;
   /** a test: he gets them ready, at once */
-  onReady: (d: Due) => void;
   onScreen: () => void;
   onAsk: (t: string) => void;
   /** this class in the Library */
@@ -107,14 +106,14 @@ function InClass({ rows, chatHits, onRow, onAll, onScreen, close }: Props & { cl
   );
 }
 
-function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onReady, onAsk, about, map, onOpen, close }: Props & { onOpen: () => void; list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
+function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onAsk, about, map, onOpen, close }: Props & { onOpen: () => void; list: Due[]; about: ClassMemory | null; map: ExamMap | null; close: () => void }) {
   const [pick, setPick] = useState<Due | null>(null), [part, setPart] = useState<"" | "test" | "know" | "rules">("");
   useEffect(() => onOpen(), [onOpen]); // (a quiz in the chat may have changed it)
   const top = list[0], rest = list.slice(1);
   const weak = about?.weak ?? [], strong = about?.strong ?? [], topics = map?.topics ?? [], exam = map?.exam?.name ?? (top && onlyTeach(top) ? top.title : "");
   const shaky = (name: string) => weak.some((w) => w.toLowerCase() === name.toLowerCase());
   const ask = (t: string) => (close(), onAsk(t));
-  const start = (d: Due) => (onlyTeach(d) ? (close(), onReady(d)) : setPick(pick === d ? null : d));
+  const start = (d: Due) => setPick(pick === d ? null : d);
   const line = (k: "test" | "know" | "rules", label: string, hint = "") => (
     <button className="bc-line" aria-expanded={part === k} onClick={() => setPart(part === k ? "" : k)}><b>{label}</b>{hint && <span>{hint}</span>}<Icon k="next" size={15} w={2} /></button>
   );
@@ -125,9 +124,9 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onRea
           <div>
             <small>{Date.parse(top.due_iso ?? "") < now ? "Still open" : "Next"}</small>
             <h2>{top.title}</h2>
-            <p>{whenDue(top.due_iso, now, top.due)}.{onlyTeach(top) ? " You take it yourself." : ""}</p>
+            <p>{whenDue(top.due_iso, now, top.due)}.</p>
           </div>
-          <button className="bx-go" aria-expanded={onlyTeach(top) ? undefined : pick === top} onClick={() => start(top)}>{onlyTeach(top) ? "Get ready" : "Start"}</button>
+          <button className="bx-go" aria-expanded={pick === top} onClick={() => start(top)}>{onlyTeach(top) ? "Get ready" : "Start"}</button>
         </div>
       ) : (
         <div className="bc-big">
@@ -142,7 +141,7 @@ function DueIn({ M, cls, list, now, trouble, fix, checking, choice, rules, onRea
       {top && trouble && <div className="bc-fix"><p>{trouble}</p>{fix && <button className="bx-quiet" onClick={() => (close(), fix.go())}>{fix.label}</button>}</div>}
       {rest.map((d, i) => (
         <div key={`${d.title} ${i}`}>
-          <button className="bc-line" aria-expanded={onlyTeach(d) ? undefined : pick === d} onClick={() => start(d)}><b>{d.title}</b><span>{shortDue(d.due_iso, now, d.due)}</span></button>
+          <button className="bc-line" aria-expanded={pick === d} onClick={() => start(d)}><b>{d.title}</b><span>{shortDue(d.due_iso, now, d.due)}</span></button>
           {pick === d && choice(d, close)}
         </div>
       ))}

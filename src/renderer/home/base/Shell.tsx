@@ -382,7 +382,8 @@ export function AskBox(p: {
   tools: { onUse: (t: Tool) => void; onAll: () => void; onLight: (g: ToolGroup | null) => void } | null;
 }) {
   const [item, setItem] = useState<Item | null>(p.picked);
-  const [how, setHow] = useState<Kind>("together");
+  const [picked, setHow] = useState<Kind | null>(null);
+  const test = !!item && onlyTeach(item), how: Kind = picked && !(test && picked === "together") ? picked : test ? "teach" : "together"; // (a test starts at getting ready)
   const [had, setHad] = useState<string | null>(null); // the words that were in the box when they pressed an assignment: that one is meant, not them
   const own = p.deploy ? deployWords(p.draft, had) : p.draft.trim();
   const can = !!own || (!p.deploy && p.files.list.length > 0); // a file alone is a question too
@@ -393,7 +394,7 @@ export function AskBox(p: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [talk]);
   useEffect(() => {
-    if (p.deploy) (setItem(p.picked ?? p.items[0] ?? null), setHad(p.picked ? p.draft : null));
+    if (p.deploy) (setHow(null), setItem(p.picked ?? p.items[0] ?? null), setHad(p.picked ? p.draft : null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.deploy, p.picked]);
   useEffect(() => {
@@ -452,7 +453,7 @@ export function AskBox(p: {
               <span>What</span>
               <div>
                 {p.items.map((i) => (
-                  <button key={`${i.course}|${i.title}`} aria-pressed={item?.title === i.title && item?.course === i.course} onClick={() => setItem(i)}>
+                  <button key={`${i.course}|${i.title}`} aria-pressed={item?.title === i.title && item?.course === i.course} onClick={() => (setItem(i), setHow(null))}>
                     {i.title}
                     <small>{i.course}</small>
                   </button>
@@ -465,9 +466,9 @@ export function AskBox(p: {
             <div className="bx-pick" role="group" aria-label="How far">
               <span>How far</span>
               <div>
-                {HOW.filter(([k]) => k === "teach" || !item || !onlyTeach(item)).map(([k, label]) => (
-                  <button key={k} aria-pressed={how === k || (!!item && onlyTeach(item))} onClick={() => setHow(k)}>
-                    {label}
+                {HOW.filter(([k]) => !test || k !== "together").map(([k, label]) => (
+                  <button key={k} aria-pressed={how === k} onClick={() => setHow(k)}>
+                    {test && k === "teach" ? "Get me ready" : label}
                   </button>
                 ))}
               </div>
