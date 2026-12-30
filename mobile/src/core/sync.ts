@@ -23,7 +23,7 @@ import { readSafe, writeSafe } from "../../../src/main/safeFile";
 import { chatDriver, dueLook, type Driver } from "../../../src/renderer/home/base/chatDriver";
 import { followClasses } from "../../../src/renderer/home/base/chats";
 import type { FileRow, Net } from "./api";
-import { account, askMonth } from "./account";
+import { account, askMonth, onSignInBack } from "./account";
 import { alike, box } from "./box";
 import { chatOf, chats, DIR, dueBook, KEEP, noteBook, putChats, refresh, serverNow, setDue, setNotes, voiceCameIn, voiceNow, whenBooksChange, whenChatsChange } from "./store";
 
@@ -120,6 +120,7 @@ export function start(): void {
   onWorkChange(() => changed());
   onClassesChange(() => changed(1500));
   onAccountChange(() => { use(); void look(); void askMonth(); });
+  onSignInBack(() => { use(); void look(); void askMonth(); });
   onTold((channel) => { if (channel === "milo:sync-now") refresh(); });
   native.onFront((f) => {
     if (f === front) return;

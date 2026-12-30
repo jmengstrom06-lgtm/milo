@@ -27,6 +27,7 @@ const OFF = "I can't reach your account right now. Check your connection and try
 function drop(): void { secrets.cut("phone-link"); row = null; mac.set(NONE); }
 const show = (): void => {
   const k = kept(), now = serverNow();
+  if (!k && secrets.unread("phone-link")) return; // (not "not connected": it can't be read just now)
   if (!k) return void (mac.set(NONE), jobs.set([]));
   mac.set({ linked: true, name: row?.mac_name || k.name, on: macOn(row, now), seen: Date.parse(row?.seen_at ?? "") || 0 });
   jobs.set([...rows.values()].flatMap((r): JobNow[] => {
@@ -103,12 +104,7 @@ export const macCore: Core["mac"] = {
     const got = first<LinkRow>(w.data);
     if (!got) return { ok: false, text: "That code is too old or was used already. On your Mac, press Connect for a new one. Both have to be signed in to the same account." };
     claim = null;
-    try {
-      secrets.set("phone-link", JSON.stringify({ secret: c.secret, linkId: c.linkId, uid: userId()!, name: got.mac_name } satisfies Kept));
-    } catch {
-      await restAs(`mac_links?link_id=eq.${c.linkId}&select=link_id`, { method: "PATCH", body: { ended_at: new Date(serverNow()).toISOString() }, prefer: "return=representation" });
-      return { ok: false, text: "This iPhone couldn't keep the key to your Mac safe, so I didn't connect them. Restart the iPhone and try a new code." };
-    }
+    secrets.set("phone-link", JSON.stringify({ secret: c.secret, linkId: c.linkId, uid: userId()!, name: got.mac_name } satisfies Kept));
     row = got;
     (rows = new Map()), (views = new Map());
     show();
@@ -146,6 +142,8 @@ export const macCore: Core["mac"] = {
   answer: (id, to, text) => tell(id, (r, k) => withAnswer(k, r, to, text, serverNow())),
   stop: (id) => tell(id, (r, k) => (r.ask.some((e) => e.k === "stop") ? null : withStop(k, r, serverNow())), () => endIt(id)),
 };
+/** Ended on the account and not by the Mac: its last word can still come for a while. */
+const looksOn = (r: JobRow | undefined) => !!r && (!OVER.has(r.state) || serverNow() - (Date.parse(r.updated_at ?? "") || 0) < 10 * 60e3);
 /** Before signing out. */
 export const endLink = () => macCore.unlink();
 export function start(): void {
@@ -153,6 +151,6 @@ export function start(): void {
   show();
   alsoLook(look);
   // while something runs, or waits for an answer: every 4 seconds, only with the app in front
-  setInterval(() => { if (inFront() && jobs.get().some((j) => !OVER.has(j.state) && !OVER.has(rows.get(j.id)?.state ?? ""))) void look(); }, 4000);
+  setInterval(() => { if (inFront() && jobs.get().some((j) => !OVER.has(j.state) && looksOn(rows.get(j.id)))) void look(); }, 4000);
   setInterval(show, 30e3); // (a Mac that went quiet is off, also when nothing new comes)
 }

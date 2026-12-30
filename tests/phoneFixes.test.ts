@@ -364,10 +364,63 @@ describe("the way in for Apple's reviewer, and a Keychain that says no", () => {
     expect(p.core.account.use().email).toBe("maya@tcu.edu");
     expect(p.core.notes.use()[0].body).toBe("real");
   });
-  it("sending the code works when the Keychain refuses (an unsigned build in the simulator)", async () => {
-    const p = await open();
-    p.w.keychain.set = () => { throw new Error("A required entitlement isn't present."); };
+  /** The Keychain says no to reading, writing or both. `yes()`: it answers again. */
+  const refuse = (p: Phone, what: string) => { const k = p.w.keychain as any, no = () => { throw new Error("User interaction is not allowed."); }; if (/read/.test(what)) k.get = no; if (/write/.test(what)) k.set = no; return () => { delete k.get; delete k.set; }; };
+  it("a Keychain that can't be read at the start: nothing is hidden, cleared or signed up; it comes back by itself", async () => {
+    let p = await maya();
+    const c = p.core.chats.send({ text: "What is marginal cost?" });
+    await c.done;
+    await p.core.net.syncNow();
+    expect(await p.core.mac.link((await pretend({ do: "code" })).letters)).toEqual({ ok: true });
+    p.kill();
+    for (const what of ["read", "read and write"]) {
+      const yes = refuse(p, what), users = S.users.size;
+      p = await again(p); // (start() doesn't throw)
+      expect(p.core.account.use()).toMatchObject({ state: "in", email: "maya@tcu.edu", name: "Maya" });
+      expect(texts(p, c.chatId)).toHaveLength(2);
+      const n = S.hits.length;
+      expect(await p.core.chats.send({ chatId: c.chatId, text: "and more" }).done).toMatchObject({ ok: false, text: expect.stringMatching(/hasn't let me open your sign-in/) });
+      for (let i = 0; i < 3; i++) expect(await p.core.account.signOut()).toMatchObject({ ok: false });
+      expect(await p.core.account.remove()).toMatchObject({ ok: false });
+      expect(S.hits.length).toBe(n); // (nobody is asked anything as someone else)
+      expect([S.users.size, p.w.reloads]).toEqual([users, 0]);
+      yes();
+      p.front(false), p.front(true);
+      expect(p.core.account.use().state).toBe("in");
+      await p.core.net.syncNow();
+      expect(p.core.mac.use().linked).toBe(true);
+      p.core.chats.again(c.chatId);
+      await until(() => p.core.chats.use()[0].messages.at(-1)!.role === "milo");
+      expect(S.users.size).toBe(users);
+      p.core.chats.remove(p.core.chats.use().find((x) => x.id !== c.chatId)?.id ?? "none");
+      p.inside.store.editChats((l: any[]) => l.map((x) => ({ ...x, messages: x.messages.slice(0, 2) })));
+    }
+  });
+  it("a Keychain that can't be written: signed in from memory, and written down when it can be", async () => {
+    let p = await open();
+    const yes = refuse(p, "write");
+    await signIn(p, "maya@tcu.edu");
+    expect(p.core.account.use().state).toBe("in");
+    p.core.notes.save({ body: "one" });
+    await p.core.net.syncNow();
+    expect([...S.rows.values()].some((r: any) => r.kind === "note")).toBe(true);
+    expect([...p.w.keychain.values()].join()).not.toMatch(/refresh_token/);
+    expect([...p.w.disk.values()].map(String).join()).not.toMatch(/refresh_token/); // (never on the disk instead)
+    yes();
+    p.front(true);
+    expect([...p.w.keychain.values()].join()).toMatch(/refresh_token/);
+    p = await again(p);
+    expect(p.core.account.use()).toMatchObject({ state: "in", email: "maya@tcu.edu" });
+  });
+  it("a build whose Keychain never works (unsigned): it starts, the code is sent, they are in", async () => {
+    const w = newWorld();
+    refuse({ w } as Phone, "read and write");
+    const p = await open(w);
+    expect(p.core.account.use().state).toBe("none");
     expect(await p.core.account.sendCode("maya@tcu.edu")).toEqual({ ok: true });
     expect(await p.core.account.verify("maya@tcu.edu", "123456")).toEqual({ ok: true });
+    expect(p.core.account.use().state).toBe("in");
+    await p.core.net.syncNow();
+    expect(p.core.net.use().online).toBe(true);
   });
 });

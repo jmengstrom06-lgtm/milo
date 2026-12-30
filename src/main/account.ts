@@ -32,14 +32,19 @@ export const OFFLINE = "I can't reach the internet right now. Check your connect
 // Test runs keep their own sign-in, so a test-copy token never replaces (or signs out) the real one.
 const file = () => path.join(app.getPath("userData"), TARGET.mode === "test" ? "account-test.json" : "account.json");
 
+/** The place the sign-in is kept in can't be read just now (the phone's Keychain before the first unlock). Never on a Mac. */
+let unread = () => false;
+export const mayBeUnread = (f: () => boolean) => void (unread = f);
 function load() {
   if (loaded) return;
+  if (unread()) return; // (that isn't "signed out": it is read again next time)
   loaded = true;
   const s = readSafe<Session & { lapsed?: string }>(file);
   if (typeof s?.lapsed === "string") lapsed = s.lapsed;
   else session = s?.refresh_token ? s : null;
 }
 function save() {
+  loaded = true; // (what is here now is what counts)
   try {
     if (session || lapsed) writeSafe(file(), JSON.stringify(session ?? { lapsed }));
     else fs.rmSync(file(), { force: true });
@@ -329,6 +334,7 @@ let guestTry: Promise<boolean> | null = null;
 export function ensureAccount(): Promise<boolean> {
   load();
   if (session) return Promise.resolve(true);
+  if (!loaded && ownerIn(dir())) return Promise.resolve(false); // (somebody's things are here, and their sign-in can't be read yet: never a new guest)
   if (lapsed || leaving) return Promise.resolve(false); // (they have an account: they sign in to it again)
   return (guestTry ??= (async () => {
     try {
@@ -402,6 +408,7 @@ export function account(): { signedIn: boolean; email: string; guest: boolean; a
 export function noPassText(): string {
   if (lapsed) return "Your sign-in ran out. Sign in again in Aevos: Settings, Account.";
   if (leaving) return "Milo is restarting. Try again in a moment.";
+  if (!loaded && !session) return "Your iPhone hasn't let me open your sign-in yet. Unlock it, open Aevos again and try once more.";
   if (why === "offline") return OFFLINE;
   if (session || why === "server") return "My server is having a hiccup. Try again in a moment.";
   return "Sign in to Milo to wake up my brain.";
