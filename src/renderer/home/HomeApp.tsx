@@ -590,7 +590,7 @@ export default function HomeApp() {
     });
   // ---- the same chats on every device they sign in on (base/chatDriver.ts, src/main/chatSync.ts) ----
   const [kept, setKept] = useState<ChatSay["state"] | "">(""), [noRoom, setNoRoom] = useState(false);
-  const stay = useRef(false); // something came in from another device while they were reading further up: the page stays where it is
+  const stay = useRef<{ id: string; n: number } | null>(null); // something came in from another device while they were reading further up: the page stays where it is
   const driver = useRef<Driver | null>(null), looks = useRef({ used: 0, last: 0 });
   useEffect(() => {
     if (!base) return;
@@ -607,12 +607,13 @@ export default function HomeApp() {
         }),
       take: (down, gone, done) => {
         const end = endRef.current?.getBoundingClientRect().top, open = chatIdRef.current;
-        if (open && down.some((c) => c.id === open) && end !== undefined && end > window.innerHeight + 80) (stay.current = true), window.setTimeout(() => (stay.current = false), 400);
+        const up = !!open && end !== undefined && end > window.innerHeight + 80; // (reading further up)
         const left = chatsRef.current.filter((c) => !gone.includes(c.id)), files = chatsRef.current.filter((c) => gone.includes(c.id)).flatMap((c) => c.files?.map((f) => f.id) ?? []).filter((id) => !left.some((c) => c.files?.some((f) => f.id === id)));
         if (files.length) void M.friends({ do: "file_drop", ids: files }).catch(() => {});
         setChats((all) => {
-          const next = takeIn(all, down, gone);
+          const next = takeIn(all, down, gone), n = next.find((c) => c.id === open)?.messages.length;
           if (next !== all) saveChats(next);
+          if (up && n && n !== all.find((c) => c.id === open)?.messages.length) stay.current = { id: open!, n };
           window.setTimeout(done, 0);
           return next;
         });
@@ -866,7 +867,9 @@ export default function HomeApp() {
     setTrips((n) => n + 1);
   };
   useEffect(() => {
-    if (stay.current) return void (stay.current = false);
+    const s = stay.current;
+    if (s && s.id === chat?.id && s.n === chat.messages.length) return; // (what came in just now; their own next line goes to the end again)
+    stay.current = null;
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [chat?.messages.length, steps.length]);
 
