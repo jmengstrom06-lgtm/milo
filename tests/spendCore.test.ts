@@ -1,0 +1,142 @@
+// The sums behind the monthly limit: prices, the most a call can cost, what may be asked, and reading a streamed answer's counts.
+import { describe, expect, it } from "vitest";
+import * as C from "../backend/milo/spendCore";
+import { costOf } from "../src/main/usage";
+
+const SONNET = "claude-sonnet-5-5", HAIKU = "claude-haiku-5-5", OPUS = "claude-opus-5-5";
+const ask = (o: object = {}) => ({ model: SONNET, max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
+const body = (o: object = {}) => {
+  const r = C.cleanBody(ask(o));
+  if (!r.ok) throw new Error(r.error);
+  return r.body;
+};
+const bytes = (s: string) => new TextEncoder().encode(s);
+const sse = (...e: object[]) => e.map((x) => `event: x\ndata: ${JSON.stringify(x)}\n\n`).join("");
+const START = { type: "message_start", message: { usage: { input_tokens: 1000, cache_read_input_tokens: 500, output_tokens: 1 } } };
+const words = (t: string) => ({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } });
+const END = { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 200 } };
+const Z: C.Size = { base: 2000, cache: "", searches: 0, maxTokens: 5000 };
+
+describe("prices", () => {
+  it("are the app's own, for every kind of token, short and long", () => {
+    for (const m of [SONNET, HAIKU, OPUS])
+      for (const [i, o, r, w] of [[1000, 0, 0, 0], [0, 1000, 0, 0], [0, 0, 1000, 0], [0, 0, 0, 1000], [1234, 567, 89000, 4321], [100_000, 10, 0, 0], [100_001, 10, 0, 0], [50_000, 10, 30_000, 30_000]]) {
+        const app = costOf(m, { input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: w }) * 1e6;
+        const server = C.costMicros(m, { ...C.NONE, in: i, out: o, read: r, write: w });
+        expect(server, `${m} ${i} ${o} ${r} ${w}`).toBeGreaterThanOrEqual(app - 0.01);
+        expect(server - app).toBeLessThan(1);
+      }
+  });
+  it("an hour in the cache is twice the input price; a search is a cent; the service's own count is read right", () => {
+    expect(C.costMicros(SONNET, { ...C.NONE, writeHour: 1000 })).toBe(4000);
+    expect(C.costMicros(HAIKU, { ...C.NONE, searches: 3 })).toBe(30_000);
+    expect(C.tokensOf({ input_tokens: 5, output_tokens: 6, cache_read_input_tokens: null, cache_creation_input_tokens: 10, cache_creation: { ephemeral_5m_input_tokens: 7, ephemeral_1h_input_tokens: 3 }, server_tool_use: { web_search_requests: 2 } })).toEqual({ in: 5, out: 6, read: 0, write: 7, writeHour: 3, searches: 2 });
+    for (const x of [null, {}, "x", { input_tokens: "5" }]) expect(C.tokensOf(x)).toBeNull();
+  });
+});
+
+describe("what may be asked", () => {
+  it("only known models and tools; no files from somewhere else", () => {
+    for (const m of ["claude-haiku-5-5x", "claude-fable-5-2", "gpt", "", null, "constructor", "__proto__"]) expect(C.cleanBody(ask({ model: m })), String(m)).toEqual({ ok: false, error: "bad_model" });
+    for (const m of [[], "x", null, [1], Array(61).fill({ role: "user", content: "x" })]) expect(C.cleanBody(ask({ messages: m }))).toMatchObject({ ok: false });
+    const web = { type: "web_search_20250305", name: "web_search" };
+    for (const t of [[{ type: "code_execution_20250825", name: "x" }], [{ type: "web_fetch_20250910", name: "x" }], [web, web], "x", [null]]) expect(C.cleanBody(ask({ tools: t }))).toMatchObject({ ok: false, error: "bad_tools" });
+    for (const source of [{ type: "url", url: "https://x" }, { type: "file", file_id: "f" }, {}]) for (const type of ["image", "document"]) {
+      expect(C.cleanBody(ask({ messages: [{ role: "user", content: [{ type, source }] }] })).ok).toBe(false);
+      expect(C.cleanBody(ask({ messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: [{ type, source }] }] }] })).ok).toBe(false);
+    }
+  });
+  it("the size of an answer and the searches have a top; what could cost more, or the small model refuses, is dropped", () => {
+    expect(body({ max_tokens: 9e9 }).max_tokens).toBe(C.MOST.tokens);
+    for (const m of [undefined, -5, "x", NaN, null]) expect(body({ max_tokens: m }).max_tokens).toBe(1024);
+    expect(body({ max_tokens: 20_000 }).max_tokens).toBe(20_000); // (a paper's long part)
+    const web = (n?: unknown) => ((body({ tools: [{ type: "web_search_20250305", name: "web_search", max_uses: n }] }).tools as { max_uses: number }[])[0].max_uses);
+    expect([web(5), web(500), web(undefined), web(-1)]).toEqual([5, 8, 8, 8]);
+    const b = body({ service_tier: "priority", speed: "fast", inference_geo: "us", thinking: { type: "enabled", budget_tokens: 9 }, temperature: 1, mcp_servers: [], output_config: { effort: "max" }, container: "x", stream: "yes" });
+    expect(Object.keys(b).sort()).toEqual(["max_tokens", "messages", "model"]);
+    expect(body({ output_config: { effort: "low", x: 1 }, stream: true, system: "s", tool_choice: { type: "auto" } })).toMatchObject({ output_config: { effort: "low" }, stream: true, system: "s", tool_choice: { type: "auto" } });
+  });
+});
+
+describe("the most it can cost", () => {
+  it("normal English is counted somewhat high, never low, never double", () => {
+    const text = "The Federal Reserve raised interest rates in 2022 to slow inflation, and students of economics still argue about whether it acted too late. ".repeat(50);
+    const real = text.split(/\s+/).length * 1.8; // (1M tokens is about 555,000 words)
+    expect(C.textTokens(text)).toBeGreaterThan(real * 0.95);
+    expect(C.textTokens(text)).toBeLessThan(real * 1.6);
+  });
+  it("text made to look small is not: digits, other alphabets, long strings, spaces, a picture hidden in a tool's input", () => {
+    expect(C.textTokens("7".repeat(3000))).toBe(3000);
+    expect(C.textTokens("漢".repeat(1000))).toBe(1500);
+    expect(C.textTokens("qzxv".repeat(1000))).toBeGreaterThan(2600);
+    expect(C.textTokens(" ".repeat(4000))).toBeGreaterThanOrEqual(1000);
+    const fake = { type: "image", source: { type: "base64", data: "7".repeat(30_000) } };
+    expect(C.sizeOf(body({ messages: [{ role: "user", content: [{ type: "tool_use", id: "1", name: "x", input: { content: [fake] } }] }] })).base).toBeGreaterThan(30_000);
+    expect(C.sizeOf(body({ tools: [{ name: "x", input_schema: { d: "7".repeat(30_000) } }] })).base).toBeGreaterThan(30_000);
+  });
+  it("pictures count as pictures, a PDF or a long text asks for the exact count, the cache's price is in it", () => {
+    const pic = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "A".repeat(500_000) } };
+    const one = C.sizeOf(body({ messages: [{ role: "user", content: [pic] }] }));
+    expect(one.base).toBeGreaterThan(4800);
+    expect(one.base).toBeLessThan(5000);
+    expect(one.exact).toBe(false);
+    expect(C.sizeOf(body({ messages: [{ role: "user", content: [{ ...pic, type: "document" }] }] })).exact).toBe(true);
+    expect(C.sizeOf(body({ system: "word ".repeat(30_000) })).exact).toBe(true);
+    expect(C.sizeOf(body({ system: [{ type: "text", text: "x", cache_control: { type: "ephemeral" } }] })).cache).toBe("5m");
+    expect(C.sizeOf(body({ tools: [{ name: "x", cache_control: { type: "ephemeral", ttl: "1h" } }] })).cache).toBe("1h");
+    expect(C.worst(SONNET, { ...Z, cache: "1h" })).toBe(58_000);
+  });
+  it("what the app really sends stays small next to $6: a paper's part, its research, a lesson's picture", () => {
+    const part = C.worst(SONNET, C.sizeOf(body({ max_tokens: 12_000, system: [{ type: "text", text: "word ".repeat(1500), cache_control: { type: "ephemeral" } }], messages: [{ role: "user", content: "word ".repeat(3000) }] })));
+    const research = C.worst(SONNET, C.sizeOf(body({ max_tokens: 5000, system: "word ".repeat(300), tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] })));
+    expect(part).toBeLessThan(170_000);
+    expect(research).toBeGreaterThan(150_000);
+    expect(research).toBeLessThan(450_000);
+    expect(C.worst(HAIKU, C.sizeOf(body({ max_tokens: 12_000 })))).toBeLessThan(10_000);
+  });
+});
+
+describe("a streamed answer's counts, read on the side", () => {
+  const fed = (s: string, by = 1e9) => {
+    const m = new C.StreamMeter(), b = bytes(s);
+    for (let i = 0; i < b.length; i += by) m.feed(b.slice(i, i + by));
+    return m;
+  };
+  it("whole, or in pieces of any size, with letters cut in half and other line ends", () => {
+    const s = sse(START, words("héé 漢字 🙂"), END, { type: "message_stop" });
+    for (const t of [s, s.replace(/\n/g, "\r\n"), s.trimEnd()]) for (const by of [1, 2, 3, 7, 50, 1e9])
+      expect(fed(t, by).settle("end", SONNET, Z, 1000, 9e9)).toMatchObject({ status: "done", cost: 1000 * 2 + 50 + 2000, tokens: { in: 1000, read: 500, out: 200 } });
+  });
+  it("stopped after its last count: the true cost; stopped halfway: what it read, and at least what it can have written", () => {
+    expect(fed(sse(START, words("x"), END)).settle("cut", SONNET, Z, 9e6, 9e9)).toMatchObject({ status: "done", cost: 4050 });
+    const cut = fed(sse(START, words("a".repeat(1000)))).settle("cut", SONNET, Z, 1000, 9e9);
+    expect(cut).toMatchObject({ status: "cut", tokens: { out: 400 } });
+    expect(fed(sse(START)).settle("cut", SONNET, Z, 10_000, 9e9).tokens.out).toBe(1200); // (he was thinking: nothing shown yet)
+    expect(fed(sse(START)).settle("cut", SONNET, Z, 9e6, 9e9).tokens.out).toBe(5000);
+    expect(fed(sse(START)).settle("cut", SONNET, Z, 9e6, 100).cost).toBe(100);
+    expect(fed("").settle("cut", SONNET, Z, 1000, 9e9).cost).toBe(4000 + 1200); // (before the first sign: what he was given to read)
+  });
+  it("an error before any words costs nothing, after some it does; no count at all: all that was held", () => {
+    const err = { type: "error", error: { type: "overloaded_error" } };
+    expect(fed(sse(START, err)).settle("end", SONNET, Z, 5000, 777)).toMatchObject({ status: "released", cost: 0 });
+    expect(fed("").settle("broke", SONNET, Z, 5000, 777)).toMatchObject({ status: "released", cost: 0 });
+    expect(fed(sse(START, words("hi"), err)).settle("end", SONNET, Z, 5000, 9e9).cost).toBeGreaterThan(2000);
+    expect(fed("data: {nope\n\ndata: 5\n\nhello").settle("end", SONNET, Z, 5000, 777)).toMatchObject({ status: "cut", cost: 777 });
+  });
+  it("searches seen in a stopped answer are paid; a huge line is let go, the counts after it still read", () => {
+    const web = { type: "content_block_start", index: 1, content_block: { type: "server_tool_use", name: "web_search" } };
+    expect(fed(sse(START, web, web)).settle("cut", SONNET, { ...Z, searches: 5 }, 0, 9e9)).toMatchObject({ tokens: { searches: 2 } });
+    expect(fed(sse(START) + `data: "${"x".repeat(9e6)}"\n\n` + sse(END), 1e6).settle("end", SONNET, Z, 0, 9e9)).toMatchObject({ status: "done", cost: 4050 });
+  });
+});
+
+it("what the student is told: percent and a date, never dollars or a long dash", () => {
+  expect([0, 74, 75, 89, 90, 99, 100].map(C.levelOf)).toEqual(["ok", "ok", "warn", "warn", "small", "small", "paused"]);
+  expect(C.monthOf({ percent: 250.7, resets: "2027-01-01" })).toEqual({ percent: 100, level: "paused", resets: "2027-01-01" });
+  for (const x of [null, {}, { percent: "5", resets: "2027-01-01" }, { percent: 5, resets: "soon\r\nx: y" }]) expect(C.monthOf(x)).toBeNull();
+  for (const percent of [95, 100]) {
+    const t = C.monthText({ percent, level: C.levelOf(percent), resets: "2027-01-01" });
+    expect(t).toContain("January 1");
+    expect(t).not.toMatch(/[$\u2014]/);
+  }
+});

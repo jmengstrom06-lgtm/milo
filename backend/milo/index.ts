@@ -6,6 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
+import { cleanBody, costMicros, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, StreamMeter, stoppedCost, tokensOf, worst, type Month, type Size, type Tokens } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -16,8 +17,6 @@ const ANTHROPIC = () => (Deno.env.get("ANTHROPIC_API_KEY") ?? "").trim();
 const ELEVEN = () => (Deno.env.get("ELEVENLABS_API_KEY") ?? "").trim();
 const DEEPGRAM = () => (Deno.env.get("DEEPGRAM_API_KEY") ?? "").trim();
 
-const MODEL_OK = /^claude-(haiku|sonnet|opus)-[a-z0-9.-]+$/;
-const MAX_TOKENS = 16000;
 const DEFAULT_VOICE = "bIHbv24MWmeRgasZH58o";
 
 const json = (status: number, obj: unknown) =>
@@ -31,29 +30,162 @@ async function allow(uid: string, kind: string, amount: number): Promise<boolean
   return !error && data === true;
 }
 
+// ---- the monthly limit (spendCore.ts, supabase/migrations/20261230000000_spend_limits.sql) ----
+// Every AI call: hold the most it can cost, make it, settle what it did cost. No hold, no call. Not counted yet: tts, stt and
+// deepgram-token have only their daily counts, so a student's voice is not part of the monthly limit.
+type Call = { id: string; model: string; size: Size; held: number; month: Month | null; at: number };
+type Body = Record<string, unknown> & { model: string };
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+/** Goes on after the answer has ended. */
+const later = (p: Promise<unknown>) => {
+  if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(p);
+};
+const wait = (ms: number) => new Promise((go) => setTimeout(go, ms));
+const AI = "https://api.anthropic.com/v1/messages";
+const aiHeaders = () => ({ "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" });
+const withMonth = (res: Response, m: Month | null) => (m && res.headers.set(MONTH_HEADER, monthHeader(m)), res);
+
+/** The AI service's own count of a long request (free, and it makes no answer). null: it couldn't say. */
+async function counted(body: Body): Promise<number | null> {
+  const { model, messages, system, tools, tool_choice } = body;
+  try {
+    const res = await fetch(`${AI}/count_tokens`, { method: "POST", headers: aiHeaders(), body: JSON.stringify({ model, messages, system, tools, tool_choice }), signal: AbortSignal.timeout(10_000) });
+    const n = res.ok ? (await res.json())?.input_tokens : null;
+    return typeof n === "number" && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Counts it for today and holds its most for this month. The body comes back with the model that really runs. */
+async function hold(uid: string, feature: string, asked: Body): Promise<{ no: Response } | { call: Call; body: Body }> {
+  if (!(await allow(uid, "claude", asked.model.includes("opus") ? 5 : 1))) return { no: json(429, { error: "limit", text: LIMIT_TEXT }) };
+  const { exact, ...size } = sizeOf(asked);
+  if (exact) {
+    const n = await counted(asked);
+    if (n) size.base = n + 500;
+  }
+  const small = asked.model === SMALL ? null : SMALL;
+  const most = worst(asked.model, size), smallMost = small ? worst(small, size) : null;
+  for (let i = 0; ; i++) {
+    const { data, error } = await admin.rpc("spend_hold", { p_user: uid, p_feature: feature, p_model: asked.model, p_held: most, p_small_model: small, p_small_held: smallMost, p_most_open: MOST.open });
+    const d = data as { state?: string; id?: string; model?: string } | null, month = monthOf(data);
+    if (error || !month) {
+      console.error("spend_hold", error?.message ?? "no answer");
+      return { no: json(500, { error: "limit_check_failed", text: "I couldn't check your account just now. Try again in a moment." }) };
+    }
+    if (d?.state === "ok" && d.id && (d.model === asked.model || d.model === small)) {
+      const model = d.model as string;
+      return { call: { id: d.id, model, size, held: model === asked.model ? most : (smallMost as number), month, at: Date.now() }, body: { ...asked, model } };
+    }
+    if (d?.state === "month_limit") return { no: withMonth(json(429, { error: "month_limit", text: monthText(month), resets: month.resets }), month) };
+    // busy: other calls of theirs are still running. They usually end soon.
+    if (i >= 3) return { no: withMonth(json(429, { error: "busy", text: "I'm doing a lot at once. Give me a second." }), month) };
+    await wait(1500);
+  }
+}
+/** Never throws. If it can't be written down, the hold stays and is charged in full after 15 minutes. */
+async function settle(id: string, status: "done" | "cut" | "released", cost: number, t: Tokens = NONE): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    if (i) await wait(400 * i);
+    try {
+      const { error } = await admin.rpc("spend_settle", { p_id: id, p_status: status, p_cost: cost, p_in: Math.round(t.in), p_out: t.out, p_read: t.read, p_write: t.write + t.writeHour, p_searches: t.searches });
+      if (!error) return;
+      console.error("spend_settle", error.message);
+    } catch (e) {
+      console.error("spend_settle", (e as Error).message);
+    }
+  }
+}
+/** A whole answer that came: its own count, or all that was held when it has none. */
+const settleWhole = (c: Call, d: unknown) => {
+  const t = tokensOf((d as { usage?: unknown } | null)?.usage);
+  return settle(c.id, "done", t ? costMicros(c.model, t) : c.held, t ?? NONE);
+};
+
 async function claude(req: Request, uid: string) {
   if (!ANTHROPIC()) return json(503, { error: "not_configured", text: "Milo's brain isn't set up on the server yet." });
-  const body = await req.json().catch(() => null);
-  if (!body || typeof body.model !== "string" || !MODEL_OK.test(body.model)) return json(400, { error: "bad_model" });
-  if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > 60) return json(400, { error: "bad_messages" });
-  body.max_tokens = Math.min(Number(body.max_tokens) || 1024, MAX_TOKENS);
-  const cost = body.model.includes("opus") ? 5 : 1;
-  if (!(await allow(uid, "claude", cost))) return json(429, { error: "limit", text: LIMIT_TEXT });
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" },
-    body: JSON.stringify(body),
-  });
+  const big = () => json(413, { error: "too_big", text: "That's too much for me to read at once. Send me a smaller piece." });
+  if (Number(req.headers.get("content-length") ?? 0) > MOST.body) return big();
+  let raw = await readCapped(req.body, MOST.body);
+  if (raw === null) return big();
+  let given: unknown = null;
+  try {
+    given = JSON.parse(raw);
+  } catch {
+    /* refused below */
+  }
+  raw = "";
+  const clean = cleanBody(given);
+  if (!clean.ok) return json(400, { error: clean.error });
+  const h = await hold(uid, "claude", clean.body);
+  if ("no" in h) return h.no;
+  const { call, body } = h, ms = () => Date.now() - call.at;
+
+  const stop = new AbortController();
+  let over = false; // (settled, or about to be: only the first one counts)
+  const once = (go: () => Promise<void>) => {
+    if (over) return;
+    over = true;
+    later(go());
+  };
+  let gone = () => once(() => settle(call.id, "cut", stoppedCost(call.model, call.size, ms(), call.held)));
+  const left = () => (gone(), stop.abort());
+  req.signal.addEventListener("abort", left);
+  if (req.signal.aborted) return (once(() => settle(call.id, "released", 0)), json(499, { error: "stopped" }));
+
+  let res: Response;
+  try {
+    res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: JSON.stringify(body), signal: stop.signal });
+  } catch (e) {
+    once(() => settle(call.id, "released", 0)); // (nothing came back; when the student left, that was settled already)
+    throw e;
+  }
+  const type = res.headers.get("content-type") ?? "application/json";
   if (!res.ok) {
+    once(() => settle(call.id, "released", 0));
     // Anthropic said no: keep its reason in the function logs (no key, no prompt text) so a failing CI is explainable.
     const text = await res.text();
     console.error("anthropic_error", res.status, body.model, text.slice(0, 400));
-    return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
+    return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
   }
-  return new Response(res.body, {
-    status: res.status,
-    headers: { "content-type": res.headers.get("content-type") ?? "application/json" },
-  });
+  if (!body.stream || !res.body) {
+    const text = await res.text().catch((e) => (gone(), Promise.reject(e))); // (dropped halfway: what it may have cost)
+    let d: unknown = null;
+    try {
+      d = JSON.parse(text);
+    } catch {
+      /* no count in it: all that was held */
+    }
+    once(() => settleWhole(call, d));
+    return withMonth(new Response(text, { status: res.status, headers: { "content-type": type } }), call.month);
+  }
+  // Every piece goes on the moment it comes, as it came; the counts are read on the side.
+  const meter = new StreamMeter(), reader = res.body.getReader();
+  const end = (how: "end" | "cut" | "broke") =>
+    once(() => {
+      const s = meter.settle(how, call.model, call.size, ms(), call.held);
+      return settle(call.id, s.status, s.cost, s.tokens);
+    });
+  gone = () => end("cut");
+  const out = new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) return (end("end"), c.close());
+          c.enqueue(value);
+          meter.feed(value);
+        } catch (e) {
+          end("broke");
+          c.error(e);
+        }
+      },
+      cancel: left,
+    },
+    { highWaterMark: 0 },
+  );
+  return withMonth(new Response(out, { status: res.status, headers: { "content-type": type } }), call.month);
 }
 
 async function tts(req: Request, uid: string) {
@@ -168,7 +300,8 @@ async function reportDelete(req: Request, token: string) {
 
 async function usage(uid: string) {
   const { data } = await admin.from("usage").select("kind, amount").eq("user_id", uid).eq("day", new Date().toISOString().slice(0, 10));
-  return json(200, { usage: data ?? [] });
+  const month = monthOf((await admin.rpc("spend_state", { p_user: uid })).data);
+  return json(200, { usage: data ?? [], ...(month ? { month } : {}) });
 }
 
 // ---- Milo in a study room ----------------------------------------------------------------------------------------
@@ -195,7 +328,6 @@ async function room(req: Request, token: string, uid: string) {
   if (r.error || lines.error || recent.error || one.error || answers.error || drawn.error) return json(500, { error: "server_error" });
   const on = one.data[0], things = [...recent.data.filter((t) => t.id !== item).reverse(), ...one.data];
   if (item && (!on || (how === "over" && !on.revealed_at))) return json(409, { error: "not_ready" });
-  if (!(await allow(uid, "claude", 1))) return json(429, { error: "limit", text: LIMIT_TEXT });
   const nameOf = (u: string) => people.find((m) => m.user_id === u)?.display_name ?? "someone who left";
   const board = drawn.data.reverse().flatMap((x): Placed[] => {
     const data = cleanShape(x.data); // (a changed app can store any object: only real shapes count)
@@ -213,13 +345,15 @@ async function room(req: Request, token: string, uid: string) {
     things: things.map((t) => ({ id: t.id, by: t.added_by_name, kind: t.kind, title: t.title, data: t.data })),
     answers: answers.data.map((a) => ({ by: nameOf(a.user_id), answer: a.answer })),
   };
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) }),
-  });
-  if (!res.ok) return (console.error("room", res.status), json(502, { error: "ai_failed" }));
-  const did = fromMilo((await res.json()).content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet", ...(how === "over" ? { over: item } : {}) });
+  const h = await hold(uid, "room", { model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) });
+  if ("no" in h) return h.no;
+  const { call, body } = h;
+  const res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: JSON.stringify(body) }).catch(() => null);
+  if (!res?.ok) return (later(settle(call.id, "released", 0)), console.error("room", res?.status), withMonth(json(502, { error: "ai_failed" }), call.month));
+  const answer = await res.json().catch(() => null);
+  later(settleWhole(call, answer));
+  if (!answer) return withMonth(json(502, { error: "ai_failed" }), call.month);
+  const did = fromMilo(answer.content, board, { view: viewOf(b.view), batch: crypto.randomUUID().slice(0, 8), me: people[1]?.user_id === uid ? 1 : 0, both: how === "duet", ...(how === "over" ? { over: item } : {}) });
   const line = roomLine(did.say) || (did.shapes.length ? "It's on the screen." : "");
   if (!line) return json(502, { error: "ai_failed" });
   if (!(await inRoom()).some((m) => m.user_id === uid)) return json(403, { error: "not_in_room" }); // left while he was thinking
@@ -229,7 +363,7 @@ async function room(req: Request, token: string, uid: string) {
   }
   const { error } = await admin.from("study_room_messages").insert({ room_id: id, kind: "milo", body: line });
   if (error) return json(409, { error: /^(not_in_room|too_many_messages)$/.test(error.message) ? error.message : "server_error" });
-  return json(200, { ok: true });
+  return withMonth(json(200, { ok: true }), call.month);
 }
 
 Deno.serve(async (req: Request) => {

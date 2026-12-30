@@ -6,6 +6,7 @@ import { transformSync } from "esbuild";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
+import * as spendCore from "../backend/milo/spendCore";
 import type { Friends, RoomView } from "../src/main/friends";
 import { pgBin, startRooms, uid } from "./helpers/roomsPg";
 
@@ -15,7 +16,7 @@ const lit = (v: unknown) => (v === null || v === undefined ? "null" : `'${(typeo
 
 describe.runIf(has)("Milo in a room, the server's own code", () => {
   let pg: ReturnType<typeof startRooms>, ann: Friends, ben: Friends, room = "", handler: (r: Request) => Promise<Response>;
-  let ai: { status: number; body: unknown; during?: () => Promise<unknown> }, sentToAi: { body: Record<string, unknown> }[], allowed: boolean, used: unknown[];
+  let ai: { status: number; body: unknown; during?: () => Promise<unknown> }, sentToAi: { body: Record<string, unknown> }[], allowed: boolean, used: unknown[], holds: Record<string, unknown>[], settled: Record<string, unknown>[], left: "ok" | "month_limit";
 
   /** The few calls index.ts makes on Supabase's client. */
   const client = (role: string, who: string) => {
@@ -48,7 +49,13 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     };
     return {
       from: query,
-      rpc: async (name: string, a: unknown) => (name === "bump_usage" ? (used.push(a), { data: allowed, error: null }) : { data: null, error: { message: "no" } }),
+      rpc: async (name: string, a: unknown) => {
+        if (name === "bump_usage") return used.push(a), { data: allowed, error: null };
+        const m = { percent: left === "ok" ? 42 : 100, resets: "2027-01-01" }, x = a as Record<string, unknown>; // (the real ones: tests/spendServer.test.ts)
+        if (name === "spend_hold") return holds.push(x), { data: { ...m, state: left, id: "call-1", model: x.p_model }, error: null };
+        if (name === "spend_settle") return settled.push(x), { data: true, error: null };
+        return { data: null, error: { message: "no" } };
+      },
       auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: uid(t.slice(-1)) } }, error: null } : { data: null, error: { message: "bad" } }) },
     };
   };
@@ -65,11 +72,12 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
       await ai.during?.();
       return new Response(JSON.stringify(ai.body), { status: ai.status });
     };
-    new Function("Deno", "createClient", "fetch", "console", ...Object.keys(roomMilo), ...Object.keys(roomBoard), "rateDecision", "readCapped", "REPORT_MAX_BYTES", "validateReportBody", js)(Deno, createClient, fetchAi, { error: () => {} }, ...Object.values(roomMilo), ...Object.values(roomBoard), null, null, 0, null);
+    new Function("Deno", "createClient", "fetch", "console", ...Object.keys(roomMilo), ...Object.keys(roomBoard), ...Object.keys(spendCore), "rateDecision", "readCapped", "REPORT_MAX_BYTES", "validateReportBody", js)(Deno, createClient, fetchAi, { error: () => {} }, ...Object.values(roomMilo), ...Object.values(roomBoard), ...Object.values(spendCore), null, null, 0, null);
     [ann, ben] = [pg.friends("a"), pg.friends("b")];
   }, 60_000);
   afterAll(() => pg?.stop());
   beforeEach(async () => {
+    [holds, settled, left] = [[], [], "ok"];
     [ai, sentToAi, allowed, used] = [{ status: 200, body: { content: [{ type: "text", text: "Think of price as a signal." }] } }, [], true, []];
     await pg.sql("delete from public.study_rooms; delete from public.study_room_code_tries");
     room = ((await ann.create("Micro", "Supply", "Ann")) as { id: string } & { ok: true }).id;
@@ -139,6 +147,18 @@ describe.runIf(has)("Milo in a room, the server's own code", () => {
     ai = { status: 200, body: { content: [{ type: "thinking", thinking: "x" }] } };
     expect(await ask("a", {})).toMatchObject({ status: 502 });
     expect((await see(ann)).lines).toEqual([]);
+  });
+  it("each answer is held before and settled after at what it cost; none left this month: said, and no AI call", async () => {
+    ai.body = { content: [{ type: "text", text: "Yes." }], usage: { input_tokens: 1000, output_tokens: 100 } };
+    await ask("b", {});
+    expect(holds).toMatchObject([{ p_user: uid("b"), p_feature: "room", p_model: "claude-sonnet-5-5", p_small_model: "claude-haiku-5-5" }]);
+    expect(settled).toMatchObject([{ p_id: "call-1", p_status: "done", p_cost: 3000 }]);
+    ai = { status: 529, body: {} };
+    await ask("b", {});
+    expect(settled[1]).toMatchObject({ p_status: "released", p_cost: 0 });
+    left = "month_limit";
+    expect(await ask("b", {})).toMatchObject({ status: 429, error: "month_limit", resets: "2027-01-01" });
+    expect(sentToAi).toHaveLength(2);
   });
   it("they left while he was thinking: his answer is not written", async () => {
     ai.during = () => ben.leave(room);
