@@ -75,7 +75,7 @@ begin
 end $$;
 create trigger sync_items_write before insert or update on public.sync_items for each row execute function public.sync_items_write();
 
--- A deleted chat takes its pieces with it.
+-- A deleted chat takes its pieces with it, also when its own row was never there before (the app was cut off halfway).
 create function public.sync_items_after() returns trigger
 language plpgsql security definer set search_path to '' as $$
 begin
@@ -83,7 +83,7 @@ begin
     and split_part(s.item_id, '/', 1) = new.item_id and s.item_id <> new.item_id;
   return null;
 end $$;
-create trigger sync_items_after after update on public.sync_items for each row when (new.kind = 'chat' and new.deleted and not old.deleted) execute function public.sync_items_after();
+create trigger sync_items_after after insert or update on public.sync_items for each row when (new.kind = 'chat' and new.deleted) execute function public.sync_items_after();
 revoke all on function public.sync_items_write(), public.sync_items_after() from public, anon, authenticated;
 
 -- ================= Files in a chat =================

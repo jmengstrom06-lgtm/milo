@@ -57,6 +57,15 @@ describe.runIf(!!pgBin())("saved homework on every device", () => {
     expect(await pg.sql(`select deleted from public.sync_items where item_id = '${keep}'`)).toBe("f");
   }, 60_000);
 
+  it("sent when the internet went, deleted before anyone knew: it doesn't stay on the account", async () => {
+    const a = mac(), w = a.add("hw4", "1");
+    a.work.remove(w);
+    await a.sync();
+    // (the first try lands late)
+    await restOn(pg, () => "a")("sync_items?on_conflict=user_id,kind,item_id&select=item_id", { method: "POST", prefer: "resolution=ignore-duplicates,return=representation", body: [{ user_id: id("a"), kind: "work", item_id: w, updated: 1, deleted: false, data: { secret: 1 } }] });
+    expect(await pg.sql("select deleted and data is null from public.sync_items")).toBe("t");
+  });
+
   it("no email, the server of before, a full disk, another student: nothing lost, nothing mixed, no loop", async () => {
     const g = mac(), w = g.add("hw4", "1");
     g.guest = true;

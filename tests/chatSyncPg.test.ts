@@ -96,6 +96,23 @@ describe.runIf(!!pgBin())("chats on every device", () => {
     expect(c.chat("c1")).toBeUndefined();
   });
 
+  it("a long chat cut off after its first pieces, then deleted: nothing of it is left, and a late piece stays out", async () => {
+    const a = device(pg, "a");
+    a.list = [{ id: "big", title: "t", classId: null, at: 5e6, messages: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, role: "user" as const, text: `${i} ${"secret ".repeat(3000)}`, at: 1e6 + i })) }];
+    let posts = 0;
+    a.during = (_p, m) => void (m === "POST" && ++posts >= 2 && (a.online = false));
+    await a.sync();
+    expect((await rows("a")).filter((r) => r.id.startsWith("big/")).length).toBeGreaterThan(0);
+    expect((await rows("a")).some((r) => r.id === "big")).toBe(false);
+    a.during = null;
+    a.online = true;
+    await a.drop("big");
+    await a.sync();
+    expect(await rows("a")).toMatchObject([{ id: "big", gone: true, data: null }]);
+    await pg.asUser("a", `insert into public.sync_items (user_id, kind, item_id, updated, data) values ('${id("a")}', 'chat', 'big/7', 1, '{"messages":[]}')`);
+    expect(await rows("a")).toHaveLength(1);
+  });
+
   it("deleted here while it is on its way down, or before its first send was noted", async () => {
     const a = device(pg, "a"), b = device(pg, "a");
     a.say("c1", "one");

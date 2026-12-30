@@ -107,10 +107,16 @@ export function makeChatSync(d: ChatDeps) {
     for (const x of list.values()) if (x.deleted && !isGone(x.item_id)) dead(x.item_id, x.rev);
     const goneOk: string[] = [];
     for (const id of new Set(a.gone.filter((x) => CHAT_ID.test(x)))) {
-      if (!isGone(id) && (s.rows[id] || list.has(id))) {
+      if (!isGone(id)) {
         const r = await rest(`sync_items?${mineOnly}&item_id=eq.${id}&deleted=eq.false&select=rev`, { method: "PATCH", body: { deleted: true, data: null, updated: now() }, prefer: "return=representation" });
         if (!ok(r)) throw new Off(String(r.status));
-        dead(id, Number((r.data as Row[] | null)?.[0]?.rev) || 1);
+        const got = (r.data as Row[] | null)?.[0];
+        // its own row isn't there. Pieces of it may be, or be on their way still: a deleted row clears them and keeps them out
+        if (!got) {
+          const w = await rest("sync_items?on_conflict=user_id,kind,item_id&select=rev", { method: "POST", body: [{ user_id: uid, kind: "chat", item_id: id, updated: now(), deleted: true, data: null }], prefer: "resolution=ignore-duplicates,return=representation" });
+          if (!ok(w)) throw new Off(String(w.status));
+        }
+        dead(id, Number(got?.rev) || 1);
       }
       goneOk.push(id);
     }

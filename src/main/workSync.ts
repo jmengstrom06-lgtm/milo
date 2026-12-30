@@ -52,10 +52,12 @@ export function makeWorkSync(d: WorkSyncDeps) {
       const gone = d.work.gone();
       for (const id of gone) {
         const x = there.get(id);
-        if (!x || x.deleted) continue;
+        if (x?.deleted || !ID.test(id)) continue;
         const p = await rest(`sync_items?${own}&item_id=eq.${id}&deleted=eq.false&select=rev`, { method: "PATCH", body: { deleted: true, data: null, updated: now() }, prefer: "return=representation" });
         if (!ok(p)) return done("off");
-        x.deleted = true;
+        // (not there: it may be on its way still, from before the internet went. A deleted row keeps it out)
+        if (!(p.data as Row[] | null)?.length && !ok(await rest("sync_items?on_conflict=user_id,kind,item_id&select=rev", { method: "POST", body: [{ user_id: me.id, kind: "work", item_id: id, updated: now(), deleted: true, data: null }], prefer: "resolution=ignore-duplicates,return=representation" }))) return done("off");
+        if (x) x.deleted = true;
       }
       if (gone.length) d.work.goneOk(gone);
       // from another device
