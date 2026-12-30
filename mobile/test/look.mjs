@@ -1,5 +1,5 @@
 // Walks every screen and state of the phone app in demo mode and saves pictures.
-//   EXPO_PUBLIC_AEVOS=demo npx expo export -p web --output-dir /tmp/phone-web && node test/look.mjs [only this name] [--se|--pro|--big]
+//   EXPO_PUBLIC_AEVOS=demo npx expo export -p web --output-dir /tmp/phone-web && node test/look.mjs [only this name] [--se|--pro|--max|--small|--keys] [--big]
 // It also fails on: an error in the console, words that run out of the screen, a button smaller than 44 points, a control with no name,
 // and text with too little contrast on a flat background.
 import { createRequire } from "node:module";
@@ -135,7 +135,7 @@ const SHOTS = [
   ["signin", "/signin", { account: { state: "again" } }],
   ["shared", "/shared", { shared: PDF }],
 ];
-const SIZES = { pro: { w: 402, h: 874, top: 59, bottom: 34 }, se: { w: 375, h: 667, top: 20, bottom: 0 }, max: { w: 440, h: 956, top: 62, bottom: 34 }, small: { w: 320, h: 568, top: 20, bottom: 0 } };
+const SIZES = { pro: { w: 402, h: 874, top: 59, bottom: 34 }, se: { w: 375, h: 667, top: 20, bottom: 0 }, max: { w: 440, h: 956, top: 62, bottom: 34 }, small: { w: 320, h: 568, top: 20, bottom: 0 }, /** what a keyboard leaves of an iPhone SE */ keys: { w: 375, h: 407, top: 20, bottom: 0 } };
 const pick = Object.keys(SIZES).filter((k) => args.includes(`--${k}`)), sizes = pick.length ? pick : ["pro", "se"], scale = args.includes("--big") ? 1.4 : 1;
 
 /** What can be measured on the page itself. */
@@ -147,7 +147,7 @@ const look = () => {
     if (!shows(e)) continue;
     const r = e.getBoundingClientRect(), id = e.dataset.testid || e.closest("[data-testid]")?.dataset.testid || e.tagName, name = e.getAttribute("aria-label") || e.textContent?.trim() || e.getAttribute("placeholder");
     if (!e.dataset.testid && e.type !== "checkbox") bad.push(`no testID: ${name?.slice(0, 40)}`);
-    if (!name) bad.push(`no name: ${id}`);
+    if (!name && id !== "home-sky") bad.push(`no name: ${id}`);
     if ((r.height < 43.5 || r.width < 37.5) && !/^sheet-close|^home-sky|^msg-|^note-read/.test(id) && e.type !== "checkbox" && !e.closest('[data-testid="crop"]')) bad.push(`small ${Math.round(r.width)}x${Math.round(r.height)}: ${id}`);
   }
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

@@ -22,7 +22,7 @@ import { classOf, hello, isOld, midDue, n, nextDue, shortDue, whenDue } from "@/
 export default function Home() {
   const inset = useSafeAreaInsets(), who = core.account.use(), net = core.net.use(), month = core.account.useMonth(), due = core.due.use(), classes = core.classes.use(), mac = core.mac.use(), chats = core.chats.use();
   const box = useRef<BoxHandle>(null), [typing, setTyping] = useState(false), [focus, setFocus] = useState(false), [tall, setTall] = useState(400), keys = useKeyboardState((s) => s.isVisible) || focus;
-  const mood = useMood({ typing: typing || keys, asleep: !net.online }), { height } = useWindowDimensions(), room = height / useGrow() - (net.online && who.state !== "again" && !net.full && (!month || month.level === "ok") ? 0 : 90), next = nextDue(due.items, room < 500 ? 1 : room < 600 ? 2 : 3), old = isOld(due.read), u = Math.max(34, Math.min(50, tall * 0.135)), drop = keys ? 22 : Math.max(30, Math.min(54, tall * 0.13));
+  const mood = useMood({ typing: typing || keys, asleep: !net.online }), { height, width } = useWindowDimensions(), grow = useGrow(), room = height / grow - (net.online && who.state !== "again" && !net.full && (!month || month.level === "ok") ? 0 : 90), next = nextDue(due.items, room < 500 ? 1 : room < 600 ? 2 : 3), old = isOld(due.read), u = Math.max(28, Math.min(50, tall * 0.135)), drop = keys ? 22 : Math.max(30, Math.min(54, tall * 0.13)), air = tall - inset.top - 48 - drop - u * 2.1; // what is left for the words over him
   const head = !net.online ? "You're offline" : hello(who.name);
   // (old dates never sound like a free week)
   const sub = !net.online ? "Your chats, cards, notes and dates still work." : old ? "Your dates may be out of date. See Week." : next.length ? `${next[0].title} is due ${midDue(next[0])}.` : due.read && !due.items.some((d) => !d.done) ? "Nothing due that I know of." : "What are we working on?";
@@ -56,14 +56,14 @@ export default function Home() {
     <GestureDetector gesture={swipe}>
       <View testID="home" style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-          <View style={{ flex: 1, minHeight: 150 }} onLayout={(e) => setTall(e.nativeEvent.layout.height)}>
+          <View style={{ flex: 1, minHeight: 110 }} onLayout={(e) => setTall(e.nativeEvent.layout.height)}>
             <Sky drop={drop} />
             <Nebula dim={0.72} />
             <Press id="home-sky" accessible={false} onPress={Keyboard.dismiss} down={{}} style={{ flex: 1, paddingTop: inset.top + 48, justifyContent: "center", alignItems: "center", paddingHorizontal: 22, paddingBottom: drop + u * 2.1 }}>
-              {!(keys && tall < 330) && (
+              {air > 32 && (
                 <View accessibilityRole="header" style={{ gap: 6 }}>
-                  <Txt s={tall < 300 ? 25 : 31} w={4} center numberOfLines={2} adjustsFontSizeToFit>{head}</Txt>
-                  {!keys && (tall > 250 || !bar) && <Txt s={16} c={C.text2} center numberOfLines={tall < 300 ? 2 : 3}>{sub}</Txt>}
+                  <Txt s={air < 90 * grow ? 23 : tall < 300 ? 26 : 31} w={4} center numberOfLines={air < 90 * grow ? 1 : 2} adjustsFontSizeToFit>{head}</Txt>
+                  {!keys && air > 56 * grow && <Txt s={16} c={C.text2} center numberOfLines={air < 110 * grow ? 1 : 3}>{sub}</Txt>}
                 </View>)}
             </Press>
             <Milo u={u} mood={mood} style={{ position: "absolute", bottom: drop, alignSelf: "center" }} />
@@ -75,8 +75,8 @@ export default function Home() {
               <>
                 <ScrollView horizontal scrollEnabled={webScale > 1.1} showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, justifyContent: "space-between" }}>
                   {Object.entries(rooms).map(([name, r]) => (
-                    <Press key={name} id={`room-${name.toLowerCase()}`} label={name} onPress={() => menu(name, r.items)} style={{ minHeight: 44, minWidth: 76, paddingHorizontal: 8, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center" }}>
-                      <Icon k={r.icon} size={18} c={C.lilac} /><Txt s={15.5} w={5}>{name}</Txt>
+                    <Press key={name} id={`room-${name.toLowerCase()}`} label={name} onPress={() => menu(name, r.items)} style={{ minHeight: 44, minWidth: 62, paddingHorizontal: 8, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center" }}>
+                      {width / grow > 340 && <Icon k={r.icon} size={18} c={C.lilac} />}<Txt s={15.5} w={5}>{name}</Txt>
                     </Press>))}
                 </ScrollView>
                 {next.length > 0 && (

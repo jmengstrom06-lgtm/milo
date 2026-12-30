@@ -1,13 +1,13 @@
 // The first open: hello and a name, three promises, the AI service and a clear yes, sign in or look around, classes if there are none.
 import { useEffect, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { core } from "@/core";
 import { classNames, tidyName } from "../../../src/renderer/home/base/firstLogic";
 import { Icon, type IconName } from "@/ui/Icon";
-import { Btn, Field, IcBtn, Link, Press, Tick, Txt } from "@/ui/kit";
+import { Btn, Field, IcBtn, Link, Press, Tick, Txt, useGrow } from "@/ui/kit";
 import { C, edge } from "@/ui/look";
 import { Milo, Nebula, Sky } from "@/ui/Milo";
 import SignIn from "@/ui/SignIn";
@@ -17,19 +17,19 @@ type Step = "hello" | "safe" | "ai" | "signin" | "classes";
 const PROMISES: { icon: IconName; text: string }[] = [{ icon: "eye", text: "I only see what you send me." }, { icon: "mic", text: "My mic is on only while you see it is." }, { icon: "check", text: "I never turn in your work. You do." }];
 
 function Scene({ head, sub, children, under, glad, back }: { head: string; sub?: string; children: ReactNode; under?: ReactNode; glad?: boolean; back?: () => void }) {
-  const inset = useSafeAreaInsets(), [tall, set] = useState(420), keys = useKeyboardState((s) => s.isVisible), drop = keys ? 20 : Math.max(26, tall * 0.12), u = Math.max(32, Math.min(50, tall * 0.125));
+  const inset = useSafeAreaInsets(), [tall, set] = useState(420), keys = useKeyboardState((s) => s.isVisible), drop = keys ? 20 : Math.max(26, tall * 0.12), u = Math.max(24, Math.min(50, tall * 0.125)), grow = useGrow(), air = tall - inset.top - (back ? 44 : 24) - drop - u * 2.15;
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, overflow: "hidden" }}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <View style={{ flex: 1, minHeight: 170 }} onLayout={(e) => set(e.nativeEvent.layout.height)}>
+        <View style={{ flex: 1, flexShrink: 0, minHeight: keys ? 104 : 150 }} onLayout={(e) => set(e.nativeEvent.layout.height)}>
           <Sky drop={drop} /><Nebula />
-          <View accessibilityRole="header" style={{ flex: 1, justifyContent: "center", gap: 8, paddingTop: inset.top + 24, paddingHorizontal: 26, paddingBottom: drop + u * 2.15 }}>
-            <Txt s={tall < 320 ? 26 : 33} center numberOfLines={3}>{head}</Txt>
-            {!!sub && tall > 235 && <Txt s={16.5} c={C.text2} center>{sub}</Txt>}
+          <View accessibilityRole="header" style={{ flex: 1, justifyContent: "center", gap: 8, paddingTop: inset.top + (back ? 44 : 24), paddingHorizontal: 26, paddingBottom: drop + u * 2.15 }}>
+            {air > 28 && <Txt s={air < 90 * grow ? 23 : tall < 320 ? 26 : 33} center numberOfLines={air < 60 * grow ? 1 : 3} adjustsFontSizeToFit>{head}</Txt>}
+            {!!sub && air > 84 * grow && <Txt s={16.5} c={C.text2} center>{sub}</Txt>}
           </View>
           <Milo u={u} mood={glad ? "done" : keys ? "look" : "up"} style={{ position: "absolute", bottom: drop, alignSelf: "center" }} />
         </View>
-        <View style={{ paddingHorizontal: 18, paddingBottom: keys ? 12 : Math.max(14, inset.bottom + 4), gap: 10 }}>{children}{under}</View>
+        <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 2, paddingBottom: keys ? 12 : Math.max(14, inset.bottom + 4), gap: 10 }}>{children}{under}</ScrollView>
       </KeyboardAvoidingView>
       {back && <IcBtn id="back" k="back" label="Back" onPress={back} style={{ position: "absolute", left: 8, top: inset.top + 4 }} />}
     </View>
@@ -48,7 +48,7 @@ export default function First() {
 
   if (step === "hello")
     return (
-      <Scene head="Welcome to Aevos" sub="I'm Milo. I help you learn it, write it and keep up." under={<Link id="been" label="I use Aevos on my computer" onPress={() => go("safe")} style={{ alignSelf: "center" }} />}>
+      <Scene head="Welcome to Aevos" sub={"I'm Milo. I help you learn it,\nwrite it and keep up."} under={<Link id="been" label="I use Aevos on my computer" onPress={() => go("safe")} style={{ alignSelf: "center" }} />}>
         <Field id="name" placeholder="What should I call you?" value={name} onChangeText={setName} maxLength={30} autoComplete="given-name" textContentType="givenName" autoCapitalize="words" autoCorrect={false} returnKeyType="done" onSubmitEditing={save} />
         <Btn id="name-go" label="That's me" kind="go" wide off={!name.trim()} onPress={save} />
       </Scene>);

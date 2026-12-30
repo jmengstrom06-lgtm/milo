@@ -6,14 +6,14 @@ import { core, type Review } from "@/core";
 import { whatOf } from "../../../../src/renderer/home/base/madeList";
 import { itemMenu } from "@/ui/act";
 import { Icon, type IconName } from "@/ui/Icon";
-import { Btn, Card, H2, Page, Press, Row, say, Section, tap, Txt } from "@/ui/kit";
+import { Btn, Card, H2, Page, Press, Row, say, Section, tap, Txt, useGrow } from "@/ui/kit";
 import { C, edge } from "@/ui/look";
 import { MODES, makeSheet, type Mode } from "@/ui/Make";
 import { classOf, n } from "@/ui/words";
 
 const WAYS: { k: Mode; icon: IconName; what: string }[] = [{ k: "cards", icon: "cards", what: "Flip and swipe" }, { k: "practice", icon: "done", what: "Checked as you go" }, { k: "test", icon: "clock", what: "A score at the end" }, { k: "learn", icon: "study", what: "Step by step" }];
 export default function Study() {
-  const today = core.study.useToday(), classes = core.classes.use(), sets = core.library.use().filter((i) => i.app === "study").sort((a, b) => b.updated - a.updated), net = core.net.use(), [busy, setBusy] = useState("");
+  const today = core.study.useToday(), classes = core.classes.use(), sets = core.library.use().filter((i) => i.app === "study").sort((a, b) => b.updated - a.updated), net = core.net.use(), [busy, setBusy] = useState(""), wide = useGrow() > 1.3;
   const start = async (r: Review) => { setBusy(r.classId + r.topic); const x = await core.study.review(r.classId).catch(() => ({ ok: false as const, text: "I couldn't get that ready. Try again." })); setBusy(""); if (x.ok) router.push({ pathname: "/set/[id]", params: { id: x.id } }); else say(x.text); };
   const [first, ...rest] = today;
   return (
@@ -28,7 +28,7 @@ export default function Study() {
         <Card id="today-none" style={{ marginTop: 8, gap: 4 }}><H2>{sets.length ? "Nothing to go over today" : "Start with one topic"}</H2><Txt s={15.5} c={C.text2}>{sets.length ? "What you got wrong comes back here when it's time to see it again." : "Make cards or a short test on what you're learning. What you miss comes back here when it's time."}</Txt></Card>)}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 16 }}>
         {WAYS.map((w) => (
-          <Press key={w.k} id={`make-${w.k}`} label={`${MODES[w.k].name}. ${w.what}`} onPress={() => (tap(), makeSheet({ mode: w.k, classes }))} down={{ backgroundColor: "#1b1530" }} style={[{ flexBasis: "47%", flexGrow: 1, minHeight: 84, justifyContent: "center", gap: 3, padding: 13, borderRadius: 7, backgroundColor: C.panel }, edge("#30264a")]}>
+          <Press key={w.k} id={`make-${w.k}`} label={`${MODES[w.k].name}. ${w.what}`} onPress={() => (tap(), makeSheet({ mode: w.k, classes }))} down={{ backgroundColor: "#1b1530" }} style={[{ flexBasis: wide ? "100%" : "47%", flexGrow: 1, minHeight: 84, justifyContent: "center", gap: 3, padding: 13, borderRadius: 7, backgroundColor: C.panel }, edge("#30264a")]}>
             <Icon k={w.icon} size={20} c={C.lilac} /><Txt s={16} w={6} style={{ marginTop: 4 }}>{MODES[w.k].name}</Txt><Txt s={14} c={C.text2}>{w.what}</Txt>
           </Press>))}
       </View>

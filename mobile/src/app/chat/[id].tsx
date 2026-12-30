@@ -10,7 +10,7 @@ import { outOfAI } from "../../../../src/main/limitWords";
 import { chatMenu, clearFail, useFailed } from "@/ui/act";
 import Box from "@/ui/Box";
 import { Icon } from "@/ui/Icon";
-import { Bar, Btn, goBack, IcBtn, Press, Txt, useCalm } from "@/ui/kit";
+import { Bar, Btn, goBack, IcBtn, Press, Txt, useCalm, useFoot } from "@/ui/kit";
 import { C, edge } from "@/ui/look";
 import { Milo, useMood } from "@/ui/Milo";
 import { spoken } from "@/ui/Rich";
@@ -20,7 +20,7 @@ import { askAbout, classOf, filesByMsg } from "@/ui/words";
 /** Older messages are drawn when they are scrolled to, this many at a time. */
 const PART = 24;
 export default function ChatPage() {
-  const { id } = useLocalSearchParams<{ id: string }>(), inset = useSafeAreaInsets(), chat = core.chats.use().find((c) => c.id === id), live = core.chats.useLive(id), offer = core.chats.useOffer(id), files = core.files.use(id), classes = core.classes.use(), mac = core.mac.use(), jobs = core.mac.useJobs().filter((j) => j.chatId === id), net = core.net.use(), failed = useFailed(id);
+  const { id } = useLocalSearchParams<{ id: string }>(), inset = useSafeAreaInsets(), foot = useFoot(8), chat = core.chats.use().find((c) => c.id === id), live = core.chats.useLive(id), offer = core.chats.useOffer(id), files = core.files.use(id), classes = core.classes.use(), mac = core.mac.use(), jobs = core.mac.useJobs().filter((j) => j.chatId === id), net = core.net.use(), failed = useFailed(id);
   const list = useRef<ComponentRef<typeof ScrollView>>(null), stay = useRef(true), lastY = useRef(0), [away, setAway] = useState(false), [parts, setParts] = useState(1), [typing, setTyping] = useState(false), [noOffer, setNoOffer] = useState(() => core.keep.get(`nooffer:${id}`)), [speaking, setSpeaking] = useState(""), begun = useRef(false);
   const words = useCalm(live?.words ?? "", 90), byMsg = useMemo(() => filesByMsg(chat, files), [chat, files]), mood = useMood({ typing, working: !!live || jobs.some((j) => j.state === "working"), asleep: !net.online });
   const msgs = chat?.messages ?? [], shown = msgs.slice(-PART * parts), end = msgs.at(-1), k = classOf(classes, chat?.classId), lastMilo = [...msgs].reverse().find((m) => m.role === "milo");
@@ -68,7 +68,7 @@ export default function ChatPage() {
           {offering && <MacCard offer={offer} mac={mac} onNo={() => (core.keep.set(`nooffer:${id}`, offer.text), setNoOffer(offer.text))} />}
           {jobs.slice(0, 3).reverse().map((j) => <JobCard key={j.id} job={j} mac={mac} />)}
         </ScrollView>
-        <View style={{ paddingHorizontal: 12, paddingBottom: Math.max(8, inset.bottom - 8), gap: 8 }}>
+        <View style={{ paddingHorizontal: 12, paddingBottom: foot, gap: 8 }}>
           {!net.online && <Bar id="offline" icon="globe" text="You're offline. You can read this. Asking needs internet." />}
           <Box name={id} chatId={id} classId={chat?.classId} stay hint={k ? askAbout(k.name) : "Ask Milo anything"} busy={!!live} onStop={() => core.chats.stop(id)} small onTyping={setTyping} />
           {away ? (
