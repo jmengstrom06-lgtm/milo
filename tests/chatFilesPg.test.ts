@@ -273,6 +273,37 @@ describe.runIf(!!pgBin())("files in a chat, on every device", () => {
     expect(fs.readdirSync(path.join(b.dir, "open"))).toEqual([]);
   });
 
+  it("the checks after the migration all say ok, and the check for the real test server passes against these rules", async () => {
+    const said = await pg.sql(fs.readFileSync(path.join(__dirname, "../supabase/tests/sync_after.sql"), "utf8"));
+    expect(said.split("\n").length).toBeGreaterThan(15);
+    expect(said.split("\n").filter((l) => !l.endsWith("|t"))).toEqual([]);
+    // tools/sync-live.mjs, spoken to over a real connection
+    const http = await import("node:http"), { spawn } = await import("node:child_process"), guests = ["a", "b"];
+    await pg.guest("a"), await pg.guest("b");
+    const srv = http.createServer((q, res) => {
+      const parts: Buffer[] = [];
+      q.on("data", (c) => parts.push(c)).on("end", async () => {
+        const body = Buffer.concat(parts), p = q.url!, t = String(q.headers.authorization ?? "").replace("Bearer ", "") || null, out = (s: number, d: unknown) => res.writeHead(s, { "content-type": "application/json" }).end(Buffer.isBuffer(d) ? d : JSON.stringify(d));
+        if (p.startsWith("/auth/v1/signup")) { const n = guests.shift()!; return out(200, { access_token: n, user: { id: id(n) } }); }
+        if (p.startsWith("/rest/v1/")) { const j = body.length ? JSON.parse(body.toString()) : undefined, r = await restOn(pg, () => t)(p.slice(9), { method: q.method, body: q.method === "POST" && !p.includes("/rpc/") && !Array.isArray(j) ? [j] : j, prefer: String(q.headers.prefer ?? "") }); return out(r.status, r.data); }
+        if (p.includes("/object/list/")) return out(200, JSON.parse(await pg.asUser(t ?? "a", "select coalesce(json_agg(name), '[]') from storage.objects")));
+        if (p.includes("/object/public/")) return out(400, {});
+        const r = await storeOn(pg, () => t, blobs)(p.replace("/storage/v1/", ""), { method: q.method!, body, type: String(q.headers["content-type"]) });
+        return out(r.status, r.body);
+      });
+    });
+    await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
+    const run = (env: Record<string, string>) => new Promise<{ code: number | null; out: string }>((ok) => { const c = spawn("node", [path.join(__dirname, "../tools/sync-live.mjs")], { env: { PATH: process.env.PATH!, MILO_SUPABASE_ANON: "x", ...env } }); let o = ""; c.stdout.on("data", (x) => (o += x)), c.stderr.on("data", (x) => (o += x)), c.on("close", (code) => ok({ code, out: o })); });
+    try {
+      const r = await run({ MILO_SUPABASE_URL: `http://localhost:${(srv.address() as { port: number }).port}`, MILO_SUPABASE_TEST_REF: "localhost" });
+      expect(r.out.split("\n").filter((l) => /FAIL|Error/.test(l))).toEqual([]);
+      expect([r.code, r.out]).toEqual([0, expect.stringContaining("SYNC OK")]);
+      for (const env of [{}, { MILO_SUPABASE_URL: "https://ptfvptkhzxnpvdhgnfcp.supabase.co", MILO_SUPABASE_TEST_REF: "ptfvptkhzxnpvdhgnfcp" }, { MILO_SUPABASE_URL: "https://ptfvptkhzxnpvdhgnfcp.supabase.co", MILO_SUPABASE_TEST_REF: "vtzzoadknvgwgqbnwxkm" }]) expect((await run(env)).code).not.toBe(0);
+    } finally {
+      srv.close();
+    }
+  }, 60_000);
+
   it("the undo note in the migration really undoes it", async () => {
     const p2 = await startSync();
     try {

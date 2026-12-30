@@ -19,11 +19,17 @@ One row per thing, only ever the student's own (`user_id = auth.uid()`). Key: `u
 | `rev` | how many times the row was written. Set by the server |
 | `synced_at` | the server's clock at the last write. Set by the server |
 
-A guest account (no email) can't write `chat` or `work` rows (403).
+A guest account (no email) can't write `chat` or `work` rows (403), and keeps its other rows under 600,000 bytes.
+
+**Room.** Per student and kind: 20,000 rows and 200 MB (`sync_most()`; less for `classes`, `gameplan` and guests). Over it the server says 413
+"full": keep everything on the device, say one plain line, try again after something was deleted. Deleting always works.
+
+**Time.** A device's clock can be wrong. Take the server's from the `Date` of its answers, and use that for `t`, `titleAt`, `classAt` and
+"forget everything".
 
 ## A chat: `kind = 'chat'`, `item_id` = the chat's id
 
-The id: letters, digits, `-` and `_`, 60 at most. The Mac makes `c` and the time in base 36.
+The id: letters, digits, `-` and `_`, 60 at most, with a random part (two devices can start a chat in the same millisecond).
 
 ```json
 { "v": 1, "title": "What is inertia?", "titleAt": 1798600000000, "classId": "k1", "set": true, "classAt": 1798600000000,
@@ -35,8 +41,9 @@ The id: letters, digits, `-` and `_`, 60 at most. The Mac makes `c` and the time
 
 - `role`: `user`, `milo`, or `work` (a line about something he did).
 - `id`: never changes. Give a new message any id nobody else can make (a uuid is fine). Ids that start with `m` were made from the words.
-- **Order:** by `t`, or `at` when there is no `t`, then by `id`. A new message must stand after the last one: when this device's
-  clock says earlier, set `t` to one more than the last one's place. `at` always stays the real time.
+- **Order:** by `t`, or `at` when there is no `t`, then by `id`. `at` is the time on the device it was written on. Set `t` when the
+  server's clock says something else (by 5 seconds or more), and to one more than the last one's place when it would come before it. Two
+  copies with a different place: the earlier one.
 - `titleAt`, `classAt`: when the student chose the title, the class. No value counts as 0. `set`: they chose the class themselves.
 - `cut`: ids of messages and files that were taken out. They stay out.
 - `made`: a thing in the student's library (`kind = 'library'`, same id). `note` things are not in the account yet: say "This note is
@@ -45,6 +52,8 @@ The id: letters, digits, `-` and `_`, 60 at most. The Mac makes `c` and the time
 
 **A very long chat** has more rows, `c1/1`, `c1/2`, ...: `{ "v": 1, "of": "c1", "messages": [...] }`. The chat is all of them
 together, minus `cut`, each id once. Pieces are only added, never changed. Write a piece before the chat's own row.
+The chat's own row goes up again with every line, so keep it under 60,000 bytes: when it is more, the oldest messages go into a piece.
+Before writing over a row, make sure this device has every message that row had when it was read; if not, read the whole chat again.
 
 ### Joining two copies
 
@@ -60,7 +69,8 @@ and `set`: from the one with the later `classAt`. Files: all, once per id, minus
 
 ### Deleting
 
-`PATCH ...&deleted=eq.false` with `{ "deleted": true, "data": null, "updated": <now> }`. A delete always wins, also over messages
+`PATCH ...&deleted=eq.false` with `{ "deleted": true, "data": null, "updated": <now> }`. No row back: `POST` a deleted one (pieces of a chat can be there before
+its own row is; a deleted row clears them and keeps late ones out). A delete always wins, also over messages
 another device added meanwhile without internet, and the server never lets a deleted chat come back. The pieces go with it.
 A chat an app only stops showing (its own list is full) is not deleted here.
 
@@ -82,7 +92,7 @@ only the other has, put before them. 200 lines at most. `at`: the earlier. `chec
 
 ## "Forget everything": `kind = 'chat'`, `item_id = '~forgot'`
 
-`updated` is the moment. Milo never looks back, in any chat, at what was said before it (the chats themselves stay). Only ever move it forward.
+`updated` is the moment, by the server's clock (a later one than now is made now). Milo never looks back, in any chat, at what was said before it (the chats themselves stay). Only ever move it forward.
 
 ## Files in a chat: the private bucket `chat-files`
 

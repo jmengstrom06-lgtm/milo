@@ -1,0 +1,20 @@
+-- After 20261231000000_chats_everywhere.sql: every row must say ok = true. Only reads.
+select * from (values
+  ('spend limits came first', to_regprocedure('public.is_guest(uuid)') is not null),
+  ('rows have rev and synced_at', (select count(*) = 2 from information_schema.columns where table_schema = 'public' and table_name = 'sync_items' and column_name in ('rev', 'synced_at'))),
+  ('chat and work rows are allowed', (select bool_or(pg_get_constraintdef(oid) like '%chat%' and pg_get_constraintdef(oid) like '%work%' and pg_get_constraintdef(oid) like '%gameplan%') from pg_constraint where conrelid = 'public.sync_items'::regclass and contype = 'c')),
+  ('only one rule about kinds, one about size', (select count(*) = 2 from pg_constraint where conrelid = 'public.sync_items'::regclass and contype = 'c' and (pg_get_constraintdef(oid) like '%gameplan%' or pg_get_constraintdef(oid) like '%pg_column_size%'))),
+  ('both triggers are on', (select count(*) = 2 from pg_trigger where tgrelid = 'public.sync_items'::regclass and tgname in ('sync_items_write', 'sync_items_after') and tgenabled = 'O')),
+  ('no row was changed', (select coalesce(bool_and(rev = 1), true) from public.sync_items where synced_at < now() - interval '1 day')),
+  ('an account that is deleted takes its rows', (select count(*) = 2 and bool_and(confdeltype = 'c') from pg_constraint where conrelid in ('public.sync_items'::regclass, 'public.chat_files'::regclass) and contype = 'f' and confrelid = 'auth.users'::regclass)),
+  ('row security is on everywhere', (select count(*) = 3 and bool_and(relrowsecurity) from pg_class where oid in ('public.sync_items'::regclass, 'public.chat_files'::regclass, 'storage.objects'::regclass))),
+  ('students can only read chat_files', has_table_privilege('authenticated', 'public.chat_files', 'select') and not has_table_privilege('authenticated', 'public.chat_files', 'insert') and not has_table_privilege('authenticated', 'public.chat_files', 'update') and not has_table_privilege('authenticated', 'public.chat_files', 'delete') and not has_table_privilege('anon', 'public.chat_files', 'select')),
+  ('the bucket is private, 20 MB a file', (select count(*) = 1 and bool_and(not public and file_size_limit = 20971520 and cardinality(allowed_mime_types) = 18) from storage.buckets where id = 'chat-files')),
+  ('no web pages in the bucket', (select not ('text/html' = any (allowed_mime_types)) and not ('image/svg+xml' = any (allowed_mime_types)) from storage.buckets where id = 'chat-files')),
+  ('three rules for files, none to write over', (select count(*) = 3 and bool_and(cmd in ('SELECT', 'INSERT', 'DELETE')) from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'chat files:%')),
+  ('no other rule lets students at every bucket', (select count(*) = 0 from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname not like 'chat files:%' and coalesce(qual, '') || coalesce(with_check, '') not like '%bucket_id%')),
+  ('500 MB a student', public.chat_files_most() = 500000000),
+  ('students can run what the app needs', (select bool_and(has_function_privilege('authenticated', f, 'execute')) from unnest(array['public.chat_file_start(uuid, bigint)', 'public.chat_file_done(uuid)', 'public.chat_files_spare()', 'public.chat_file_gone(uuid[])', 'public.chat_file_may(text)']) f)),
+  ('nobody signed out can', (select not bool_or(has_function_privilege('anon', f, 'execute')) from unnest(array['public.chat_file_start(uuid, bigint)', 'public.chat_file_done(uuid)', 'public.chat_files_spare()', 'public.chat_file_gone(uuid[])', 'public.chat_file_may(text)', 'public.sync_most(text, boolean)', 'public.chat_files_most()', 'public.sync_items_write()', 'public.sync_items_after()']) f)),
+  ('and students nothing more', (select not bool_or(has_function_privilege('authenticated', f, 'execute')) from unnest(array['public.sync_most(text, boolean)', 'public.chat_files_most()', 'public.sync_items_write()', 'public.sync_items_after()', 'public.is_guest(uuid)']) f))
+) as checks (what, ok) order by ok, what;

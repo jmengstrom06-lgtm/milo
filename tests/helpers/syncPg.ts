@@ -44,12 +44,13 @@ export function restOn(pg: Pg, who: () => string | null) {
     if (t.startsWith("rpc/")) sql = `select coalesce(to_json(x), 'null'::json) from (select public.${t.slice(4)}(${Object.entries((init.body ?? {}) as object).map(([k, v]) => `${k} => ${Array.isArray(v) ? lit(`{${v.join(",")}}`) : lit(v)}`).join(", ")}) as x) s`;
     else if (init.method === "POST") {
       const l = init.body as Record<string, unknown>[], cols = Object.keys(l[0]);
-      sql = `with d as (insert into public.${t} (${cols}) select ${cols} from json_populate_recordset(null::public.${t}, ${lit(l)}) on conflict (${get("on_conflict")}) do ${init.prefer?.includes("ignore") ? "nothing" : `update set ${cols.map((c) => `${c} = excluded.${c}`)}`} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
+      sql = `with d as (insert into public.${t} (${cols}) select ${cols} from json_populate_recordset(null::public.${t}, ${lit(l)}) ${get("on_conflict") ? `on conflict (${get("on_conflict")}) do ${init.prefer?.includes("ignore") ? "nothing" : `update set ${cols.map((c) => `${c} = excluded.${c}`)}`}` : ""} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
     } else if (init.method === "PATCH") sql = `with d as (update public.${t} set ${Object.entries(init.body as object).map(([k, v]) => `${k} = ${lit(v)}`).join(", ")} where ${where} returning ${get("select") ?? "1"}) select coalesce(json_agg(d), '[]') from d`;
+    else if (init.method === "DELETE") sql = `with d as (delete from public.${t} where ${where} returning item_id) select coalesce(json_agg(d), '[]') from d`;
     else sql = `select coalesce(json_agg(d), '[]') from (select ${get("select")} from public.${t} where ${where}${get("order") ? ` order by ${get("order")!.replace(/\./g, " ")}` : ""}${get("limit") ? ` limit ${get("limit")}` : ""}) d`;
     try {
       const out = await pg.asUser(n, sql);
-      return { status: 200, data: init.method && !rows && !t.startsWith("rpc/") ? null : JSON.parse(out || "null") };
+      return { status: 200, data: init.method && init.method !== "GET" && !rows && !t.startsWith("rpc/") ? null : JSON.parse(out || "null") };
     } catch (e) {
       if (/ERROR:\s+full/.test((e as Error).message)) return { status: 413, data: { message: "full" } };
       return { status: /42501|row-level security|permission denied/.test((e as Error).message) || /ERROR:\s+guest/.test((e as Error).message) ? 403 : 400, data: { message: (e as Error).message } };
