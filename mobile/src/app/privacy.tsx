@@ -5,15 +5,16 @@ import { CONTACT, PRIVACY_URL } from "@/ui/about";
 import { H2, Link, Page, Txt } from "@/ui/kit";
 import { C } from "@/ui/look";
 const LINES: [string, string][] = [
-  ["What Milo sees", "Only what you type, say, photograph or add. He can't see your screen or your other apps."],
-  ["The AI service", "Your question, the files you add to it and what Milo needs from that chat and your class go to Claude, made by Anthropic, which writes the answer. It isn't used to train AI. Nothing goes until you ask."],
-  ["Your voice", "Your phone turns speech into words. The sound is never kept and never sent to us. The mic is on only while Aevos shows it is."],
-  ["Your account", "When you're signed in, your chats, files, classes, study sets, notes and dates are kept in your account so your phone and your computer have the same ones. Only you can open them."],
-  ["Your Mac", "The code that connects your phone and your Mac stays on the two of them. Your Mac takes only what you start with your own tap, and you can stop it from here."],
+  ["What Milo sees", "What you type, say, photograph or add here, and what is in your Aevos account. He can't see your phone's screen or your other apps."],
+  ["The AI service", "Milo's answers are written by Claude, an AI service made by Anthropic. When you ask, it gets your question and, as far as the answer needs them: your name, this chat and parts of your other chats, your files, notes, classes and due dates, what Milo remembers about you, and samples of your writing if you gave him some. It isn't used to train AI. Nothing goes there before you say yes."],
+  ["Your voice", "Your iPhone turns what you say into words by itself. If it can't, Aevos doesn't listen. The sound isn't kept and isn't sent to anyone. Milo gets only the words. The mic is on only while Aevos shows it is."],
+  ["Your account", "Signed in, your chats, files, classes, study sets, notes and dates are kept on our servers, so your phone and your computer have the same ones. No other student can open them."],
+  ["Looking around first", "Without an email your chats and files stay on this phone, but some things, like your classes, study sets and what Milo remembers, are kept on our servers without your email."],
+  ["Your Mac", "The code that connects your phone and your Mac stays on the two of them. What you ask your Mac to do, and what it answers, goes through your account. Your Mac does only what you start with your own tap, and you can stop it from here."],
   ["School", "Aevos on your phone never asks for your school password. Milo never turns in your work."],
-  ["Reports", "When you report a wrong answer, that answer and your note go to the people who make Aevos."],
+  ["Reports", "When you report a wrong answer, your question, that answer and your note go to the people who make Aevos."],
   ["Never", "No ads, no tracking, and nothing about you is sold."],
-  ["Getting rid of it", "Delete one chat, everything Milo remembers, or your whole account in Settings. It goes from our servers too."],
+  ["Getting rid of it", "In Settings you can delete everything Milo remembers, or your whole account. Deleting your account deletes it from our servers. What is saved on your Mac stays there until you delete it there."],
 ];
 export default function Privacy() {
   return (

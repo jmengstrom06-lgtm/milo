@@ -16,6 +16,17 @@ const ID = /^[A-Za-z0-9_-]{1,60}$/, UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9
 const sealOf = (l: Link, jobId: string): SealFor => ({ secret: l.secret, linkId: l.linkId, jobId });
 const time = (s: string | null | undefined) => { const t = Date.parse(s ?? ""); return Number.isFinite(t) ? t : 0; };
 const list = (r: Pick<JobRow, "ask">) => (Array.isArray(r.ask) ? r.ask : []);
+/** The job as the phone signed it, or null. (Everything else in the row can be written by whoever has the account's sign-in.) */
+export function startOf(l: Link, r: JobRow): StartBody | null {
+  const e = list(r)[0], b = e && r.link_id === l.linkId && verify("aevos-phone", sealOf(l, r.id), e) && e.k === "start" && e.n === 0 ? (e.body as Partial<StartBody>) : null;
+  return b && typeof b.text === "string" && typeof b.chatId === "string" && typeof b.until === "number" ? { chatId: b.chatId, text: b.text, classId: typeof b.classId === "string" ? b.classId : null, files: Array.isArray(b.files) ? b.files : [], until: b.until } : null;
+}
+/** The number of the last word this Mac signed itself. -1: none yet. null: something else is there, or a number that can't be counted on
+ *  from: nothing may be signed after it. */
+export function saidN(l: Link, r: Pick<JobRow, "id" | "link_id" | "says">): number | null {
+  if (!r.says) return -1;
+  return r.link_id === l.linkId && verify("aevos-mac", sealOf(l, r.id), r.says) && r.says.k === "says" && Number.isSafeInteger(r.says.n) && r.says.n >= 0 && r.says.n < 1e9 ? r.says.n : null;
+}
 
 // ---------- the phone ----------
 /** The Mac was there in the last two and a half minutes. (`now`: the server's clock) */
@@ -28,10 +39,11 @@ export function newJob(l: Link, id: string, a: { chatId: string; text: string; c
   const body: StartBody = { chatId: a.chatId, text, classId: a.classId ?? null, files: (a.files ?? []).slice(0, JOB.files), until };
   return { id, link_id: l.linkId, chat_id: a.chatId, expires_at: new Date(until).toISOString(), ask: [sign("aevos-phone", sealOf(l, id), { k: "start", n: 0, at: now, body })] };
 }
-const nextN = (r: Pick<JobRow, "ask">) => 1 + Math.max(-1, ...list(r).map((e) => (Number.isSafeInteger(e?.n) ? e.n : -1)));
+// (counted from what the phone signed itself: a made-up number in between changes nothing)
+const nextN = (l: Link, r: JobRow) => 1 + Math.max(-1, ...list(r).map((e) => (verify("aevos-phone", sealOf(l, r.id), e) && Number.isSafeInteger(e.n) ? e.n : -1)));
 /** The whole `ask` with the student's answer, or their Stop, added at the end. Write it only over the `rev` that was read. */
-export const withAnswer = (l: Link, r: JobRow, to: string, text: string, now: number): Envelope[] => [...list(r), sign("aevos-phone", sealOf(l, r.id), { k: "answer", n: nextN(r), at: Math.round(now), body: { to, text: keepable(text).trim().slice(0, JOB.text) } })];
-export const withStop = (l: Link, r: JobRow, now: number): Envelope[] => [...list(r), sign("aevos-phone", sealOf(l, r.id), { k: "stop", n: nextN(r), at: Math.round(now), body: {} })];
+export const withAnswer = (l: Link, r: JobRow, to: string, text: string, now: number): Envelope[] => [...list(r), sign("aevos-phone", sealOf(l, r.id), { k: "answer", n: nextN(l, r), at: Math.round(now), body: { to, text: keepable(text).trim().slice(0, JOB.text) } })];
+export const withStop = (l: Link, r: JobRow, now: number): Envelope[] => [...list(r), sign("aevos-phone", sealOf(l, r.id), { k: "stop", n: nextN(l, r), at: Math.round(now), body: {} })];
 
 const s = (v: unknown, most: number) => (typeof v === "string" ? keepable(v.slice(0, most)) : "");
 export function cleanSays(b: unknown): SaysBody | null {
@@ -50,23 +62,26 @@ export type JobView = SaysBody & {
   /** the question that is open was answered already */ answered: boolean;
   /** something is there that isn't from their Mac. Never show what it says */ odd: boolean;
   /** no word from the Mac for a while, in the middle of it */ lost: boolean;
+  /** the account says it is over, the Mac hasn't: never said to be stopped */ cut: boolean;
   over: boolean;
 };
 /** What the phone may show. Only words the Mac signed count: the `state` column alone is never believed.
  *  `heard`: the last view of this job here. `now`: the server's clock. */
 export function jobView(l: Link, r: JobRow, link: LinkRow | null, now: number, heard?: JobView | null): JobView {
-  const real = !!r.says && r.link_id === l.linkId && verify("aevos-mac", sealOf(l, r.id), r.says) && r.says.k === "says", b = real ? cleanSays(r.says!.body) : null;
-  const base = { stopping: false, answered: false, odd: !!r.says && !b, lost: false, over: false };
+  const b = (saidN(l, r) ?? -1) >= 0 ? cleanSays(r.says!.body) : null, mine = startOf(l, r);
+  const base = { stopping: false, answered: false, odd: (!!r.says && !b) || !mine, lost: false, cut: false, over: false };
   let v: JobView = b ? { ...base, ...b, n: r.says!.n } : { ...base, state: "waiting", steps: [], question: null, end: "", n: -1 };
   if (heard && heard.n > v.n) v = { ...heard, odd: v.odd };
-  // never picked up, and now it is too late: the Mac won't start it any more either
-  if (v.n < 0 && (now > time(r.expires_at) || !!link?.ended_at)) v = { ...v, state: "late" };
-  const over = OVER.has(v.state), asks = list(r);
-  return { ...v, over, question: v.state === "asks" ? v.question : null, stopping: !over && asks.some((e) => e?.k === "stop"), answered: v.state === "asks" && !!v.question && asks.some((e) => e?.k === "answer" && e.body?.to === v.question!.id), lost: !over && v.n >= 0 && !macOn(link, now) };
+  // never picked up, and now it is too late by the phone's own signed word (never by the row's): the Mac won't start it any more either
+  if (v.n < 0 && mine && now > mine.until) v = { ...v, state: "late" };
+  else if (v.n < 0 && link?.ended_at) v = { ...v, state: "late", end: "Your Mac was disconnected after you sent this. I don't know if it started." };
+  const over = OVER.has(v.state), asks = list(r), cut = !over && OVER.has(r.state);
+  return { ...v, over, question: v.state === "asks" ? v.question : null, cut, stopping: cut || (!over && asks.some((e) => e?.k === "stop")), answered: v.state === "asks" && !!v.question && asks.some((e) => e?.k === "answer" && e.body?.to === v.question!.id), lost: !over && v.n >= 0 && !macOn(link, now) };
 }
 /** One plain line about it. */
 export function jobLine(v: JobView, on: boolean): string {
-  if (v.over) return v.end || { done: "Done.", stopped: "Stopped.", failed: "That didn't work.", refused: "Your Mac didn't take this one.", late: "Your Mac didn't get to it in time. Nothing was done." }[v.state as "done"];
+  if (v.over) return v.end || { done: "Done.", stopped: "Stopped.", failed: "That didn't work.", refused: "Your Mac didn't take this one.", late: "I never heard that your Mac started this one, and it's too late for it to start now." }[v.state as "done"];
+  if (v.cut) return "It's stopped on your account, but your Mac hasn't confirmed it. Have a look at it there.";
   if (v.stopping) return v.n < 0 ? "Stopping. Your Mac hasn't started it." : "Stopping...";
   if (v.lost) return "I lost touch with your Mac. It may be asleep or offline.";
   if (v.state === "waiting") return on ? "Waiting for your Mac to pick it up." : "Your Mac is asleep or off. It starts when your Mac is on and Aevos is open.";

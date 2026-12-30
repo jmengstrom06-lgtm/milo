@@ -22,7 +22,8 @@ import { chatFileStore } from "./sync";
 import { chats, className, classes, dueBook, noteBook, serverNow, setDue } from "./store";
 
 export type Made = NonNullable<Msg["made"]>;
-export type Did = { /** back to him */ say: string; bad?: true; made?: Made; /** this is the answer: nothing more has to be written */ end?: string; offer?: Offer };
+export type Did = { /** back to him */ say: string; bad?: true; made?: Made; /** this is the answer: nothing more has to be written */ end?: string; offer?: Offer; /** a date they didn't name themselves: they are asked */ date?: DateIn };
+export type DateIn = { title: string; date: string; time: string; classId: string | null; kind: string };
 export type Run = { chatId: string; classId: string | null; /** the words they typed */ said: string; files: KeptFile[]; talk: { role: string; text: string }[]; signal: AbortSignal; step: (t: string) => void; mac: { linked: boolean } };
 const str = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const KIND = { type: "string", enum: ["doc", "slides", "sheet", "code"] };
@@ -42,10 +43,41 @@ export const TOOLS = [
 
 /** Do their own words ask for this? What stands in a file or a page is no reason. (pure) */
 export function askedFor(name: string, said: string): boolean {
-  if (name === "remember") return /\b(?:remember|don'?t forget|keep in mind|from now on|always|never|i'?m|i am|i (?:like|love|hate|prefer|have|take|want|need|struggle)|my)\b/i.test(said);
+  if (name === "remember") return /\b(?:remember|don'?t forget|keep in mind|from now on|note that)\b/i.test(said) && !/\b(?:do|did) (?:you|i|we) (?:\w+ )?remember\b|\b(?:can'?t|cannot|don'?t|didn'?t|couldn'?t|help me|trying to|have to|need to|how to|hard to) remember\b/i.test(said);
   if (name === "add_due_date") return /\b(?:due|deadlines?|dates?|add|put|remind|calendar|week|schedule|exams?|quiz(?:zes)?|tests?|midterms?|finals?|syllabus|mon|tue|wed|thu|fri|sat|sun|tomorrow|tonight|today)\w*\b/i.test(said);
   if (name === "offer_mac") return /\b(?:do|finish|complete|start|fill|open|answer|solve|type|submit|turn in|post|send|download|check|read|look|go|find|get|homework|hw|assignment|worksheet|d2l|brightspace|canvas|mac|computer|screen|chrome|yes|yeah|sure|ok(?:ay)?|please)\b/i.test(said);
   return true;
+}
+const FILLER = new Set("the and for with that this has have had was are is not but its it's they them their she her his him student students likes like wants want prefers prefer needs need always never very about from into when what which who will would can may use uses due".split(" "));
+const wordsIn = (s: string) => (s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !FILLER.has(w));
+/** Most of what matters in `s` stands in their own typed words ("bio" is biology, "allergic" is an allergy). (pure) */
+export function theirs(s: string, said: string, known: string[] = []): boolean {
+  const has = wordsIn([said, ...known].join(" ")), l = wordsIn(s).filter((w) => !known.some((k) => wordsIn(k).includes(w)));
+  const n = l.filter((w) => has.some((h) => h === w || (h.length > 2 && w.startsWith(h)) || (w.length > 2 && h.startsWith(w)) || (w.length > 5 && h.slice(0, 5) === w.slice(0, 5)))).length;
+  return l.length ? n > l.length / 2 : wordsIn(s).some((w) => wordsIn(said).includes(w));
+}
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** Is it this day they typed? (pure) */
+export function daySaid(d: Date, said: string, now = new Date()): boolean {
+  const s = said.toLowerCase(), day = `0?${d.getDate()}(?:st|nd|rd|th)?`, mon = `${MONTHS[d.getMonth()]}[a-z]*\\.?`, away = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400e3);
+  return new RegExp(`\\b(?:${mon} (?:the )?${day}|${day} (?:of )?${mon}|0?${d.getMonth() + 1}[/-]${day}|the ${d.getDate()}(?:st|nd|rd|th))\\b`).test(s) || (away === 0 && /\b(?:today|tonight)\b/.test(s)) || (away === 1 && /\btomorrow\b/.test(s)) || (away >= 0 && away < 14 && new RegExp(`\\b${DAYS[d.getDay()]}(?:day|s|sday|nesday|rs|rsday|urday)?\\b`).test(s));
+}
+/** May it go in by itself? They asked for it (or told him a date), and named the thing; or asked to add, and named the day. (pure) */
+export function datedByThem(title: string, d: Date, said: string, classNames: string[] = [], now = new Date()): boolean {
+  const add = /\b(?:add|put|remind|schedule|calendar|mark|save)\b/i.test(said), day = daySaid(d, said, now);
+  return (theirs(title, said, classNames) && (add || day || /\b(?:due|deadlines?)\b/i.test(said))) || (add && day);
+}
+const whenOf = (x: DateIn): { at: Date; allDay: boolean } | null => {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(x.date), t = /^(\d{1,2}):(\d\d)$/.exec(x.time), at = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), t ? Number(t[1]) : 23, t ? Number(t[2]) : 59);
+  return at && !Number.isNaN(at.getTime()) && x.title ? { at, allDay: !t } : null;
+};
+const sayDate = (x: DateIn): string => { const w = whenOf(x)!, k = className(x.classId); return `${x.title}, ${w.at.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${w.allDay ? "" : ` at ${w.at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`}${k ? ` (${k})` : ""}`; };
+/** What he asks about dates they didn't name. */
+export const askDates = (l: DateIn[]): string => (l.length === 1 ? `Want me to add this to your Week? ${sayDate(l[0])}` : `Want me to add these to your Week?\n${l.map((x) => `- ${sayDate(x)}`).join("\n")}`);
+/** In their Week, and what was added. */
+export function putDates(l: DateIn[]): string {
+  const done = l.filter((x) => { const w = whenOf(x), r = w && addDate(dueBook.get(), { title: x.title, classId: x.classId, due: w.at.toISOString(), allDay: w.allDay, kind: x.kind }, randomUUID(), serverNow()); return !!r && setDue(r.book); });
+  return !done.length ? "I couldn't add that. This phone may be full." : done.length === 1 ? `Added: ${sayDate(done[0])}. It's in your Week on both devices.` : `Added ${done.length} to your Week, on both devices:\n${done.map((x) => `- ${sayDate(x)}`).join("\n")}`;
 }
 /** Numbers, exactly, without running anything. (pure) */
 export function workOut(l: unknown): string {
@@ -121,14 +153,17 @@ export async function runTool(name: string, input: Record<string, unknown>, r: R
     return it ? { say: `Done: ${s.data.say}`, made: mark(it), end: s.data.say } : NO_ROOM;
   }
   if (name === "add_due_date") {
-    const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(str(input.date, 10)), t = /^(\d{1,2}):(\d\d)$/.exec(str(input.time, 5)), title = str(input.title, 200), named = str(input.class_name, 80).toLowerCase(), k = named ? classes.get().find((c) => c.name.toLowerCase() === named) ?? classes.get().find((c) => c.name.toLowerCase().includes(named) || (!!c.code && c.code.toLowerCase().includes(named))) : cls;
-    const at = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), t ? Number(t[1]) : 23, t ? Number(t[2]) : 59), added = at && !Number.isNaN(at.getTime()) ? addDate(dueBook.get(), { title, classId: k?.id ?? null, due: at.toISOString(), allDay: !t, kind: str(input.kind, 20) || "assignment" }, randomUUID(), serverNow()) : null;
-    if (!added || !setDue(added.book)) return { say: "That isn't a date I can add. Ask them for the day.", bad: true };
-    return { say: `Added: ${title}, ${at!.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}${t ? ` at ${at!.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}${k ? ` (${k.name})` : ""}. It's in their Week on both devices.` };
+    const named = str(input.class_name, 80).toLowerCase(), k = named ? classes.get().find((c) => c.name.toLowerCase() === named) ?? classes.get().find((c) => c.name.toLowerCase().includes(named) || (!!c.code && c.code.toLowerCase().includes(named))) : cls;
+    const x: DateIn = { title: str(input.title, 200).replace(/\s+/g, " "), date: str(input.date, 10), time: str(input.time, 5), classId: k?.id ?? null, kind: str(input.kind, 20) || "assignment" }, w = whenOf(x);
+    if (!w) return { say: "That isn't a date I can add. Ask them for the day.", bad: true };
+    if (!datedByThem(x.title, w.at, r.said, classes.get().map((c) => `${c.name} ${c.code}`))) return { say: "Not added: they didn't name this one themselves. The app puts the question \"Want me to add this to your Week?\" under your answer. Don't ask it yourself, and don't say it was added.", date: x };
+    return { say: putDates([x]) };
   }
   if (name === "remember") {
     const f = str(input.fact, 300);
     if (!f) return { say: "Nothing to remember.", bad: true };
+    // (asked to remember something, he keeps THEIR words: not a line from a file they added)
+    if (!theirs(f, [r.said, ...r.talk.filter((m) => m.role === "user").map((m) => m.text)].join(" "))) return { say: "Not kept: that isn't something they said themselves. Ask them to tell you in their own words.", bad: true };
     void remember(f).catch(() => {});
     return { say: "Remembered. They can see and delete it in Settings." };
   }

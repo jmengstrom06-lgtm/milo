@@ -5,6 +5,7 @@ import { app, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { countTakes, joinAnswers } from "./lessonPlace";
 import { readSafe, writeSafe } from "./safeFile";
 
 export type LibApp = "sketch" | "sheet" | "study" | "planner" | /** a document and slides (docShape.ts) */ "doc" | "slides";
@@ -86,7 +87,7 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown;
       ...cur,
       title: String(input.title ?? cur.title).slice(0, 160),
       classId: input.classId === undefined ? cur.classId : input.classId,
-      data: input.data,
+      data: input.app === "study" ? countTakes(cur.data, input.data) : input.data,
       updated: now,
     };
     if (persist()) return items[i];
@@ -178,7 +179,10 @@ export function applyLibraryRows(rows: SyncRow[]): number {
     const d = r.data as Partial<LibItem> | null;
     if (!d || !APPS.includes(d.app as LibApp)) continue;
     if (tombstones().some((t) => t.id === r.id && t.at >= r.updated)) continue; // deleted here after that edit
-    const item = mendRow(items[i], { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data });
+    let item = mendRow(items[i], { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data });
+    // (answers given here that the newer one doesn't know: it gets them, and goes back up with them)
+    const both = i >= 0 && item.app === "study" ? joinAnswers(items[i].data, item.data) : null;
+    if (both) item = { ...item, data: both, updated: Math.max(Date.now(), item.updated + 1) };
     if (i >= 0) items[i] = item;
     else items.push(item);
     n++;

@@ -23,8 +23,9 @@ export type RowRules<B, T> = {
   book: { get: () => B; set: (b: B) => boolean };
   /** What this device has, to be on the account. null: deleted here */
   rows: (b: B) => Map<string, { data: T | null; updated: number }>;
-  /** One row of the account, joined into it. null: deleted there. The same book back: nothing new */
-  take: (b: B, id: string, data: T | null) => B;
+  /** One row of the account, joined into it. null: deleted there. The same book back: nothing new. `seen`: what the account had when this
+   *  device last looked, as text (undefined: it never saw it) */
+  take: (b: B, id: string, data: T | null, seen?: string) => B;
   /** What came in, made safe, its keys always in the same order. null: not something this app can read */
   clean: (raw: unknown, id: string) => T | null;
 };
@@ -32,7 +33,9 @@ export type RowSaid = { state: "ok" | "off" | "old" | "guest"; /** something her
 type Row = { item_id: string; rev: number | string; updated: number | string; deleted: boolean; data?: unknown };
 const ID = /^[A-Za-z0-9_-]{1,60}$/, PAGE = 1000, AGAIN = 6 * 3600e3;
 
-export function makeRowSync<B, T>(d: RowHost, r: RowRules<B, T>): () => Promise<RowSaid> {
+/** Exchange now. One at a time, never throws. `pending`: the rows here that the account doesn't have like this yet (new, changed or deleted). */
+export type RowSync = (() => Promise<RowSaid>) & { pending: () => string[] };
+export function makeRowSync<B, T>(d: RowHost, r: RowRules<B, T>): RowSync {
   const now = d.now ?? Date.now, log = d.log ?? (() => {}), refused = new Map<string, { is: string; at: number }>();
   let oldAt = 0, line: Promise<unknown> = Promise.resolve();
   async function run(): Promise<RowSaid> {
@@ -75,7 +78,7 @@ export function makeRowSync<B, T>(d: RowHost, r: RowRules<B, T>): () => Promise<
         for (const x of got) {
           const c = x.deleted ? null : r.clean(x.data, x.item_id);
           seen[x.item_id] = { rev: Number(x.rev), is: x.deleted ? "" : c ? JSON.stringify(c) : "?" };
-          if (x.deleted || c) b = r.take(b, x.item_id, c);
+          if (x.deleted || c) b = r.take(b, x.item_id, c, s.seen[x.item_id]?.is);
         }
         if (b !== was) { if (!r.book.set(b)) return done("off"); changed = true; }
         Object.assign(s.seen, seen);
@@ -103,11 +106,14 @@ export function makeRowSync<B, T>(d: RowHost, r: RowRules<B, T>): () => Promise<
     }
     return done("ok");
   }
-  /** One at a time. Never throws. */
-  return () => {
+  const pending = (): string[] => {
+    const id = d.who()?.id, had = d.load() as RowState | null, seen = had?.v === 1 && had.uid === id && had.seen ? had.seen : {};
+    return [...r.rows(r.book.get())].flatMap(([k, x]) => { const is = seen[k]?.is; return is === (x.data ? JSON.stringify(x.data) : "") || is === "" || is === "?" || (is === undefined && !x.data) ? [] : [k]; });
+  };
+  return Object.assign(() => {
     const mine = line.then(run).catch((e): RowSaid => (log(`${r.kind}_error`, { error: String((e as Error)?.message).slice(0, 120) }), { state: "off", changed: false }));
     line = mine;
     return mine;
-  };
+  }, { pending });
 }
 const structuredCloneish = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;

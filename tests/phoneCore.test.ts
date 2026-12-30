@@ -200,7 +200,7 @@ describe("what he can do", () => {
     const { pretendMac } = await import("../mobile/test/pretendMac.mjs" as string), code = await pretendMac(S, { email: "maya@tcu.edu", do: "code" });
     expect(await p.core.mac.link(code.letters.toLowerCase())).toEqual({ ok: true });
     await p.core.chats.send({ chatId: r.chatId, text: "ok, finish my homework on the mac" }).done;
-    expect(p.core.chats.useOffer(r.chatId)).toEqual({ chatId: r.chatId, text: "ok, finish my homework on the mac" });
+    expect(p.core.chats.useOffer(r.chatId)).toEqual({ chatId: r.chatId, text: "ok, finish my homework on the mac", files: 1 });
     expect(S.jobs).toEqual([]);
   });
 

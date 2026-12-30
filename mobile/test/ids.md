@@ -202,6 +202,9 @@ Questions with two buttons are `<name>-yes` and `<name>-no`; one with words has 
 - `consent-no`
 - `consent-switch`
 - `consent-yes`
+- `demo`
+- `demo-leave`
+- `demo-mark`
 - `full`
 - `name-change-text`
 - `name-change-yes`
@@ -424,6 +427,7 @@ Questions with two buttons are `<name>-yes` and `<name>-no`; one with words has 
 - `mac-asleep`
 - `mac-card`
 - `mac-connect`
+- `mac-files`
 - `mac-no`
 - `mac-start`
 - `mac-words`

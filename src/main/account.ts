@@ -3,6 +3,7 @@
 // design; it can only do what row-level security allows a signed-in student to do.
 
 import { app } from "electron";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
@@ -276,10 +277,9 @@ export async function signInLink(tokenHash: string, type: string): Promise<{ ok:
 export async function sendCode(email: string): Promise<{ ok: boolean; text: string }> {
   const e = email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return { ok: false, text: "That doesn't look like an email." };
-  const crypto = await import("node:crypto");
-  const verifier = b64url(crypto.randomBytes(48));
-  const challenge = b64url(crypto.createHash("sha256").update(verifier).digest());
-  const pair = crypto.randomBytes(24).toString("hex");
+  const verifier = b64url(randomBytes(48));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const pair = randomBytes(24).toString("hex");
   const redirect = `${PAIR_URL}?pair=${pair}`;
   const r = await auth(`otp?redirect_to=${encodeURIComponent(redirect)}`, {
     email: e,

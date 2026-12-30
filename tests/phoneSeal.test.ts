@@ -111,9 +111,9 @@ describe("one job", () => {
     r.ask = withAnswer(l, r, "q1", "Yes", NOW + 1);
     r.ask = [...r.ask, { ...r.ask[1], n: 2, body: { to: "q2", text: "Yes" } }]; // (made up on the way)
     r.ask = withStop(l, r, NOW + 2);
-    expect(orders(l, wire(r), 0)).toEqual([{ k: "answer", n: 1, to: "q1", text: "Yes" }, { k: "stop", n: 3 }]);
-    expect(orders(l, r, 1)).toEqual([{ k: "stop", n: 3 }]);
-    expect(orders(l, r, 3)).toEqual([]);
+    expect(orders(l, wire(r), 0)).toEqual([{ k: "answer", n: 1, to: "q1", text: "Yes" }, { k: "stop", n: 2 }]);
+    expect(orders(l, r, 1)).toEqual([{ k: "stop", n: 2 }]);
+    expect(orders(l, r, 2)).toEqual([]);
     expect(orders(l, { ...r, ask: [r.ask[0], r.ask[1], r.ask[1]] }, 0)).toHaveLength(1); // (the same one twice)
     expect(orders(newCode(rnd()), r, 0)).toEqual([]);
     expect(mayStart(l, r, emptyLog(), NOW + 5, false)).toEqual({ do: "no", why: "stopped" });

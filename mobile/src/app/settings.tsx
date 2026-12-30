@@ -7,28 +7,34 @@ import { core } from "@/core";
 import { monthDay } from "../../../src/main/limitWords";
 import { CONSENT } from "@/ui/act";
 import { CONTACT } from "@/ui/about";
-import { ask, askText, Bar, Btn, Link, Page, Row, say, Section, Toggle, Txt } from "@/ui/kit";
-import { C } from "@/ui/look";
+import { ask, askText, Bar, Btn, Card, Link, Page, Row, say, Section, Toggle, Txt } from "@/ui/kit";
+import { C, edge } from "@/ui/look";
 import { remindSheet } from "@/ui/Remind";
 import { agoDay, clock, daysTo } from "@/ui/words";
 
+const DemoMark = () => <View testID="demo-mark" style={[{ paddingHorizontal: 10, paddingVertical: 4, marginRight: 8, borderRadius: 4, backgroundColor: C.lead }, edge(C.hot, 0.2)]}><Txt s={13.5} w={6}>Demo</Txt></View>;
 export default function Settings() {
   const who = core.account.use(), net = core.net.use(), month = core.account.useMonth(), mac = core.mac.use(), remind = core.due.useRemind(), facts = core.memory.use(), voice = core.memory.useVoice(), yes = core.account.useConsent(), [busy, setBusy] = useState(""), [no, setNo] = useState("");
+  const guest = who.state === "guest", demo = core.demo?.use() ?? false;
   const out = async () => {
-    if (!no && !(await ask({ id: "out", title: "Sign out?", text: who.state === "guest" ? "You never signed in, so what is on this phone goes with it." : "Your chats stay in your account. They leave this phone, and your Mac is disconnected from it.", yes: "Sign out", bad: true }))) return;
+    if (!no && !(await ask({ id: "out", title: guest ? "Delete everything here?" : "Sign out?", text: guest ? "You're looking around without an email. This deletes what is on this phone and what we keep for you on our servers. It can't be brought back. To keep it, sign in first." : "Your chats stay in your account. They leave this phone, and your Mac is disconnected from it.", yes: guest ? "Delete everything" : "Sign out", bad: true }))) return;
     setBusy("out");
-    const r = await core.account.signOut().catch(() => ({ ok: false as const, text: "That didn't work. Try again." }));
+    const leave = () => core.account.signOut().catch(() => ({ ok: false as const, text: "That didn't work. Try again." }));
+    let r = await leave();
+    // (a guest's first call only warns, and the question above said it all: the second one does it)
+    if (!r.ok && guest) r = await leave();
     setBusy("");
     setNo(r.ok ? "" : r.text);
   };
   const sync = async () => { setBusy("sync"); await core.net.syncNow().catch(() => {}); setBusy(""); };
   const month1 = month && { used: `${month.percent}% used`, when: `Starts again ${monthDay(month.resets)}` };
   return (
-    <Page id="settings" title="Settings" back>
+    <Page id="settings" title="Settings" back right={demo ? <DemoMark /> : undefined}>
+      {demo && <Card lead id="demo" style={{ marginTop: 10, gap: 12 }}><Txt s={16}>This is the demo. Maya and everything here are made up, and nothing leaves this phone.</Txt><Btn id="demo-leave" label="Leave the demo" icon="out" busy={busy === "demo"} onPress={() => { setBusy("demo"); void core.demo?.leave().finally(() => setBusy("")); }} style={{ alignSelf: "flex-start" }} /></Card>}
       <Section title="You" id="settings-you">
         <Row id="set-name" first icon="person" title={who.name || "Your name"} sub="What Milo calls you" chevron onPress={() => void askText({ id: "name-change", title: "What should he call you?", value: who.name, hint: "Your name", yes: "Save", max: 30 }).then((t) => t && core.account.setName(t))} />
         {who.state === "in" ? <Row id="set-email" icon="mail" title={who.email} sub="The same account as on your computer" /> : <Row id="set-signin" icon="mail" title={who.state === "again" ? "Sign in again" : "Sign in"} sub={who.state === "again" ? `Your sign-in ended (${who.email})` : "Your chats on your computer and here"} chevron onPress={() => router.push("/signin")} />}
-        {who.state !== "guest" && <Row id="set-sync" icon="again" title={!net.online ? "You're offline" : busy === "sync" ? "Getting the newest" : "In step with your computer"} sub={net.synced ? `Last at ${daysTo(net.synced) ? `${agoDay(net.synced)}, ` : ""}${clock(net.synced)}` : "Not yet"} end={net.online ? <Link id="set-sync-now" label="Now" onPress={() => void sync()} /> : undefined} />}
+        {!guest && <Row id="set-sync" icon="again" title={!net.online ? "You're offline" : busy === "sync" ? "Getting the newest" : "In step with your computer"} sub={net.synced ? `Last at ${daysTo(net.synced) ? `${agoDay(net.synced)}, ` : ""}${clock(net.synced)}` : "Not yet"} end={net.online ? <Link id="set-sync-now" label="Now" onPress={() => void sync()} /> : undefined} />}
         {net.full && <Bar id="full" icon="box" tone="warn" text="Your account is full. New files stay on this phone." act="Library" go={() => router.push("/library")} />}
       </Section>
       <Section title="This month's AI" id="settings-month">
@@ -52,10 +58,10 @@ export default function Settings() {
       </Section>
       <View style={{ marginTop: 30, gap: 10 }}>
         {!!no && <Txt s={15} c={C.warn} accessibilityRole="alert">{no}</Txt>}
-        <Btn id="set-out" label={no ? "Sign out anyway" : who.state === "guest" ? "Clear this phone" : "Sign out"} icon="out" wide busy={busy === "out"} onPress={() => void out()} />
-        {who.state !== "guest" && <Btn id="set-delete" label="Delete my account" kind="bad" wide onPress={() => router.push("/delete")} />}
-        <Txt s={13.5} c={C.muted} center style={{ paddingTop: 10 }}>{`Aevos ${Constants.expoConfig?.version ?? ""}`}</Txt>
+        <Btn id="set-out" label={guest ? (no ? "Try again" : "Delete everything here") : no ? "Sign out anyway" : "Sign out"} icon={guest ? "trash" : "out"} kind={guest ? "bad" : "quiet"} wide busy={busy === "out"} onPress={() => void out()} />
+        {!guest && <Btn id="set-delete" label="Delete my account" kind="bad" wide onPress={() => router.push("/delete")} />}
       </View>
+      <Txt s={13.5} c={C.muted} center style={{ paddingTop: 20 }}>{`Aevos ${Constants.expoConfig?.version ?? ""}`}</Txt>
     </Page>
   );
 }
