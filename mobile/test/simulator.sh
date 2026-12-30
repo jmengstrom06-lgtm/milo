@@ -12,7 +12,11 @@ xcrun simctl install "$DEV" "$APP"
 node "$HERE/serve.mjs" 8787 > "$OUT/server.log" 2>&1 & SERVER=$!
 xcrun simctl spawn "$DEV" log stream --level error --predicate 'process == "Aevos"' > "$OUT/app.log" 2>&1 & LOG=$!
 sleep 3; bad=0
+# the robot that taps needs minutes to start the first time on a slow Mac: that isn't the app's failure
+printf 'appId: com.aevos.app\n---\n- launchApp\n- waitForAnimationToEnd\n' > /tmp/warm.yaml
+for t in 1 2 3 4; do maestro --device "$DEV" test /tmp/warm.yaml > "$OUT/warm.log" 2>&1 && { echo "the robot is ready ($t, ${SECONDS}s)"; break; }; echo "the robot isn't ready ($t)"; sleep 15; done
 for f in "$HERE"/flows/*.yaml; do
+  [ $bad = 1 ] && { echo "PHONE SKIP $(basename "$f" .yaml): the one before it failed"; continue; }
   n=$(basename "$f" .yaml); from=$SECONDS
   if (cd "$OUT" && maestro --device "$DEV" test -e SERVER=http://127.0.0.1:8787 "$f" > "$n.log" 2>&1); then echo "PHONE PASS $n $((SECONDS - from))s"; else
     echo "PHONE FAIL $n $((SECONDS - from))s"; grep -vE "✅|^ *$" "$OUT/$n.log" | tail -25; xcrun simctl io "$DEV" screenshot "$OUT/FAIL-$n.png" >/dev/null 2>&1; bad=1; fi

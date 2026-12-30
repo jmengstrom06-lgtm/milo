@@ -30,6 +30,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm ci # (the phone app's tests are among the unit tests)
+        working-directory: mobile
       - name: Typecheck
         run: npm run typecheck
       - name: Unit tests
