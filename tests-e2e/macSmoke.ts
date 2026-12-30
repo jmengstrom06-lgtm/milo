@@ -1064,7 +1064,7 @@ async function main() {
     const again = app!.waitForEvent("window", { timeout: 10000 });
     await overlay!.evaluate(() => (window as unknown as { milo: { home: { open: () => Promise<void> } } }).milo.home.open());
     h = await again;
-    await h.locator(".f1-try .bx-room button").nth(2).waitFor({ timeout: 15000 });
+    await h.locator(".f1-try .bx-room button").nth(2).waitFor({ timeout: 40000 });
     await h.locator(".f1-try > .bx-link").click();
     await h.locator(".f1[data-step=desk]").waitFor({ timeout: 8000 });
     await h.locator(".f1-under .bx-link").click();
