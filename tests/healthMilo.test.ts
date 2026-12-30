@@ -103,7 +103,8 @@ describe("4, 5: stop drops what is on its way, and nothing leaves him thinking",
     expect(stop({ paper: "review" }).did).not.toContain("paper");
   });
   it("stop, Escape and Pause all do it", () => {
-    expect(cut('case "hush":', "return;")).toContain("stopLoading();");
+    expect(cut('case "hush":', "return;")).toContain("stopHere();");
+    expect(cut("const stopHere = () => {", "\n  };")).toContain("stopLoading();");
     expect(cut("const pauseLesson = () => {", "\n  };")).toContain("stopLoading();");
     expect(cut("else if (lesson) closeLesson();", "};")).toContain("stopLoadingRef.current()");
     expect(cut("window.milo.pause.onChange((p) => {", "} else {")).toContain("stopLoadingRef.current()");
@@ -257,4 +258,25 @@ describe("a quiz or an exam is theirs alone (review finding 3)", () => {
     "take a quiz on chapter 4", "do test prep with me", "finish my lab test report", "complete the test cases", "answer this email about the exam", "make flashcards for my quiz", "don't do my quiz", "do my unit tests",
     "take my exam off my calendar", "do this test for independence", "what do i need on the final", "how do i do the quiz", "start a study plan for my final", "write my final essay", "",
   ])("still his to help with: %s", (t) => expect(asksToTake(t)).toBe(false));
+});
+
+describe("after the merge", () => {
+  it("“go on” under an answer that ran out of room is the rest of it, and nothing else is", async () => {
+    const { asksForRest, CUT_OFF } = await import("../src/main/limitWords");
+    const cutOff = `The femur, the tibia\n\n${CUT_OFF}`;
+    for (const t of ["go on", "Go on.", "keep going please", "continue", "ok, the rest"]) expect(asksForRest(t, cutOff), t).toBe(true);
+    for (const t of ["go on d2l", "continue my essay", "what's due"]) expect(asksForRest(t, cutOff), t).toBe(false);
+    expect(asksForRest("go on", "A whole answer.")).toBe(false);
+    // and he gets his own answer to go on from: what was typed in Aevos is in the conversation too
+    const chat = cut("const chat = async (text: string", "setBusy(true);");
+    expect(chat).toContain("const typedThere = !spoken && newBaseRef.current && Date.now() < homeQuietUntil.current;");
+    expect(chat).toContain("if (spoken || typedThere) setMessages(");
+    expect(APP.indexOf("asksForRest(text, lastReply.current)")).toBeLessThan(APP.indexOf("if (jobVoice(text)) return;"));
+  });
+  it("Stop on Home goes past the lock-in and the waiting email", () => {
+    expect(cut('.kind === "stop") return void', "\n")).toContain("stopRun.current++, stopHereRef.current()"); // (an answer still being written is dropped too)
+    const all = cut("const stopHere = () => {", "\n  };");
+    for (const x of ["stopResearch()", "stopTask()", "paperStop()", "studyStop()", "makeRun.current++"]) expect(all, x).toContain(x);
+    expect(all).not.toMatch(/lockRef|pendingGoogle/);
+  });
 });

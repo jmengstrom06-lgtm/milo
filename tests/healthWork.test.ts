@@ -159,11 +159,11 @@ describe("4. a spreadsheet they added is a spreadsheet", () => {
   });
 });
 
-it("5. the button on Home stops everything, with the one word that does", () => {
+it("5. the button on Home stops everything, straight, not with a word a lock-in or a waiting email would take", () => {
   const did: string[] = [], filesOn = { current: new Set([1]) };
-  const stop = (base: boolean) => lift("home/HomeApp.tsx", "  const stopAll = () => {", "  const openVoice = ", "stopAll", { base, filesOn, finishSteps: (s: string) => did.push(s), M: { jobStop: async () => did.push("job"), home: { route: (x: string) => did.push(`says ${x}`) }, stopResearch: () => did.push("old"), stopTask: () => {}, paperStop: async () => {} } })();
+  const stop = (base: boolean) => lift("home/HomeApp.tsx", "  const stopAll = () => {", "  const openVoice = ", "stopAll", { base, filesOn, finishSteps: (s: string) => did.push(s), M: { jobStop: async () => did.push("job"), home: { action: (x: { kind: string }) => did.push(`does ${x.kind}`) }, stopResearch: () => did.push("old"), stopTask: () => {}, paperStop: async () => {} } })();
   stop(true);
-  expect(did).toEqual(["Stopped", "job", "says stop"]);
+  expect(did).toEqual(["Stopped", "job", "does stop"]);
   expect(filesOn.current.size).toBe(0);
   did.length = 0;
   stop(false);
@@ -173,6 +173,19 @@ it("5. the button on Home stops everything, with the one word that does", () => 
 // ---------- papers ----------
 const S = (title: string, author: string, date = "2021", site = "") => ({ title, author, date, site, url: `https://x.edu/${title.replace(/\W/g, "")}`, notes: "n" });
 describe("6. only what the paper uses is on its list", () => {
+  const web = [S("Climate Change Impacts on Corn Yields", "", "2022", "www.epa.gov"), S("How to Sleep Better in College", "", "2023", "sleepfoundation.org"), S("Unused thing", "Garcia, Ana", "2020", "x.edu")];
+  it("cited by a short title, or by an office's whole name: it stays on the list", () => {
+    expect(webCites(["Yields fell (“Climate Change”). Rest helps, says “How to Sleep.”"], web, "MLA").cited).toEqual([true, true, false]);
+    expect(webCites(['Yields fell ("Climate Change," 2022).'], web, "APA").cited).toEqual([true, false, false]);
+    expect(webCites(["Yields fell (Environmental Protection Agency, 2022). The National Sleep Foundation (2023) agrees."], web, "APA").cited).toEqual([true, true, false]);
+  });
+  it("a citation that fits none of them: nothing is taken off", () => {
+    expect(webCites(["Debt rose (Federal Reserve Bank of New York, 2024). Yields fell (EPA, 2022)."], web, "APA").cited).toEqual([true, true, true]);
+    expect(webCites(["It is so (“A Page Nobody Listed”)."], web, "MLA").cited).toEqual([true, true, true]);
+  });
+  it("ordinary brackets and quotes don't keep what isn't used", () => {
+    expect(webCites(["The EPA said “it is bad” (and it was). In Fort Worth (Texas) corn fell (Garcia and Lopez 4)."], [...web.slice(0, 2), S("Other", "Young, Bo")], "MLA").cited).toEqual([true, false, false]);
+  });
   it("each style, people, offices and their letters", () => {
     const l = [S("Sleep and grades", "Walker, Matthew"), S("Naps", "Centers for Disease Control and Prevention", "2020"), S("Unused thing", "Garcia, Ana"), S("Night owls everywhere", "", "", "Harvard Health")];
     expect(webCites(["Sleep helps (Walker, 2021). The CDC (2020) agrees. So does Harvard Health (2019). Not so (Jones, 2018)."], l, "APA")).toMatchObject({ cited: [true, true, false, true], unknown: [{ raw: "(Jones, 2018)" }] });
