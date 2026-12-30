@@ -1,5 +1,7 @@
 // What a class is about, by its name, and the colors classes get. Pure: the windows use it too (home/base/firstLogic.ts).
 export type Subject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
+/** The most classes kept. More than anyone takes at once; nothing else counts on the number. */
+export const MAX_CLASSES = 12;
 export const COLORS = ["#a78bfa", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#fb923c", "#60a5fa"];
 export const SUBJECT_WORDS: Record<Subject, RegExp> = {
   stats: /\b(stats?|statistics|probability|biostat)/i,

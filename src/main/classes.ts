@@ -6,7 +6,7 @@ import path from "node:path";
 import { callTool, persona, type ApiErr, type ApiOk } from "./brain";
 import { resolveClass } from "./classResolve";
 import { readSafe, writeSafe } from "./safeFile";
-import { COLORS, SUBJECT_WORDS, type Subject } from "./subjects";
+import { COLORS, MAX_CLASSES, SUBJECT_WORDS, type Subject } from "./subjects";
 export { COLORS, SUBJECT_WORDS, type Subject };
 
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
@@ -28,7 +28,7 @@ export function loadClasses(): Store {
 export function saveClasses(s: Store, fromSync?: number) {
   const before = loadClasses();
   const clean: Store = {
-    classes: s.classes.slice(0, 8).map((c, i) => ({
+    classes: s.classes.slice(0, MAX_CLASSES).map((c, i) => ({
       id: String(c.id || `c${Date.now().toString(36)}${i}`),
       name: String(c.name || "").slice(0, 80),
       code: String(c.code || "").slice(0, 24),
