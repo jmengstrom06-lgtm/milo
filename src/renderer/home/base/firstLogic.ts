@@ -156,7 +156,7 @@ export function todos(f: First, d: { name: string; classes: number; helped: bool
     { id: "class", label: "A class", done: d.classes > 0 },
     { id: "help", label: "One thing done", done: !!f.helped || d.helped },
     { id: "desk", label: "Milo on your screen", done: !!f.out },
-    ...(f.helped || d.helped ? [{ id: "account" as const, label: "Sign in", done: !d.guest }] : []),
+    ...(f.helped || d.helped ? [{ id: "account" as const, label: "Your chats on every device", done: !d.guest }] : []),
   ];
 }
 
@@ -186,6 +186,8 @@ export const SAY = {
   sees: "See exactly what Milo can see",
   safeGo: "Sounds good",
   classes: "What are you taking?",
+  addOne: "Add a class",
+  never: "Never mind",
   classesSub: "Each class keeps its own chats, files and due dates.",
   type: "Type a class, like Statistics",
   school: "Connect my school",
@@ -210,10 +212,10 @@ export const SAY = {
   insideSub: "Pick one and watch. Or ask me anything below.",
   insideOff: "You're offline, but these still work.",
   desk: "I can come with you",
-  deskSub: "Press ⌘⇧M in any app and I'm there.",
+  deskSub: "Press ⌘⇧M in any app and I'm there. Close my card and I go home.",
   deskGo: "Bring Milo out",
-  deskOut: "There he goes",
-  deskBack: "Close his card and he walks back home.",
+  deskOut: "I'm on your screen now",
+  deskYes: "I can see your screen when you ask. Try me on a problem.",
   eyes: "To help with what's on your screen, I need your Mac's okay.",
   eyesGo: "Let Milo see",
   eyesOn: "Turn on Milo in the list. If your Mac restarts me, we go on right here.",
@@ -224,6 +226,6 @@ export const SAY = {
   helpedGo: "Show me",
   limit: "Signing in gives you your own AI for the month.",
   signin: "Sign in",
-  signinWhy: "So your chats are on every device",
+  signinWhy: "Sign in with your email",
   settling: "Settling in",
 } as const;

@@ -20,23 +20,29 @@ export type FirstRun = {
   end: (more?: Partial<First>) => void;
   mark: (more: Partial<First>) => void;
   again: () => void;
+  /** the classes card by itself, later on: to add one, or to connect the school */
+  solo: "add" | "school" | null;
+  add: (how: "add" | "school") => void;
 };
 export function useFirst(on: boolean, chats: PastChat[]): FirstRun {
   const [f, setF] = useState<First | null>(() => (on ? readFirst(localStorage) : null));
   const now = useRef(f);
   now.current = f;
+  const [solo, setSolo] = useState<FirstRun["solo"]>(null);
   const put = useCallback((n: First) => (keepFirst(localStorage, n), (now.current = n), setF(n)), []);
   const mark = useCallback((more: Partial<First>) => now.current && put({ ...now.current, ...more }), [put]);
-  const go = useCallback((step: Step, more: Partial<First> = {}) => put({ ...now.current, ...more, step }), [put]);
+  const go = useCallback((step: Step, more: Partial<First> = {}) => (setSolo(null), (now.current || step !== "home") && put({ ...now.current, ...more, step })), [put]);
   const helped = !!f && !f.helped && gotHelp(chats);
   useEffect(() => {
     if (helped) mark({ helped: true });
   }, [helped, mark]);
-  const live = on && going(f) ? f.step : null;
+  const live = !on ? null : solo ? "classes" : going(f) ? f.step : null;
   return {
     f: on ? f : null,
     stage: live === "inside" ? null : (live as FirstRun["stage"]),
     inside: live === "inside",
+    solo: on ? solo : null,
+    add: setSolo,
     go,
     mark,
     end: useCallback((more = {}) => go("home", more), [go]),
@@ -138,7 +144,10 @@ function Safe(p: Stage) {
 type Phase = "type" | "where" | "looking" | "sign" | "reading";
 function Classes(p: Stage) {
   const { M, classes } = p;
-  const [text, setText] = useState(""), [say, setSay] = useState(""), [phase, setPhase] = useState<Phase>("type"), [where, setWhere] = useState(SCHOOLS.find((s) => s.d2l)?.name ?? "");
+  const solo = p.first.solo;
+  const before = useRef(new Set(classes.map((c) => c.id))); // (by itself, only what is added now can be taken out here)
+  const chips = solo ? classes.filter((c) => !before.current.has(c.id)) : classes;
+  const [text, setText] = useState(""), [say, setSay] = useState(""), [phase, setPhase] = useState<Phase>(solo === "school" ? "where" : "type"), [where, setWhere] = useState(SCHOOLS.find((s) => s.d2l)?.name ?? "");
   const [syllabus, setSyllabus] = useState<{ file: File; id: string } | null>(null); // added, and the class it is for
   const waiting = useRef<File | null>(null);
   const pick = useRef<HTMLInputElement>(null), box = useRef<HTMLInputElement>(null);
@@ -228,6 +237,7 @@ function Classes(p: Stage) {
             if (left()) return void p.onClasses(l);
           }
           p.onClasses(l);
+          if (solo === "school") return p.onHome(); // (they came to connect: that is done)
           return setPhase("type");
         }
       }
@@ -248,13 +258,13 @@ function Classes(p: Stage) {
   );
   const back = () => (shut(), (up.current = false), setPhase("type"), setSay(""), window.setTimeout(() => box.current?.focus(), 30));
   const done = () => {
-    const at = classes.find((c) => c.id === syllabus?.id) ?? classes[0];
+    const at = classes.find((c) => c.id === syllabus?.id) ?? chips[0] ?? classes[0];
     if (!at) return p.first.go("desk"); // (no class: nothing to open yet)
     p.onInside(at.id, syllabus?.file ?? null);
   };
   const asking = phase === "where", busy = phase === "looking" || phase === "reading" || phase === "sign";
   return (
-    <Page p={p} name="classes" head={asking ? SAY.where : SAY.classes} sub={asking ? SAY.whereSub : SAY.classesSub} under={!busy && !asking && !classes.length && <button className="bx-link" onClick={done}>{SAY.later}</button>}>
+    <Page p={p} name="classes" head={asking ? SAY.where : solo ? SAY.addOne : SAY.classes} sub={asking ? SAY.whereSub : SAY.classesSub} under={solo ? <button className="bx-link" onClick={p.onHome}>{SAY.never}</button> : !busy && !asking && !classes.length && <button className="bx-link" onClick={done}>{SAY.later}</button>}>
       {busy ? (
         <div className="f1-ask f1-wait" role="status">
           <i className="hb-spin" aria-hidden="true" />
@@ -269,16 +279,16 @@ function Classes(p: Stage) {
           <button className="bx-go" disabled={!where.trim()}>Connect</button>
         </form>
       ) : (
-        <form className="f1-ask" onSubmit={(e) => (e.preventDefault(), text.trim() ? void add(text) : classes.length && done())}>
+        <form className="f1-ask" onSubmit={(e) => (e.preventDefault(), text.trim() ? void add(text) : chips.length && done())}>
           <label htmlFor="f1-class" className="hb-sr">Type a class</label>
-          <input id="f1-class" key="class" ref={box} autoFocus value={text} placeholder={classes.length ? "Another one" : SAY.type} autoComplete="off" spellCheck={false} onChange={(e) => (setText(e.target.value), setSay(""))} />
-          {(!!text.trim() || !classes.length) && <button className={classes.length ? "bx-quiet" : "bx-go"} disabled={!text.trim()}>Add</button>}
+          <input id="f1-class" key="class" ref={box} autoFocus value={text} placeholder={chips.length ? "Another one" : SAY.type} autoComplete="off" spellCheck={false} onChange={(e) => (setText(e.target.value), setSay(""))} />
+          {(!!text.trim() || !chips.length) && <button className={chips.length ? "bx-quiet" : "bx-go"} disabled={!text.trim()}>Add</button>}
         </form>
       )}
       {say && <p className="f1-say" role="status">{say}</p>}
-      {!busy && !asking && classes.length > 0 && (
+      {!busy && !asking && chips.length > 0 && (
         <div className="f1-chips">
-          {classes.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}<button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button></span>)}
+          {chips.map((c) => <span key={c.id} style={{ "--c": c.color } as React.CSSProperties}><i aria-hidden="true" />{c.name}{syllabus?.id === c.id && <Icon k="file" size={14} />}<button aria-label={`Take out ${c.name}`} onClick={() => void drop(c.id)}><Icon k="x" size={12} w={2} /></button></span>)}
         </div>
       )}
       {!busy && !asking && (
@@ -287,7 +297,7 @@ function Classes(p: Stage) {
           <button className="bx-withmilo" onClick={() => pick.current?.click()}><Icon k="file" size={19} /> <span>{SAY.syllabus}</span></button>
           <input ref={pick} type="file" accept={FILE_TYPES} hidden onChange={(e) => (e.target.files?.[0] && void read(e.target.files[0]), (e.target.value = ""))} />
           <span className="bx-flex" />
-          {classes.length > 0 && <button className="bx-go" onClick={done}>{SAY.classesGo}</button>}
+          {chips.length > 0 && <button className="bx-go" onClick={done}>{SAY.classesGo}</button>}
         </div>
       )}
     </Page>
@@ -312,7 +322,7 @@ function Desk(p: Stage) {
     const t = window.setInterval(look, 2000);
     return () => window.clearInterval(t);
   }, [eyes, M]);
-  const line = eyes === "wait" ? SAY.eyesOn : eyes === "no" ? SAY.eyesNo : eyes === "yes" ? SAY.deskBack : SAY.eyes;
+  const line = eyes === "wait" ? SAY.eyesOn : eyes === "no" ? SAY.eyesNo : eyes === "yes" ? SAY.deskYes : SAY.eyes;
   return (
     <Page p={p} name="desk" head={sent ? SAY.deskOut : SAY.desk} sub={SAY.deskSub} under={!sent && <button className="bx-link" onClick={over}>{SAY.notNow}</button>}>
       {!sent ? (

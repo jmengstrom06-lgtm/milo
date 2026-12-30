@@ -51,8 +51,8 @@
 .f1-bar span { color: #dccfff; }
 .hb--base .f1-bar .bx-go { min-height: 36px; padding: 0 14px; white-space: nowrap; }
 /* what is left, on Home */
-.f1-list { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin-top: 20px; font-size: 14.5px; }
-.f1-list > span { display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; color: #9c92ae; }
+.f1-list { position: relative; z-index: 1; padding: 5px 8px; border-radius: 7px; background: rgba(11, 8, 20, 0.7); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin-top: 20px; font-size: 14.5px; }
+.f1-list > span { display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; color: #aba1bd; }
 .f1-list > span svg { color: #a986ff; }
 .hb--base .f1-list button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 5px; color: #efe9f8; background: rgba(16, 12, 26, 0.82); box-shadow: 0 0 0 1px #30264a; }
 .hb--base .f1-list button:hover { background: #1b1530; }

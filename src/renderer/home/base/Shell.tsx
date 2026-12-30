@@ -19,7 +19,7 @@ import { findTools, onlyTeach, GROUPS, IN_ROOM, TOOLS, TOOL_COUNT, workLine, wor
 
 export type Kind = "together" | "do" | "teach";
 type Item = { title: string; course: string; due: string; due_iso?: string; kind?: string };
-type Cls = { id: string; name: string };
+type Cls = { id: string; name: string; color?: string };
 
 const P: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -153,6 +153,8 @@ export function Side(p: {
   onGo: (v: "home" | "today" | "library" | "did" | "friends" | "settings") => void;
   onClass: (id: string) => void;
   onChat: (id: string) => void;
+  /** a new class, typed or from the school */
+  onAdd?: () => void;
 }) {
   const row = (k: keyof typeof P, label: string, on: boolean, go: () => void, extra?: ReactNode) => (
     <button className="bx-n" aria-current={on || undefined} onClick={go}>
@@ -190,14 +192,14 @@ export function Side(p: {
         {row("room", "Study Rooms", p.place === "friends", () => p.onGo("friends"), p.knock ? <i>knock knock</i> : null)}
         {row("lib", "Library", p.place === "library" || p.place === "did", () => p.onGo("library"))}
       </nav>
-      <h2>Classes</h2>
+      <h2 className="bx-classes">Classes{p.onAdd && p.classes.length > 0 && <button aria-label="Add a class" title="Add a class" onClick={p.onAdd}><Icon k="plus" size={15} /></button>}</h2>
       <nav aria-label="Classes">
         {p.classes.map((c) => {
           const when = p.dueIn(c.id);
           const g = p.gradeOf(c.name);
           const mine = chats.filter((x) => at.get(x.id) === c.id), open = mine.length > 0 && (folds[c.id] ?? true), shown = all[c.id] ? mine : mine.slice(0, SHOWN);
           return (
-            <div key={c.id} className="bx-class">
+            <div key={c.id} className="bx-class" style={c.color ? ({ "--c": c.color } as React.CSSProperties) : undefined}>
               <button className={`bx-n ${when ? "due" : ""}`} aria-current={(p.place === "class" && p.classId === c.id) || undefined} onClick={() => p.onClass(c.id)}>
                 <span className="bx-tick" aria-hidden="true" />
                 <b>{c.name}</b>
@@ -221,7 +223,7 @@ export function Side(p: {
             </div>
           );
         })}
-        {!p.classes.length && <p>Your classes show up here once your school is connected.</p>}
+        {!p.classes.length && (p.onAdd ? row("plus", "Add your classes", false, p.onAdd) : <p>Your classes show up here.</p>)}
       </nav>
       {p.chats.length > 0 && <h2>Recents</h2>}
       <nav aria-label="Recent chats">

@@ -76,7 +76,7 @@ export default function ClassTop(p: Props) {
       <Drop className="bc-all" label="In this class" name={`In this class, ${p.rows.length} things`} button={<><Icon k="box" size={17} /><span>In this class</span><i>{p.rows.length}</i><Icon k="down" size={15} w={2} /></>}>
         {(close) => <InClass {...p} close={close} />}
       </Drop>
-      <Drop className="bc-due" label="What's due" button={<>{top ? <><b>{top.title}</b><span>{shortDue(top.due_iso, now, top.due)}</span></> : <span className="bc-state">{trouble ? "Can't see due dates" : checking > 0 ? "Checking what's due" : "Nothing due right now"}</span>}<Icon k="down" size={15} w={2} /></>}>
+      <Drop className="bc-due" label="What's due" button={<>{top ? <><b>{top.title}</b><span>{shortDue(top.due_iso, now, top.due)}</span></> : <span className="bc-state">{p.fix?.label === "Connect my school" ? "Add due dates" : trouble ? "Can't see due dates" : checking > 0 ? "Checking what's due" : "Nothing due right now"}</span>}<Icon k="down" size={15} w={2} /></>}>
         {(close) => <DueIn {...p} list={list} about={about} map={map} onOpen={again.current} close={close} />}
       </Drop>
     </>

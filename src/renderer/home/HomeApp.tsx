@@ -485,7 +485,7 @@ export default function HomeApp() {
   /** Connect, or sign in again. With no school yet: the place in Settings where its address goes. */
   const connectSchool = () => {
     if (portal) return M.openUrl(portal.startsWith("http") ? portal : `https://${portal}`), void window.setTimeout(() => void loadDue(), 45e3);
-    if (first.f) return newChat(), (viewWas.current = "home"), first.go("classes"); // (the same card as in their first minutes: the school's own page opens beside it)
+    if (base) return addClass("school"); // (the same card as in their first minutes: the school's own page opens beside it)
     setView("settings");
     window.setTimeout(() => (document.getElementById("hb-school")?.scrollIntoView({ block: "center" }), document.getElementById("hb-school")?.focus()), 80);
   };
@@ -1135,7 +1135,7 @@ export default function HomeApp() {
   useEffect(() => {
     const was = viewWas.current;
     viewWas.current = view;
-    if (was === view || !going(first.f)) return;
+    if (was === view || !(first.solo || going(first.f))) return;
     // they went somewhere by themselves: that is fine, and Home keeps the short list of what is left
     if (first.stage ? was === "home" : view !== "chat" && view !== "class") first.end();
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1148,6 +1148,7 @@ export default function HomeApp() {
     first.end({ helped: true });
     send(c.say!, true);
   };
+  const addClass = (how: "add" | "school") => (setSideOpen(false), newChat(), (viewWas.current = "home"), first.add(how));
   const toAccount = () => (setView("settings"), window.setTimeout(() => (document.getElementById("hb-email")?.scrollIntoView({ block: "center" }), document.getElementById("hb-email")?.focus()), 250));
   const guest = !!acct && (!acct.signedIn || !!acct.guest);
 
@@ -1357,6 +1358,7 @@ export default function HomeApp() {
           onNew={newChat}
           onFind={() => (overlay === "voice" && endVoice(), setOverlay("cmdk"))}
           onGo={(v) => (setSideOpen(false), v === "home" ? newChat() : (setOpened(null), setOpenedFrom(null), setLibClass(null), go(v)))}
+          onAdd={DEMO || first.stage ? undefined : () => addClass("add")}
           onClass={(id) => (setSideOpen(false), setClassId(id), setView("class"))}
           onChat={(id) => (setSideOpen(false), setChatId(id), setView("chat"))}
         />
@@ -1436,7 +1438,8 @@ export default function HomeApp() {
               onInside={(id, syllabus) => {
                 if (syllabus) void files.add([syllabus]);
                 setClassId(id);
-                first.go(first.f?.helped ? "home" : "inside", { classId: id });
+                if (first.solo || first.f?.helped) first.end();
+                else first.go("inside", { classId: id });
                 viewWas.current = "class";
                 setView("class");
               }}
@@ -1444,7 +1447,7 @@ export default function HomeApp() {
               out={screenOut}
               onAside={setAside}
               dropped={firstFile}
-              onHome={newChat}
+              onHome={() => (first.solo && first.end(), newChat())}
             />
           ) : place === "home" || inClass ? (
             <div className="bx-home" key={inClass ? `class ${cls!.id}` : "home"}>
