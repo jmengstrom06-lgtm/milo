@@ -32,7 +32,7 @@ Deno.serve(async (req: Request) => {
       console.error("store", error.message);
       return text(500, "Something went wrong. Send a new link from Milo.");
     }
-    return text(200, "You're signed in to Milo.\n\nGo back to your computer, Milo is ready. You can close this page.");
+    return text(200, "You're signed in to Aevos. Go back to Aevos on your phone or your computer. You can close this page.");
   }
 
   // 2) The Milo app asking whether its link has been clicked yet.

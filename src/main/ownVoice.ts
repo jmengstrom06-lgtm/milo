@@ -1,5 +1,6 @@
 // Write Like Me: how the student writes, learned from papers they wrote and from them talking. Kept in one file on this
-// Mac (voice.json, only this user can read it), never synced. The top part is pure; the store is below.
+// Mac (voice.json, only this user can read it), and in their account once they sign in with an email (voiceSync.ts). The top
+// part is pure; the store is below.
 // What the AI gets: a few of their own passages, the voice card, and the text to write. Never a promise about detectors.
 
 export type Sample = { id: string; kind: "paper" | "talk"; title: string; text: string; words: number; at: number };
@@ -151,6 +152,8 @@ export function makeVoice(disk: Disk, now: () => number = Date.now) {
   };
   return {
     get,
+    /** the file has something newer (from another device): read it again */
+    again: () => void (v = null),
     add(kind: Sample["kind"], title: string, raw: string): { ok: true; sample: Sample } | { ok: false; why: string } {
       const text = kind === "talk" ? cleanTalk(raw) : cleanPaper(raw);
       const words = countWords(text), s = get();

@@ -500,7 +500,7 @@ export type DueReadOpts = {
 };
 /** An item D2L said is turned in (posted in, taken), as the radar keys it, so a restart that can't read status never
  *  brings it back as due or new (radar.ts mergeScan). */
-export type TurnedIn = { title: string; course: string; due_iso?: string; code?: string };
+export type TurnedIn = { title: string; course: string; due_iso?: string; code?: string; /** the student ticked it off themselves (dueStore.ts) */ ticked?: true };
 /** `covers`: the date range D2L's calendar lists in full, the items in it D2L said are turned in, and (`checking`) the
  *  items whose status was still being read when a quick read answered: in `items` with status unknown, but the radar
  *  never lists them, drops them or calls them news (radar.ts mergeScan). `pending`: how many items those are (0 = the

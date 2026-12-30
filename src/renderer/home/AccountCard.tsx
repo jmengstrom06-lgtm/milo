@@ -1,7 +1,7 @@
 // Settings, Account: who is signed in on this Mac, and signing in with an email (a guest too, and someone whose sign-in ran out).
 import { useEffect, useState } from "react";
 
-export type Acct = { signedIn: boolean; email: string; guest?: boolean; again?: string; restarting?: true; others?: true };
+export type Acct = { signedIn: boolean; email: string; guest?: boolean; again?: string; restarting?: true; others?: true; /** `npm run dev:test`: not the real server */ test?: true };
 /** Asked before Sign out, and what is said after. */
 export const OUT_ASK = "Your things are put away on this Mac, safe and whole, and Milo starts fresh for whoever uses it next. Sign in again and everything comes back.";
 export const OUT_DONE = "Signed out. Your things are put away. Milo is restarting.";
@@ -58,6 +58,7 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
 
   return (
     <>
+      {acct?.test && <p className="hb-muted"><b>Test server.</b> Nothing here touches your real Aevos.</p>}
       {acct?.signedIn && (
         <div className="hb-set">
           <div>
@@ -65,7 +66,7 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
               <i className="hb-dot ok" aria-hidden="true" />
               {acct.email || "This Mac"}
             </b>
-            <span>{leave && real ? OUT_ASK : acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
+            <span>{leave && real ? OUT_ASK : acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your classes, notes, dates and plans are on every device you sign in on."}</span>
           </div>
           {!acct.guest && !leave && (
             <button className="hb-ghost hb-sm" disabled={busy} onClick={() => (setMsg(""), setLeave(true))}>
@@ -123,6 +124,42 @@ export default function AccountCard({ M, acct, onAcct }: { M: Bridge; acct: Acct
           {msg}
         </p>
       )}
+    </>
+  );
+}
+
+export const DELETE_WORDS = "delete my account";
+/** Delete my account: what goes, said plainly, and only after they typed the words. */
+export function DeleteAccount({ M, email }: { M: Pick<Window["milo"], "accountDelete">; email: string }) {
+  const [open, setOpen] = useState(false), [words, setWords] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  const right = words.trim().toLowerCase().replace(/\s+/g, " ").replace(/\.$/, "") === DELETE_WORDS;
+  const go = async () => {
+    if (!right || busy) return;
+    setBusy(true);
+    setMsg("");
+    const r = await M.accountDelete(words).catch(() => null);
+    setBusy(false);
+    setMsg(r?.text ?? NO_NET);
+    if (r?.ok) (setOpen(false), setWords(""));
+  };
+  return (
+    <>
+      <div className="hb-set">
+        <div>
+          <b>Delete my account</b>
+          <span>{open ? `This deletes ${email}, for good, on every device: your chats and the files in them, notes, cards, papers, homework, dates, what you put in study rooms, and what Milo learned about you. It clears them from this Mac too. Google Docs you made stay in your Google Drive. Nobody can bring it back.` : "Everything in it goes, on every device."}</span>
+        </div>
+        {!open && <button className="hb-ghost hb-sm" onClick={() => (setMsg(""), setOpen(true))}>Delete</button>}
+      </div>
+      {open && (
+        <form className="hb-teach" onSubmit={(e) => (e.preventDefault(), void go())}>
+          <label htmlFor="hb-delete" className="hb-sr">Type: {DELETE_WORDS}</label>
+          <input id="hb-delete" autoFocus autoComplete="off" value={words} onChange={(e) => setWords(e.target.value)} placeholder={`Type: ${DELETE_WORDS}`} />
+          <button className="hb-ghost hb-sm hb-danger" type="submit" disabled={!right || busy}>{busy ? "Deleting. This can take a minute" : "Delete for good"}</button>
+          <button className="hb-primary hb-sm" type="button" disabled={busy} onClick={() => (setOpen(false), setWords(""))}>Keep it</button>
+        </form>
+      )}
+      {msg && <p className="hb-muted" role="status">{msg}</p>}
     </>
   );
 }

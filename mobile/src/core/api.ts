@@ -21,14 +21,16 @@ export type Step = { text: string; state: "doing" | "done" | "failed" };
 export type Live = { chatId: string; words: string; steps: Step[] };
 export type Offer = { /** Milo offers to do it on the Mac: the card shows exactly these words */ text: string; chatId: string };
 export type MacState = { linked: boolean; name: string; on: boolean; seen: number };
-export type JobNow = { id: string; chatId: string; text: string; at: number; state: "waiting" | "got" | "working" | "asks" | "done" | "stopped" | "failed" | "refused" | "late"; steps: Step[]; question: { id: string; text: string; choices: string[] } | null; end: string };
+export type JobNow = { id: string; chatId: string; text: string; at: number; state: "waiting" | "got" | "working" | "asks" | "done" | "stopped" | "failed" | "refused" | "late"; steps: Step[]; question: { id: string; text: string; choices: string[] } | null; end: string; /** one plain line about where it is */ line?: string; /** they said stop, the Mac hasn't yet */ stopping?: boolean; /** their answer is on its way */ answered?: boolean };
 export type How = "teach" | "help" | "do";
 export type Review = { classId: string | null; name: string; topic: string; due: number; mastery: number | null };
-export type Remind = { on: boolean; /** hours before */ before: number; study: boolean };
+export type Remind = { on: boolean; /** hours before */ before: number; study: boolean; /** the class and the title on the lock screen: only when they turn it on */ names?: boolean };
 export type Note = { id: string; title: string; classId: string | null; course: string; body: string; at: number };
 
 export interface Core {
   start(): Promise<void>;
+  /** small things the screens remember (a draft, "seen this"). In memory after start(); emptied when they sign out */
+  keep: { get(k: string): string | null; set(k: string, v: string | null): void };
   account: {
     use(): Account;
     setName(n: string): void;
@@ -36,6 +38,7 @@ export interface Core {
     sendCode(email: string): Promise<Say>;
     /** the 6 numbers from the email, or its link pasted in. Tapping the link on any device also signs in: `use()` changes by itself */
     verify(email: string, code: string): Promise<Say>;
+    /** ok false: something isn't in the account yet (text says what), and nothing was done. Asked again within a minute it goes on. Then the app starts itself again */
     signOut(): Promise<Say>;
     remove(): Promise<Say>;
     /** they said yes to their words going to the AI service (when), 0 = not yet. Nothing is sent before */

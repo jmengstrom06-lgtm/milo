@@ -47,19 +47,21 @@ Same table, rules and joining as `docs/sync-shapes.md`. New kinds, email account
 
 **`voice` / `mine`**: Write Like Me (`VoiceState` of `ownVoice.ts` plus `at`). Samples are joined by id minus `cut`; the rest from the later `at`.
 
-**`note` / its id**: `{ "v": 1, "title": "", "classId": "k1", "course": "Biology", "body": "...", "at": 1798600000000 }`. Newest `at` wins, written over `rev`; deleted stays deleted.
+**`note` / its id**: `{ "v": 1, "title": "", "classId": "k1", "course": "Biology", "body": "...", "at": 1798600000000, "created": 1798600000000 }`, and for a study guide `"kind": "guide"`, `"doc"` (its Google Doc). Newest `at` wins, written over `rev`; deleted stays deleted.
+
+The rules are files both apps run: `src/main/rowSync.ts` (reading and writing), `dueSync.ts` (also the one list the student sees, `dueItems`), `voiceSync.ts`, `noteSync.ts`.
 
 ## 4. Work on my Mac
-**Linking, once.** In Aevos on the Mac: Settings, "Your iPhone", Connect. The Mac makes a random 32-byte secret and shows it as a square code and as letters (52, base32, in groups of four). The phone reads it with the camera or
+**Linking, once.** In Aevos on the Mac: Settings, "Your iPhone", Connect. The Mac makes a random 32-byte secret and shows it as a square code and as letters (56, base32 without I, L, O and U, in groups of four; the last ones catch a typo; the link's id is made from the secret, so it comes along). The phone reads it with the camera or
 the student types it. The secret is in the Mac's safe storage and the phone's Keychain, and **never goes to a server**. The code is good for 5 minutes and one phone. Connecting ends the one before.
 
 Tables (migration `20270101000000_phone.sql`), own rows only by row-level security, email accounts only:
-- `mac_links`: `user_id, link_id (uuid), mac_name, phone_name, created_at, linked_at, seen_at, ended_at`. The Mac sets `seen_at` about once a minute while it is awake and Milo isn't paused. "On" = seen in the last 2.5 minutes.
-- `mac_jobs`: `user_id, id (uuid), link_id, chat_id, created_at, expires_at, ask jsonb, says jsonb, state, rev, updated_at`.
+- `mac_links`: `user_id, link_id (uuid), mac_name, phone_name, claim, created_at, linked_at, seen_at, ended_at`. The phone connects by writing `phone_name` and `claim` (its name, signed: `signLink`) once; the server sets `linked_at`. The Mac connects only when that signature is right. The Mac sets `seen_at` about once a minute while it is awake and Milo isn't paused. "On" = seen in the last 2.5 minutes.
+- `mac_jobs` (rules for both sides: `src/main/phoneJobs.ts`, the signature: `phoneSeal.ts`): `user_id, id (uuid), link_id, chat_id, created_at, expires_at, ask jsonb, says jsonb, state, rev, updated_at`.
 
 **Every order is signed.** `ask` is a list of envelopes, only ever added to: `{ "v": 1, "k": "start" | "answer" | "stop", "n": 0, "at": <ms, server clock>, "body": { ... }, "sig": "<hex>" }`.
 `sig = HMAC-SHA256(secret, canonical)` where canonical is the UTF-8 of `JSON.stringify(["aevos-phone", 1, link_id, job_id, k, n, at, body])` and body's keys are sorted. `n` counts up from 0. Bodies: start `{ chatId, text, classId, files: [ids], until }`, answer `{ to: "<question id>", text }`, stop `{}`.
-What the Mac says is signed the same way with `"aevos-mac"` first: `says` = `{ "v": 1, "n": 4, "at": ..., "body": { "state": "...", "steps": [{ "text": "...", "state": "doing|done|failed" }], "question": { "id": "...", "text": "...", "choices": ["Yes", "No"] } | null, "end": "..." }, "sig": "..." }`. A bad signature is never shown and never obeyed.
+What the Mac says is signed the same way with `"aevos-mac"` first and `k` = `"says"`: `says` = `{ "v": 1, "k": "says", "n": 4, "at": ..., "body": { "state": "...", "steps": [{ "text": "...", "state": "doing|done|failed" }], "question": { "id": "...", "text": "...", "choices": ["Yes", "No"] } | null, "end": "..." }, "sig": "..." }`. A bad signature is never shown and never obeyed.
 
 The Mac refuses: a wrong signature, another link, an id it has done before (kept 60 days, on disk, before starting), past `until` (12 hours at most), more than 1 at a time (the rest wait) or 20 a day. A job is only ever words typed in Home: it goes the same road (`milo:home-route`) in that chat, with the same rules,
 limits, quiz question and "never hands in" guard. What needs a yes on the Mac asks on the phone. While it runs the Mac shows "From your iPhone" with Stop, and touching the mouse or keyboard pauses it.

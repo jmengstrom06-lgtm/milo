@@ -2,19 +2,16 @@
 // Jake's own Mac (npm run dev) and a friend's test build send Friends there, and ONLY Friends: sign-in, mail, classes and Milo's
 // other work stay on the account they were on. It gets a quiet guest account of its own, kept in its own file, so the real sign-in
 // is never sent there or replaced. A released app is not touched by any of this: Friends goes through the student's account.
-import { isTestRun, LIVE_REF } from "./supabaseTarget";
+import { isTestRun, LIVE_REF, onTestServer, TEST_ANON, TEST_URL } from "./supabaseTarget";
 import { log as bb } from "./blackbox";
 
 /** Public by design (the key every copy of the app carries): it can only do what row-level security allows a signed-in student. */
-export const FRIENDS_TEST = {
-  url: "https://vtzzoadknvgwgqbnwxkm.supabase.co",
-  anon: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwODc2MTAsImV4cCI6MjExMTY2MzYxMH0.y8kleIy6bhUg25Ydg5RwYSLCspbat8oBffPrrAA2bvE",
-};
+export const FRIENDS_TEST = { url: TEST_URL, anon: TEST_ANON };
 
 /** Does this copy of the app try Friends on the test server? A copy run from the code: yes. A released app: only one built for a
  *  friend to test with (package.json says friendsTest). Automatic tests never do: they say where they go themselves. (pure) */
 export function friendsOnTest(env: Record<string, string | undefined>, packaged: boolean, built: { friendsTest?: unknown } = {}): boolean {
-  if (isTestRun(env)) return false;
+  if (isTestRun(env) || onTestServer(env)) return false; // (all of `npm run dev:test` is there already, with its own sign-in)
   return !packaged || built.friendsTest === true;
 }
 

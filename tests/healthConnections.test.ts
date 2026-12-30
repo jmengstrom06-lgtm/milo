@@ -392,6 +392,20 @@ describe("1. two students on one Mac", () => {
     }
     expect(done).toBe(2);
   });
+  it("the account was deleted: its things go from this Mac too, also when the power goes halfway; the next student's and the guest's stay", async () => {
+    const O = await import("../src/main/owner"), d = state.dir, A = { id: "A", guest: false };
+    put("students/B/notes.json", "B"), put("students/guest/notes.json", "G"), put("notes.json", "A"), put("Local Storage/x", "A");
+    O.takeOver(d, A);
+    expect(O.putAway(d, A, true)).toBe(true);
+    const spy = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("power cut"); });
+    expect(O.settleOwner(d, null)).toBe("failed");
+    spy.mockRestore();
+    expect(O.settleOwner(d, null)).toBe("switched");
+    expect([has("students/A"), read("students/B/notes.json"), read("notes.json"), has("Local Storage/x")]).toEqual([false, "B", "G", false]);
+    // (a plain sign-out still only puts away)
+    O.takeOver(d, A), O.putAway(d, A), O.settleOwner(d, null);
+    expect(read("students/A/notes.json")).toBe("G");
+  });
   it("the button says what happens before it does it", async () => {
     const { default: Card, OUT_ASK } = await import("../src/renderer/home/AccountCard");
     const card = src("src/renderer/home/AccountCard.tsx"), page = (acct: any) => renderToStaticMarkup(h(Card, { M: {} as any, acct, onAcct: () => {} }));

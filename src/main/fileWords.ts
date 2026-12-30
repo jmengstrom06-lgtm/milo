@@ -8,7 +8,7 @@ import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { fileKind, looksLikeText, plainText, pptxText, unxml, zipEntries } from "./officeText";
 import { pdfPages } from "./pdfText";
-import { docxText } from "./syllabus";
+import { docxText } from "./docxText";
 
 export const FILE_MAX = 40 * 1024 * 1024;
 export type Part = { label: string; text: string };

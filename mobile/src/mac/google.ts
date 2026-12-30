@@ -1,1 +1,3 @@
-const no: any = async () => null; export const docsBatch = no, docsNew = no, gmailSearch = no, findAddress = no;
+// Google Docs and Gmail are signed in on the Mac only.
+const none = async () => null;
+export const docsBatch = none, docsNew = none, gmailSearch = none, findAddress = none;

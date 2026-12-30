@@ -7,6 +7,7 @@
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -n vite,main,electron \"vite\" \"tsc -p tsconfig.main.json -w --preserveWatchOutput\" \"wait-on tcp:127.0.0.1:5173 dist/main/main.js && cross-env MILO_DEV=1 electron .\"",
+    "dev:test": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -n vite,main,electron \"vite\" \"tsc -p tsconfig.main.json -w --preserveWatchOutput\" \"wait-on tcp:127.0.0.1:5173 dist/main/main.js && cross-env MILO_DEV=1 MILO_DEV_TEST=1 electron .\"",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
     "build": "npm run build:hands && npm run build:whisper && npm run build:main && npm run build:renderer",

@@ -28,7 +28,7 @@ export const noteGone = (ids: string[]) => ids.length && setGone([...new Set([..
 export const ROOM_LINE = "Your account is full, so some new things stay only on this Mac. Delete old chats to make room.";
 /** Settings: where their chats are. Said only right after the account and this Mac had the same chats, with an email. */
 export const keptLine = (s: ChatSay["state"] | ""): string =>
-  s === "ok" ? "Your chats, the files in them and your saved homework are kept in your account, so they're on every device you sign in on. When you ask Milo something, the words go to the AI that answers. Delete a chat and it's gone everywhere." : "";
+  s === "ok" ? "Your chats, the files in them, your notes, dates and saved homework are kept in your account, so they're on every device you sign in on. When you ask Milo something, the words go to the AI that answers. Delete a chat and it's gone everywhere." : "";
 
 /** Time to look for something new? Every 20 seconds in the first 2 minutes after they came back or something changed, then once a
  *  minute; every 3 minutes while they work in another window. (pure) */

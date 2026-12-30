@@ -2,6 +2,7 @@
 import { snapCrop, snapToPt } from "./snap";
 import { smokeFakeMic, smokeOn } from "./smoke";
 import "./friendBuild"; // (a friend's test build, and only that)
+import { devTest } from "./devTest"; // (`npm run dev:test`, and only that)
 import {
   app,
   BrowserWindow,
@@ -47,6 +48,8 @@ import { prebuild } from "./studyToday";
 import { screenSeen, seenFromLocate } from "./taskClass";
 import { listItems, registerLibrary } from "./library";
 import { loadIndex } from "./classFiles";
+import { phone, phoneHomeGone, phoneMiloBusy, startPhone } from "./phoneIpc";
+import { registerDue, schoolRead, withoutTicked } from "./dueStore";
 import { dueTopics, topicStates, weakTopics } from "./studyStore";
 import { classBrief, joinClass, type ClassMemory } from "./classMemory";
 import { registerFriends, saveScreens, stopMaking } from "./friendsIpc";
@@ -123,7 +126,7 @@ import { transcribe } from "./ears";
 import { binaryPath, screenElements, stopNative } from "./native";
 import { schoolPage, TRY_LINE, TRY_OK, TURN_IN_LINE } from "./commit";
 import { clickHeld, focusOf, keyHeld, toAddress, type GuardDeps, type Page as WebPage } from "./pressGuard";
-import { account, ensureAccount, onOtherStudent, settleAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
+import { account, deleteAccount, ensureAccount, onOtherStudent, settleAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
@@ -168,6 +171,8 @@ else settled = settleAccount(); // before anything reads a file of the student's
 const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:own-voice", "milo:own-voice-hear", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
 // (the open screens and files: friendsIpc writes its own line, never a word of what is on them)
 QUIET.add("milo:friends");
+// (the phone's code is a secret, and what it sends and what is due are the student's own words)
+for (const c of ["milo:phone", "milo:due", "milo:account-delete"]) QUIET.add(c);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -2361,12 +2366,17 @@ ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolea
   // never states them as due; the full list follows on "milo:d2l-due-later" when those reads are over.
   const quick = !!opts?.quick;
   // `closing`: quizzes that only say when they close (their attempts read), apart from the due list
-  const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
+  const later = (whole: DueResult) => {
+    schoolRead(String(portal), whole);
+    const full = withoutTicked(whole);
+    if (!e.sender.isDestroyed()) e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
+  };
   // a read with no deadline (the brief, the first run, a background scan) that hits the status cutoff answers with
   // `pending` too (never stating its list as whole): its full list follows the same way
   const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true, later } : { later };
   try {
-    const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
+    const whole = await dueRead(String(portal), Date.now(), o), r = withoutTicked(whole); // the class store: same items and counts as every other answer
+    schoolRead(String(portal), whole);
     return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending, ...(r.closing ? { closing: r.closing } : {}) };
   } catch (err) {
     const text = (err as Error).message;
@@ -3616,6 +3626,7 @@ ipcMain.handle("milo:clips-delete", () => {
 ipcMain.handle("milo:bridge-status", () => bridgeConnected());
 
 registerLibrary();
+registerDue();
 // ---------- "What Milo did": the timeline, and how each kind of thing gets undone ----------
 registerActivity();
 // The homework he just answered: its name and its class, as D2L has them. (The overlay sends the answers; it doesn't know either.)
@@ -3696,10 +3707,11 @@ ipcMain.on("milo:home-route", (_e, text: string) => {
   else asideFor(ask, pass);
 });
 ipcMain.on("milo:home-action", (_e, a: unknown) => overlay?.webContents.send("milo:home-action", a));
-whenHomeGone(() => overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:home-action", { kind: "where", here: false })); // (one Milo: he is on the screen again)
+whenHomeGone(() => (phoneHomeGone(), overlay) && !overlay.isDestroyed() && overlay.webContents.send("milo:home-action", { kind: "where", here: false })); // (one Milo: he is on the screen again)
 ipcMain.on("milo:home-talk", () => !isPaused() && overlay?.webContents.send("milo:talk"));
 ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => {
   if (kind === "said" && typeof payload === "string") convo.said(payload); // every line Milo says is a turn
+  if (kind === "at_it") phoneMiloBusy(!!(payload as { on?: unknown } | null)?.on);
   toHome("milo:echo", { kind: String(kind), payload });
 });
 // The class list's grades. The last good ones are kept on disk, so a slow D2L, a sign-in that ran out or Chrome
@@ -4058,13 +4070,19 @@ ipcMain.handle("milo:account-send", (_e, email: string) => sendCode(email));
 ipcMain.handle("milo:account-verify", (_e, email: string, code: string) => {
   return verifyCode(email, code); // (onAccountChange below does the rest)
 });
-ipcMain.handle("milo:account-signout", () => {
+ipcMain.handle("milo:account-signout", async () => {
+  await phone.off(); // (their phone can't send work here any more)
   if (!signOut()) return account(); // (still signed in: the button says so)
   forgetClassContext();
   drafts.clear();
   track("sign_out");
   toOverlay("milo:account-changed", undefined);
   return account();
+});
+ipcMain.handle("milo:account-delete", async (_e, words: string) => {
+  const r = await deleteAccount(String(words ?? ""), () => phone.off());
+  if (r.ok) (forgetClassContext(), drafts.clear(), toOverlay("milo:account-changed", undefined));
+  return r;
 });
 // Signed in (by link or code), a guest account made, or a sign-in that ran out: catch up and tell both windows.
 onAccountChange(() => {
@@ -4216,7 +4234,7 @@ app.whenReady().then(() => {
   });
   if (!smokeOn()) registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
   if (process.platform === "darwin") app.dock?.hide();
-  if (!smokeOn()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
+  if (!smokeOn() && !devTest()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
   // Let Milo's window use the microphone.
   onlyMilo(session.defaultSession, () => [overlay?.webContents, homeWin()?.webContents]);
   denyAll(session.fromPartition("persist:milo-research")); // (the research panel and D2L)
@@ -4227,6 +4245,7 @@ app.whenReady().then(() => {
   if (withEnv(prefs()).newHome && (!smokeOn() || process.env.MILO_HOME === "1") && !selfTestOn() && !jobBenchOn() && !startedAtLogin()) openHome(isDev);
   setClassClock(() => Date.now() + (clockAhead() ?? 0));
   if (overlay) startSync(overlay, homeWin); // class folders, classes, game plans, chats and homework follow you to any Mac you sign in on
+  startPhone(isDev); // work sent from the student's iPhone
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)
   void refreshGoogleConfig().catch(() => false); // is Google sign-in available from Milo's server?

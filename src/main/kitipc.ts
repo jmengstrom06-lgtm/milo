@@ -62,11 +62,21 @@ function save(name: string, v: unknown): boolean {
 export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number; /** its Google Doc */ doc?: string; /** a study guide Milo built (never counted as class material) */ kind?: "guide" };
 /** Add a note from elsewhere in Milo (lecture notes). Returns it, or null when it could not be saved. */
 export const allNotes = () => load<Note[]>("notes.json", []);
+let noteChange: (gone?: string) => void = () => {};
+/** A note was written, changed or deleted here (`gone`: its id). sync.ts tells the account. */
+export const onNotesChange = (fn: (gone?: string) => void) => void (noteChange = fn);
+const saveNotes = (l: Note[], gone?: string): boolean => { const ok = save("notes.json", l); if (ok) noteChange(gone); return ok; };
+/** From the account: notes as another device has them, and ids that were deleted there. */
+export function takeNotes(put: Note[], drop: string[]): boolean {
+  const had = load<Note[]>("notes.json", []), by = new Map(put.map((n) => [n.id, n]));
+  const l = had.filter((n) => !drop.includes(n.id)).map((n) => { const x = by.get(n.id); return by.delete(n.id), x ?? n; });
+  return save("notes.json", [...[...by.values()].sort((a, b) => b.created - a.created), ...l]);
+}
 export function addNote(n: { title: string; course: string; body: string }): Note | null {
   const notes = load<Note[]>("notes.json", []);
   const note: Note = { id: Date.now().toString(36), title: n.title.slice(0, 200), course: n.course.slice(0, 80) || "General", body: n.body.slice(0, 100000), created: Date.now(), updated: Date.now() };
   notes.unshift(note);
-  return save("notes.json", notes) ? note : null;
+  return saveNotes(notes) ? note : null;
 }
 export function setNoteCourse(id: string, course: string) {
   const notes = load<Note[]>("notes.json", []);
@@ -74,10 +84,10 @@ export function setNoteCourse(id: string, course: string) {
   if (!n) return;
   n.course = course.slice(0, 80);
   n.updated = Date.now();
-  save("notes.json", notes);
+  saveNotes(notes);
 }
 export function removeNote(id: string) {
-  save("notes.json", load<Note[]>("notes.json", []).filter((x) => x.id !== id));
+  saveNotes(load<Note[]>("notes.json", []).filter((x) => x.id !== id), id);
 }
 export type PocketItem = { id: string; text: string; from: string; at: number };
 type Memory = { skills: Record<string, { right: number; wrong: number; last: number; classId?: string | null }> };
@@ -402,11 +412,11 @@ export function registerKit(d: Deps) {
     if (n.kind === "guide" || (i >= 0 && notes[i].kind === "guide")) clean.kind = "guide";
     if (i >= 0) notes[i] = clean;
     else notes.unshift(clean);
-    if (!save("notes.json", notes)) throw new Error("the note was not saved"); // (never "Saved" when it isn't)
+    if (!saveNotes(notes)) throw new Error("the note was not saved"); // (never "Saved" when it isn't)
     return clean;
   });
   handle("kit:note-delete", (_e, id: string) => {
-    save("notes.json", load<Note[]>("notes.json", []).filter((x) => x.id !== id));
+    saveNotes(load<Note[]>("notes.json", []).filter((x) => x.id !== id), String(id));
     return true;
   });
   handle("kit:note-make", async (_e, request: string) => {
@@ -425,7 +435,8 @@ export function registerKit(d: Deps) {
     const n = notes.find((x) => x.id === id);
     if (!n) return;
     n.doc = url;
-    save("notes.json", notes);
+    n.updated = Date.now();
+    saveNotes(notes);
   };
   handle("kit:guide", async (e, request: string, portal?: string) => {
     const k = kitTask.current() ? classById(kitTask.current()!.classId) : null;
@@ -438,7 +449,7 @@ export function registerKit(d: Deps) {
           const note = addNote(n);
           const notes = load<Note[]>("notes.json", []);
           const mine = note && notes.find((x) => x.id === note.id);
-          if (mine) (mine.kind = "guide"), save("notes.json", notes);
+          if (mine) (mine.kind = "guide"), (mine.updated = Date.now()), saveNotes(notes);
           return note;
         },
         linkNote,

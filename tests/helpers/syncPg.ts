@@ -172,9 +172,12 @@ export function storeOn(pg: Pg, who: () => string | null, blobs: Map<string, Buf
     return { status: 200, body: Buffer.from("{}") };
   };
 }
-export async function startSync(migrate = true): Promise<Pg> {
+export const PHONE = path.join(__dirname, "../../supabase/migrations/20270101000000_phone.sql");
+/** `phone` false: as it was before Aevos on iPhone. */
+export async function startSync(migrate = true, phone = migrate): Promise<Pg> {
   const pg = startSpend();
   await pg.sql(STORAGE);
   if (migrate) await pg.sql(fs.readFileSync(MIGRATION, "utf8"));
+  if (phone) await pg.sql(fs.readFileSync(PHONE, "utf8"));
   return pg;
 }

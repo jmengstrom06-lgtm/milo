@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 
 let client: WebSocket | null = null;
 let seq = 0;
-const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; sock: WebSocket }>();
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; sock: WebSocket }>();
 /** Chrome is there and does not answer. (Told apart by its name: d2l.ts stops waiting on it for a while.) */
 export class ChromeTimeout extends Error {
   name = "ChromeTimeout";

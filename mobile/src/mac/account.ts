@@ -1,2 +1,0 @@
-const no: any = async () => null;
-export const backend = no, rest = no, restAs = async () => ({ status: 0, data: null }), storageAs = no, accessToken = no, noPassText = () => "", OFFLINE = "offline", userId = () => null, mine = () => true, ownerId = () => null, clockAhead = () => 0, account = () => ({ signedIn: false, email: "", guest: true }), accountFull = () => false, roomAgain = () => {}, onAccountChange = () => {};

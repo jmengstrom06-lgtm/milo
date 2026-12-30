@@ -17,11 +17,12 @@ jobs:
     env:
       EXPO_NO_TELEMETRY: "1"
       MAESTRO_CLI_NO_ANALYTICS: "1"
+      EXPO_PUBLIC_AEVOS_SERVER: http://127.0.0.1:8787 # the stand-in (mobile/test/serve.mjs)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: mobile/package-lock.json }
-      - run: npm ci
+      - run: npm ci && npm install --no-save --no-audit --no-fund esbuild
         working-directory: mobile
       - name: The newest Xcode that is here
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)" && xcodebuild -version

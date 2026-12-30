@@ -1,0 +1,38 @@
+appId: com.aevos.app
+---
+- runScript: { file: pretend.js, env: { DO: "code" } }
+- evalScript: ${output.code = output.letters}
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
+- openLink: "aevos://settings"
+- extendedWaitUntil: { visible: { id: "set-mac" }, timeout: 8000 }
+- tapOn: { id: "set-mac" }
+- extendedWaitUntil: { visible: { id: "mac-type" }, timeout: 8000 }
+- tapOn: { id: "mac-type" }
+- tapOn: { id: "mac-code" }
+- inputText: ${output.code}
+- tapOn: { id: "mac-link" }
+- extendedWaitUntil: { visible: ".*MacBook Air.*", timeout: 12000 }
+- takeScreenshot: 30-mac
+- runScript: { file: pretend.js, env: { DO: "on" } }
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
+- tapOn: { id: "box" }
+- inputText: "do my homework, problem set 4"
+- tapOn: { id: "box-send" }
+- extendedWaitUntil: { visible: { id: "mac-start" }, timeout: 15000 }
+- takeScreenshot: 31-offer
+- tapOn: { id: "mac-start" }
+- extendedWaitUntil: { visible: { id: "job" }, timeout: 10000 }
+- runScript: { file: pretend.js, env: { DO: "on" } }
+- assertTrue: ${output.took == 'do my homework, problem set 4'}
+- runScript: { file: pretend.js, env: { DO: "say", REST: '{"state":"asks","steps":[{"text":"Reading the questions","state":"done"}],"question":{"id":"q1","text":"Use your own survey numbers?","choices":["Use my sheet","Leave it"]}}' } }
+- extendedWaitUntil: { visible: ".*survey numbers.*", timeout: 15000 }
+- takeScreenshot: 32-asks
+- tapOn: "Use my sheet"
+- waitForAnimationToEnd
+- runScript: { file: pretend.js, env: { DO: "orders" } }
+- assertTrue: ${output.heard == 'Use my sheet'}
+- runScript: { file: pretend.js, env: { DO: "say", REST: '{"state":"done","end":"5 answered. Nothing is handed in."}' } }
+- extendedWaitUntil: { visible: ".*5 answered.*", timeout: 15000 }
+- takeScreenshot: 33-done
