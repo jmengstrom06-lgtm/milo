@@ -4,7 +4,9 @@ appId: com.aevos.app
 - evalScript: ${output.code = output.letters}
 - launchApp: { stopApp: true }
 - extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
-- openLink: "aevos://settings"
+- tapOn: { id: "menu" }
+- extendedWaitUntil: { visible: { id: "drawer-settings" }, timeout: 8000 }
+- tapOn: { id: "drawer-settings" }
 - extendedWaitUntil: { visible: { id: "set-mac" }, timeout: 8000 }
 - tapOn: { id: "set-mac" }
 - extendedWaitUntil: { visible: { id: "mac-type" }, timeout: 8000 }

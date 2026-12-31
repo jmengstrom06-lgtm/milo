@@ -40,7 +40,7 @@ function DateForm({ classes, was, classId, close }: { classes: Klass[]; was?: Du
   };
   return (
     <View style={{ gap: 14, paddingTop: 6 }}>
-      <Field id="date-title" placeholder="What is due?" value={title} onChangeText={setTitle} maxLength={120} />
+      <Field id="date-title" placeholder="What is due?" value={title} onChangeText={setTitle} maxLength={120} returnKeyType="done" />
       <When at={at} timed={timed} onChange={setAt} />
       <View style={{ flexDirection: "row", alignItems: "center" }}><Txt style={{ flex: 1 }}>At a set time</Txt><Toggle id="date-timed" label="At a set time" on={timed} onChange={setTimed} /></View>
       {classes.length > 0 && <Pick line id="date-class" list={[...classes.map((c) => ({ k: c.id, label: c.name })), { k: "", label: "No class" }]} on={k} onPick={setK} />}
@@ -56,8 +56,8 @@ function When({ at, timed, onChange }: { at: Date; timed: boolean; onChange: (d:
     return <View style={{ flexDirection: "row", gap: 10 }}><input data-testid="date-day" aria-label="Day" type="date" value={day} onChange={(e) => set(e.target.value, time)} style={css} />{timed && <input data-testid="date-time" aria-label="Time" type="time" value={time} onChange={(e) => set(day, e.target.value)} style={css} />}</View>;
   }
   return (
-    <View style={[{ borderRadius: 7, backgroundColor: C.panel, padding: 6 }, edge(C.rim)]}>
-      <DateTimePicker testID="date-day" value={at} mode="date" display="inline" themeVariant="dark" accentColor="#a986ff" onChange={(_e, d) => { if (d) { const v = new Date(d); v.setHours(at.getHours(), at.getMinutes(), 0, 0); onChange(v); } }} />
+    <View style={[{ borderRadius: 7, backgroundColor: C.panel, padding: 6 }, edge(C.rim)]}>{/* (small ones: with the keyboard up, "Add it" is still in sight) */}
+      <View style={[x.item, { paddingHorizontal: 10 }]}><Txt style={{ flex: 1 }}>Day</Txt><DateTimePicker testID="date-day" value={at} mode="date" display="compact" themeVariant="dark" accentColor="#a986ff" onChange={(_e, d) => { if (d) { const v = new Date(d); v.setHours(at.getHours(), at.getMinutes(), 0, 0); onChange(v); } }} /></View>
       {timed && <View style={[x.item, { paddingHorizontal: 10 }]}><Txt style={{ flex: 1 }}>Time</Txt><DateTimePicker testID="date-time" value={at} mode="time" display="compact" themeVariant="dark" accentColor="#a986ff" onChange={(_e, d) => d && onChange(d)} /></View>}
     </View>
   );

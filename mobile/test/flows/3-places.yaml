@@ -29,9 +29,15 @@ appId: com.aevos.app
 - launchApp: { stopApp: true }
 - extendedWaitUntil: { visible: { id: "home-snap" }, timeout: 20000 }
 - takeScreenshot: 26-home
-- openLink: "aevos://settings"
+- tapOn: { id: "menu" }
+- extendedWaitUntil: { visible: { id: "drawer-settings" }, timeout: 8000 }
+- tapOn: { id: "drawer-settings" }
 - extendedWaitUntil: { visible: { id: "set-mac" }, timeout: 8000 }
 - takeScreenshot: 27-settings
-- openLink: "aevos://library"
+- launchApp: { stopApp: true }
+- extendedWaitUntil: { visible: { id: "menu" }, timeout: 20000 }
+- tapOn: { id: "menu" }
+- extendedWaitUntil: { visible: { id: "drawer-library" }, timeout: 8000 }
+- tapOn: { id: "drawer-library" }
 - extendedWaitUntil: { visible: ".*Statistics: the basics.*", timeout: 8000 }
 - takeScreenshot: 28-library
