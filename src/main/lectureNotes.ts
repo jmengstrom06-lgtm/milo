@@ -130,7 +130,7 @@ function numbersSaid(t: string): Set<number> {
 }
 
 /** What a professor says when it matters. "test" only as the thing they sit, never "we test whether". */
-const FLAG = /\b(?:exams?|midterms?|finals? exam|quiz(?:zes)?|on the final(?! (?:step|stage|slide|page|part|day|note|chapter))|ask you about|star (?:that|this)|need to know|know this cold|will be tested|(?:the|a|this|that|next|your|our|\w+day'?s|first|second|unit|practice) tests?(?! statistic)|tests? (?:is\b|(?:on |next )?\w+day\b|next week|tomorrow)|due(?! to\b)|read (?:the )?chapters?)\b/i;
+const FLAG = /\b(?:exams?|midterms?|finals? exam|quiz(?:zes)?|on the final(?! (?:step|stage|slide|page|part|day|note|chapter))|(?:will|going to|gonna|'ll|might) ask you about|star (?:that|this)|need to know|know this cold|will be tested|(?:the|a|this|that|next|your|our|\w+day'?s|first|second|unit|practice) tests?(?! statistic)|tests? (?:is\b|(?:on |next )?\w+day\b|next week|tomorrow)|due(?! to\b)|read (?:the )?chapters?)\b/i;
 /** Words of the flag itself: they say nothing about what it is about. */
 const FLAG_WORDS = new Set(["final", "tested", "cold"]);
 

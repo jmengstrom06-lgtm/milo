@@ -348,7 +348,7 @@ async function finish(id: string): Promise<Finished> {
   const gaps = waiting.filter((n) => {
     if (!has(n, "wav") && !has(n, "txt")) return true;
     const f = m.fails?.[n];
-    return saves("LECTURE_LOCAL") && macGaveUp(f) && (long || (f!.noWords && noRoute && heard));
+    return saves("LECTURE_LOCAL") && macGaveUp(f) && heard && (long || (f!.noWords && noRoute)); // (no words from any piece yet: the class waits, whole)
   });
   const missing = waiting.length - gaps.length;
   const transcript = Array.from({ length: m.chunks }, (_, n) => {

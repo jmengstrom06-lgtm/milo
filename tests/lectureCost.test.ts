@@ -219,6 +219,22 @@ describe("LECTURE_LOCAL", () => {
     expect(fs.existsSync(file(id, "chunk-001.wav"))).toBe(true);
   });
 
+  it("no piece heard at all: the class waits as long as it takes, and is made when the server can", async () => {
+    h.backend = server(429, { error: "month_limit" });
+    h.run = vi.fn(async () => { throw new Error("crash"); });
+    const { id } = await start();
+    lecture.addChunk(id, 0, wav());
+    lecture.addChunk(id, 1, wav());
+    await settle();
+    await done(lecture.finishLecture(id));
+    vi.setSystemTime(Date.now() + 9 * 24 * 3600_000);
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: false, later: true });
+    expect([meta(id).done, fs.existsSync(file(id, "chunk-000.wav"))]).toEqual([undefined, true]);
+    h.backend = server(200, { ok: true, text: WORDS });
+    await vi.advanceTimersByTimeAsync(3 * 3600_000); // (he tries again by himself)
+    expect([meta(id).done, h.notes.length]).toEqual([true, 1]);
+  });
+
   it("a piece that couldn't be saved is a told gap, not a class that never ends", async () => {
     const real = fs.writeFileSync;
     const full = vi.spyOn(fs, "writeFileSync").mockImplementation(((f: any, d: any, o: any) => {

@@ -121,3 +121,10 @@ it("the due list is only for what's due; doubt without its apostrophe is doubt; 
   for (const s of ["thats not it", "nah thats not what my book says", "that cant be right", "you got it backwards", "pretty sure its the other way around"]) expect(kind(["what is federalism", "Power is shared.", s]), s).toBe("big");
   for (const s of ["whats the chance of two heads in a row", "what is half of three quarters", "what is seven eighths as a decimal", "whats the profit if sales double", "what is the interest on a loan for a year", "translate she would have gone into french", "list the cranial nerves", "summarize marbury v madison", "brainstorm startup ideas"]) expect(kind([s]), s).toBe("big");
 });
+it("third review: what must go up, and what must not", () => {
+  for (const s of ["i cant do this anymore", "i wish i was never born", "everyone would be better off if i was gone", "my boyfriend wont let me leave", "some guy keeps texting me and showing up", "i got roofied i think", "i cant feel my hand", "there is blood in my stool", "someone hacked my bank account", "i got scammed", "im being blackmailed", "i got in a car accident"]) expect(kind([s]), s).toBe("big");
+  for (const s of ["do you need me to log in", "can i share a chat", "my group paid for the domain"]) expect(kind([s]), s).not.toBe("big");
+  expect(kind(["what is federalism", "Power is shared. Does that make sense?", "yes"])).not.toBe("big");
+  for (const s of ["i need a 500 word essay on climate change", "would you write a 5 page paper on ww2"]) expect(jobOf(line(s)), s).toBe("paper");
+  for (const s of ["write a tweet for my marketing class", "make a report card joke"]) expect(jobOf(line(s)), s).toBe(null);
+});

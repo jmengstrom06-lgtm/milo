@@ -9,9 +9,10 @@ the paid test day.
    and one place for the defaults).
 2. The heaviest student: $6 + $2.50 of AI and lectures a month, held by the server. (Listening to him talk goes straight from the
    Mac to the speech service: only counted in passes, $0.0065 a minute.)
-   A medium student: about $4.90 a month before, about $4.25 after. (The first estimate, $6, said two thirds of the questions went to
-   the big model. Counted with real lines through the old rules, it was a quarter to 40%.) Lectures beside it: up to $0.46 each when
-   the cloud heard them, about $0.02 now.
+   A medium student: about $4.50 a month before, about $4 after. (The first estimate, $6, said two thirds of the questions went to
+   the big model. Counted by the reviewer on 113 everyday lines, the old rules sent 12 to 24% there; the new ones send 30%, for math,
+   doubt and safety. So chat costs about the same and answers better.) Lectures beside it: up to $0.46 each when the cloud heard
+   them, about $0.02 now.
 3. At 100% of the month Milo still answers everyday questions.
 4. What each feature costs can be read (`what` on every call, view `spend_by_month`).
 

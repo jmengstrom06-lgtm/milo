@@ -180,7 +180,7 @@ export function sizeOf(body: Obj): Size & { exact: "" | "must" | "try"; pictures
 /** What a question in it may be (docs/cost-plan.md). The dearest one costs under 6,000 micro-dollars, the number spend_look counts with. */
 export const EVERY = { tokens: 1500, big: 6000, input: 40_000 };
 const WEB = "web_search_20250305";
-const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know. The student's AI for big jobs is used up this month, so you are the quicker version: if they want a whole piece of work (homework, an essay, a long list of problems), say that first in a few words and help with one part of it.";
+const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know. The student's AI for big jobs is used up for now, so you are the quicker version: if they want a whole piece of work (homework, an essay, a long list of problems), say that first in a few words and help with one part of it.";
 const CUT_TALK = " The start of this talk was too long to come along: if you need something from it, say so and ask them for it.";
 /** The rule every job of the app that must get a tool's answer sends (callTool, streamTool, safeToolChoice): a forced tool in words. */
 const MUST_CALL = /Always respond by calling (?:the \S+ tool exactly once|one of your tools)\. Do not reply with plain text\./;
