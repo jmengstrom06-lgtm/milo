@@ -52,6 +52,7 @@ const deps: Omit<ActDeps, "about"> = {
   make: (kind, className, about, from = "", alone = false) =>
     callTool<Made>(
       {
+        what: "room",
         model: models.smart(),
         pace: "quick",
         max_tokens: 5000,
@@ -117,12 +118,12 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       return fresh.length;
     },
     recap: async (className, text) => {
-      const r = await callClaude({ model: models.smart(), pace: "quick", max_tokens: 600, system: RECAP, messages: [{ role: "user", content: `<session class="${className.replace(/["<>]/g, " ")}">\n${text.replace(/<\/?session/gi, "‹session")}\n</session>` }] }, AbortSignal.timeout(45_000));
+      const r = await callClaude({ what: "room", model: models.smart(), pace: "quick", max_tokens: 600, system: RECAP, messages: [{ role: "user", content: `<session class="${className.replace(/["<>]/g, " ")}">\n${text.replace(/<\/?session/gi, "‹session")}\n</session>` }] }, AbortSignal.timeout(45_000));
       return r.ok ? r.data.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n").trim().slice(0, 3000) || null : null;
     },
   };
   const milo = async (seen: RoomSeen, how: RoomHow, item?: string) => {
-    const r = await callClaude({ model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) }, AbortSignal.timeout(60_000));
+    const r = await callClaude({ what: "room", model: models.smart(), pace: "quick", ...roomPrompt(seen, how, item) }, AbortSignal.timeout(60_000));
     return r.ok ? r.data : null;
   };
   const practice = makePracticeRoom({ milo });
@@ -277,7 +278,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
       const history = (Array.isArray(a.history) ? (a.history as { role?: unknown; text?: unknown }[]) : []).flatMap((m) => (typeof m?.text === "string" ? [{ role: String(m.role), text: m.text }] : []));
       const ctl = new AbortController();
       making.add(ctl); // ("Stop" ends this too)
-      const r = await callClaude({ model: models.smart(), ...filesPrompt(got, history, question || "What is this, and what matters most in it?", need.name()) }, AbortSignal.any([ctl.signal, AbortSignal.timeout(120_000)])).finally(() => making.delete(ctl));
+      const r = await callClaude({ what: "room", model: models.smart(), ...filesPrompt(got, history, question || "What is this, and what matters most in it?", need.name()) }, AbortSignal.any([ctl.signal, AbortSignal.timeout(120_000)])).finally(() => making.delete(ctl));
       if (ctl.signal.aborted) return { ...say("Okay, I stopped."), stopped: true };
       const t = r.ok ? r.data.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n").trim() : "";
       return t ? { ok: true, text: t } : say(r.ok ? "I couldn't answer that one. Try asking it another way." : r.text);

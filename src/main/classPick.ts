@@ -2,6 +2,7 @@
 // outright) their upcoming assignments, quizzes and discussions, plus what's already in play. Every main-process
 // feature that needs one class goes through here; the logic itself is classResolve.ts (pure, unit tested).
 import { forgetClasses } from "./classData";
+import { forgetReadOnce } from "./readOnce";
 import { leansOnContext, namesOtherClassIn, resolveClass, type ClassContext, type ClassId, type ClassResolution, type ItemLike } from "./classResolve";
 import { convo } from "./convoState";
 import { courses, dueSoon, type Course } from "./d2l";
@@ -56,6 +57,7 @@ export async function namesOtherClass(portal: string, said: string, courseId: nu
 export function forgetClassContext() {
   classMem.forget();
   forgetClasses();
+  forgetReadOnce();
 }
 /** The line Milo adds when he picked the class from the page or the last thing talked about (not from the words):
  *  so the student can catch a wrong guess before using a graded draft. */

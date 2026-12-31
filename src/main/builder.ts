@@ -29,6 +29,7 @@ function model() {
 export async function buildTool(request: string, emit: (e: BuildEvent) => void, signal?: AbortSignal) {
   const res = await anthropic(
     {
+      what: "make",
       model: model(),
       max_tokens: 12000,
       stream: true,

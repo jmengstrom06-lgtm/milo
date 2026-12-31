@@ -5,7 +5,8 @@ import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
 import { markUnknown, webCites } from "./citeCheck";
 import { log as bb } from "./blackbox";
-import { models } from "./gateway";
+import { saves, type What } from "./costPlan";
+import { CACHE_BREAK, models } from "./gateway";
 import { docsBatch, docsNew } from "./google";
 import { getProfile } from "./profile";
 import { citeList, countWords, docRequests, mlaDate, type PaperAsk, type Para } from "./paperFormat";
@@ -54,6 +55,7 @@ const SOURCES_TOOL = {
 async function plan(ask: PaperAsk, course: string): Promise<Plan> {
   const r = await callTool<Plan>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 1500,
       system: `${persona()}\nYou plan college ${ask.kind}s. Target length: about ${ask.words} words. Citation style: ${ask.style}.${course ? ` Class: ${course}.` : ""}`,
@@ -75,8 +77,9 @@ async function plan(ask: PaperAsk, course: string): Promise<Plan> {
 }
 
 /** Search the web and keep only sources whose pages really exist. */
-export async function findSources(topic: string, searches: string[]): Promise<(Source & { notes: string })[]> {
+export async function findSources(topic: string, searches: string[], what: What = "paper"): Promise<(Source & { notes: string })[]> {
   const r = await callClaude({
+    what,
     model: models.smart(),
     max_tokens: 3000,
     system: `You find sources for a college paper. Search the web (up to 5 searches), then call the paper_sources tool with 4 to 8 strong sources you actually saw in the results: real URLs exactly as found, never invented. Prefer scholarly, government, major news and reputable organizations.`,
@@ -119,11 +122,14 @@ async function writeSectionOnce(ask: PaperAsk, p: Plan, i: number, sources: (Sou
   const s = p.sections[i];
   const cite = ask.style === "APA" ? "(Author, Year)" : ask.style === "Chicago" ? "(Author Year, page)" : "(Author page) or (Author)";
   const src = sources.map((x, n) => `[${n + 1}] ${x.author || x.site || x.title}${x.date ? `, ${x.date}` : ""}: ${x.title}\n    facts: ${x.notes}`).join("\n");
+  // the length is another one for each section: behind everything that stays the same, so the next section reads that from the cache
+  const apart = saves("CACHE"), length = `Length: ${Math.round(s.words * 0.9)} to ${Math.round(s.words * 1.1)} words. Stay inside that range.`;
   const r = await callClaude({
+    what: "paper",
     model: models.smart(),
     max_tokens: room,
-    system: `You write one section of a college ${ask.kind} at a strong undergraduate level: clear, specific, confident, varied sentences, no filler, no clichés ("in today's world", "delve", "tapestry"), no bullet points, no headings. Write ONLY this section's paragraphs, separated by blank lines. Length: ${Math.round(s.words * 0.9)} to ${Math.round(s.words * 1.1)} words. Stay inside that range.
-Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.${ask.brief ? `\nThis completes a real class assignment. Do exactly what it asks, in the voice it asks for (first person for journals and reflections):\n${ask.brief.slice(0, 3000)}` : ""}${ask.material ? `\n${ONLY_THEY}\n${FROM_THEM}\n${ask.material.slice(0, 12000)}` : ""}${ownVoice()}`,
+    system: `You write one section of a college ${ask.kind} at a strong undergraduate level: clear, specific, confident, varied sentences, no filler, no clichés ("in today's world", "delve", "tapestry"), no bullet points, no headings. Write ONLY this section's paragraphs, separated by blank lines.${apart ? "" : ` ${length}`}
+Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.${ask.brief ? `\nThis completes a real class assignment. Do exactly what it asks, in the voice it asks for (first person for journals and reflections):\n${ask.brief.slice(0, 3000)}` : ""}${ask.material ? `\n${ONLY_THEY}\n${FROM_THEM}\n${ask.material.slice(0, 12000)}` : ""}${ownVoice()}${apart ? `${CACHE_BREAK}\n${length}` : ""}`,
     messages: [
       {
         role: "user",

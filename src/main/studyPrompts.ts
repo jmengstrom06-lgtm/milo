@@ -112,6 +112,8 @@ export function writeAsk(q: Write, who: string): Ask {
   return {
     tool: tool.name,
     body: {
+      what: "study",
+      effort: "medium", // (a second reader and a calculator check every answer: those two think as before)
       max_tokens: Math.min(MOST, (q.lesson ? 3000 : 1500) + 1000 * q.count),
       system: `${who}
 You write study questions for a college student: ${q.mode === "cards" ? "flashcards for what they must know by heart" : "the ones a fair, careful professor would put on the exam"}. Every answer is checked by a second reader and a calculator, and one that fails is thrown away.
@@ -177,6 +179,7 @@ export function readAsk(items: Read): Ask {
   return {
     tool: ANSWERS.name,
     body: {
+      what: "study",
       max_tokens: Math.min(MOST, 300 + items.reduce((n, i) => n + room(i.prompt), 0)),
       system: `You check exam questions by answering them yourself. You are not shown the answer key.
 ${OUTSIDE}
@@ -213,6 +216,7 @@ export function sameAsk(items: Same): Ask {
   return {
     tool: VERDICTS.name,
     body: {
+      what: "study",
       max_tokens: Math.min(MOST, 800 + 150 * items.length),
       system: `You are the last check on an answer key before students see it. For each question you get the key and what a second reader answered on their own. The two may disagree, and finding that is your job. Would a strict, fair grader who holds one of them mark the other right?
 ${OUTSIDE} That goes for the key and the second answer too.

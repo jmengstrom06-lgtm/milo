@@ -102,6 +102,7 @@ export async function readSyllabus(course: string, src: { pageText?: string; jpe
   content.push({ type: "text", text: `Class: ${course || "(say which)"}\n${src.pageText ? `Syllabus text:\n${src.pageText.slice(0, 30000)}` : src.pdf ? "The syllabus is the attached PDF." : "The syllabus is on screen."}` });
   const r = await callTool<{ found: boolean; course?: string; categories: { name: string; weight: number }[]; scheme?: { letter: string; min: number }[] }>(
     {
+      what: "classes",
       max_tokens: 1200,
       system: `${persona()}\nRead how this class's final grade is calculated. Copy the categories and their weights exactly as the syllabus gives them. Never guess numbers that aren't there.`,
       tools: [WEIGHTS_TOOL],

@@ -7,7 +7,8 @@ import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
 import { citeLine, split, type Source as Cite } from "./citations";
-import { models } from "./gateway";
+import { saves } from "./costPlan";
+import { CACHE_BREAK, models } from "./gateway";
 import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
 import { getProfile } from "./profile";
@@ -108,6 +109,7 @@ export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"):
 async function finalParts(brief: string, spec: Spec, answers: Answers): Promise<{ title: string; parts: Part[] }> {
   const r = await callTool<{ title: string; parts: { heading: string; goal: string; searches: string[] }[] }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 3000,
       system: `${persona()}\nYou finalize the parts of a college assignment. Keep exactly the parts given, in order (same count). Fill in the student's choices (e.g. which topic each entry covers). If they didn't choose, pick sensible options from the listed ones: every part a clearly different topic, never two that overlap (e.g. not "competitive advantage" and "resource-based view" both).`,
@@ -193,6 +195,7 @@ export async function rateSources(p: Pick<Part, "heading" | "goal">, field: stri
       for (const model of [models.fast(), models.smart()]) {
         const r = await callTool<{ ratings: unknown }>(
           {
+            what: "paper",
             model,
             max_tokens: 1500,
             system: RATE_RULES,
@@ -322,6 +325,7 @@ async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, t
   const others = plan.parts.map((p, i) => (which.includes(i) ? "" : `${i + 1}. ${p.heading}`)).filter(Boolean).join("; ");
   const r = await callTool<{ parts: unknown }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 3000,
       system: `You check a college student's draft against the assignment's requirements, like a strict teaching assistant, before the student sees it. For each part decide ok or not.
@@ -412,6 +416,7 @@ export const supportChecker: Checker = async (asks, cands) => {
   const r = await within(
     callTool<{ picks: unknown }>(
       {
+        what: "paper",
         model: models.fast(),
         max_tokens: 800,
         system: "You check citations in a college paper. Each numbered sentence cites a work that isn't in the paper's reference list. For each, name the listed source whose abstract directly supports the sentence's claim, or 0 if none clearly does. Never pick a source just because it is on the same topic. When unsure, 0.",
@@ -471,9 +476,10 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
   const books = (spec.textbooks ?? []).map((b) => `- cite as ${citeAs({ authors: b.names, year: b.year }, style)}: ${b.reference}`).join("\n");
   const needsMe = p.experience;
   const r = await callClaude({
+    what: "paper",
     model: models.smart(),
     max_tokens: room,
-    system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
+    system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${saves("CACHE") ? CACHE_BREAK : ""}${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
 Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Every in-text citation must be one of the "cite as" forms above (or a textbook below): never cite a work from memory, and never cite a study that an abstract only mentions. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}

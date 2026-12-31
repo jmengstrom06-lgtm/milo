@@ -109,6 +109,7 @@ export async function draftDiscussion(o: { course: string; topic: DTopic; posts:
   const own = o.me ? o.posts.find((p) => p.userId === o.me && !p.parentId) : null;
   const r = await callTool<{ subject: string; body: string; replies: { post: number; body: string }[]; checklist: string[] }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 5000,
       system: `${persona()}

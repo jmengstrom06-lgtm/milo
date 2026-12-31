@@ -141,7 +141,7 @@ export async function gatherSources(ask: string, docText: string, title: string)
   const m = ask.toLowerCase().match(/\b(\d+|one|a|an|two|three|four|five|six|seven|eight)\s+(?:more\s+)?(?:scholarly\s+|peer.?reviewed\s+|credible\s+|academic\s+|real\s+)?(?:sources?|citations?|references|articles)\b/);
   const n = Math.min(8, Math.max(1, m ? (NUM[m[1]] ?? Number(m[1])) : 3));
   const basis = docText.trim().length > 200 ? docText.slice(0, 6000) : `${title}\n${ask}`;
-  const q = await callClaude({ model: models.fast(), max_tokens: 60, system: "Reply with only a 3 to 8 word search query for scholarly sources on this paper's topic.", messages: [{ role: "user", content: basis }] });
+  const q = await callClaude({ what: "paper", model: models.fast(), max_tokens: 60, system: "Reply with only a 3 to 8 word search query for scholarly sources on this paper's topic.", messages: [{ role: "user", content: basis }] });
   let topic = q.ok ? q.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join(" ").replace(/["\n]/g, " ").trim().slice(0, 120) : "";
   if (topic.split(/\s+/).length < 2) topic = title; // an empty or one-word answer: use the paper's own title
   let [sch, web] = await Promise.all([scholarly(topic, n + 4).catch(() => []), webSources(topic, 2).catch(() => [])]);
@@ -220,7 +220,7 @@ export async function docWork(
     opts.status?.(round === 0 ? `Reading “${doc.title}”…` : "Finishing the rest…");
     // stream the plan: each action is applied to the doc (Milo's copy) the moment it's written
     const applier = opApplier(io, opts.live, { groupBase: round * 1000 });
-    const body = { model: models.smart(), max_tokens: 12000, system: system(opts.rubric ?? "", opts.assignment), tools: [PLAN_TOOL], messages: [{ role: "user", content: msg }] };
+    const body = { what: "paper", model: models.smart(), max_tokens: 12000, system: system(opts.rubric ?? "", opts.assignment), tools: [PLAN_TOOL], messages: [{ role: "user", content: msg }] };
     let sent = 0;
     let chain = Promise.resolve();
     const feed = (ops: Op[]) => {
@@ -277,6 +277,7 @@ export async function docWork(
       .join("\n");
     const chk = await within(callTool<{ done: boolean; missing: string; extra: string }>(
       {
+        what: "paper",
         model: models.fast(),
         max_tokens: 600,
         system: "You check a writing assistant's work on a student's Google Doc. List the parts of the request, then check each one was carried out in the doc as it is now. Formatting shows in [brackets] after each paragraph number (e.g. double spaced, indent 36pt, centered, Times New Roman, 12pt); a changes list entry 'format' also means it was applied. Judge whether it was DONE, not how well: improving, rewriting, shortening or strengthening something counts as done once that thing was changed in that direction. Never ask for more polish. If something is missing, say exactly what, in a few words.",

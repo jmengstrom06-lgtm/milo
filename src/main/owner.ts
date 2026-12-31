@@ -20,7 +20,7 @@ export type Who = { id: string; guest: boolean };
 export const STUDENT_THINGS = [
   // what they made, and what Milo knows of their classes
   "library.json", "library-deleted.json", "notes.json", "pocket.json", "work.json", "work-deleted.json", "work-sync.json", "due.json", "due-sync.json", "notes-gone.json", "notes-meta.json", "notes-sync.json", "voice-sync.json", "phone.bin", "writing-in-progress.json", "made-from", "chat-files", "chat-sync.json", "chat-files-sync.json", "screens", "lectures",
-  "classes.json", "class-rules.json", "class-files.json", "material-index", "syllabi", "grades.json", "gradebook.json", "home-grades.json",
+  "classes.json", "class-rules.json", "class-files.json", "material-index", "syllabi", "read-once.json", "grades.json", "gradebook.json", "home-grades.json",
   "study-memory.json", "study-v2.json", "study-v2.bad.json", "study-today", "study-today.json", "exam-map", "exam-scores.json", "lesson-places.json",
   // about them
   "memories.json", "profile.json", "voice.json", "prefs.json", "activity.json", "jobs.json", "recipes.json", "usage.json", "month.json",

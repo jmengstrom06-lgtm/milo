@@ -89,6 +89,7 @@ export function editBrief(ask: string, rubric = ""): string {
 export async function proposeEdits(title: string, text: string, ask: string, rubric = "") {
   return callTool<{ summary: string; edits: Edit[]; notes: string[] }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 8000,
       system: `${persona()}
@@ -287,6 +288,7 @@ const WEB_TOOL = {
 /** Government, news and organization sources from a real web search, each page checked to exist. */
 export async function webSources(topic: string, n = 4): Promise<Found[]> {
   const r = await callClaude({
+    what: "paper",
     model: models.smart(),
     max_tokens: 2500,
     system: `Find strong sources for a college paper: government (.gov), reputable organizations, major news, university pages. Search the web (up to 4 searches), then call web_sources with up to ${n} you actually saw. Real URLs exactly as found, never invented.`,
@@ -344,7 +346,7 @@ export async function citePaper(docId: string, ask: string, n = 5, live?: (t: st
   if (words(flat.text) < 40) return { ok: false, text: "Write a little of the paper first, so I know what to find sources for." };
   const style = styleOf(ask, flat.text);
   // 1) what is it about? (a cheap read of the paper), 2) search scholarly + web together
-  const topicR = await callClaude({ model: models.fast(), max_tokens: 60, system: "Reply with only a 3 to 8 word search query for scholarly sources on this paper's topic.", messages: [{ role: "user", content: flat.text.slice(0, 6000) }] });
+  const topicR = await callClaude({ what: "paper", model: models.fast(), max_tokens: 60, system: "Reply with only a 3 to 8 word search query for scholarly sources on this paper's topic.", messages: [{ role: "user", content: flat.text.slice(0, 6000) }] });
   const topic = topicR.ok ? topicR.data.filter((b) => b.type === "text").map((b) => b.text).join(" ").replace(/["\n]/g, " ").trim().slice(0, 120) : doc.title;
   live?.(`Searching scholarly databases and the web for “${topic}”…`);
   const [sch, web] = await Promise.all([scholarly(topic, n + 3), webSources(topic, 3)]);
@@ -354,6 +356,7 @@ export async function citePaper(docId: string, ask: string, n = 5, live?: (t: st
   // 3) match sources to sentences in the paper
   const r = await callTool<{ topic: string; use: { source: number; sentence: string; why: string }[] }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 3000,
       system: `Pick the ${n} best sources for this student's paper (relevant, credible, recent when it matters) and, for each, the sentence in the paper it supports. Only claim support the source's description really gives. Sentences must be copied exactly from the paper.`,

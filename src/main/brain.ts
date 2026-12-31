@@ -222,7 +222,7 @@ const LOCATE_TOOL = {
 };
 
 type Block = { type: string; text?: string; name?: string; input?: unknown };
-type ApiOk<T> = { ok: true; data: T };
+type ApiOk<T> = { ok: true; data: T; /** he ran out of room: the end is missing */ cut?: true };
 type ApiErr = { ok: false; text: string };
 
 function model() {
@@ -275,9 +275,9 @@ async function callClaude(body: Record<string, unknown>, signal?: AbortSignal): 
       lastApiError = `${res.status} ${detail.slice(0, 300)}`;
       return { ok: false, text: brainTrouble(res.status, detail) };
     }
-    const data = (await res.json()) as { content?: Block[]; usage?: Record<string, number> };
+    const data = (await res.json()) as { content?: Block[]; stop_reason?: string; usage?: Record<string, number> };
     if (data.usage?.cache_read_input_tokens) bb("brain", "cache_hit", { tokens: data.usage.cache_read_input_tokens });
-    return { ok: true, data: data.content ?? [] };
+    return { ok: true, data: data.content ?? [], ...(data.stop_reason === "max_tokens" ? { cut: true as const } : {}) };
   } catch (err) {
     if (err instanceof NoBrainError) return { ok: false, text: err.message };
     bb("brain", "network_error", { error: (err as Error).message });
@@ -337,7 +337,7 @@ async function callTool<T>(body: Record<string, unknown>, toolName: string, stil
     const r = await callClaude({ ...body, system: sys }, signal);
     if (!r.ok) return r;
     const out = toolInput<T>(r.data, toolName);
-    if (out) return { ok: true, data: unwrapJsonFields(out, schema) };
+    if (out) return { ok: true, data: unwrapJsonFields(out, schema), ...(r.cut ? { cut: true as const } : {}) };
   }
   return { ok: false, text: "I got my wires crossed. Try again?" };
 }
@@ -402,6 +402,7 @@ const FACTS_TOOL = {
 export async function extractFacts(chat: string, known: string[]): Promise<string[]> {
   const r = await callTool<{ facts: string[] }>(
     {
+      what: "chat",
       model: models.fast(),
       max_tokens: 400,
       system: `You pick out facts worth remembering about a college student from their chat with Milo, their study companion.
@@ -489,6 +490,7 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Ne
   const tool = partToolFor(mode);
   const r = await callTool<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }>(
     {
+      what: "homework",
       max_tokens: 800,
       system,
       tools: [tool],
@@ -823,6 +825,7 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say
 If there is nothing to help with, set found=false and use intro to say so playfully.`;
 
   const r = await callTool<TeachResult>({
+    what: "screen",
     max_tokens: 4000,
     system,
     tools: [TEACH_TOOL],
@@ -906,6 +909,7 @@ export async function locateProblem(
 ): Promise<ApiOk<ProblemFound> | ApiErr> {
   return callTool<ProblemFound>(
     {
+      what: "screen",
       model: models.fast(),
       max_tokens: 900,
       system: `You find homework problems on a student's screen. Ignore Milo (a small animated character), menus, docks and browser chrome.
@@ -989,6 +993,7 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say
 If there is nothing to help with, set found=false.`;
   const r = await stream<TeachResult>(
     {
+      what: "screen",
       max_tokens: 4000,
       ...(hints.snap ? { pace: "quick" } : {}),
       system,
@@ -1028,6 +1033,7 @@ If there is nothing to help with, set found=false.`;
 
 export async function checkAnswer(lesson: TeachResult, studentAnswer: string): Promise<ApiOk<CheckResult> | ApiErr> {
   return callTool<CheckResult>({
+    what: "homework",
     model: models.fast(), // grading against a known answer is quick work
     max_tokens: 1000,
     system: `${persona()}\nYou are checking a student's answer to your own lesson. Accept equivalent forms and reasonable rounding. What was heard may not be an answer at all (talk to someone in the room, a name, a filler): then set not_an_answer to true, correct to false, and leave feedback empty.`,
@@ -1048,6 +1054,7 @@ Student answered: ${studentAnswer}`,
 
 export async function makePractice(lesson: TeachResult): Promise<ApiOk<Practice> | ApiErr> {
   return callTool<Practice>({
+    what: "homework",
     max_tokens: 2000,
     system: `${persona()}\nWrite exactly 3 practice problems that use the same method, slightly varied, increasing difficulty.`,
     tools: [PRACTICE_TOOL],
@@ -1069,6 +1076,7 @@ export async function locateInCrop(
 ): Promise<ApiOk<{ found: boolean; x: number; y: number; width: number; height: number }> | ApiErr> {
   return callTool(
     {
+      what: "screen",
       max_tokens: 800,
       system:
         "You find exact pixel bounding boxes in screenshots. If the question sits inside a visible card, box, or bordered area, return that container's exact edges. Otherwise return a tight box around the question text and its answer blank.",
@@ -1180,6 +1188,7 @@ ${profileText()}
   const log = history.length ? history.map((h, i) => `${i + 1}. ${h}`).join("\n") : "(nothing yet)";
   const r = await callTool<{ steps: Action[] }>(
     {
+      what: "screen",
       max_tokens: 1500,
       system,
       tools: [ACT_TOOL],
@@ -1347,6 +1356,7 @@ function routeSystem(ctx: RouteCtx) {
 
 export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route> {
   const body = {
+    what: "router",
     max_tokens: 500,
     system: routeSystem(ctx),
     tools: [ROUTE_TOOL],
@@ -1484,6 +1494,7 @@ export async function sweepPlan(
 ): Promise<ApiOk<{ questions: SweepItem[]; more_below: boolean; next_button?: { x: number; y: number }; scroll_area?: { x: number; y: number; width: number; height: number } }> | ApiErr> {
   return callTool(
     {
+      what: "homework",
       max_tokens: 6000,
       system: `${persona()}
 You are completing a student's worksheet that is open on their screen. Find every visible question that still needs an answer, solve each one carefully, and say exactly where its answer goes. Coordinates are pixels in the screenshot. Be precise with input points: the center of the empty field, or the center of the correct option's radio button/checkbox.
@@ -1546,6 +1557,7 @@ const WATCH_TOOL = {
 export async function watchCheck(jpegBase64: string, size: { width: number; height: number }): Promise<ApiOk<WatchResult> | ApiErr> {
   return callTool(
     {
+      what: "screen",
       max_tokens: 1200,
       system: `${persona()}
 You are quietly watching the student work. Look at their own in-progress work on screen (math steps, answers they typed, spreadsheet formulas, code, essay sentences).
@@ -1602,6 +1614,7 @@ const QUIZ_TOOL = {
 export async function makeQuiz(jpegBase64: string, size: { width: number; height: number }, count: number, focus: string): Promise<ApiOk<QuizData> | ApiErr> {
   return callTool(
     {
+      what: "study",
       max_tokens: 4000,
       system: `${persona()}
 Write a ${count}-question multiple-choice quiz based ONLY on the study material visible on the student's screen (lecture slides, notes, a PDF, a textbook or web page).
@@ -1666,6 +1679,7 @@ const BRIEF_TOOL = {
 export async function readBrief(jpegBase64: string, today: string, pageText = ""): Promise<ApiOk<Brief> | ApiErr> {
   return callTool(
     {
+      what: "classes",
       max_tokens: 1500,
       system: `${persona()}\nYou read a screenshot of the student's course portal (D2L Brightspace or similar). Today is ${today}.`,
       tools: [BRIEF_TOOL],
@@ -1760,6 +1774,7 @@ ${profileText()}
 - Finish with "done" and 8 words or fewer. If they asked a question, the done text IS the answer (short). If the request was to read, find or note information, the done text holds the facts found (up to 60 words).`;
   const log = history.length ? history.map((h, i) => `${i + 1}. ${h}`).join("\n") : "(nothing yet)";
   const body = {
+    what: "screen",
     max_tokens: 1500,
     system,
     tools: [WEB_TOOL],
@@ -1793,7 +1808,7 @@ The student asked a question about what's on their screen right now. Answer it f
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
   const pageBit = src.pageText ? `\n\nThe page (${src.title ?? ""} — ${src.url ?? ""}):\n${src.pageText.slice(0, 14000)}` : "";
   content.push({ type: "text", text: `Question: "${question}"\nToday is ${new Date().toDateString()}.${pageBit}` });
-  const r = await callClaude({ max_tokens: 400, system, messages: [{ role: "user", content }] });
+  const r = await callClaude({ what: "screen", max_tokens: 400, system, messages: [{ role: "user", content }] });
   if (!r.ok) return r;
   const text = r.data.filter((b) => b.type === "text").map((b) => b.text).join(" ").trim();
   return { ok: true as const, text: text || "I couldn't find that on your screen." };
@@ -1839,6 +1854,7 @@ const SUGGEST_TOOL = {
 export async function suggestActions(jpegBase64: string, size: { width: number; height: number }, said: string): Promise<ApiOk<Suggestion> | ApiErr> {
   const r = await callTool<Suggestion>(
     {
+      what: "screen",
       max_tokens: 500,
       system: `${persona()}
 The student pointed Milo at their screen with a vague ask ("${said.slice(0, 120)}"). Offer the 2 or 3 most useful things Milo can actually do with what's on screen, best first.
@@ -1932,6 +1948,7 @@ export async function preflightCheck(src: { jpeg?: string; size?: { width: numbe
   });
   const r = await callTool<Preflight>(
     {
+      what: "homework",
       max_tokens: 1500,
       system: `${persona()}
 You are Milo's pre-submit check. The student asked you to look over THEIR OWN work against the requirements. You never rewrite or finish the work.
@@ -2003,6 +2020,7 @@ export async function readAiPolicy(src: { text?: string; pdf?: string; jpeg?: st
   content.push({ type: "text", text: `${src.text ? `SYLLABUS:\n"""${src.text.slice(0, 60000)}"""\n\n` : ""}What is this class's rule on students using AI tools (ChatGPT etc.)? Quote it exactly. Look for sections like "AI", "Artificial Intelligence", "ChatGPT", "generative", "academic integrity", "technology use". If there's nothing specific about AI, the level is unclear.` });
   return callTool<{ level: string; quote: string }>(
     {
+      what: "classes",
       max_tokens: 400,
       system: "You read college syllabi and report the AI-use policy exactly as written. Never guess a rule that isn't in the text.",
       tools: [POLICY_TOOL],
@@ -2041,6 +2059,7 @@ const TARGET_TOOL = {
 export async function locateTarget(jpegBase64: string, size: { width: number; height: number }, said: string): Promise<ApiOk<{ regions: { label: string; box: { x: number; y: number; width: number; height: number } }[]; pick: number }> | ApiErr> {
   return callTool(
     {
+      what: "screen",
       model: models.fast(),
       max_tokens: 600,
       system: `You find which part of a student's screen they mean. They said: "${said.slice(0, 200)}".
@@ -2077,6 +2096,7 @@ const OPTION_TOOL = {
 export async function findOption(jpegBase64: string, size: { width: number; height: number }, text: string): Promise<{ x: number; y: number } | null> {
   const r = await callTool<{ found: boolean; x?: number; y?: number }>(
     {
+      what: "screen",
       model: models.fast(),
       max_tokens: 200,
       system: "Is a dropdown LIST open on the student's screen (a menu of options showing, not just a closed box)? If yes, give the pixel center of the option matching what they want. found=false if no list is open, or if the closed box already shows that option.",
@@ -2122,6 +2142,7 @@ const HEADINGS_TOOL = {
 export async function scanHeadings(jpegBase64: string, size: { width: number; height: number }): Promise<{ text: string; y: number; x?: number; width?: number; height?: number }[]> {
   const r = await callTool<{ headings: { text: string; y: number; x?: number; width?: number; height?: number }[] }>(
     {
+      what: "study",
       model: models.fast(),
       max_tokens: 800,
       system: "You read the structure of a document on a student's screen. Report only the main section headings of the document itself, with exact text and pixel positions.",
@@ -2164,6 +2185,7 @@ const SECTION_TOOL = {
 export async function teachSectionAI(shots: { b64: string; size: { width: number; height: number } }[], section: string, request: string, next: string | null) {
   const r = await callTool<{ topic: string; intro: string; steps: { say: string; write: string }[]; summary: string; notes: string }>(
     {
+      what: "study",
       max_tokens: 5000,
       system: `${persona()}
 You are teaching the student ONE section of the document open on their screen: "${section}". The screenshots show that section from its heading down (in order; later ones are further down the page). Other sections may peek in at the edges: ignore everything above the "${section}" heading and everything from the next section's heading on${next ? ` ("${next}")` : ""}.

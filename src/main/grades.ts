@@ -76,6 +76,7 @@ const SHEET_TOOL = {
 export async function readGrades(pageText: string, course: string, exam: string) {
   const r = await callTool<GradeSheet & { found: boolean }>(
     {
+      what: "classes",
       max_tokens: 2000,
       system: `${persona()}\nRead the student's grades page exactly. Copy numbers as shown; never guess a number that isn't on the page (use null). The student is asking about their ${exam || "final"}.`,
       tools: [SHEET_TOOL],

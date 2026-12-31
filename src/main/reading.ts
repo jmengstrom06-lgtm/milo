@@ -10,6 +10,7 @@ import { log as bb } from "./blackbox";
 import { models } from "./gateway";
 import { addNote } from "./kitipc";
 import { saveItem } from "./library";
+import { readOnce } from "./readOnce";
 import { classFor } from "./classes";
 
 export type ReadingNotes = {
@@ -53,7 +54,7 @@ export async function pdfParts(bytes: Uint8Array, per = PART_PAGES): Promise<{ b
   if (n <= per) return [{ b64: Buffer.from(bytes).toString("base64"), pages: `1-${n}` }];
   const out: { b64: string; pages: string }[] = [];
   for (let i = 0; i < n; i += per) {
-    const part = await PDFDocument.create();
+    const part = await PDFDocument.create({ updateMetadata: false }); // (no time of day in it: the same pages are the same bytes, readOnce.ts)
     const idx = Array.from({ length: Math.min(per, n - i) }, (_, k) => i + k);
     for (const p of await part.copyPages(src, idx)) part.addPage(p);
     out.push({ b64: Buffer.from(await part.save()).toString("base64"), pages: `${i + 1}-${i + idx.length}` });
@@ -71,17 +72,21 @@ async function notesFrom(input: Input, opts: { course: string; ask: string; part
     input.kind === "pdf"
       ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: input.b64 } }, { type: "text", text: `Make study material from this reading${opts.part ? ` (pages ${opts.part})` : ""}.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }]
       : [{ type: "text", text: `Reading:\n\n${input.text.slice(0, 400000)}\n\nMake study material from it.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }];
-  const r = await callTool<ReadingNotes>(
-    {
-      model: models.smart(),
-      max_tokens: 12000,
-      system: `${persona()}\nYou turn a course reading into excellent study material for a college student. Be accurate: only what the reading says. Keep numbers, formulas, names and dates exact.${opts.course ? ` The class is ${opts.course}.` : ""}`,
-      tools: [READ_TOOL],
-      tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: content as never }],
-    },
-    READ_TOOL.name
-  );
+  const body = {
+    what: "study",
+    model: models.smart(),
+    effort: "medium",
+    max_tokens: 12000,
+    system: `${persona()}\nYou turn a course reading into excellent study material for a college student. Be accurate: only what the reading says. Keep numbers, formulas, names and dates exact.${opts.course ? ` The class is ${opts.course}.` : ""}`,
+    tools: [READ_TOOL],
+    tool_choice: { type: "auto" },
+    messages: [{ role: "user", content: content as never }],
+  };
+  // the same pages, asked the same way: the notes he made of them the first time
+  const r = await readOnce(body, async () => {
+    const x = await callTool<ReadingNotes>(body, READ_TOOL.name);
+    return { v: x, good: x.ok && !x.cut && READ_TOOL.input_schema.required.every((k) => (x.data as Record<string, { length?: number } | undefined>)[k]?.length) };
+  });
   if (!r.ok) return { error: r.text };
   const d = r.data;
   return {

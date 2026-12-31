@@ -126,6 +126,7 @@ type Raw = Partial<Record<keyof Sorted, unknown>>;
 async function askSorter(a: OpenedAssignment, model: string): Promise<Raw | null> {
   const r = await callTool<Record<string, unknown>>(
     {
+      what: "homework",
       model,
       max_tokens: 500,
       system: "You sort a college assignment by the kind of work it needs. Read what it asks for, not just its title.",
@@ -282,6 +283,7 @@ async function madeUpAboutStudent(questions: string, body: string): Promise<stri
   const one = async (piece: string): Promise<string[] | null> => {
     const r = await callTool<{ sentences?: unknown }>(
       {
+        what: "homework",
         model: models.fast(),
         max_tokens: 1500,
         system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
@@ -304,6 +306,7 @@ NEVER invent anything about the student: their life, experiences, family, job, s
 export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string; spots: number } | { ok: false; text: string }> {
   const text = a.text.slice(0, 12000);
   const r = await callClaude({
+    what: "homework",
     model: models.smart(),
     max_tokens: 12000,
     system: `${persona()}\n${SOLVE_RULES}`,
