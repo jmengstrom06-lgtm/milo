@@ -70,6 +70,11 @@ Always status 200 when the server could decide:
 **The door for jobs doesn't work** (404 from an older server, 500, no connection): do the job as before, without the header. The month's limit
 holds all the same. Small things need no job.
 
+## A day outside big jobs
+Calls without a job may cost a third of the plan's month in one day: Go $1, Pro $3, Max $5.67 (`loose_day_micros` in `spend_limits`, 0 or empty = off; guests and dev: off).
+Reached: `429 { error: "limit", why: "day_money", text }`. Show `text`, and don't ask again today: big jobs and quick questions still work. A chat that may
+go to the everyday lane is answered there, as always. What jobs cost isn't counted in it, so **send `x-milo-job` on every call of a big job.**
+
 ## `POST usage`
 As before, and `left: { homework: 12, paper: 3, ... }`: about how many of each kind, of the usual size, could still be done one after the other, beside
 what runs now (so it is lower while a job runs, and goes up again after it). Never dollars.
@@ -102,6 +107,6 @@ An older server has no `left`: show the percent only.
 - **Deleted and made again** with the same email: used, everyday and cover go on where they were. Jobs that were open are gone. From the moment that is
   written down the account starts no new call, for 2 minutes at most.
 - **Calls a day** outside the everyday lane: Go 800, Pro 1,500, Max 2,500. A project day of $1.50 is 300 to 1,500 calls. Calls in a job are
-  counted, never stopped by it. A loop outside a job is stopped by this, or by the month.
+  counted, never stopped by it. A loop outside a job is stopped by this, or by the third of the month a day above.
 - **For Jake,** in the Table Editor: `spend_by_student` (billed, used, given back), `spend_by_job` (what we thought a job costs, and what it did),
   `spend_by_fund`, `spend_by_month`.

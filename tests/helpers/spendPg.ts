@@ -11,7 +11,7 @@ export const EVERYDAY = path.join(__dirname, "../../supabase/migrations/20270102
 /** The three plans, jobs, and what a failed one gives back. */
 export const JOBS_SQL = path.join(__dirname, "../../supabase/migrations/20270103000000_plans_jobs.sql");
 /** The rules of today with the numbers of the everyday lane's own time, so its tests (and those before it) hold for today's rules too. */
-const OLD_NUMBERS = `update public.spend_limits set monthly_micros = 6000000, every_micros = 2500000, every_day_micros = 300000 where plan in ('beta', 'pro');
+const OLD_NUMBERS = `update public.spend_limits set monthly_micros = 6000000, every_micros = 2500000, every_day_micros = 300000, loose_day_micros = 0 where plan in ('beta', 'pro');
 update public.plan_limits set daily_limit = 400 where plan = 'beta' and kind = 'claude'; update public.plan_limits set daily_limit = 40000 where plan = 'beta' and kind = 'tts_chars';`;
 /** false: as it was before the everyday lane. true: with it. jobs: as it is now. */
 export type Rules = boolean | "jobs" | "jobs, old numbers";

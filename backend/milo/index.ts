@@ -7,7 +7,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { BEAT_MS, cleanBody, CLOSING_TEXT, costMicros, everyday, EVERYDAY_HEADER, fitsOf, forSmall, GIVEN_TEXT, HOWS, JOB_HEADER, JOB_LIMIT_TEXT, jobOf, JOBS, jobText, LECTURE_CALL, lectureText, leftOf, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, roomOf, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, WHAT_HEADER, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, type Why, emailMark } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, CLOSING_TEXT, costMicros, everyday, EVERYDAY_HEADER, fitsOf, forSmall, GIVEN_TEXT, HOWS, JOB_HEADER, JOB_LIMIT_TEXT, jobOf, JOBS, jobText, LECTURE_CALL, lectureText, leftOf, looseText, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, roomOf, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, WHAT_HEADER, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, type Why, emailMark } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -104,6 +104,7 @@ async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Respons
     if (d?.state === "job_limit") return { no: withMonth(json(429, { error: "job_limit", text: JOB_LIMIT_TEXT }), month) };
     if (d?.state === "busy" && d.why === "job") return { no: busy(month, 10) }; // (a job keeps that room, perhaps for long: nobody waits for it here)
     if (d?.state === "lecture_limit") return { no: withMonth(json(429, { error: "lecture_limit", text: lectureText(month), resets: month.resets }), month) };
+    if (d?.state === "day_limit" && d.why === "loose") return { no: withMonth(json(429, { error: "limit", why: "day_money", text: looseText(month) }), month) };
     if (d?.state === "day_limit") return { no: withMonth(json(429, { error: a.feature === "lecture" ? "lecture_limit" : "limit", text: LIMIT_TEXT }), month) };
     if (Date.now() - from > 9000 || req.signal.aborted) return { no: busy(month) }; // (the app waits and asks again)
     await wait(1500);

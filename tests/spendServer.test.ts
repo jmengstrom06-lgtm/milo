@@ -7,6 +7,7 @@ import * as reportCore from "../backend/milo/reportCore";
 import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
 import * as spendCore from "../backend/milo/spendCore";
+import { outOfAI } from "../src/main/limitWords";
 import * as accountCore from "../backend/milo-account/accountCore";
 import { pgBin } from "./helpers/roomsPg";
 import { id, startSpend, wav } from "./helpers/spendPg";
@@ -517,7 +518,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   });
 
   describe("big jobs, with today's numbers", () => {
-    beforeAll(() => pg.sql("update public.spend_limits set monthly_micros = 9000000, every_micros = 1000000, every_day_micros = 200000 where plan = 'pro'"));
+    beforeAll(() => pg.sql("update public.spend_limits set monthly_micros = 9000000, every_micros = 1000000, every_day_micros = 200000, loose_day_micros = 3000000 where plan = 'pro'"));
     beforeEach(() => pg.sql("update public.profiles set plan = 'pro'"));
     const J = "11111111-2222-4333-8444-55555555555", job = async (b: object, who = "a") => { const r = await post(b, { route: "job", who }); return { status: r.status, ...(await r.json()) }; };
     const open = (n: number, o: object = {}, who = "a") => job({ op: "open", id: `${J}${n}`, kind: "homework", size: 20, ...o }, who), end = (n: number, how = "failed", who = "a") => job({ op: "end", id: `${J}${n}`, how }, who);
@@ -603,6 +604,21 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect(new Set(sent.map((s) => s.body.model))).toEqual(new Set(["claude-sonnet-5-5"]));
       expect(await pg.sql("select count(*) from public.spend_calls where bucket = 'every'")).toBe("0");
     }, 60_000);
+    it("a loop outside a job stops at a third of the month, in clear words of its own; a big job and a question still go", async () => {
+      ai = answer({ input_tokens: 10_000, output_tokens: 8000 }); // 10 cents
+      let n = 0, last!: Response;
+      for (; n < 60; n++) if ((last = await post(ask({ max_tokens: 9000 }), { what: "homework" })).status !== 200) break; else await Promise.all(after);
+      expect(n).toBe(30);
+      expect((await settled())[0].spent).toBe(3_000_000);
+      const said = await last.json();
+      expect([last.status, last.headers.get("retry-after"), said]).toEqual([429, null, { error: "limit", why: "day_money", text: expect.stringMatching(/today's limit outside big jobs.*still work, and so do quick questions\. The rest starts again (today|tomorrow) at [67] PM Texas time\.$/) }]);
+      expect(outOfAI(said.text)).toBe(true);
+      expect((await open(1)).ok).toBe(true);
+      expect((await post(ask({ max_tokens: 9000 }), { job: `${J}1` })).status).toBe(200);
+      ai = stream([START, WORDS, END]);
+      expect((await post(chat())).headers.get("x-milo-everyday")).toBe("on");
+      expect(sent.at(-1)!.body.model).toBe("claude-haiku-5-5");
+    });
     it("a runaway job is stopped by the server, says so, and costs the student nothing", async () => {
       await open(1);
       ai = answer({ input_tokens: 10_000, output_tokens: 8000 }); // 10 cents
