@@ -1,6 +1,6 @@
 appId: com.aevos.app
 ---
-- runScript: { file: pretend.js, env: { DO: "school", REST: '{"items":[{"key":"statistics|problem set 4","title":"Problem Set 4","course":"Statistics","due":"2027-01-20T05:59:00.000Z","kind":"assignment"}]}' } }
+- runScript: { file: pretend.js, env: { DO: "school", REST: '{"items":[{"title":"Problem Set 4","course":"Statistics","due_iso":"IN2DAYS","kind":"assignment"}]}' } }
 - launchApp: { stopApp: true }
 - extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
 - tapOn: { id: "tab-classes" }

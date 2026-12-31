@@ -4,6 +4,10 @@ appId: com.aevos.app
 - launchApp: { clearState: true, clearKeychain: true }
 - extendedWaitUntil: { visible: { id: "been" }, timeout: 40000 }
 - tapOn: { id: "been" }
+- extendedWaitUntil: { visible: { id: "safe-go" }, timeout: 8000 }
+- tapOn: { id: "safe-go" }
+- extendedWaitUntil: { visible: { id: "ai-yes" }, timeout: 8000 }
+- tapOn: { id: "ai-yes" }
 - extendedWaitUntil: { visible: { id: "email" }, timeout: 10000 }
 - tapOn: { id: "email" }
 - inputText: "review@aevos.app"
