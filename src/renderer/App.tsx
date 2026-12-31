@@ -171,6 +171,7 @@ const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
 /** His line while he waits on the answer to his check question, when a line with no name asks for something that
  *  would go on the "Got it" card (W2 round 12): nothing is made, added or sent; the student is told how. */
 const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” or press the mic.";
+const CANT_SAVE = "I can't save the recording. Your disk may be full.";
 /** His line when the grader says a spoken line while he waits was not an answer (W2 round 17: never silence). The
  *  wait stays on. (A typed one gets afterCheck's NOT_HEARD_ANSWER.) */
 const WAIT_NOT_ANSWER = "That didn't sound like an answer. What did you get?";
@@ -3167,7 +3168,11 @@ export default function App() {
     }
     const rec = new LectureRecorder(
       m.id,
-      (id, n, wav) => void window.milo.lecture.chunk(id, n, wav),
+      // not kept (a full disk): said once on the class pill, and taken back if a later piece is saved
+      (id, n, wav) => {
+        const said = (kept: boolean) => recRef.current && setLectureWarn((w) => (kept ? (w === CANT_SAVE ? null : w) : CANT_SAVE));
+        void window.milo.lecture.chunk(id, n, wav).then(said, () => said(false));
+      },
       (rms) => setLectureLevel(rms)
     );
     try {
@@ -3488,7 +3493,7 @@ export default function App() {
       if (rec?.tooQuiet()) {
         setLectureWarn("I can barely hear. Move closer or use AirPods.");
         bb("lecture_quiet", {});
-      } else setLectureWarn(null);
+      } else setLectureWarn((w) => (w === CANT_SAVE ? w : null));
     }, 60e3);
     return () => {
       window.clearInterval(t);

@@ -162,15 +162,64 @@ describe("LECTURE_LOCAL", () => {
     expect(routes()).toEqual(["lecture-stt"]);
   });
 
-  it("a noisy piece with no words after its tries is empty, not a class that never ends", async () => {
+  /** A two-piece class whose second piece is loud and this Mac hears no words in it. */
+  const noisy = async () => {
     h.run = vi.fn(async (f: string) => (f.endsWith("chunk-001.wav") ? "" : WORDS));
-    h.backend = server(404, {});
     const { id } = await start();
     lecture.addChunk(id, 0, wav());
     lecture.addChunk(id, 1, wav());
     await settle();
+    return id;
+  };
+  it.each([
+    ["offline", async () => null],
+    ["a broken server", server(502, {})],
+    ["busy", server(429, { error: "busy" })],
+    ["no room", server(429, { error: "lecture_limit" })],
+  ])("a noisy piece waits while the server can't take it (%s), and is heard when it can", async (_n, down) => {
+    h.backend = down;
+    const id = await noisy();
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: false, later: true });
+    expect([fs.existsSync(file(id, "chunk-001.txt")), fs.existsSync(file(id, "chunk-001.wav")), h.notes.length]).toEqual([false, true, 0]);
+    h.backend = server(200, { ok: true, text: "osmosis was said here" });
+    await vi.advanceTimersByTimeAsync(3 * 3600_000);
+    expect(meta(id).done).toBe(true);
+    expect(h.notes[0].body).toContain("osmosis was said here");
+    expect(h.notes[0].body).not.toContain("couldn't be heard");
+  });
+
+  it("the server heard it and there was nothing: an empty piece, nothing to tell", async () => {
+    h.backend = server(200, { ok: true, text: "" });
+    const id = await noisy();
     expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: true });
-    expect(fs.readFileSync(file(id, "chunk-001.txt"), "utf8")).toBe("");
+    expect(h.notes[0].body).not.toContain("couldn't be heard");
+  });
+
+  it.each([["days with no way to hear it", async () => null, 5 * 24 * 3600_000], ["a server without the route", server(404, {}), 0]])("given up on after %s: said in the note, its sound kept", async (_n, down, later) => {
+    h.backend = down;
+    const id = await noisy();
+    if (later) {
+      await done(lecture.finishLecture(id));
+      vi.setSystemTime(Date.now() + later);
+    }
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: true });
+    expect(h.notes[0].body).toMatch(/About 2 minutes around \d{1,2}:\d\d couldn't be heard\./);
+    expect([fs.existsSync(file(id, "chunk-000.wav")), fs.existsSync(file(id, "chunk-001.wav"))]).toEqual([false, true]);
+  });
+
+  it("a piece that couldn't be saved is a told gap, not a class that never ends", async () => {
+    const real = fs.writeFileSync;
+    const full = vi.spyOn(fs, "writeFileSync").mockImplementation(((f: any, d: any, o: any) => {
+      if (String(f).endsWith("chunk-001.wav")) throw new Error("ENOSPC");
+      return real(f, d, o);
+    }) as typeof fs.writeFileSync);
+    const { id } = await start();
+    expect([0, 1, 2].map((n) => lecture.addChunk(id, n, wav()))).toEqual([true, false, true]);
+    await settle();
+    full.mockRestore();
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: true });
+    expect(h.notes[0].body).toMatch(/About 2 minutes around .* couldn't be heard\./);
+    expect(meta(id).done).toBe(true);
   });
 
   it("at launch, leftovers wait while Milo is paused", async () => {
@@ -237,6 +286,20 @@ describe("the checks on the small model's notes", () => {
   it("only the start of the class", () => expect(notesMiss({ ...good, sections: [{ heading: "One", points: topics.slice(0, 4) }] }, talk)).toContain("coverage"));
   it("the quiz was not flagged", () => expect(notesMiss({ ...good, exam_alerts: [] }, talk)).toEqual(["alerts"]));
   it("a number nobody said", () => expect(notesMiss({ ...good, summary: "There are 42 parts." }, talk)).toEqual(["numbers"]));
+  const also = (more: string, change: Partial<typeof good> = {}) => notesMiss({ ...good, ...change }, `${talk} ${more}`);
+  it.each([
+    "Osmosis gradients will be on the final.",
+    "Meiosis crossover. You need to know this.",
+    "Know this cold: meiosis crossover.",
+    "Meiosis crossover will be tested.",
+  ])("flagged: %s", (s) => expect(also(s)).toContain("alerts"));
+  it("an alert for it passes", () => expect(also("Meiosis crossover. You need to know this.", { exam_alerts: [...good.exam_alerts, "Know meiosis crossover"] })).toEqual([]));
+  it('"we test whether" is no test', () => expect(also("We test whether meiosis crossover happens.")).toEqual([]));
+  it("decades and dozens", () => expect(also("It was big in the nineteen nineties, with two dozen labs.", { summary: "Big in the 1990s, 24 labs." })).toEqual([]));
+  it("a small number the class counted otherwise", () => {
+    expect(also("The heart has four chambers.", { summary: "It has 3 chambers." })).toEqual(["numbers"]);
+    expect(also("The heart has four chambers.", { summary: "It has 4 chambers, in 3 steps." })).toEqual([]);
+  });
 });
 
 describe("talking to him when the month is used up", () => {
