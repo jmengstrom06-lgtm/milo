@@ -242,13 +242,15 @@ export async function anthropic(said: Body, signal?: AbortSignal): Promise<Respo
 }
 
 /** The token counts of a streamed answer (SSE), or null if the stream had none. Never throws. */
-export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ model: string; usage: Record<string, number> } | null> {
+export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ model: string; usage: Record<string, number> & { server_tool_use?: { web_search_requests: number } } } | null> {
   const usage: Record<string, number> = {};
+  let searches = 0; // (a count inside an object of its own; the last one is the whole answer's)
   let model = "";
   let seen = false;
   const take = (u: unknown) => {
     if (!u || typeof u !== "object") return;
     for (const [k, v] of Object.entries(u as Record<string, unknown>)) if (typeof v === "number") ((usage[k] = v), (seen = true));
+    searches = Math.max(searches, Number((u as { server_tool_use?: { web_search_requests?: unknown } | null }).server_tool_use?.web_search_requests) || 0);
   };
   try {
     const reader = body.getReader();
@@ -278,7 +280,7 @@ export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ m
   } catch {
     /* the caller stopped or the network dropped: count what we saw */
   }
-  return seen ? { model, usage } : null;
+  return seen ? { model, usage: (searches ? { ...usage, server_tool_use: { web_search_requests: searches } } : usage) as Record<string, number> & { server_tool_use?: { web_search_requests: number } } } : null;
 }
 
 const refusal = (error: string, text: string, more: object = {}) => new Response(JSON.stringify({ error, text, ...more }), { status: 429, headers: { "content-type": "application/json" } });

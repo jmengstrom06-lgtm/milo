@@ -108,6 +108,13 @@ A full run can finish over two days: when the label is added (or a run by hand),
 full check run by GitHub Actions on the exact head commit aren't run again. The gate still needs every needed
 suite green on that commit. Re-add the label the next day to run only what's missing.
 
+## 3c. What each job costs (`npm run eval:measure`, by hand)
+
+Actions, preflight-eval, bench `measure`, on the branch to be measured. About $9, hard stop $12 (counted as $12.50 by the guards),
+about an hour. The switches of round 2 (docs/cost-plan.md), on and off, are in it. The tables are on the run's page and at the end of
+its log. `MEASURE_DRY=1 npm run eval:measure` walks through it for $0 with a stand-in AI. Cost log lines count web searches ($0.01
+each) from Dec 31 on, so suites that search look dearer than before.
+
 ## 4. Harness models (the fake student and its judge; never Milo)
 
 - `HARNESS_MODEL` sets the fake student and the judge; `HARNESS_JUDGE_MODEL` the judge alone. Unset = exactly as

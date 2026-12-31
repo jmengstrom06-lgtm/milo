@@ -77,6 +77,35 @@ describe("wired into every AI call (usage.ts)", () => {
     // and this call was written to the log too (the end-of-job check sees it)
     expect(fs.readFileSync(log, "utf8").trim().split("\n").length).toBe(2);
   });
+  it("counts web searches ($0.01 each, beside the tokens) in the log and under the cap, whole answers and streamed ones", async () => {
+    const stops: string[] = [], realFetch = globalThis.fetch, key = process.env.ANTHROPIC_API_KEY;
+    _setStopForTests((m) => void stops.push(m));
+    const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cap-")), "cost.jsonl"), lines = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+    process.env.MILO_COST_LOG = log;
+    process.env.MILO_EVAL_MAX_USD = "0.09";
+    process.env.ANTHROPIC_API_KEY = "none";
+    const usage = { input_tokens: 1000, output_tokens: 100, server_tool_use: { web_search_requests: 4 } }; // $0.003 + $0.04
+    globalThis.fetch = (async (_u: unknown, o: { body: string }) => (JSON.parse(o.body).stream
+      ? new Response([{ type: "message_start", message: { model: "claude-sonnet-5-5", usage: { input_tokens: 1000, output_tokens: 1 } } }, { type: "message_delta", delta: {}, usage: { output_tokens: 100, server_tool_use: { web_search_requests: 4 } } }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""))
+      : new Response(JSON.stringify({ content: [], usage })))) as unknown as typeof fetch;
+    try {
+      const ask = { max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
+      await (await anthropic(ask)).text();
+      await (await anthropic({ ...ask, stream: true })).text();
+      await expect.poll(() => lines().length).toBe(2);
+      for (const l of lines()) expect(l).toMatchObject({ usd: 0.043, searches: 4 });
+      expect(stops).toEqual([]); // $0.086
+      record("claude-sonnet-5-5", { server_tool_use: { web_search_requests: 1 } }, false);
+      expect(stops).toHaveLength(1); // $0.096
+      record("claude-sonnet-5-5", { input_tokens: 10 }, false);
+      expect(lines().at(-1)).not.toHaveProperty("searches");
+      expect(costOf("claude-sonnet-5-5", usage)).toBeCloseTo(0.003, 6); // a student's daily budget is as before
+    } finally {
+      globalThis.fetch = realFetch;
+      if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = key;
+    }
+  });
   it("the gateway never sends a call once the run is over its cap", async () => {
     _setStopForTests(() => {});
     process.env.MILO_EVAL_MAX_USD = "0.01";

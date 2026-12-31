@@ -28,9 +28,14 @@ const PRICES: Record<string, { in: number; out: number; read: number; write: num
 };
 const priceOf = (model: string) => PRICES[/haiku/i.test(model) ? "haiku" : /opus/i.test(model) ? "opus" : "sonnet"];
 
-export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; /** what the search itself did: billed for each one, beside the tokens */ server_tool_use?: { web_search_requests?: number } | null };
 
-/** Dollars for one call. */
+/** Web searches in one call, and what they cost: $10 per 1,000, the same as on the server (backend/milo/spendCore.ts). (pure) */
+export const searchesOf = (u: Usage): number => Math.max(0, Number(u.server_tool_use?.web_search_requests) || 0);
+const SEARCH_USD = 0.01;
+
+/** Dollars for one call's tokens. (Its web searches are only in the test runs' log and cap, below: in a student's daily budget they
+ *  would change when the guardrails kick in, which is Jake's call.) */
 export function costOf(model: string, u: Usage): number {
   const p = priceOf(model);
   const inTok = u.input_tokens ?? 0;
@@ -86,7 +91,8 @@ function add(t: Tally, model: string, u: Usage, cost: number, image: boolean) {
 export function costLog(model: string, u: Usage, file = process.env.MILO_COST_LOG, stream = false, what = "other") {
   if (!file) return;
   try {
-    const line = { model, what, usd: Math.round(costOf(model, u) * 1e6) / 1e6, in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, ...(stream ? { stream: true } : {}) };
+    const n = searchesOf(u);
+    const line = { model, what, usd: Math.round((costOf(model, u) + n * SEARCH_USD) * 1e6) / 1e6, in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, ...(n ? { searches: n } : {}), ...(stream ? { stream: true } : {}) };
     fs.appendFileSync(file, JSON.stringify(line) + "\n");
   } catch {
     // never let measuring break a call
@@ -98,7 +104,7 @@ export function record(model: string, u: Usage | undefined, image: boolean, stre
   if (!u) return;
   costLog(model, u, process.env.MILO_COST_LOG, stream, what);
   // test runs with MILO_EVAL_MAX_USD: the run fails once it is over its dollar cap (evalSpendCap.ts)
-  countCall(costOf(model, u));
+  countCall(costOf(model, u) + searchesOf(u) * SEARCH_USD);
   // Streamed answers are only measured for the test cost log for now: counting them toward a student's daily
   // budget would change when the guardrails kick in, which is Jake's call (docs/engineering/AI_TEST_COSTS.md).
   if (stream) return;
