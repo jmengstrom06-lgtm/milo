@@ -1,0 +1,65 @@
+# Cheap to run, nothing lost
+
+How Milo is kept cheap. The idea is the one every large AI product uses: the right size of model for each job, never pay twice for
+the same thing, do on the student's own Mac what it can do, and let the server hold the money. All dollar numbers are estimates until
+the paid test day.
+
+## The bar
+1. No ability gets worse. A saving that makes an answer worse is switched off (`src/main/costPlan.ts`, one switch for each).
+2. A medium student: from about $6 to under $4.50 a month. The heaviest: under about $9, held by the server.
+3. At 100% of the month Milo still answers everyday questions.
+4. What each feature costs can be read (`what` on every call, view `spend_by_month`).
+
+## Parts
+
+### 1. Server (`backend/milo`, a new migration)
+- **Everyday lane.** Small questions run on the small model outside the $6, from an allowance of their own: $2.50 a month, $0.30 a
+  day, 400 a day, 3 at once, 20 a minute. The server decides from the request alone; nothing the app claims counts.
+  - Goes there first: small model, no picture or file anywhere, no web search, no 1 hour cache, `max_tokens` up to 1500, up to
+    40,000 tokens in.
+  - Falls back there when the month (or day) has no room: a chat for the big model with no picture or file, at most 6000
+    `max_tokens`, no forced tool, up to 40,000 in. It becomes a small model call: web search taken out, 1500 `max_tokens`, one line
+    added that he can't look things up right now. Big jobs stop, as before: never done badly in silence.
+  - Guests have none (accounts are free to make). `every_micros = 0` switches it off.
+  - Told in a header of its own, `x-milo-everyday: on | day | out | none`. `x-milo-month` stays as it is (older apps read it).
+  - A deleted account that comes back the same month keeps what it used.
+- **Label.** `what` in the body: kept with the call, taken out before the AI. Views `spend_by_month` and `spend_by_student`, for Jake
+  only.
+- **`POST lecture-stt`.** The way a lecture is heard when this Mac can't: a 16 kHz mono WAV in, `{ ok, text }` out. Counts in the
+  student's month (feature `lecture`, 80 micro-dollars a second) and at most 300 minutes a month. No room: 429
+  `{ error: "lecture_limit" | "month_limit", text }`.
+- **`deepgram-token`:** none when the month is used up. 60 a day.
+
+### 2. Everyday chat, Mac and phone (`brain.ts` chat, `toolStream.ts`, `mobile/src/core/milo.ts`, `chatFiles.ts`)
+- **ROUTE.** Math, code, files, homework, writing to hand in, look-ups, "that's wrong", and "why?" after a big model's answer: always the
+  big model. How to use Aevos, what's due, small talk, short and simple asks: the small one. (Today "what's 15% of 240" gets the small
+  one and "how do I use Write Like Me" the big one.)
+- **HANDOFF.** Ideas and definitions in between: the small model starts, with one tool, `ask_the_strong_model`, to call before it
+  writes a word if it isn't sure. Nothing is ever shown and then taken back.
+- **EFFORT.** Small: low, medium for ideas. Big, in chat: medium. Room for the thinking in `max_tokens`.
+- **CACHE.** What changes on every call (the time, this week's due list, notes from other chats) goes with the newest message, so
+  the history before it is read from the cache. A file goes first, in a block of its own.
+
+### 3. Big jobs
+- **REUSE.** The same syllabus or notes file, not changed, is read once.
+- **SORT.** Picking which problems to do is sorting: the small model.
+- **EFFORT.** Making slides, documents, sheets, study sets: medium. Solving, grading, papers, photos: as they are.
+- **WATCH.** Watch Me Work looks again only when the screen changed and stood still, at least 30 seconds apart.
+- `what` on every call.
+
+### 4. Lectures
+- **LECTURE_LOCAL.** The Mac hears the class. If it can't right now, the audio waits and he tries again after class and at the next
+  launch. Only a Mac that failed about three times for a piece uses `lecture-stt`. The audio is never deleted before the notes are saved.
+- **LECTURE_NOTES.** The small model writes the notes, code checks them against the transcript, and the big one does it again if they
+  are thin.
+- A restart in the middle of a class goes on with the next piece, never over the first ones.
+
+## Not done, on purpose
+- Anthropic's advisor tool: billed outside the counts our limit settles by, and it pauses the voice.
+- A second call that grades each chat answer: the words are on the screen already.
+- Half-price batches: a student is waiting for nearly everything.
+- Smaller pictures, a 1 hour cache, small model look-ups: a risk to quality or no gain. Look at them again with real numbers.
+- Listening (Flux) through our own server, to count its seconds: later. Until then only the passes are counted.
+
+## Before a student gets it
+The paid test day: the same real questions with each switch on and off. Worse means off.

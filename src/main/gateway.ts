@@ -4,6 +4,7 @@
 // Also turns on prompt caching and picks the right model tier.
 
 import { realReset } from "./limitWords";
+import { saves, whatOf } from "./costPlan";
 import { backend, noPassText, OFFLINE, userId } from "./account";
 import { log as bb } from "./blackbox";
 import { noteRefused, stillRefused } from "./monthLimit";
@@ -19,10 +20,13 @@ type Body = Record<string, unknown>;
 
 /** `pace: "quick"` on a request: the student is watching and waiting, so think briefly, not deeply. (The newest models think
  *  before they answer, on "high", unless told otherwise: seconds of silence before the first word.) Never sent as is: it
- *  becomes the setting of the model that really takes the call, and nothing at all for a model it isn't known to work with. (pure) */
+ *  becomes the setting of the model that really takes the call, and nothing at all for a model it isn't known to work with.
+ *  `effort: "low" | "medium"`: the same for work that doesn't need the deepest thinking (a switch, costPlan.ts). Keep one for
+ *  each kind of call: changing it between two calls throws the cached front away. (pure) */
 export function paced(body: Body): Body {
-  const { pace, ...rest } = body;
-  return pace === "quick" && /^claude-(?:sonnet|haiku)-5-5\b/.test(String(rest.model)) ? { ...rest, output_config: { ...(rest.output_config as object | undefined), effort: "low" } } : rest;
+  const { pace, effort, ...rest } = body;
+  const e = pace === "quick" ? "low" : (effort === "low" || effort === "medium") && saves("EFFORT") ? effort : null;
+  return e && /^claude-(?:sonnet|haiku)-5-5\b/.test(String(rest.model)) ? { ...rest, output_config: { ...(rest.output_config as object | undefined), effort: e } } : rest;
 }
 type Block = Record<string, unknown>;
 
@@ -170,7 +174,8 @@ async function busyFor(res: Response): Promise<number> {
 }
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
-export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
+export async function anthropic(said: Body, signal?: AbortSignal): Promise<Response> {
+  const { what: label, ...body } = said, what = whatOf(label);
   const asked = withCache(safeToolChoice({ model: models.smart(), ...body }));
   let full = paced(asked);
   let payload = JSON.stringify(full);
@@ -192,7 +197,7 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     limit = setTimeout(() => s.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
     limit.unref?.();
     try {
-      res = await send(payload, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+      res = await send(payload, what, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
     } catch (e) {
       clearTimeout(limit);
       throw e;
@@ -220,12 +225,12 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     res
       .clone()
       .json()
-      .then((d: { usage?: Record<string, number> }) => record(String(full.model), d?.usage, hasImage))
+      .then((d: { usage?: Record<string, number> }) => record(String(full.model), d?.usage, hasImage, false, what))
       .catch(() => {})
       .finally(() => clearTimeout(limit));
   if (res.ok && full.stream && res.body) {
     const [mine, theirs] = kept(res.body, stop, SILENCE_MS).tee();
-    void streamUsage(mine).then((u) => u && record(u.model || String(full.model), u.usage, hasImage, true));
+    void streamUsage(mine).then((u) => u && record(u.model || String(full.model), u.usage, hasImage, true, what));
     return new Response(theirs, { status: res.status, statusText: res.statusText, headers: res.headers });
   }
   return res;
@@ -271,9 +276,9 @@ export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ m
   return seen ? { model, usage } : null;
 }
 
-async function send(payload: string, signal?: AbortSignal): Promise<Response> {
+async function send(payload: string, what: string, signal?: AbortSignal): Promise<Response> {
   let trouble = "";
-  const viaBackend = await backend("claude", { body: payload, signal }).catch((e) => {
+  const viaBackend = await backend("claude", { body: `{"what":"${what}",${payload.slice(1)}`, signal }).catch((e) => {
     bb("gateway", "backend_network_error", { error: (e as Error).message });
     // stopped, out of time, or no connection: never "sign in" to someone who is
     const by = signal?.aborted ? (signal.reason as Error) : (e as Error);
