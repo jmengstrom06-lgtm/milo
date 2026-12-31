@@ -1871,7 +1871,7 @@ activity.onUndo("discussion_delete", async (d) => {
 ipcMain.handle("milo:read-this", async (_e, q: { path?: string; ask: string; portal?: string }) => {
   const progress = (t: string) => toOverlay("milo:writing-live", { stage: "reading", text: t });
   try {
-    if (q?.path) return await readThis({ file: String(q.path) }, String(q.ask ?? ""), progress);
+    if (q?.path) return await once("read", q, () => readThis({ file: String(q.path) }, String(q.ask ?? ""), progress));
     // what's open: a PDF in Chrome (D2L or anywhere), or a web page's text
     const tab = await activeTab("Google Chrome").catch(() => ({ url: "", title: "" }));
     const portal = String(q?.portal ?? "");
@@ -2204,6 +2204,13 @@ ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers
   const r = await paperJob(ask, o.a.course.name, studentName);
   return r.ok ? { ...r, text: `${r.text} When you're happy with it, download it (File, Download) and turn it in on the D2L page I opened.` } : r;
 });
+/** Pressed twice for the very same thing: made once, and both presses get it. (Two would be two big jobs.) */
+const going = new Map<string, Promise<unknown>>();
+function once<T>(what: string, q: unknown, run: () => Promise<T>): Promise<T> {
+  const key = `${what} ${JSON.stringify(q)}`, on = (going.get(key) as Promise<T> | undefined) ?? run().finally(() => going.delete(key));
+  going.set(key, on);
+  return on;
+}
 let solving = false;
 ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
   if (solving) return { ok: false, text: "I'm already on it. Give me a minute." };
@@ -2313,7 +2320,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   }
 });
 // "Help me study for my bio quiz": a practice quiz from the files that quiz covers (the real one is never touched)
-ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string; quiz?: string }) => {
+ipcMain.handle("milo:quiz-prep", (_e, q: { portal: string; course?: string; quiz?: string }) => once("quiz", q, async () => {
   const portal = String(q?.portal ?? "");
   if (!portal) return { ok: false, text: "Connect your school's D2L first." };
   try {
@@ -2342,7 +2349,7 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again." };
     return { ok: false, text: "I couldn't reach D2L just now. Try again in a second." };
   }
-});
+}));
 ipcMain.handle("milo:final-weight", (_e, course: string, weight: number) => setFinalWeight(String(course), Number(weight)));
 // Milo's own gradebook (for classes where D2L doesn't post grades)
 ipcMain.handle("milo:grade-score", (_e, q: { course: string; name: string; earned: number; possible?: number }) => addScore(String(q.course), String(q.name), Number(q.earned), Number(q.possible) || 100));
@@ -2437,11 +2444,11 @@ ipcMain.handle("milo:syllabus", async (_e, course: string) => {
   return readSyllabus(String(course ?? ""), { pageText: page?.text && page.text.length > 200 ? page.text : undefined, jpeg: cap.ok ? toJpeg(cap.shot.full, 1568).b64 : undefined });
 });
 // Exam-proof mode: a practice test like the real one, from what this class covered.
-ipcMain.handle("milo:exam", async (_e, q: { course: string; kind?: string; extra?: string }) => {
+ipcMain.handle("milo:exam", (_e, q: { course: string; kind?: string; extra?: string }) => once("exam", q, async () => {
   const r = await asJob("practice_exam", 10, () => makeExam(String(q?.course ?? ""), String(q?.kind ?? "exam"), String(q?.extra ?? "")).then(withQuestions), undefined, { pages: 0 });
   if (!r.ok) return { ok: false, text: r.text };
   return { ok: true, topic: r.data.topic, questions: r.data.questions };
-});
+}));
 /** "Connect my calendar": take the feed link the student just copied. */
 ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
   const raw = String(given || clipboard.readText() || "").trim();

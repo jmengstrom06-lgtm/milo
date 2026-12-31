@@ -503,7 +503,9 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       await app();
       set([]);
       expect(await call("kit:study", "supply and demand", "cards", 10)).toEqual({ ok: false, text: `It came back empty. Ask me again. ${spendCore.GIVEN_TEXT.all}` });
-      expect(await call("milo:exam", { course: "Bio" })).toEqual({ ok: false, text: `The practice test came back empty. Ask me again. ${spendCore.GIVEN_TEXT.all}` });
+      const [one, two] = await Promise.all([call("milo:exam", { course: "Bio" }), call("milo:exam", { course: "Bio" })]); // (pressed twice: one job)
+      expect(two).toEqual(one);
+      expect(one).toEqual({ ok: false, text: `The practice test came back empty. Ask me again. ${spendCore.GIVEN_TEXT.all}` });
       await quiet(2);
       expect((await jobs()).map((j) => [j.kind, j.status, j.back === j.cost])).toEqual([["study_set", "failed", true], ["practice_exam", "failed", true]]);
       expect(doors().filter((d) => d.op === "open").map((d) => d.pages)).toEqual([0, 0]); // (words only)
