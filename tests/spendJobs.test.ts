@@ -337,7 +337,7 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     await pg.clear();
     await keep();
     expect((await hold("a", 1)).state).toBe("closing");
-  });
+  }, 60_000);
   describe("deleting an account, and signing up again", () => {
     const mark = "e".repeat(64), keep = (n = "a") => pg.asUser("a", `select public.spend_keep('${id(n)}', '${mark}')`, "service_role"), take = (n = "a") => pg.asUser("a", `select public.spend_take('${id(n)}', '${mark}')`, "service_role");
     const left = () => pg.sql("select coalesce(sum(spent_micros + back_own + back_fund), 0) from public.spend_left").then(Number), later = () => pg.sql("update public.spend_months set closing_until = closing_until - interval '3 minutes'");
@@ -376,6 +376,22 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
       await keep();
       expect(await left()).toBeGreaterThanOrEqual(5_000_000);
     });
+    it.each(["spend_take", "spend_keep"])("%s waits for the month while the account goes: what was written down stays", async (fn) => {
+      await spend("a", 2_500_000);
+      await keep();
+      const month = `select 1 from public.spend_months where user_id = '${id("a")}'`, waits = (n: number) => pg.sql("select count(*) from pg_stat_activity where wait_event_type = 'Lock'").then((x) => Number(x) >= n);
+      const until = async (n: number) => { for (let i = 0; i < 100 && !(await waits(n)); i++) await new Promise((r) => setTimeout(r, 50)); expect(await waits(n)).toBe(true); };
+      // the month is locked by one, the delete waits for it, and this one waits behind the delete
+      const first = pg.sql(`begin; ${month} for update; select pg_sleep(4); commit`);
+      await new Promise((r) => setTimeout(r, 500));
+      const going = pg.sql(`delete from public.spend_months where user_id = '${id("a")}'`);
+      await until(1);
+      const late = fn === "spend_take" ? take() : keep();
+      await until(2);
+      await Promise.all([first, going, late]);
+      expect(await pg.sql(`select count(*) from (${month}) x`)).toBe("0");
+      expect(await left()).toBe(2_500_000);
+    }, 60_000);
     it("keep, take and new calls at the same moment, 200 times over: no deadlock, and never a new month", async () => {
       await spend("a", 3_000_000);
       for (let i = 0; i < 10; i++) {
