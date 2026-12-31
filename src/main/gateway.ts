@@ -4,7 +4,7 @@
 // Also turns on prompt caching and picks the right model tier.
 
 import { realReset } from "./limitWords";
-import { saves, whatOf } from "./costPlan";
+import { saves, thinksLess, whatOf, type What } from "./costPlan";
 import { backend, noPassText, OFFLINE, userId } from "./account";
 import { log as bb } from "./blackbox";
 import { noteRefused, stillRefused } from "./monthLimit";
@@ -22,10 +22,11 @@ type Body = Record<string, unknown>;
  *  before they answer, on "high", unless told otherwise: seconds of silence before the first word.) Never sent as is: it
  *  becomes the setting of the model that really takes the call, and nothing at all for a model it isn't known to work with.
  *  `effort: "low" | "medium"`: the same for work that doesn't need the deepest thinking (a switch, costPlan.ts). Keep one for
- *  each kind of call: changing it between two calls throws the cached front away. (pure) */
-export function paced(body: Body): Body {
+ *  each kind of call: changing it between two calls throws the cached front away.
+ *  Nothing said: the big model's own "high", unless this kind of work is switched to medium (THINK_..., costPlan.ts). (pure) */
+export function paced(body: Body, what: What = "other"): Body {
   const { pace, effort, ...rest } = body;
-  const e = pace === "quick" ? "low" : (effort === "low" || effort === "medium") && saves("EFFORT") ? effort : null;
+  const e = pace === "quick" ? "low" : (effort === "low" || effort === "medium") && saves("EFFORT") ? effort : effort === undefined && !rest.output_config && /^claude-sonnet-/.test(String(rest.model)) && thinksLess(what) ? "medium" : null;
   return e && /^claude-(?:sonnet|haiku)-5-5\b/.test(String(rest.model)) ? { ...rest, output_config: { ...(rest.output_config as object | undefined), effort: e } } : rest;
 }
 type Block = Record<string, unknown>;
@@ -177,7 +178,7 @@ async function busyFor(res: Response): Promise<number> {
 export async function anthropic(said: Body, signal?: AbortSignal): Promise<Response> {
   const { what: label, ...body } = said, what = whatOf(label);
   const asked = withCache(safeToolChoice({ model: models.smart(), ...body }));
-  let full = paced(asked);
+  let full = paced(asked, what);
   let payload = JSON.stringify(full);
   // Cost guardrails: over today's soft budget the small model takes anything without a picture;
   // over the hard budget, no new heavy work today.
@@ -185,7 +186,7 @@ export async function anthropic(said: Body, signal?: AbortSignal): Promise<Respo
   const g = guard(String(full.model), hasImage, full.tools ? "work" : "chat");
   if (g.refuse) return new Response(JSON.stringify({ error: "limit", text: g.refuse }), { status: 429, headers: { "content-type": "application/json" } });
   if (g.model !== full.model) {
-    full = paced({ ...asked, model: g.model });
+    full = paced({ ...asked, model: g.model }, what);
     payload = JSON.stringify(full);
   }
   // the server said this month has no room for it: it is never asked again and again

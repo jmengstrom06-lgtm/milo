@@ -10,6 +10,7 @@ import { log as bb } from "./blackbox";
 import { models } from "./gateway";
 import { addNote } from "./kitipc";
 import { saveItem } from "./library";
+import { pdfForAI } from "./pdfWords";
 import { readOnce } from "./readOnce";
 import { classFor } from "./classes";
 
@@ -70,7 +71,7 @@ export function textOf(file: string): Promise<string> {
 async function notesFrom(input: Input, opts: { course: string; ask: string; part?: string }): Promise<ReadingNotes | { error: string }> {
   const content =
     input.kind === "pdf"
-      ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: input.b64 } }, { type: "text", text: `Make study material from this reading${opts.part ? ` (pages ${opts.part})` : ""}.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }]
+      ? [...(await pdfForAI(input.b64)), { type: "text", text: `Make study material from this reading${opts.part ? ` (pages ${opts.part})` : ""}.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }]
       : [{ type: "text", text: `Reading:\n\n${input.text.slice(0, 400000)}\n\nMake study material from it.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }];
   const body = {
     what: "study",

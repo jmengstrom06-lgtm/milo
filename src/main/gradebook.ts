@@ -6,6 +6,7 @@
 import { app } from "electron";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { pdfForAI } from "./pdfWords";
 import { callTool, persona } from "./brain";
 import type { GradeSheet } from "./gradeMath";
 import { readSafe, writeSafe } from "./safeFile";
@@ -97,7 +98,7 @@ const WEIGHTS_TOOL = {
 /** Read the grading section of a syllabus (page text and/or a screenshot of it). */
 export async function readSyllabus(course: string, src: { pageText?: string; jpeg?: string; pdf?: string }): Promise<{ ok: boolean; text: string }> {
   const content: unknown[] = [];
-  if (src.pdf) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: src.pdf } });
+  if (src.pdf) content.push(...(await pdfForAI(src.pdf)));
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
   content.push({ type: "text", text: `Class: ${course || "(say which)"}\n${src.pageText ? `Syllabus text:\n${src.pageText.slice(0, 30000)}` : src.pdf ? "The syllabus is the attached PDF." : "The syllabus is on screen."}` });
   const r = await callTool<{ found: boolean; course?: string; categories: { name: string; weight: number }[]; scheme?: { letter: string; min: number }[] }>(

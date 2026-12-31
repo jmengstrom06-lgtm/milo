@@ -5,6 +5,7 @@
 
 import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
+import { searchWith } from "./findSmall";
 import { accessToken, SUPABASE_ANON, SUPABASE_URL } from "./account";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
@@ -287,14 +288,14 @@ const WEB_TOOL = {
 };
 /** Government, news and organization sources from a real web search, each page checked to exist. */
 export async function webSources(topic: string, n = 4): Promise<Found[]> {
-  const r = await callClaude({
+  const r = await searchWith({
     what: "paper",
     model: models.smart(),
     max_tokens: 2500,
     system: `Find strong sources for a college paper: government (.gov), reputable organizations, major news, university pages. Search the web (up to 4 searches), then call web_sources with up to ${n} you actually saw. Real URLs exactly as found, never invented.`,
     tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }, WEB_TOOL],
     messages: [{ role: "user", content: `Topic: ${topic}` }],
-  });
+  }, WEB_TOOL.name, Math.min(n, 3));
   if (!r.ok) return [];
   const use = r.data.find((b) => b.type === "tool_use" && b.name === WEB_TOOL.name) as { input?: { sources?: { title: string; author?: string; site?: string; date?: string; url: string; notes: string }[] } } | undefined;
   const list = (use?.input?.sources ?? []).filter((s) => /^https?:\/\//.test(s.url)).slice(0, n);

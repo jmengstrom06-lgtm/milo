@@ -3337,7 +3337,7 @@ ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
   const t = thumb(shot.full);
   if (!watchGate.look(t, force)) return { ok: true, changed: false };
   const small = force ? (await focusedJpeg(shot, 1568, "", false)).small : toJpeg(shot.full, 1568);
-  const r = await watchCheck(small.b64, small.size);
+  const r = await watchCheck(small.b64, small.size, force);
   if (!r.ok) return r;
   const k = small.k * shot.pxPerPt;
   const b = r.data.box;

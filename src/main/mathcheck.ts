@@ -10,6 +10,8 @@ import fs from "node:fs";
 import { Worker } from "node:worker_threads";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
+import { saves } from "./costPlan";
+import { models } from "./gateway";
 import { CHECK_MS, within } from "./verify";
 
 /**
@@ -1031,11 +1033,24 @@ type Step = { part?: string; say: string; write: string };
  *  opts.still: may the problem still be sent? Asked before a second try (callTool). */
 export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[]; still?: () => boolean } = {}): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
+  // First the small model, from the problem itself (the picture too, so a number that was read wrong is still caught). It is not
+  // shown the lesson or its answer, so it can't repeat a mistake that is in them. The same result is a match. Anything else says
+  // nothing: then the check is made as always.
+  if (saves("MATH_SMALL") && given.trim().length >= 40 && (jpeg || !/\b(?:figure|diagram|graph|chart|table|picture|shown|above|below)\b/i.test(given))) {
+    const v = await checkWith(problem, answer, jpeg, run, given, { ...opts, blind: true }).catch(() => null);
+    bb("mathcheck", "small", { status: v?.status ?? "failed" });
+    if (v?.status === "match") return v;
+    if (opts.still && !opts.still()) return { status: "unchecked", why: "stopped" };
+  }
+  return checkWith(problem, answer, jpeg, run, given, opts);
+}
+async function checkWith(problem: string, answer: string, jpeg: string | undefined, run: (code: string) => Promise<MathRun>, given: string, opts: { steps?: Step[]; still?: () => boolean; blind?: boolean }): Promise<MathVerdict> {
   const r = await within(
     callTool<{ code: string; checkable: boolean; parts?: unknown; units?: unknown; answer_part?: unknown }>(
       {
         what: "homework",
-        max_tokens: 900,
+        ...(opts.blind ? { model: models.fast() } : {}),
+        max_tokens: opts.blind ? 1500 : 900, // (the small one's thinking counts too)
         system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the result of EVERY part of the problem from the problem's own numbers, in part order (a, b, c...), and returns them as an array. Work it out from scratch; don't copy the proposed answer or the lesson. Return only each part's result (a part with two results, like an interval, gives both): no middle steps. Follow the problem's own rounding (for example "round up"). In parts, give the label of each number you return; in units, its unit; in answer_part, the part the proposed answer is for when it covers only one part.`,
         tools: [COMPUTE],
         tool_choice: { type: "auto" },
@@ -1044,7 +1059,7 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
             role: "user",
             content: [
               ...(jpeg ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } }] : []),
-              { type: "text", text: `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}${given.trim() ? `Problem as printed: ${given.slice(0, 3000)}\n\n` : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
+              { type: "text", text: opts.blind ? `${jpeg ? "The problem is on the screen. Below is which one it is, as somebody typed it: where a number differs, the picture is right.\n\n" : ""}Problem as printed: ${given.slice(0, 3000)}\n\nThere is no proposed answer yet: compute every part it asks for.` : `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}${given.trim() ? `Problem as printed: ${given.slice(0, 3000)}\n\n` : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
             ],
           },
         ],

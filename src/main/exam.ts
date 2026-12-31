@@ -2,6 +2,7 @@
 // covered (saved notes, study sets, what's due). Homework help turns into passing the exam.
 
 import { callTool, persona, type QuizData } from "./brain";
+import { pdfForAI } from "./pdfWords";
 import { loadClasses } from "./classes";
 import { listItems } from "./library";
 
@@ -51,7 +52,7 @@ export async function makeExam(course: string, kind: string, extra: string, coun
   const m = classMaterials(course);
   const mine = [from?.material, m.text].filter(Boolean).join("\n\n").slice(0, 60000);
   const material = mine || (from?.docs?.length ? "(the attached course files)" : "(No saved notes for this class yet: use what a typical course with this name covers at this point in the semester, and say so in the topic.)");
-  const docs = (from?.docs ?? []).slice(0, 2).map((d) => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: d } }));
+  const docs = (await Promise.all((from?.docs ?? []).slice(0, 2).map((d) => pdfForAI(d)))).flat();
   return callTool<QuizData>(
     {
       what: "study",
