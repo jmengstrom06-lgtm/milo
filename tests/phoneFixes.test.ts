@@ -293,7 +293,7 @@ describe("11, 13, 19, 20: one question", () => {
     expect([did, why]).toEqual([[], "This iPhone can't turn speech into words by itself. Use the microphone on the keyboard instead."]);
   });
   it("13: Do it does homework; a real-looking quiz is asked about once, and their word is taken, still as Do it", async () => {
-    const p = await maya(), sys = () => JSON.stringify(S.bodies.at(-1).system), file = [{ uri: "data:text/plain,Quiz%203", name: "a.txt" }];
+    const p = await maya(), sys = () => JSON.stringify([S.bodies.at(-1).system, S.bodies.at(-1).messages.at(-1)]), file = [{ uri: "data:text/plain,Quiz%203", name: "a.txt" }];
     S.ai = () => [{ type: "text", text: IS_IT_REAL }];
     const r = p.core.chats.send({ text: "", how: "do", files: file });
     await r.done;

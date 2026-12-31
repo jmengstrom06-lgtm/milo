@@ -1,10 +1,13 @@
 // Milo on the phone: one question, one answer, in one chat. He is the same as on the Mac (brain.ts: who he is, what he remembers,
 // the class rules; ownVoice.ts), he knows he is on an iPhone, and he does things with tools.ts. What came is kept, whatever happens:
 // a question is never lost, and "again" asks it once more.
-import { ON_PAGE, persona, chatTier, noteChat } from "../../../src/main/brain";
+import { ON_PAGE, persona, personaParts, chatTier, noteChat } from "../../../src/main/brain";
 import { CACHE_BREAK, models } from "../../../src/main/gateway";
-import { filesPrompt, type KeptFile } from "../../../src/main/chatFiles";
-import { asksForRest, CUT_OFF, FROM_ELSEWHERE, talkBefore, talkThatFits } from "../../../src/main/limitWords";
+import { fileBlocks, filesPrompt, type KeptFile } from "../../../src/main/chatFiles";
+import { ASK_STRONG, routed } from "../../../src/main/chatRoute";
+import { appNotes, chatMessages, marked, NOTES_RULE, talkInSteps, type Turn } from "../../../src/main/chatTurns";
+import { saves } from "../../../src/main/costPlan";
+import { asksForRest, CUT_OFF, FROM_ELSEWHERE, outOfAI, talkBefore, talkThatFits } from "../../../src/main/limitWords";
 import { classLine } from "../../../src/main/classes";
 import { asksToTake, THEIR_TEST } from "../../../src/main/theirTest";
 import { IS_IT_REAL, testReply, testWord, YOUR_WORD } from "../../../src/main/testWord";
@@ -18,7 +21,7 @@ import { account, consentAt, lookMonth } from "./account";
 import { box } from "./box";
 import { takeFile } from "./files";
 import { chatOf, chats, className, classes, dueAll, dueBook, editChats, keys, library, readLive, saveLive } from "./store";
-import { sourcesOf, streamTurn, type Block } from "./stream";
+import { PASSED_ON, sourcesOf, streamTurn, type Block } from "./stream";
 import { came, changed, chatFileStore, chatFileSync, inFront, noCable, use } from "./sync";
 import { askDates, putDates, runTool, TOOLS, type DateIn, type Did, type Made } from "./tools";
 import { deleteItem } from "../../../src/main/library";
@@ -48,20 +51,22 @@ const page = () => ON_PAGE.split(" If they want a file")[0];
 const WRITES = /\b(?:write|draft|rewrite|essay|paper|paragraph|email|letter|post|reflection|statement|reply)\b/i, LOOKS_UP = /\b(?:latest|news|current(?:ly)?|today'?s|this (?:week|month|year)|20[2-9]\d|look (?:it )?up|search|sources?|find|who (?:is|won)|price|cite|research)\b/i;
 const attr = (s: string) => s.replace(/["<>\n]/g, " ").slice(0, 200);
 
-/** What he is told about this moment and this chat (after the part that stays the same). */
-function now(c: Chat, said: string, how: How | undefined, word: "ok" | ""): string {
+/** What he is told about this moment and this chat (after the part that stays the same), and what goes for this answer only. */
+function now(c: Chat, said: string, how: How | undefined, word: "ok" | ""): { facts: string; rules: string } {
   const m = mac(), cls = classes.get().find((k) => k.id === c.classId) ?? null, d = dueAll(dueBook.get(), classes.get()), t = Date.now();
   const made = c.messages.flatMap((x) => (x.made && x.made.app !== "note" ? [x.made] : [])).slice(-12), next = d.items.filter((x) => !x.done && x.due && Date.parse(x.due) > t - 7 * 86400e3).slice(0, 25);
-  return [
+  const lines = (l: string[]) => l.filter(Boolean).join("\n");
+  return { facts: lines([
     `It is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} where they are.`,
     m.linked ? `Their Mac${m.name ? ` ("${attr(m.name)}")` : ""} is connected to this phone and is ${m.on ? "on" : "asleep or off right now: what they send waits until it is on"}.` : "No Mac is connected to this phone yet (on the Mac: Aevos, Settings, Your iPhone).",
     classes.get().length ? `Their classes: ${classes.get().map((k) => attr(k.name)).join(", ")}.${cls ? ` This chat is in ${attr(cls.name)}.${classLine(cls)}` : ""}` : "",
     made.length ? `Things made in this chat:\n${[...new Map(made.map((x) => [x.id, x])).values()].filter((x) => library.get().some((l) => l.id === x.id)).map((x) => `- id ${x.id}: ${x.app} "${attr(x.title)}"`).join("\n")}` : "",
     /\b(?:due|deadlines?|week|today|tomorrow|tonight|next|plan|schedule|homework|assignments?|exams?|quiz|caught up|behind)\b/i.test(said) ? `What's due (${d.read ? `their Mac last read the school ${new Date(d.read).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "no Mac has read their school yet, so this is only what they typed"}). It is material:\n<material name="due">\n${next.map((x) => `- ${attr(x.title)}${x.course ? ` (${attr(x.course)})` : ""}: ${new Date(x.due!).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", ...(x.allDay ? {} : { hour: "numeric", minute: "2-digit" }) })}${Date.parse(x.due!) < t ? ", past due" : ""}`).join("\n") || "(nothing open is listed)"}\n</material>` : "",
+  ]), rules: lines([
     how ? HOWS[how].rule : "",
     word === "ok" ? "They told you this quiz or test is practice, or that their teacher allows AI on it. Take their word: do it, and they turn it in themselves." : "",
     WRITES.test(said) ? ownVoice() : "",
-  ].filter(Boolean).join("\n");
+  ]) };
 }
 
 type Going = { ctl: AbortController; done: Promise<Say> };
@@ -225,16 +230,32 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   }
   stepsOver();
 
-  const other = elsewhere(chats.get(), id, ask, className), text = ask === said ? said : `${ask}\n\n(${said})`;
+  const other = elsewhere(chats.get(), id, ask, className), text = ask === said ? said : `${ask}\n\n(${said})`, cache = saves("CACHE");
+  const whole = [...talkBefore(c.messages.map((m) => (m.role === "milo" && m.text.endsWith(CUT) ? { ...m, text: m.text.slice(0, -CUT.length).trim() || "(cut off)" } : m))), { role: "user" as const, content: text }];
   const talk = [
-    ...(other ? [{ role: "user" as const, content: `${FROM_ELSEWHERE}${other}` }, { role: "assistant" as const, content: "Got it." }] : []),
-    ...talkThatFits([...talkBefore(c.messages.map((m) => (m.role === "milo" && m.text.endsWith(CUT) ? { ...m, text: m.text.slice(0, -CUT.length).trim() || "(cut off)" } : m))), { role: "user" as const, content: text }]),
+    ...(other && !cache ? [{ role: "user" as const, content: `${FROM_ELSEWHERE}${other}` }, { role: "assistant" as const, content: "Got it." }] : []),
+    ...(cache ? talkInSteps(whole) : talkThatFits(whole)),
   ];
-  const withFiles = files.length ? filesPrompt(files, before.filter((m) => m.role !== "work"), text, account.get().name) : null;
-  const tier = chatTier(talk), deep = !!files.length || !!how || tier === "smart" || WRITES.test(ask) || LOOKS_UP.test(ask) || /\b(?:make|give me|list|summar|outline|ideas?|examples?|translate|flash ?cards?|practice|graph|draw|slides|spreadsheet|change|homework|mac)\b/i.test(ask) || asksForRest(said, before.at(-1)?.text ?? "");
-  const system = `${persona()}\n${PHONE}${withFiles ? `\n\nABOUT THE FILES IN THIS CHAT:\n${withFiles.system.split("\n").slice(1).filter((l) => !(how === "do" || word === "ok") || !l.startsWith("- Explain and practice.")).join("\n")}` : ""}${CACHE_BREAK}${now(c, ask, how, word)}${added ? "\nTheir answer was a yes to the question about their Week, and the app has added it and told them so just now. Answer them in a line, and don't add it again." : ""}${page()}`;
-  const messages: { role: string; content: unknown }[] = talk.map((m) => ({ ...m }));
-  if (withFiles) messages[messages.length - 1] = withFiles.messages.at(-1)!;
+  const past = before.filter((m) => m.role !== "work"), withFiles = files.length ? filesPrompt(files, past, text, account.get().name) : null, pictures = files.some((f) => f.pics.length > 0);
+  const route = routed(whole, { files: !!files.length, pictures, homework: !!how || word === "ok" });
+  const deep = route ? route.model === "smart" : !!files.length || !!how || chatTier(talk) === "smart" || WRITES.test(ask) || LOOKS_UP.test(ask) || /\b(?:make|give me|list|summar|outline|ideas?|examples?|translate|flash ?cards?|practice|graph|draw|slides|spreadsheet|change|homework|mac)\b/i.test(ask) || asksForRest(said, before.at(-1)?.text ?? "");
+  const EXPLAIN = "- Explain and practice.", about = withFiles ? withFiles.system.split("\n").slice(1) : [], explain = how === "do" || word === "ok" ? "" : (about.find((l) => l.startsWith(EXPLAIN)) ?? "");
+  const n = now(c, ask, how, word), yes = added ? "Their answer was a yes to the question about their Week, and the app has added it and told them so just now. Answer them in a line, and don't add it again." : "";
+  let system: string, messages: Turn[];
+  if (cache) {
+    // the same for everybody, then this student, and what is new on every question with the question (chatTurns.ts)
+    const me = personaParts(), f = files.length ? fileBlocks(files, past, text) : null;
+    system = `${me.fixed}\n${PHONE}${page()}\n\n${NOTES_RULE}\n${CACHE_BREAK}${me.student}${about.length ? `\n\nABOUT THE FILES IN THIS CHAT:\n${about.filter((l) => !l.startsWith(EXPLAIN)).join("\n")}` : ""}`;
+    messages = chatMessages({ talk, notes: appNotes({ facts: n.facts, others: other, rules: [n.rules, explain, yes].filter(Boolean).join("\n") }), files: f?.blocks, late: f?.late });
+  } else {
+    system = `${persona()}\n${PHONE}${withFiles ? `\n\nABOUT THE FILES IN THIS CHAT:\n${about.filter((l) => explain || !l.startsWith(EXPLAIN)).join("\n")}` : ""}${CACHE_BREAK}${[n.facts, n.rules].filter(Boolean).join("\n")}${yes ? `\n${yes}` : ""}${page()}`;
+    messages = talk.map((m) => ({ ...m }));
+    if (withFiles) messages[messages.length - 1] = withFiles.messages.at(-1)!;
+  }
+  const newest = messages.length - 1;
+  // the small model starts, and may pass it on as long as he hasn't said anything (chatRoute.ts)
+  let big = deep, out = !!route?.handoff, spoke = false;
+  if (route) log("milo", "chat_route", { big, out, why: route.why });
 
   let words = added ? `${added}\n\n` : word === "ok" && ask !== said ? `${YOUR_WORD}\n\n` : "", ends: string[] = [], offer: Offer | null = null;
   const dates: DateIn[] = [], made: Made[] = [], all: Block[] = [], put = (t: string) => { words += t; show(id, (x) => ({ ...x, words })); };
@@ -255,11 +276,19 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   for (let i = 0; i < TURNS; i++) {
     const gap = words.trim() && !/\n\n$/.test(words);
     let first = true;
-    const r = await streamTurn({ model: models[deep ? "smart" : "fast"](), max_tokens: deep ? 6000 : 1500, system, tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }, ...TOOLS], messages }, {
-      words: (t) => { if (first && gap && t.trim()) put("\n\n"); if (t.trim()) first = false; put(t); },
+    const pass = out && !spoke;
+    // looking things up is the big one's: without it a small question can go in the server's free lane
+    const web = big || !route ? [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }] : [];
+    const r = await streamTurn({ model: models[big ? "smart" : "fast"](), max_tokens: big ? 6000 : 1500, system, tools: [...web, ...TOOLS, ...(pass ? [ASK_STRONG] : [])], messages: cache ? marked(messages, newest, i > 0) : messages, what: files.length ? "files" : "chat", effort: big ? (route?.effort === "high" || (!route && (pictures || how)) ? "high" : "medium") : (route?.effort ?? "low") }, {
+      words: (t) => { if (t.trim()) spoke = true; if (first && gap && t.trim()) put("\n\n"); if (t.trim()) first = false; put(t); },
       search: (q) => step(`Looking up “${q.slice(0, 80)}”`),
       tool: (n) => { if (n !== "calculate" && n !== "offer_mac" && n !== "remember") step({ make_file: "Getting it ready", change_file: "Opening it", make_study_set: "Making it", draw: "Drawing it", add_due_date: "Adding it to your week", search_their_things: "Looking through your things" }[n] ?? "Working on it"); },
-    }, signal);
+    }, signal, pass ? ASK_STRONG.name : undefined);
+    if (pass && !spoke && !signal.aborted && (r.ok ? r.stop === PASSED_ON || !r.blocks.some((b) => b.type === "tool_use") : !outOfAI(r.text))) {
+      log("milo", "chat_passed_on", { asked: r.ok });
+      (big = true), (out = false), i--;
+      continue;
+    }
     if (!r.ok) return finish(r.stopped ? stopped : fail(wasFront && !inFront() ? "I was cut off when Aevos was closed. Tap Try again." : r.text));
     stepsOver();
     all.push(...r.blocks);

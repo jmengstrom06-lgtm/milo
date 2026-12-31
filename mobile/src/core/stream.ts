@@ -2,12 +2,16 @@
 // the tools he asks for, and what a web search found, come back whole at the end, ready to be handed back to him.
 import { anthropic, limitText } from "../../../src/main/gateway";
 import { brainTrouble } from "../../../src/main/brain";
+import { FIRST_WORDS, firstWords } from "../../../src/main/toolStream";
 export type Block = { type: string; [k: string]: any };
 export type Source = { url: string; title: string };
 export type Turn = { ok: true; blocks: Block[]; stop: string } | { ok: false; text: string; stopped?: true };
 type On = { words: (t: string) => void; search?: (q: string) => void; tool?: (name: string) => void };
 
-export async function streamTurn(body: Record<string, unknown>, on: On, signal: AbortSignal): Promise<Turn> {
+/** Where he stopped when he passed the question on (`out`: the name of that tool) before any word or other tool of his: nothing of it
+ *  is shown or told. Later on, that call is left out as if it wasn't there. */
+export const PASSED_ON = "passed_on";
+export async function streamTurn(body: Record<string, unknown>, on: On, signal: AbortSignal, out?: string): Promise<Turn> {
   const cut = (e: unknown): Turn => (signal.aborted ? { ok: false, text: "Stopped.", stopped: true } : { ok: false, text: (e as Error)?.name === "NoBrainError" || /too long|internet|sign in|hiccup/i.test(String((e as Error)?.message)) ? (e as Error).message : "I got cut off. Check your connection and try again." });
   let res: Response;
   try {
@@ -20,16 +24,17 @@ export async function streamTurn(body: Record<string, unknown>, on: On, signal: 
     return { ok: false, text: limit ?? brainTrouble(res.status, await res.text().catch(() => "")) };
   }
   const reader = res.body.getReader(), dec = new TextDecoder(), blocks: Block[] = [], json = new Map<number, string>();
-  let buf = "", stop = "", ended = false, bad = "";
+  const words = firstWords(on.words, out ? FIRST_WORDS : 0);
+  let buf = "", stop = "", ended = false, bad = "", passed = false, began = false;
   const take = (e: { type: string; index?: number; content_block?: Block; delta?: any; error?: { message?: string } }) => {
     const i = e.index ?? 0, b = blocks[i];
     if (e.type === "content_block_start" && e.content_block) {
       blocks[i] = { ...e.content_block };
       if (/tool_use$/.test(e.content_block.type)) json.set(i, "");
-      if (e.content_block.type === "tool_use") on.tool?.(String(e.content_block.name));
+      if (e.content_block.type === "tool_use" && !(out && e.content_block.name === out && (passed = !words.shown() && !began, true))) (began = true), words.let_go(), on.tool?.(String(e.content_block.name));
     } else if (e.type === "content_block_delta" && b) {
       const d = e.delta;
-      if (d.type === "text_delta") (b.text = (b.text ?? "") + d.text), on.words(d.text);
+      if (d.type === "text_delta") (b.text = (b.text ?? "") + d.text), words.put(d.text);
       else if (d.type === "input_json_delta") json.set(i, (json.get(i) ?? "") + d.partial_json);
       else if (d.type === "citations_delta") b.citations = [...(b.citations ?? []), d.citation];
       else if (d.type === "thinking_delta") b.thinking = (b.thinking ?? "") + d.thinking;
@@ -53,6 +58,7 @@ export async function streamTurn(body: Record<string, unknown>, on: On, signal: 
         let e;
         try { e = JSON.parse(data); } catch { continue; }
         take(e);
+        if (passed) return void reader.cancel().catch(() => {}), { ok: true, blocks: [], stop: PASSED_ON };
       }
     }
   } catch (e) {
@@ -61,7 +67,8 @@ export async function streamTurn(body: Record<string, unknown>, on: On, signal: 
   if (signal.aborted) return cut(null);
   if (bad) return { ok: false, text: brainTrouble(529, bad) };
   if (!ended) return cut(null);
-  return { ok: true, blocks: blocks.filter(Boolean).map(({ broken: _b, ...b }) => b as Block), stop };
+  words.let_go();
+  return { ok: true, blocks: blocks.filter((b) => b && !(out && b.type === "tool_use" && b.name === out)).map(({ broken: _b, ...b }) => b as Block), stop };
 }
 const link = (u: unknown): u is string => typeof u === "string" && /^https?:\/\/[^\s)]+$/.test(u) && u.length < 600;
 /** The pages he used, each once; none named, the first few he looked at. */

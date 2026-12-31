@@ -305,7 +305,7 @@ describe("the same on every device", () => {
     expect(await a.core.files.open(g)).toMatchObject({ ok: true });
     expect(a.core.files.use(c)).toMatchObject([{ id: g, state: "here" }]);
     await a.core.chats.send({ chatId: c, text: "what's on slide 1?" }).done;
-    expect(JSON.stringify(S.bodies.at(-1).messages.at(-1))).toContain("Supply and demand");
+    expect(JSON.stringify(S.bodies.at(-1).messages[0])).toContain("Supply and demand"); // (files stand first)
   });
 
   it("studying: the same place in a set and the same weak spots, whichever device they pick up", async () => {
@@ -342,7 +342,7 @@ describe("the iPhone's own parts (made up here)", () => {
     expect(p.core.files.use(r.chatId)).toMatchObject([{ title: "IMG_1.HEIC", kind: "picture" }]);
     const b = S.bodies.at(-1), img = b.messages.at(-1).content.find((x: any) => x.type === "image");
     expect(img.source).toMatchObject({ media_type: "image/jpeg", data: jpeg });
-    expect(JSON.stringify(b.system)).toContain("TEACH ME: teach the method");
+    expect(JSON.stringify(b.messages.at(-1))).toContain("TEACH ME: teach the method"); // (the app's notes for this answer)
     expect(texts(p, r.chatId)![0]).toBe("Teach me this");
     const q = await maya("b@tcu.edu"), s = q.core.chats.send({ text: "x", files: [{ uri: "data:image/heic;base64,AAAA", name: "a.heic" }] });
     expect(await s.done).toMatchObject({ ok: false, text: expect.stringMatching(/screenshot/) });
@@ -406,7 +406,7 @@ describe("write like me", () => {
     await p.core.net.syncNow(), await q.core.net.syncNow();
     expect(q.core.memory.useVoice()).toMatchObject({ on: true, card: ["Short sentences."], samples: [{ words: 26 }] });
     await q.core.chats.send({ text: "write a paragraph on rest" }).done;
-    expect(JSON.stringify(S.bodies.at(-1).system)).toContain("HOW THIS STUDENT WRITES");
+    expect(JSON.stringify(S.bodies.at(-1).messages.at(-1))).toContain("HOW THIS STUDENT WRITES");
     q.core.memory.dropSample(q.core.memory.useVoice().samples[0].id);
     await q.core.net.syncNow(), await p.core.net.syncNow();
     expect(p.core.memory.useVoice().samples).toEqual([]);

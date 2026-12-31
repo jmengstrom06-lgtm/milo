@@ -123,14 +123,15 @@ describe("what the real call paths send", () => {
     expect(JSON.stringify(sent[0].tools)).toBe(JSON.stringify(sent[1].tools));
   });
 
-  it("chat: the clock line is after the break, so the persona and rules stay cached all day", async () => {
+  it("chat: the clock goes with the newest question, so his rules and the talk before it stay cached", async () => {
     capture(() => new Response(JSON.stringify({ content: [{ type: "text", text: "hey" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
     await askMilo([{ role: "user", content: "hey milo" }, { role: "assistant", content: "hey" }, { role: "user", content: "what's up" }]);
     const b = sent[0];
     expect(b.system[0].cache_control).toEqual({ type: "ephemeral" });
     expect(b.system[0].text).not.toMatch(/Right now it is/);
-    expect(b.system[1].text).toMatch(/^Right now it is/);
-    expect(b.messages.at(-1).content[0].cache_control).toEqual({ type: "ephemeral" }); // the conversation so far
+    expect(b.messages.at(-1).content[0].text).toMatch(/^<app_notes>\nRight now it is/);
+    expect(b.messages.at(-2).content[0].cache_control).toEqual({ type: "ephemeral" }); // the conversation so far
+    expect(marks(b)).toBe(2);
   });
 });
 
