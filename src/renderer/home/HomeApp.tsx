@@ -1190,7 +1190,7 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || filesOn.current.size > 0 || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered)); // (a file can be quiet for longer than 45 seconds)
-  const month = useMonth(isOut, M); // (again when he goes out and when he is back)
+  const month = useMonth(`${isOut} ${monthSay}`, M); // (again when he goes out, when he is back, and when it said something)
   outNow.current = isOut;
   busyNow.current = isOut || steps.length > 0 || filesOn.current.size > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
@@ -2925,7 +2925,7 @@ export default function HomeApp() {
         </div>
       )}
 
-      {monthSay && (
+      {monthSay && !(base && view === "home" && !guest && month && month.level !== "ok") && ( // (new Home has the line under the box already)
         <div className="hb-toast" role="status">
           <span>{monthSay}</span>
           {guest && <button onClick={() => (setMonthSay(""), toAccount())}>{SAY.signin}</button>}

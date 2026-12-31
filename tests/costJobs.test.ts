@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ dir: "", sent: [] as any[], answer: (_b: any): any => ({}), pdf: "", text: "" }));
 h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-cost-jobs-"));
 vi.mock("electron", () => ({ app: { getPath: () => h.dir, isPackaged: false }, ipcMain: { handle: () => {}, on: () => {} }, shell: {}, clipboard: {}, nativeImage: {}, BrowserWindow: class {}, dialog: {}, safeStorage: {}, net: {} }));
-vi.mock("../src/main/account", async (orig) => ({ ...(await orig<object>()), userId: () => null, backend: async (_f: string, o: { body: string }) => { const b = JSON.parse(o.body); h.sent.push(b); return h.answer(b); } }));
+vi.mock("../src/main/account", async (orig) => ({ ...(await orig<object>()), userId: () => null, backend: async (f: string, o: { body: string }) => { if (f === "job") return new Response("", { status: 404 }); /* (the door for big jobs, not the AI: this server has none) */ const b = JSON.parse(o.body); h.sent.push(b); return h.answer(b); } }));
 vi.mock("../src/main/d2l", async (orig) => ({
   ...(await orig<object>()),
   courses: async () => [{ id: 1, name: "Organizational Behavior", short: "ORGB", code: "ORGB 30353" }],

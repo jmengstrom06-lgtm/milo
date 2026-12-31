@@ -77,7 +77,7 @@
 .hb--base .bx-menu { display: none; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 5px; color: var(--text2); }
 
 /* home */
-.bx-home { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 20px 26px; overflow-y: auto; }
+.bx-home { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; padding: 0 20px 26px; overflow-y: auto; }
 .bx-hero { position: relative; width: 100%; max-width: 760px; text-align: center; padding-bottom: calc(var(--u) * 2.35 + var(--drop)); }
 .bx-hero h1 { margin: 0; font-size: clamp(30px, 4.2vw, 48px); font-weight: 450; letter-spacing: -0.035em; line-height: 1.08; text-wrap: balance; }
 .bx-hero p { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; margin: 12px 0 0; font-size: 16.5px; line-height: 28px; color: var(--text2); }

@@ -7,7 +7,7 @@ import { pageOf } from "./page";
 
 const ok: Say = { ok: true }, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), kept = new Map<string, string>();
 const OFFER: Record<string, Offer> = { c6: { text: "Do my stats Problem Set 4", chatId: "c6" } };
-const chats = box(CHATS), lives = box<Record<string, Live>>({}), offers = box(OFFER), files = box(FILES), month = box<Month | null>({ percent: 34, level: "ok", resets: "2027-01-01" });
+const chats = box(CHATS), lives = box<Record<string, Live>>({}), offers = box(OFFER), files = box(FILES), month = box<Month | null>({ percent: 34, level: "ok", resets: "2027-01-01", left: { homework: 80, paper: 11, study_set: 72, practice_exam: 62 } });
 const account = box<ReturnType<Core["account"]["use"]>>({ state: "in", email: "maya@tcu.edu", name: "Maya" }), consent = box(now), klasses = box(KLASSES), library = box(LIB), works = box(WORK), notes = box(NOTES);
 const dues = box<DueAll>({ items: DUES, read: now - 40 * MIN, from: "Maya's MacBook Air" }), remind = box({ on: false, before: 24, study: false }), net = box({ online: true, synced: now, full: false });
 const shown = box(false), macs = box({ linked: true, name: "Maya's MacBook Air", on: true, seen: now }), jobs = box<JobNow[]>([]), memory = box(["Maya is a sophomore.", "She likes a worked example before the rule.", "Her statistics midterm went badly, so go slow there."]);

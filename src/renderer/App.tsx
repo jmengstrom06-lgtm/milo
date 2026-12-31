@@ -2154,7 +2154,7 @@ export default function App() {
         hint ? `${task}\n(The student is repeating themselves: the last try at "${hint.was}" didn't do what they wanted. Do it a different, more direct way this time. For a whole app, quit or open the app itself instead of pressing keys inside a page.)` : task
       );
       setWorking(false);
-      endedAtHome(!r.ok ? "Couldn't finish" : r.status === "stopped" ? "Stopped" : r.status === "ask" || r.status === "blocked" ? "Needs you" : r.status === "done" && r.unsure ? "Take a look" : "Done");
+      endedAtHome(!r.ok ? "Couldn't finish" : r.status === "stopped" ? "Stopped" : r.status === "ask" || r.status === "blocked" ? "Needs you" : r.status === "done" && r.unsure ? "Take a look" : r.replayed ? `Done. ${FREE}` : "Done"); // (done from memory, webagent.ts: no AI)
       // Done working: hop back to his spot first (bottom right by default), THEN say what he did.
       await moveTo(home(), "jump");
       if (!r.ok) {

@@ -23,6 +23,7 @@ import { chatFileStore as files, chatFileSync } from "./sync";
 import { deckWords, docFromWords, docWords, readDeck, readDoc, undoOnce } from "./docShape";
 import { docxBlocks } from "./docxPatch";
 import { keepRaw, sweepRaw, openSaved, saveMade, toGoogle } from "./madeFiles";
+import { FREE } from "./monthWords";
 import { changeThing, tooBigToChange, docFromFile, fileMeant, makeThing, notesFor, type MadeThing, type MakeCtx, type MakeKind, type SheetData } from "./maker";
 import { loadClasses } from "./classes";
 import { classFilesOn, loadIndex } from "./classFiles";
@@ -221,7 +222,7 @@ export function registerFriends(on: () => boolean, need: FriendsNeeds) {
         const words = n.notes.map((x) => `# ${x.title}\n\n${x.body.trim()}`).join("\n\n");
         if ((what as string) === "doc" && !text(a.kind, 40)) {
           const d = docFromWords(n.notes.length === 1 ? n.notes[0].title : `${n.notes[0].course} notes`, n.notes.length === 1 ? n.notes[0].body : words);
-          return d ? keepMade({ app: "doc", data: d }, d.title, `Your ${n.notes.length === 1 ? "note" : `${n.notes.length} notes`}, word for word, as a document.`, text(a.classId, 80) || null) : say("Those notes are empty.");
+          return d ? keepMade({ app: "doc", data: d }, d.title, `Your ${n.notes.length === 1 ? "note" : `${n.notes.length} notes`}, word for word, as a document. ${FREE}`, text(a.classId, 80) || null) : say("Those notes are empty.");
         }
         c.from = { title: n.notes.map((x) => x.title).join(", ").slice(0, 200), words };
       }

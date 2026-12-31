@@ -89,6 +89,15 @@ gets the right result. For each area below: run its check, and only call it done
 - **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
 - **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
 
+### Big jobs and this month's AI (Dec 31)
+- **Tests (no AI, no network):** `tests/bigJob.test.ts` (room first, the id on every call, a late answer, an older server, a crash, the ceiling, a
+  $1.50 project day on the strong model), `tests/bigJobWired.test.ts` and `tests/homeworkWindowMain.test.ts` (each feature's own code: kind, size,
+  how it ends, what the student reads), `tests/monthWords.test.ts` (every word, the same on the Mac and the phone).
+- **Done means:** a whole job starts only when there is room for it, and if not the student hears what fits; a failed one says it was given back; nothing
+  small waits for the server. The contract is `docs/jobs-and-budgets.md`; what makes an AI call part of a job is `src/main/bigJob.ts`.
+- **Look at it:** Home at 75, 90 and 100% on the phone (`node mobile/test/look.mjs home-month`) and on the Mac, also at 480 x 560.
+- **Real check:** `"job_room","open"` (kind, size, how the server answered, ms) and `"job_room","end"` in the session log. `ms` is never over about 1000.
+
 ### Quitting and the mic (privacy)
 - **Tests:** `tests/quit.test.ts` (every quit path, streams that hang, force-exit at 3s, the name "Milo"),
   `tests/wakeGate.test.ts` (hands-free sends nothing to the cloud before "Milo" is heard on the Mac),

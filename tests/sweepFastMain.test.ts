@@ -321,7 +321,9 @@ describe("milo:sweep-step and milo:sweep-read", () => {
   }, 30_000);
   it("nothing of the page is written to the log or to disk", async () => {
     const writes: string[] = [];
-    for (const k of ["writeFileSync", "appendFileSync", "createWriteStream", "writeFile", "appendFile"] as const) vi.spyOn(fs, k).mockImplementation(((p: unknown) => void writes.push(String(p))) as never);
+    // (what big jobs are open, so that a crash can end them: ids, times and how, and nothing else. bigJob.ts)
+    const openJobs = (d: unknown) => { try { const l = JSON.parse(String(d)); return Array.isArray(l) && l.every((x) => Object.keys(x).sort().join() === "at,how,id,who"); } catch { return false; } };
+    for (const k of ["writeFileSync", "appendFileSync", "createWriteStream", "writeFile", "appendFile"] as const) vi.spyOn(fs, k).mockImplementation(((p: unknown, d: unknown) => void (openJobs(d) || writes.push(String(p)))) as never);
     for (const k of ["writeFile", "appendFile"] as const) vi.spyOn(fs.promises, k).mockImplementation((async (p: unknown) => void writes.push(String(p))) as never);
     open(makeDoc(2800));
     await first("j");

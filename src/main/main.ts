@@ -4405,7 +4405,6 @@ const stopEarsForQuit = () =>
     shutdownAck = resolve;
     overlay.webContents.send("milo:shutdown");
   });
-app.on("before-quit", () => quitJobs()); // (what runs now is stopped by the student, and told to the server at the next start)
 const quitter = new Quitter({
   proceed: () => setImmediate(() => app.quit()),
   // last resort: nothing left that can hold Milo open
@@ -4428,7 +4427,7 @@ app.on("before-quit", (e) => {
     ["ears", stopEarsForQuit],
     ["stream", () => closeFlux(true)],
     ["focus", () => stopFocus()],
-    ["screens", () => saveScreens()],
+    ["screens", () => (quitJobs(), saveScreens())],
   ]);
   if (hold) e.preventDefault();
 });
