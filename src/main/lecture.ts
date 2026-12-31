@@ -26,10 +26,10 @@ import { canHear, localEars, waitForEars } from "./onDevice";
 import { writeSafe } from "./safeFile";
 import { minutesText, notesMiss, notesText, scheduleMatch, usableNotes, type LectureNotes } from "./lectureNotes";
 
-type Meta = { id: string; course: string; classId: string | null; startedAt: number; endedAt?: number; chunks: number; done?: boolean; noteId?: string; studyId?: string; keepAudio?: boolean; how?: string; /** when the notes were first due, and in which launch */ due?: { at: number; launch: string }; /** pieces this Mac really tried and couldn't hear */ fails?: Record<number, Fail> };
+type Meta = { id: string; course: string; classId: string | null; startedAt: number; endedAt?: number; chunks: number; done?: boolean; noteId?: string; studyId?: string; keepAudio?: boolean; how?: string; /** when the notes were first due, and in which launch */ due?: { at: number; launch: string }; /** pieces this Mac really tried and couldn't hear */ fails?: Record<number, Fail>; /** when each piece began */ times?: Record<number, number>; /** pieces the note says couldn't be heard (their audio stays) */ gaps?: number[] };
 type Fail = { count: number; /** one try was after class */ late: boolean; /** every try heard no words */ noWords: boolean };
 const LAUNCH = randomUUID();
-const FAILS_FOR_SERVER = 3, MODEL_WAIT_MS = 3 * 60_000, GIVE_UP_MS = 24 * 3600_000;
+const FAILS_FOR_SERVER = 3, MODEL_WAIT_MS = 3 * 60_000, GIVE_UP_MS = 24 * 3600_000, HEAR_END_MS = 4 * 24 * 3600_000, PIECE_MS = 120_000;
 const root = () => path.join(app.getPath("userData"), "lectures");
 const dirOf = (id: string) => path.join(root(), id);
 const pad = (n: number) => String(n).padStart(3, "0");
@@ -41,6 +41,14 @@ const readMeta = (id: string): Meta | null => {
   }
 };
 const writeMeta = (m: Meta) => writeSafe(path.join(dirOf(m.id), "meta.json"), JSON.stringify(m));
+/** While a class is being kept: a full disk must not stop it. What is in memory goes on. */
+const keepMeta = (m: Meta) => {
+  try {
+    writeMeta(m);
+  } catch (e) {
+    bb("lecture", "save_failed", { error: (e as Error).message.slice(0, 80) });
+  }
+};
 
 let current: Meta | null = null;
 let awake: number | null = null;
@@ -122,7 +130,7 @@ export function discardLecture(): { ok: boolean; course: string; remembered: boo
   return { ok: true, course: m.course, remembered };
 }
 
-/** A few minutes of audio (16 kHz mono WAV). Saved first, then transcribed in the background. */
+/** A few minutes of audio (16 kHz mono WAV). Saved first, then transcribed in the background. False: it isn't kept. */
 export function addChunk(id: string, n: number, wav: ArrayBuffer) {
   if (current?.id !== id && !fs.existsSync(dirOf(id))) return false; // discarded: drop the late audio
   const m = current?.id === id ? current : readMeta(id);
@@ -130,9 +138,21 @@ export function addChunk(id: string, n: number, wav: ArrayBuffer) {
   // a restarted window counts from 0 again: its pieces go after the ones that are here, never over them
   const at = n < m.chunks ? m.chunks : n;
   const file = path.join(dirOf(id), `chunk-${pad(at)}.wav`);
-  fs.writeFileSync(file, Buffer.from(wav));
-  m.chunks = at + 1;
-  writeMeta(m);
+  m.chunks = at + 1; // (also when it can't be saved: the note says what is missing)
+  m.times = { ...m.times, [at]: Date.now() - Math.max(0, wav.byteLength - 44) / 32 };
+  try {
+    fs.writeFileSync(file, Buffer.from(wav));
+  } catch (e) {
+    try {
+      fs.rmSync(file, { force: true }); // (half a piece is no piece)
+    } catch {
+      /* nothing there */
+    }
+    bb("lecture", "save_failed", { n: at, error: (e as Error).message.slice(0, 80) });
+    keepMeta(m);
+    return false;
+  }
+  keepMeta(m);
   queue = queue.then(async () => void (await transcribeChunk(id, at))).catch(() => {});
   return true;
 }
@@ -181,6 +201,7 @@ class ServerFull extends Error {
   }
 }
 let full: { until: number; month: boolean } | null = null;
+let noRoute = false; // the server is from before lecture-stt
 /** A piece this Mac couldn't hear (LECTURE_LOCAL): our server does it, and counts it. */
 async function serverHear(wav: Buffer): Promise<string | null> {
   if (process.env.DEEPGRAM_API_KEY) return hear(wav); // (a developer's own key: straight to Deepgram)
@@ -193,6 +214,7 @@ async function serverHear(wav: Buffer): Promise<string | null> {
       throw new ServerFull(full.month);
     }
   }
+  if (res) noRoute = res.status === 404;
   if (!res?.ok) throw new Error(`backend ${res?.status ?? "offline"}`);
   return (((await res.json()) as { text?: string }).text ?? "").trim();
 }
@@ -205,7 +227,7 @@ function countFail(id: string, n: number, during: boolean, noWords: boolean): Fa
   const was = m.fails?.[n] ?? { count: 0, late: false, noWords: true };
   const f = { count: was.count + 1, late: was.late || !during, noWords: was.noWords && noWords };
   m.fails = { ...m.fails, [n]: f };
-  writeMeta(m);
+  keepMeta(m);
   return f;
 }
 
@@ -224,7 +246,7 @@ async function transcribeChunk(id: string, n: number, noModel = false): Promise<
     try {
       // after class every piece gets its own tries: one bad piece doesn't rest the Mac for the others
       const text = await hearChunk(wavFile, wav, { wantLocal: !onServer && prefs().localLecture, local: localEars, cloud: save ? serverHear : hear, macOnly, health: macOnly && !during ? new EarsHealth() : undefined, log: (e, d) => bb("lecture", e, d) });
-      fs.writeFileSync(txtFile, text ?? "");
+      writeSafe(txtFile, text ?? ""); // (all of it or nothing: a full disk never leaves an empty one that counts)
       bb("lecture", "chunk_heard", { n, words: (text ?? "").split(/\s+/).filter(Boolean).length, attempt });
       return true;
     } catch (e) {
@@ -300,7 +322,7 @@ async function finish(id: string): Promise<Finished> {
   }
   m.endedAt = m.endedAt ?? Date.now();
   m.due = m.due ?? { at: Date.now(), launch: LAUNCH };
-  writeMeta(m);
+  keepMeta(m);
   await queue; // whatever's still being heard
   const noModel = await noModelFor(m);
   const waiting: number[] = [];
@@ -310,23 +332,25 @@ async function finish(id: string): Promise<Finished> {
     if (r !== true) waiting.push(n);
     if (r instanceof ServerFull) noRoom = r;
   }
-  Object.assign(m, readMeta(id)); // (the tries counted meanwhile)
-  // a noisy piece with no words after all its tries, on a Mac that heard the rest, is an empty piece
-  const words0 = (n: number) => {
+  const disk = readMeta(id);
+  if (disk) (m.fails = disk.fails), (m.chunks = Math.max(m.chunks, disk.chunks)); // (counted meanwhile)
+  const has = (n: number, ext: "wav" | "txt") => fs.existsSync(path.join(dirOf(id), `chunk-${pad(n)}.${ext}`));
+  const heard = Array.from({ length: m.chunks }, (_, n) => n).some((n) => {
     try {
       return !!fs.readFileSync(path.join(dirOf(id), `chunk-${pad(n)}.txt`), "utf8").trim();
     } catch {
       return false;
     }
-  };
-  let missing = waiting.length;
-  if (saves("LECTURE_LOCAL") && Array.from({ length: m.chunks }, (_, n) => n).some(words0))
-    for (const n of waiting) {
-      const f = m.fails?.[n];
-      if (!macGaveUp(f) || !f!.noWords) continue;
-      fs.writeFileSync(path.join(dirOf(id), `chunk-${pad(n)}.txt`), "");
-      missing--;
-    }
+  });
+  // Given up on, and said in the note: a piece that was never saved, and a noisy one (this Mac heard no words in it) that the
+  // server still hasn't heard after days, or has no way to. Everything else waits: offline, a broken server, no room.
+  const long = Date.now() - m.due.at >= HEAR_END_MS;
+  const gaps = waiting.filter((n) => {
+    if (!has(n, "wav") && !has(n, "txt")) return true;
+    const f = m.fails?.[n];
+    return saves("LECTURE_LOCAL") && macGaveUp(f) && f!.noWords && (long || (noRoute && heard));
+  });
+  const missing = waiting.length - gaps.length;
   const transcript = Array.from({ length: m.chunks }, (_, n) => {
     try {
       return fs.readFileSync(path.join(dirOf(id), `chunk-${pad(n)}.txt`), "utf8").trim();
@@ -344,8 +368,10 @@ async function finish(id: string): Promise<Finished> {
   if (missing) return { ok: false, later: true, text: `I saved the whole class, but couldn't turn ${missing} part${missing > 1 ? "s" : ""} into text yet (no internet?). I'll finish it when I can.` };
   if (words < 40) {
     m.done = true;
-    writeMeta(m);
-    return { ok: false, text: "I barely heard anything in that class. Next time, sit closer or use AirPods." };
+    m.gaps = gaps;
+    keepMeta(m);
+    const unsaved = gaps.length === m.chunks && gaps.every((n) => !has(n, "wav"));
+    return { ok: false, text: unsaved ? "I couldn't save that class's recording. Your disk may be full." : "I barely heard anything in that class. Next time, sit closer or use AirPods." };
   }
 
   const said = transcript.slice(0, 180000);
@@ -375,7 +401,8 @@ async function finish(id: string): Promise<Finished> {
   if (!r.ok) return { ok: false, later: true, text: `I have the full transcript, but couldn't make notes yet: ${r.text}` };
   const n = { ...r.data, sections: r.data.sections ?? [], key_terms: r.data.key_terms ?? [], exam_alerts: r.data.exam_alerts ?? [], flashcards: r.data.flashcards ?? [], questions: r.data.questions ?? [] };
   const date = new Date(m.startedAt).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  const note = addNote({ title: `${n.title}${m.course ? "" : ""}`, course: m.course || "General", body: notesText(n, { course: m.course, date, length, note: shorter ? "A shorter version: this month's AI is used up." : undefined }, transcript) });
+  const told = [...(shorter ? ["A shorter version: this month's AI is used up."] : []), ...gapLines(m, gaps)];
+  const note = addNote({ title: `${n.title}${m.course ? "" : ""}`, course: m.course || "General", body: notesText(n, { course: m.course, date, length, note: told.join("\n") || undefined }, transcript) });
   // not on the disk: the class isn't done, and its recording stays
   if (!note) return { ok: false, later: true, text: "I made your notes, but couldn't save them on this Mac. It may be full. I kept the recording and I'll try again." };
   const study = !n.flashcards.length
@@ -394,11 +421,25 @@ async function finish(id: string): Promise<Finished> {
   m.done = true;
   m.noteId = note.id;
   m.studyId = study?.id;
+  m.gaps = gaps;
   writeMeta(m);
   // the audio's job is done: delete it (the transcript is in the note)
-  if (!m.keepAudio) for (let i = 0; i < m.chunks; i++) fs.rmSync(path.join(dirOf(id), `chunk-${pad(i)}.wav`), { force: true });
+  if (!m.keepAudio) for (let i = 0; i < m.chunks; i++) if (!gaps.includes(i)) fs.rmSync(path.join(dirOf(id), `chunk-${pad(i)}.wav`), { force: true });
   bb("lecture", "notes", { sections: n.sections.length, terms: n.key_terms.length, alerts: n.exam_alerts.length, cards: n.flashcards.length, words });
   return { ok: true, text: "", lectureId: id, needsClass: !m.classId, noteId: note.id, studyId: study?.id, minutes: length, title: n.title, flashcards: study ? n.flashcards.length : 0, alerts: n.exam_alerts.length };
+}
+/** "About 4 minutes around 10:42 couldn't be heard.", one line for each stretch. */
+function gapLines(m: Meta, gaps: number[]): string[] {
+  const runs: number[][] = [];
+  for (const n of gaps) {
+    const last = runs[runs.length - 1];
+    if (last && last[last.length - 1] === n - 1) last.push(n);
+    else runs.push([n]);
+  }
+  return runs.map((r) => {
+    const at = new Date(m.times?.[r[0]] ?? m.startedAt + r[0] * PIECE_MS).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/, "");
+    return `About ${(r.length * PIECE_MS) / 60_000} minutes around ${at} couldn't be heard.`;
+  });
 }
 /** "Which class was that?" -> "stats": file the notes and flashcards there, and remember the time slot for next week. */
 export function fileLecture(lectureId: string, said: string): string | null {

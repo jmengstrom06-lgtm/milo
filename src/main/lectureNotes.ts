@@ -83,15 +83,15 @@ export const usableNotes = (n: Draft): boolean => !!(n.title && n.summary && lis
 const NUMBER: Record<string, number> = {};
 "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ").forEach((w, i) => (NUMBER[w] = i));
 "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split(" ").forEach((w, i) => (NUMBER[w] = i));
-"twenty thirty forty fifty sixty seventy eighty ninety".split(" ").forEach((w, i) => (NUMBER[w] = NUMBER[w.replace(/y$/, "ieth")] = (i + 2) * 10));
-const SCALE: Record<string, number> = { hundred: 100, thousand: 1e3, million: 1e6, billion: 1e9 };
+"twenty thirty forty fifty sixty seventy eighty ninety".split(" ").forEach((w, i) => (NUMBER[w] = NUMBER[w.replace(/y$/, "ieth")] = NUMBER[w.replace(/y$/, "ies")] = (i + 2) * 10));
+const SCALE: Record<string, number> = { dozen: 12, hundred: 100, thousand: 1e3, million: 1e6, billion: 1e9 };
 
 /** What a run of number words can mean: "three hundred five" 305, "twenty twenty five" 2025. */
 function spoken(run: string[]): number[] {
   let total = 0, cur = 0;
   const groups: number[] = [];
   for (const w of run) {
-    if (w === "hundred") cur = (cur || 1) * 100;
+    if (w === "hundred" || w === "dozen") cur = (cur || 1) * SCALE[w];
     else if (w in SCALE) (total += (cur || 1) * SCALE[w]), (cur = 0);
     else cur += NUMBER[w];
     if (w in SCALE) continue;
@@ -113,6 +113,7 @@ function numbersSaid(t: string): Set<number> {
     for (let j = i, run: string[] = []; j < w.length && run.length < 8 && (isNum(w[j]) || (w[j] === "and" && isNum(w[j + 1]))); j++) {
       if (w[j] === "and") continue;
       run.push(w[j]);
+      if (w[j].endsWith("ies")) out.add(1900 + NUMBER[w[j]]); // "the nineties"
       for (const v of spoken(run)) {
         out.add(v);
         if (w[j + 1] === "point") {
@@ -128,8 +129,24 @@ function numbersSaid(t: string): Set<number> {
   return out;
 }
 
-/** "Test" the statistics word is no test. */
-const FLAG = /\b(?:exams?|midterms?|finals? exam|quiz(?:zes)?|(?<!\b(?:hypothesis|t|z|f) |-)tests?(?! statistic)|due(?! to\b)|read (?:the )?chapters?)\b/i;
+/** What a professor says when it matters. "test" only as the thing they sit, never "we test whether". */
+const FLAG = /\b(?:exams?|midterms?|finals? exam|quiz(?:zes)?|on the final|need to know|know this cold|will be tested|(?:the|a|this|that|next|your|our|first|second|unit|practice) tests?(?! statistic)|tests? (?:is\b|(?:on |next )?\w+day\b|next week|tomorrow)|due(?! to\b)|read (?:the )?chapters?)\b/i;
+/** Words of the flag itself: they say nothing about what it is about. */
+const FLAG_WORDS = new Set(["final", "tested", "cold"]);
+
+/** "4 chambers", "four chambers": the small numbers next to each thing. */
+function counted(t: string): Map<string, Set<number>> {
+  const w: string[] = t.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?/g) ?? [];
+  const out = new Map<string, Set<number>>();
+  for (let i = 0; i + 1 < w.length; i++) {
+    const v = /^\d+$/.test(w[i]) ? Number(w[i]) : /(?:th|st|nd|rd|ies)$/.test(w[i]) ? NaN : (NUMBER[w[i]] ?? NaN);
+    const thing = w[i + 1];
+    if (!(v >= 2 && v <= 10) || thing.length < 3 || /\d/.test(thing) || COMMON.has(thing) || thing in NUMBER || thing in SCALE) continue;
+    const key = stem(thing);
+    out.set(key, (out.get(key) ?? new Set()).add(v));
+  }
+  return out;
+}
 
 /** What is thin or wrong about these notes. Empty: they will do. (pure) */
 export function notesMiss(n: Draft, transcript: string): string[] {
@@ -163,14 +180,20 @@ export function notesMiss(n: Draft, transcript: string): string[] {
   // what the professor flagged is flagged
   const flagged = alerts.map((a) => new Set(telling(String(a))));
   const sentences = transcript.split(/(?<=[.!?])\s+|\n+/);
-  if (sentences.some((s) => {
+  if (sentences.some((s, i) => {
     if (!FLAG.test(s)) return false;
-    const key = [...new Set(telling(s))];
-    return !flagged.some((a) => key.filter((w) => a.has(w)).length >= Math.min(2, Math.max(1, key.length)));
+    const about = (x: string) => telling(x).filter((w) => !FLAG_WORDS.has(w));
+    const own = [...new Set(about(s))];
+    // "you need to know this": what "this" is was said just before
+    const key = own.length >= 2 ? own : [...new Set([...own, ...about(sentences[i - 1] ?? "")])];
+    const need = own.length >= 2 ? 2 : 1;
+    return key.length > 0 && !flagged.some((a) => key.filter((w) => a.has(w)).length >= need);
   })) miss.push("alerts");
 
-  // no number that was never said (10 and under are list and step numbers)
+  // no number that was never said (10 and under are list and step numbers, unless the class counted the same thing otherwise)
   const heard = numbersSaid(transcript);
-  if (digits(all).some((v) => !(Number.isInteger(v) && v <= 10) && !heard.has(v) && !heard.has(Math.round(v * 100 * 1e6) / 1e6) && !heard.has(v / 100))) miss.push("numbers");
+  const counts = counted(transcript);
+  const otherCount = [...counted(all)].some(([thing, said]) => counts.has(thing) && [...said].some((v) => !counts.get(thing)!.has(v)));
+  if (otherCount || digits(all).some((v) => !(Number.isInteger(v) && v <= 10) && !heard.has(v) && !heard.has(Math.round(v * 100 * 1e6) / 1e6) && !heard.has(v / 100))) miss.push("numbers");
   return miss;
 }
