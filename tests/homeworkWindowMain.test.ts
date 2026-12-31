@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Win = { id: number; app: string; title: string; box: Rect };
-const h = vi.hoisted(() => ({ home: "/nonexistent-milo-test",
+const h = vi.hoisted(() => ({
+  /** Milo's server, for the jobs. null: there is none, and the AI is asked straight */ server: null as null | ((route: string, o: { body: string; job?: string }) => Response | null), home: "/nonexistent-milo-test",
   handlers: new Map<string, any>(),
   listeners: new Map<string, any[]>(),
   logs: [] as unknown[][],
@@ -86,7 +87,7 @@ vi.mock("electron", async () => {
   };
 });
 vi.mock("../src/main/blackbox", async (orig) => ({ ...(await orig<typeof import("../src/main/blackbox")>()), log: (...a: unknown[]) => void h.logs.push(a), saveClip: () => {} }));
-vi.mock("../src/main/account", async (orig) => ({ ...(await orig<typeof import("../src/main/account")>()), backend: async () => null }));
+vi.mock("../src/main/account", async (orig) => ({ ...(await orig<typeof import("../src/main/account")>()), backend: async (route: string, o: { body: string; job?: string }) => h.server?.(route, o) ?? null }));
 vi.mock("../src/main/d2l", async (orig) => ({
   ...(await orig<typeof import("../src/main/d2l")>()),
   fileBase64: async (_portal: string, url: string) => (h.got.push(url), h.files[decodeURIComponent(new URL(url).pathname)]?.toString("base64") ?? null),
@@ -99,6 +100,7 @@ vi.mock("../src/main/brain", async (orig) => {
   return { ...real, callTool: async (body: any, name: string, ...rest: any[]) => (h.tool && ["homework", "pick", "study_guide"].includes(name) ? { ok: true, data: await h.tool(body) } : (real.callTool as any)(body, name, ...rest)), sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
 });
 
+import { idOf, jobNow } from "../src/main/bigJob";
 import { CLASS, DATA, groupsDocx, homeworkDocx, sheet } from "../evals/wholeHomework";
 import { forgetList } from "../src/main/homeworkAsk";
 import { walkPages } from "../src/main/homeworkRun";
@@ -635,6 +637,56 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
     expect(h.got.join(" ")).not.toMatch(/answers/i);
     expect(logs()).not.toMatch(/SECRET/);
     h.home = "/nonexistent-milo-test";
+  }, 30_000);
+
+  it("one big job for the server: its size is what he does, every answer counts in it, and it ends when the last one is in", async () => {
+    two();
+    chrome();
+    await front(home());
+    file();
+    ai([q("37", "a"), q("37", "b"), q("37", "c"), q("17", "a"), q("17", "b"), q("18", "a"), q("18", "b"), q("19")]);
+    const doors: any[] = [], within: (string | undefined)[] = [], month = { percent: 80, level: "warn", resets: "2027-02-01" };
+    let room = true;
+    const real = h.tool!;
+    // (the AI is stood in for above gateway.ts, which counts a job's calls: so it is counted here)
+    h.tool = (b) => { const j = jobNow(); if (j) j.calls++; within.push(idOf(j)); return real(b); };
+    h.server = (route, o) => {
+      if (route !== "job") return null;
+      const b = JSON.parse(o.body);
+      doors.push(b);
+      const no = { ok: false, why: "room", text: "There isn't enough left of this month's AI for all of that. There is enough for the first 6 problems, if you want that. It starts again February 1.", fits: 6, unit: "problems", month };
+      return new Response(JSON.stringify(b.op === "open" && !room ? no : { ok: true, given: b.how === "failed" ? "all" : "none", ...(b.how === "failed" ? { text: "That didn't work out, so it didn't use any of your month." } : {}), month }));
+    };
+    try {
+      const r = await whole("file", `win ${++runs}`);
+      const groups = r.whole.groups.length;
+      expect(groups).toBeGreaterThan(1);
+      expect(doors).toEqual([{ op: "open", id: expect.any(String), kind: "homework", size: 8 }]);
+      for (let g = 0; g < groups; g++) (expect(doors).toHaveLength(1), await call("milo:sweep-read", g, "do it", "Jake"));
+      await vi.waitFor(() => expect(doors[1]).toEqual({ op: "end", id: doors[0].id, how: "done" }));
+      expect(within).toEqual([undefined, ...Array(groups).fill(doors[0].id)]); // (the list comes first, and says how big it is)
+      // Stop in the middle: the student's Stop
+      doors.length = 0;
+      await whole("file", `win ${++runs}`);
+      fire("milo:sweep-drop");
+      await vi.waitFor(() => expect(doors[1]).toMatchObject({ how: "stopped" }));
+      // not one answer: failed, given back, and he says so with the last of them
+      doors.length = 0;
+      const works = h.tool!;
+      h.tool = (b) => { const r = works(b); return r.questions ? r : { answers: [] }; };
+      await whole("file", `win ${++runs}`);
+      const got: any[] = [];
+      for (let g = 0; g < groups; g++) got.push(await call("milo:sweep-read", g, "do it", "Jake"));
+      expect(doors[1]).toMatchObject({ how: "failed" });
+      expect(got.map((x) => x.back)).toEqual([...Array(groups - 1).fill(undefined), "That didn't work out, so it didn't use any of your month."]);
+      // no room: nothing is answered. The server counts questions; he offers whole problems, as the student counts them
+      doors.length = within.length = 0;
+      room = false;
+      expect(await whole("file", `win ${++runs}`)).toEqual({ ok: false, ask: true, fits: 2, text: "There isn't enough left of this month's AI for all of that. There is enough for the first 2 problems, if you want that. It starts again February 1." });
+      expect([doors.length, within.length]).toEqual([1, 0]);
+    } finally {
+      h.server = null;
+    }
   }, 30_000);
 
   it("only some: the others are not answered, their data is not fetched, and nothing that fits is asked back", async () => {
