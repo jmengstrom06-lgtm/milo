@@ -1,9 +1,9 @@
 appId: com.aevos.app
 ---
-- runScript: { file: pretend.js, env: { DO: "school", REST: '{"items":[{"title":"Problem Set 4","course":"Statistics","due":"2027-01-20T05:59:00.000Z","kind":"assignment"}]}' } }
+- runScript: { file: pretend.js, env: { DO: "school", REST: '{"items":[{"key":"statistics|problem set 4","title":"Problem Set 4","course":"Statistics","due":"2027-01-20T05:59:00.000Z","kind":"assignment"}]}' } }
 - launchApp: { stopApp: true }
 - extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
-- tapOn: "Classes.*"
+- tapOn: { id: "tab-classes" }
 - extendedWaitUntil: { visible: ".*Statistics.*", timeout: 8000 }
 - takeScreenshot: 20-classes
 - tapOn: ".*Statistics.*"
@@ -11,11 +11,12 @@ appId: com.aevos.app
 - takeScreenshot: 21-class
 - launchApp: { stopApp: true }
 - extendedWaitUntil: { visible: { id: "box" }, timeout: 20000 }
-- tapOn: "Study.*"
+- tapOn: { id: "tab-study" }
 - waitForAnimationToEnd
 - takeScreenshot: 22-study
-- tapOn: "Week.*"
+- tapOn: { id: "tab-week" }
 - extendedWaitUntil: { visible: { id: "date-add" }, timeout: 8000 }
+- extendedWaitUntil: { visible: ".*Problem Set 4.*", timeout: 15000 }
 - takeScreenshot: 23-week
 - tapOn: { id: "date-add" }
 - extendedWaitUntil: { visible: { id: "date-title" }, timeout: 8000 }

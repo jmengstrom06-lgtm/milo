@@ -25,7 +25,7 @@ export default function SignIn({ onIn }: { onIn: () => void }) {
       ) : (
         <>
           <Txt s={15.5} c={C.text2}>We sent six numbers to <Txt s={15.5} w={6}>{email.trim()}</Txt>. Type them here, or tap the link in that email.</Txt>
-          <Field id="code" placeholder="The code" value={code} onChangeText={(t) => { setCode(t); const n = t.replace(/\s/g, ""); if (/^\d{6}$/.test(n)) check(n); }} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus style={{ letterSpacing: 3 }} />
+          <Field id="code" placeholder="The code" value={code} onChangeText={(t) => { setCode(t); const n = t.replace(/\s/g, ""); if (/^\d{6}$/.test(n)) check(n); }} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus />
           <Btn id="code-go" label="Sign in" kind="go" wide busy={busy} off={code.replace(/\s/g, "").length < 6} onPress={() => check(code.trim())} />
           <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 12 }}>
             {wait ? <View style={{ minHeight: 44, justifyContent: "center" }}><Txt s={15} c={C.muted}>Send it again in {wait}</Txt></View> : <Link id="code-again" label="Send it again" onPress={() => void send()} />}
