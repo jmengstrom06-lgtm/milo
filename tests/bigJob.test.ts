@@ -246,9 +246,11 @@ describe("the iPhone, which can't carry a job through its waits", () => {
     // (as there: nothing is carried)
     const { AsyncLocalStorage } = await import("node:async_hooks"), run = vi.spyOn(AsyncLocalStorage.prototype, "run").mockImplementation((_s: unknown, f: any) => f());
     try {
-      const o = await m.openJob("deck", 10), two = await m.openJob("paper", 5);
-      if (!o.ok || !two.ok) throw new Error();
+      const o = await m.openJob("deck", 10);
+      if (!o.ok) throw new Error();
       await o.job.in(() => ask(m, "slides", "make"));
+      const two = await m.openJob("paper", 5);
+      if (!two.ok) throw new Error();
       await ask(m, "chat", "chat");
       await ask(m, "whose is it", "make");
       await two.job.end("done");
