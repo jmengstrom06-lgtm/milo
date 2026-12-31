@@ -2336,7 +2336,7 @@ button.mc__row:hover { background: var(--mc-raise); }
 .wc__notes small { color: #fcd34d; font-weight: 700; font-size: 11px; }
 .wc__notes p { margin: 4px 0 0; color: #e4e4e7; font-size: 12.5px; }
 .wc__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-top: 1px solid #25212e; }
-.wc__go { border: 0; background: #8b5cf6; color: #fff; border-radius: 9px; padding: 8px 14px; font-weight: 700; font-size: 12.5px; }
+.wc__go { flex: none; white-space: nowrap; border: 0; background: #8b5cf6; color: #fff; border-radius: 9px; padding: 8px 14px; font-weight: 700; font-size: 12.5px; }
 .wc__go:disabled { background: #2e2939; color: #6e6e78; cursor: default; }
 .wc__ghost { border: 1px solid #2e2939; background: transparent; color: #d4d4d8; border-radius: 9px; padding: 7px 12px; font-size: 12.5px; }
 .wc__ghost:hover { border-color: #8b5cf6; color: #fff; }
