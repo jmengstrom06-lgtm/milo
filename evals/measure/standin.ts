@@ -17,7 +17,7 @@ export function shaped(s: Schema, name = "", depth = 0): unknown {
 let turn = 0;
 function input(name: string, schema: Schema): unknown {
   turn++;
-  if (name === "review") return turn % 2 ? { found_mistake: false, confidence: 0.2, hint: "" } : { found_mistake: true, confidence: 0.9, box: { x: 300, y: 200, width: 900, height: 500 }, hint: "Look at that line again." };
+  if (name === "review") return turn % 2 ? { found_mistake: false, confidence: 0.2, hint: "" } : { found_mistake: true, confidence: 0.9, box: { x: 300, y: 200, width: 900, height: 100 }, hint: "Look at that line again." };
   if (name === "compute") return { code: "return [1];", parts: [], units: [""], checkable: true };
   const v = shaped(schema) as Record<string, unknown>;
   if (name === "spreadsheet") return { ...v, columns: ["Name", "Cost"], formats: ["text", "money"], rows: [["Rent", 0], ["Food", 0], ["Total", "=SUM(B2:B3)"]], chart: null, answer: "" };

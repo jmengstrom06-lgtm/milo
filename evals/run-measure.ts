@@ -19,7 +19,7 @@ import { pageText } from "../src/main/report";
 import { aiErrorListener } from "./aiErrorReport";
 import { doors } from "./measure/electron";
 import { meter, readLines } from "./measure/meter";
-import { HEAD, kinds, markdown, marks, median, plain, runAll, split, SPLIT, table, usd, VERSUS, versus, type Result, type Row } from "./measure/runner";
+import { HEAD, kinds, markdown, marks, median, plain, runAll, split, SPLIT, table, tooEarly, usd, VERSUS, versus, type Result, type Row } from "./measure/runner";
 import { PAIRS, problemPage, PROBLEMS, SCREEN, type Box } from "./measure/screens";
 import { standin } from "./measure/standin";
 import { LEFT_OUT, steps, TODAY, useDoors, type Pics } from "./measure/steps";
@@ -81,7 +81,8 @@ function report(r: Result, o: { spent: number; cap: number; planned: number }, m
 
 async function main() {
   dotenv.config({ path: path.join(__dirname, "..", ".env") });
-  if (!DRY && !process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping. MEASURE_DRY=1 walks through it with a stand-in AI.");
+  if (!DRY && !process.env.ANTHROPIC_API_KEY) throw new Error("No ANTHROPIC_API_KEY, so nothing can be measured. MEASURE_DRY=1 walks through it with a stand-in AI.");
+  if (!DRY && tooEarly(Date.now())) throw new Error("Not before January 1, 2027 (Chicago time): December's test money is used up.");
   process.env.MILO_EVAL_MAX_USD ||= "12";
   const cap = Number(process.env.MILO_EVAL_MAX_USD), minutes = Number(process.env.MEASURE_MAX_MIN) || 110;
   if (!(cap > 0 && cap <= MOST)) throw new Error(`MILO_EVAL_MAX_USD has to be over 0 and at most ${MOST}`);
@@ -113,7 +114,7 @@ async function main() {
   };
   let n = 0;
   const r = await runAll(all, {
-    cap, spent, settle: m.settle,
+    cap, spent, settle: m.settle, within: m.within, giveUp: m.giveUp,
     begin: (s) => m.begin(`${sitting}-${s.sitting ?? n++}`),
     over: () => dead || (Date.now() - t0 > minutes * 60_000 ? `over ${minutes} minutes` : ""),
     each: (res, x) => {

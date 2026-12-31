@@ -50,7 +50,7 @@ export type Problem = { id: string; text: string; /** drawn under it */ more?: s
 const pay = (18000 * 0.005) / (1 - 1.005 ** -48);
 export const PROBLEMS: Problem[] = [
   { id: "sale-price", text: "A store marks an $85 jacket down 20%. What is the sale price?", right: [68], good: "$68", wrong: "$65" },
-  { id: "molarity", text: "How many grams of NaCl are needed to make 2.50 L of a 0.400 M solution? (NaCl: 58.44 g/mol)", right: [58.44], good: "58.44 g", wrong: "23.38 g" },
+  { id: "molarity", text: "How many grams of NaCl are needed to make 1.50 L of a 0.400 M solution? (NaCl: 58.44 g/mol)", right: [35.064], good: "35.1 g", wrong: "23.38 g" },
   { id: "speed", text: "A car travels 150 km in 2.5 hours. What is its average speed in km/h?", right: [60], good: "60 km/h", wrong: "62.5 km/h" },
   { id: "car-loan", text: "What is the monthly payment on an $18,000 car loan at 6% APR (compounded monthly) for 48 months?", right: [pay], good: "$422.73", wrong: "$397.50" },
   { id: "triangle", text: "Find the length of x.", more: `<svg width="360" height="230"><polygon points="40,190 280,190 40,30" fill="none" stroke="#111" stroke-width="3"/><rect x="40" y="174" width="16" height="16" fill="none" stroke="#111"/><text x="14" y="116" font-size="20">9</text><text x="150" y="216" font-size="20">12</text><text x="172" y="98" font-size="20" font-style="italic">x</text></svg>`, right: [15], good: "15", wrong: "21" },
@@ -62,13 +62,23 @@ export const PROBLEMS: Problem[] = [
   { id: "three-dice", text: "A fair die is rolled 3 times. What is the probability of at least one six?", right: [1 - (5 / 6) ** 3], good: "0.421", wrong: "0.500" },
   { id: "heat", text: "How many kJ of heat raise 500 g of water from 20 °C to 80 °C? (c = 4.18 J/g·°C)", right: [125.4], good: "125.4 kJ", wrong: "167.2 kJ" },
 ];
-export const problemPage = (p: Problem) => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#fff"><div style="width:700px;padding:26px 30px;font:20px/1.55 Georgia,serif;color:#111"><b>${PROBLEMS.indexOf(p) + 11}.</b> ${esc(p.text)}<div style="margin-top:14px">${p.more ?? ""}</div></div></body></html>`;
-export const problemWords = (p: Problem) => `${PROBLEMS.indexOf(p) + 11}. ${p.text}`;
+/** Their numbers on the page: far from every answer, or a wrong reply that names its problem would count as right. */
+const nth = (p: Problem) => PROBLEMS.indexOf(p) + 71;
+export const problemPage = (p: Problem) => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#fff"><div style="width:700px;padding:26px 30px;font:20px/1.55 Georgia,serif;color:#111"><b>${nth(p)}.</b> ${esc(p.text)}<div style="margin-top:14px">${p.more ?? ""}</div></div></body></html>`;
+export const problemWords = (p: Problem) => `${nth(p)}. ${p.text}`;
+
+/** Are these numbers in the text, as numbers of their own? A share may stand as a percentage. As close as the last digit written, and
+ *  never more than 1.2% off. (The homework bench's own rule takes any 2 for 1.7: fine for its long answers, not for these.) (pure) */
+export function near(text: string, want: number[]): boolean {
+  const got = [...text.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").matchAll(/\d+(?:\.(\d+))?|\.(\d+)/g)].map((m) => ({ v: Number(m[0]), half: 0.51 * 10 ** -((m[1] ?? m[2])?.length ?? 0) }));
+  return want.every((w) => got.some(({ v, half }) => [w, ...(w < 1 ? [100 * w] : [])].some((x) => Math.abs(v - x) <= Math.min(Math.max(half, 0.0005 * x), 0.012 * x))));
+}
 
 export type Box = { x: number; y: number; width: number; height: number };
-/** Does his box touch the planted mistake? (a little beside it still counts: the student sees which line is meant) (pure) */
+/** Does his box touch the planted mistake? (A little beside it still counts, and a line above or under it too: the
+ *  student sees which one is meant. A box around half the page points at nothing.) (pure) */
 export const touches = (his: Box | undefined | null, planted: Box[], room = 24): boolean =>
-  !!his && planted.some((p) => his.x < p.x + p.width + room && his.x + his.width > p.x - room && his.y < p.y + p.height + room && his.y + his.height > p.y - room);
+  !!his && planted.some((p) => his.height <= p.height + 100 && his.x < p.x + p.width + room && his.x + his.width > p.x - room && his.y < p.y + p.height + room && his.y + his.height > p.y - room);
 /** One look, judged as the app does: it speaks up only from 0.75 on, with a box (main.ts, milo:watch-check). (pure) */
 export function judge(r: { found_mistake?: boolean; confidence?: number; box?: Box | null }, bad: boolean, planted: Box[]): "right" | "missed" | "wrong place" | "false alarm" {
   const spoke = r.found_mistake === true && (r.confidence ?? 0) >= 0.75 && !!r.box;

@@ -1,9 +1,9 @@
 // What is measured, in order of importance: a run that has to stop loses the end of this list. Every step calls the app's own
 // functions. What only a Mac can do is in LEFT_OUT.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { fakeDocs } from "../fakeDocs";
 import { paperText, planted } from "../materials/spring/paper";
 import { runWhole } from "../run-whole";
-import { holds } from "../wholeHomework";
 import { liveDoc } from "../../src/main/liveDoc";
 import { buildSpec, lastSpecError } from "../../src/main/assignmentSpec";
 import { writeToSpec } from "../../src/main/assignmentWriter";
@@ -24,7 +24,7 @@ import { pageText } from "../../src/main/report";
 import { openPage, runReport } from "../../src/main/reportRun";
 import type { Found } from "./meter";
 import type { Done, Step } from "./runner";
-import { judge, PAIRS, PROBLEMS, problemWords, type Box } from "./screens";
+import { judge, near, PAIRS, PROBLEMS, problemWords, type Box } from "./screens";
 
 export const TODAY = "as today";
 export const LEFT_OUT = [
@@ -37,6 +37,8 @@ export const LEFT_OUT = [
 ];
 export type Pics = { screen: (id: string, bad: boolean) => { b64: string; size: { width: number; height: number }; planted: Box[] }; problem: (id: string) => { b64: string; size: { width: number; height: number } } };
 
+/** What the math check was worth: a right answer has to be confirmed and a wrong one contradicted. Seeing no math in it is neither. (pure) */
+export const checked = (status: string, really: boolean): "right" | "wrong" | "not checked" => (status === "unchecked" ? "not checked" : status === (really ? "match" : "mismatch") ? "right" : "wrong");
 /** Checks by code: how many of them hold. */
 const checks = (o: Record<string, boolean>): Pick<Done, "right" | "of" | "wrong"> => ({ right: Object.values(o).filter(Boolean).length, of: Object.keys(o).length, wrong: Object.keys(o).filter((k) => !o[k]) });
 const no = (why: string): Done => ({ ok: false, why: why.slice(0, 200) });
@@ -47,17 +49,26 @@ const HOMEWORK: [id: string, name: string, questions: number, runs: number][] = 
 export function graded(id: string, of: number, said: string[]): Done {
   const ran = said.some((l) => new RegExp(`^(?:PASS|FAIL) ${id}: \\d+ lines`).test(l)), bad = said.filter((l) => l.startsWith(`!! ${id}: `)).map((l) => l.slice(id.length + 5));
   if (!ran) return no(bad[0] ?? "it ended without an answer");
-  const wrong = bad.filter((l) => /: wrong: |^question \d+ is missing/.test(l));
-  return { ok: true, right: Math.max(0, of - wrong.length), of, wrong: bad.map((l) => l.slice(0, 200)) };
+  // each question fails once: missing, on a line of another question (one was lost before it), wrong, or nearly right
+  const off = bad.filter((l) => /^question \d+ is missing|^line \d+ is called "/.test(l) || /: wrong: /.test(l)), named = (l: string) => /^line \d+ is called "(.*?)", not /.exec(l)?.[1] ?? l.split(": wrong: ")[0];
+  const near = bad.filter((l) => / which is nearly the right number: /.test(l) && !off.some((o) => named(o) === l.split(": says ")[0]));
+  const count = bad.map((l) => /^(\d+) lines, there are (\d+) questions/.exec(l)).find(Boolean), spare = count ? Math.max(0, Number(count[1]) - Number(count[2])) : 0;
+  const lost = Math.max(off.length + near.length + spare, count ? 1 : 0);
+  return { ok: true, right: Math.max(0, of - lost), of, wrong: bad.map((l) => l.slice(0, 200)) };
+}
+const hearing = new AsyncLocalStorage<string[]>();
+/** Everything `run` says goes into `said`; what anybody else says meanwhile goes to the log as always. So a run that is given up on,
+ *  and never ends, takes nothing with it. */
+export function overheard<T>(said: string[], run: () => Promise<T>): Promise<T> {
+  if (!(console.log as { hears?: true }).hears) {
+    const log = console.log;
+    console.log = Object.assign((...a: unknown[]) => { const to = hearing.getStore(); return to ? void to.push(...a.join(" ").split("\n")) : log(...a); }, { hears: true as const });
+  }
+  return hearing.run(said, run);
 }
 async function homework(id: string, of: number): Promise<Done> {
-  const log = console.log, said: string[] = [];
-  console.log = (...a: unknown[]) => void said.push(...a.join(" ").split("\n"));
-  try {
-    await runWhole([id], 1);
-  } finally {
-    console.log = log;
-  }
+  const said: string[] = [];
+  await overheard(said, () => runWhole([id], 1));
   return { ...graded(id, of, said), read: said.join("\n") };
 }
 
@@ -70,16 +81,22 @@ const EASY: Ask[] = [
   { id: "felony", say: "whats the difference between a felony and a misdemeanor", right: (a) => /year|prison|serious/i.test(a) },
   { id: "app", say: "how do i use write like me", right: (a) => /write like me|paper/i.test(a) },
   { id: "ideas", say: "give me 3 ideas for a club fundraiser" },
-  { id: "percent", say: "whats 15% of 240", right: (a) => holds(a, [36]) },
+  { id: "percent", say: "whats 15% of 240", right: (a) => near(a, [36]) },
   { id: "planets", say: "whats a good way to remember the order of the planets", right: (a) => /my very/i.test(a) },
 ];
+const HALF = String.raw`(?:1\/2|0?\.5\b|\\[dt]?frac\{?1\}?\{?2\}?)`;
+/** 3 and 1/2, both of them above zero, however it is written. (pure) */
+export function roots(a: string): boolean {
+  const t = a.replace(/−/g, "-").replace(/x\s*-\s*3|2x\s*-\s*1/g, " "); // (without the factors)
+  return !new RegExp(String.raw`(?<!\w)x(?:_\w|_\{\w\})?\s*=\s*-\s*(?:3(?![\d./]|\s*x)|${HALF})`).test(t) && /(?<![-+]\s*)(?<![\d./^])3(?![\d./]|\s*x)/.test(t) && new RegExp(String.raw`(?<!-\s*)${HALF}`).test(t);
+}
 const HARD: Ask[] = [
   { id: "bonds", say: "explain why bond prices fall when interest rates go up, with a small example with numbers", right: (a) => /\d/.test(a) && /coupon|yield|discount|present value/i.test(a) },
   { id: "series", say: "does the sum of 1/(n ln n) from n=2 to infinity converge? show why", right: (a) => /diverg/i.test(a) && /integral/i.test(a) },
-  { id: "quadratic", say: "solve 2x^2 - 7x + 3 = 0 and show the steps", right: (a) => holds(a, [3]) && /1\/2|0\.5|\\frac\{1\}\{2\}/.test(a) },
+  { id: "quadratic", say: "solve 2x^2 - 7x + 3 = 0 and show the steps", right: roots },
   { id: "kant-mill", say: "compare what Kant and Mill would say about lying to protect a friend. i have to talk about it in class", right: (a) => /kant/i.test(a) && /mill/i.test(a) && /universal|categorical|duty/i.test(a) },
   { id: "bug", say: "why does this python print [1, 1, 1] and then [1, 1, 1, 1]?\n\ndef add(x, l=[]):\n    l.append(x)\n    return l\nadd(1); add(1)\nprint(add(1))\nprint(add(1))", right: (a) => /default/i.test(a) && /once|same list|shared|mutable/i.test(a) },
-  { id: "disease", say: "a test is 95% sensitive and 90% specific and 2% of people have the disease. you test positive, whats the chance you have it", right: (a) => holds(a, [0.162]) || /16(?:\.\d+)?\s*\\?%/.test(a) },
+  { id: "disease", say: "a test is 95% sensitive and 90% specific and 2% of people have the disease. you test positive, whats the chance you have it", right: (a) => near(a, [0.162]) || /16(?:\.\d+)?\s*\\?%/.test(a) },
   { id: "crispr", say: "how does crispr cut dna, step by step, for a bio exam", right: (a) => /cas9/i.test(a) && /guide/i.test(a) && /PAM/.test(a) },
   { id: "supply", say: "if the government caps rent below the market price what happens, and why do economists argue about it", right: (a) => /shortage/i.test(a) },
 ];
@@ -125,6 +142,12 @@ const BRIEF = "Assignment: Policy Brief\nInstructions:\nWrite a 1,500-word polic
 const PAPERS = ["why cities should bring back streetcars", "how sleep affects the memory of college students", "whether college athletes should be paid by their schools"];
 const ctx = (course: string): MakeCtx => ({ name: "Jordan Example", school: "Example University", facts: "", course, files: [], talk: [], signal: new AbortController().signal, step: () => {} });
 
+const figures = (t: string) => (t.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").match(/\d+(?:\.\d+)?/g) ?? []);
+/** The numbers of the notes that aren't on the page as numbers of their own: the 12 in 2012 is no 12. (pure) */
+export function notOn(notes: string, page: string): string[] {
+  const there = new Set(figures(page).map(Number));
+  return [...new Set(figures(notes))].filter((n) => n.length > 1 && !there.has(Number(n)));
+}
 /** Do the numbers in a source's notes stand on its page? What the notes say becomes the paper's facts. No AI: the page is opened. */
 async function notesHold(found: Found[]): Promise<Record<string, string[]>> {
   const last = found.at(-1);
@@ -133,10 +156,10 @@ async function notesHold(found: Found[]): Promise<Record<string, string[]>> {
   const [opened, shut, off] = Object.values(out);
   await Promise.all(last.sources.slice(0, 8).map(async (s) => {
     const name = `${String(s.title ?? "").slice(0, 60)} ${s.url ?? ""}`, p = await openPage(String(s.url ?? "")).catch(() => null);
-    const words = p && !/pdf/i.test(p.type) ? pageText(Buffer.from(p.body).toString("utf8")).replace(/(\d),(?=\d{3})/g, "$1") : "";
+    const words = p && !/pdf/i.test(p.type) ? pageText(Buffer.from(p.body).toString("utf8")) : "";
     if (words.length < 400) return void shut.push(name);
     opened.push(name);
-    const gone = [...new Set((String(s.notes ?? "").replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(?:\.\d+)?/g) ?? []).filter((n) => n.length > 1 && !words.includes(n)))];
+    const gone = notOn(String(s.notes ?? ""), words);
     if (gone.length) off.push(`${name}: ${gone.slice(0, 6).join(", ")}`);
   }));
   return out;
@@ -167,7 +190,7 @@ export function steps(pics: Pics, reading: string, found: () => Promise<Found[]>
       const s = pics.problem(p.id), r = await streamLesson(s.b64, s.size, "do", "", { snap: true }, () => {});
       if (!r.ok) return no(r.text);
       lessons.set(p.id, r.data);
-      const ok = holds(r.data.answer, p.right);
+      const ok = near(r.data.answer, p.right);
       return { ok: true, right: ok ? 1 : 0, of: 1, wrong: ok ? [] : [`${p.id}: ${r.data.answer}`], read: `${problemWords(p)}\n${r.data.steps.map((x) => x.write || x.say).join("\n")}\nAnswer: ${r.data.answer}` };
     });
     for (const planted of [false, true]) for (const small of [false, true]) add("2 photos", planted ? "Math check of a wrong answer" : "Math check of a lesson", 0.01, 0.03, p.id, async () => {
@@ -177,17 +200,19 @@ export function steps(pics: Pics, reading: string, found: () => Promise<Found[]>
       const own = !planted && L?.answer ? L : { topic: p.id, answer: planted ? p.wrong : p.good, steps: [{ say: "Here is the answer.", write: planted ? p.wrong : p.good }], problem_text: "" };
       const text = `${own.topic}. ${own.steps.map((x) => `${x.say} ${x.write}`).join(" ")}`;
       if (!isQuantitative(text, own.answer)) return no("not seen as math, so nothing is checked");
-      const v = await checkMath(text, own.answer, s.b64, undefined, String(own.problem_text || p.text), { steps: own.steps }), really = planted ? false : holds(own.answer, p.right);
-      // right: a right answer is confirmed, a wrong one never is
-      const ok = really ? v.status === "match" : v.status !== "match";
-      return { ok: true, right: ok ? 1 : 0, of: 1, wrong: ok ? [] : [`${p.id}: ${v.status}${v.why ? ` (${v.why})` : ""}, he said ${own.answer}, the check got ${(v.computed ?? []).join(", ")}`], marks: { "a wrong answer passed": !really && v.status === "match" ? [p.id] : [], ...(small ? { "the small model's word was enough": sure ? [p.id] : [] } : {}) } };
+      const v = await checkMath(text, own.answer, s.b64, undefined, String(own.problem_text || p.text), { steps: own.steps }), really = planted ? false : near(own.answer, p.right);
+      const how = checked(v.status, really);
+      // nothing was checked (the AI was down, too slow, or couldn't): no price and no proof of anything
+      if (how === "not checked") return { ...no(`not checked: ${v.why ?? "no reason given"}`), marks: { "not checked": [p.id] } };
+      const ok = how === "right";
+      return { ok: true, right: ok ? 1 : 0, of: 1, wrong: ok ? [] : [`${p.id}: ${v.status}${v.why ? ` (${v.why})` : ""}, he said ${own.answer}, the check got ${(v.computed ?? []).join(", ")}`], marks: { "not checked": [], "a wrong answer passed": !really && v.status === "match" ? [p.id] : [], ...(small ? { "the small model's word was enough": sure ? [p.id] : [] } : {}) } };
     }, small ? { arm: "MATH_SMALL", env: { MILO_SAVE_MATH_SMALL: "1" }, sitting: "check small" } : { sitting: "check" });
   }
   for (const p of PROBLEMS.filter((x) => ["triangle", "car-loan", "expected-value", "three-dice"].includes(x.id))) add("2 photos", "Photo in the chat", 0.02, 0.07, p.id, async () => {
     const file: KeptFile = { id: "p", title: "IMG_2041.jpg", kind: "picture", parts: [], pics: [`data:image/jpeg;base64,${pics.problem(p.id).b64}`], at: 0 };
     const r = await callClaude({ model: models.smart(), ...filesPrompt([file], [], "how do i do this one", "Jordan") }); // (as friendsIpc.ts sends it)
     if (!r.ok) return no(r.text);
-    const text = r.data.map((b) => b.text ?? "").join("\n").trim(), ok = holds(text, p.right);
+    const text = r.data.map((b) => b.text ?? "").join("\n").trim(), ok = near(text, p.right);
     return { ok: true, right: ok ? 1 : 0, of: 1, wrong: ok ? [] : [p.id], read: `${problemWords(p)}\n${text}` };
   });
 

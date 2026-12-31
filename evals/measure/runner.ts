@@ -27,16 +27,16 @@ export type Result = { rows: Row[]; skipped: { job: string; arm: string; item: s
 export type Deps = {
   cap: number; spent: () => number;
   /** before a step: a fresh front for the cache. After it: every call has ended; its lines, in order. */
-  begin: (s: Step) => void; settle: () => Promise<Line[]>;
+  begin: (s: Step) => void; /** runs it as the current one */ within?: (run: () => Promise<Done>) => Promise<Done>; /** it is over its time: whatever it still asks for is refused */ giveUp?: () => void; settle: () => Promise<Line[]>;
   /** why nothing more can run (no credits left, out of time), or "" */
   over: () => string;
   each: (r: Result, row: Row) => void;
   limitMs?: number; now?: () => number;
 };
 
-const late = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+const late = <T,>(p: Promise<T>, ms: number, over?: () => void): Promise<T> => {
   let t: ReturnType<typeof setTimeout>;
-  return Promise.race([p, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(`took over ${Math.round(ms / 60_000)} minutes`)), ms)))]).finally(() => clearTimeout(t));
+  return Promise.race([p, new Promise<never>((_, no) => (t = setTimeout(() => (over?.(), no(new Error(`took over ${Math.round(ms / 60_000)} minutes`))), ms)))]).finally(() => clearTimeout(t));
 };
 
 /** Every step in order. One that fails is written down and the next one runs. One whose most doesn't fit under the cap is left out,
@@ -56,7 +56,7 @@ export async function runAll(steps: Step[], d: Deps): Promise<Result> {
     Object.assign(process.env, s.env ?? {});
     d.begin(s);
     const t0 = now();
-    const done: Done = await late(Promise.resolve().then(s.run), d.limitMs ?? 600_000).catch((e) => ({ ok: false, why: String((e as Error)?.message ?? e).slice(0, 200) }));
+    const done: Done = await late(Promise.resolve().then(() => (d.within ? d.within(s.run) : s.run())), d.limitMs ?? 600_000, d.giveUp).catch((e) => ({ ok: false, why: String((e as Error)?.message ?? e).slice(0, 200) }));
     const secs = done.secs ?? (now() - t0) / 1000;
     const lines = await d.settle(); // (the switches stay as they are until its last call has ended)
     for (const [k, v] of Object.entries(had)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -68,6 +68,9 @@ export async function runAll(steps: Step[], d: Deps): Promise<Result> {
   }
   return out;
 }
+
+/** The money is for January: not before the 1st in Chicago, whose calendar the budget goes by. (pure) */
+export const tooEarly = (now: number): boolean => new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) < "2027-01-01";
 
 // ---------- the tables ----------
 export const median = (xs: number[]): number => {
