@@ -1,32 +1,39 @@
 // This month's AI, as the server counts it (backend/milo/spendCore.ts decides; here it is only shown). Every answer of the AI door
-// says where the month stands in a header; an older server says nothing, and then nothing is shown.
+// says where the month stands in a header; an older server says nothing, and then nothing is shown. A second header says if everyday
+// questions, which have an allowance of their own, still have room (docs/cost-plan.md).
 import { app } from "electron";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { log as bb } from "./blackbox";
-import { monthDay } from "./limitWords";
+import { monthDay, resetsAt } from "./limitWords";
 import { readSafe, writeSafe } from "./safeFile";
 
 export type Level = "ok" | "warn" | "small" | "paused";
-export type Month = { percent: number; level: Level; /** the day it starts again: 2027-01-01 */ resets: string };
+/** Everyday questions outside the month: there is room, today's is used up, this month's is, or there are none (a guest). */
+export type Everyday = "on" | "day" | "out" | "none";
+export type Month = { percent: number; level: Level; /** the day it starts again: 2027-01-01 */ resets: string; /** not there: the server doesn't know them */ everyday?: Everyday };
 type Kept = Month & { who: string; /** lines shown this month */ said: Level[] };
 
-const LEVELS: Level[] = ["ok", "warn", "small", "paused"];
-/** From the server's header, or from /usage. null: not said (an older server), or not readable. (pure) */
-export function readMonth(v: unknown): Month | null {
+const LEVELS: Level[] = ["ok", "warn", "small", "paused"], EVERYDAY: unknown[] = ["on", "day", "out", "none"];
+/** From the server's header (and its second one), or from /usage. null: not said (an older server), or not readable. (pure) */
+export function readMonth(v: unknown, every?: unknown): Month | null {
   const h = typeof v === "string" ? v.match(/^percent=(\d{1,3}); level=(\w+); resets=(\S+)$/) : null;
   const m = (h ? { percent: Number(h[1]), level: h[2], resets: h[3] } : v) as Partial<Month> | null;
   if (!m || typeof m !== "object" || typeof m.percent !== "number" || !(m.percent >= 0 && m.percent <= 100)) return null;
   if (!LEVELS.includes(m.level as Level) || typeof m.resets !== "string" || !/^\d{4}-\d\d-\d\d$/.test(m.resets) || Number.isNaN(Date.parse(m.resets))) return null;
-  return { percent: Math.floor(m.percent), level: m.level as Level, resets: m.resets };
+  const e = h ? every : m.everyday;
+  return { percent: Math.floor(m.percent), level: m.level as Level, resets: m.resets, ...(EVERYDAY.includes(e) ? { everyday: e as Everyday } : {}) };
 }
 /** The one quiet line for each step. (pure) */
 export const monthLine = (m: Month): string =>
-  m.level === "paused" ? `You've used all of this month's AI. It starts again ${monthDay(m.resets)}.` : m.level === "small" ? `You've used ${m.percent}% of this month's AI. I'm using my quicker brain until ${monthDay(m.resets)}.` : `You've used ${m.percent}% of this month's AI. It starts again ${monthDay(m.resets)}.`;
+  m.level === "paused" && m.everyday === "on" ? `You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again ${monthDay(m.resets)}.`
+  : m.level === "paused" && m.everyday === "day" ? `You've used this month's AI for big jobs, and today's quick questions too. Quick questions start again at ${resetsAt()}. Everything else starts again ${monthDay(m.resets)}.`
+  : m.level === "paused" ? `You've used all of this month's AI. It starts again ${monthDay(m.resets)}.` : m.level === "small" ? `You've used ${m.percent}% of this month's AI. I'm using my quicker brain until ${monthDay(m.resets)}.` : `You've used ${m.percent}% of this month's AI. It starts again ${monthDay(m.resets)}.`;
 
 const file = () => path.join(app.getPath("userData"), "month.json");
 let kept: Kept | null = null, loaded = false;
-/** Refused by the server: `all` when the whole month is used up, else only these very requests (by their hash). For a while: Jake
+/** Refused by the server: `all` when nothing has room any more, else only these very requests (by their hash):
+ *  a used-up month still has room for everyday questions, and only the server knows which ones those are. For a while: Jake
  *  may give them more. */
 let refused: { who: string; all: boolean; asks: Set<string>; until: number; text: string; resets: string } | null = null;
 const HOLD_OFF_MS = 5 * 60_000;
@@ -53,17 +60,17 @@ function save() {
 /** Where the month stands, for Settings: the last the server said (offline too). null: it never did. */
 export function monthNow(who: string | null, now = Date.now()): Month | null {
   load();
-  return kept && kept.who === who && !over(kept.resets, now) ? { percent: kept.percent, level: kept.level, resets: kept.resets } : null;
+  return kept && kept.who === who && !over(kept.resets, now) ? { percent: kept.percent, level: kept.level, resets: kept.resets, ...(kept.everyday ? { everyday: kept.everyday } : {}) } : null;
 }
 /** What the server just said. */
-export function noteMonth(who: string | null, v: unknown): void {
-  const m = readMonth(v);
+export function noteMonth(who: string | null, v: unknown, every?: unknown): void {
+  const m = readMonth(v, every);
   if (!m || !who) return;
   load();
   const same = kept?.who === who && kept.resets === m.resets ? kept : null;
-  if (same?.percent === m.percent && same.level === m.level && !timer) return;
+  if (same?.percent === m.percent && same.level === m.level && same.everyday === m.everyday && !timer) return;
   kept = { ...m, who, said: same?.said ?? [] };
-  if (!same || same.percent !== m.percent || same.level !== m.level) save();
+  if (!same || same.percent !== m.percent || same.level !== m.level || same.everyday !== m.everyday) save();
   if (m.level === "ok" || kept.said.includes(m.level)) return;
   clearTimeout(timer);
   timer = setTimeout(() => {
@@ -78,9 +85,9 @@ export function noteMonth(who: string | null, v: unknown): void {
   timer.unref?.();
 }
 /** The server refused this request: the month has no room for it. */
-export function noteRefused(who: string | null, ask: string, d: { text?: unknown; resets?: unknown }, now = Date.now()): void {
+export function noteRefused(who: string | null, ask: string, d: { text?: unknown; resets?: unknown; everyday?: unknown }, now = Date.now()): void {
   if (!who) return;
-  const all = monthNow(who, now)?.level === "paused", before = refused?.who === who && refused.until > now ? refused.asks : [];
+  const m = monthNow(who, now), all = m?.level === "paused" && (d.everyday ?? m.everyday) !== "on", before = refused?.who === who && refused.until > now ? refused.asks : [];
   refused = { who, all, asks: new Set([...before, hashOf(ask)]), until: now + HOLD_OFF_MS, text: typeof d.text === "string" ? d.text : "You've used all of this month's AI.", resets: typeof d.resets === "string" ? d.resets : "" };
   bb("usage", "month_limit", { all });
 }
@@ -92,6 +99,6 @@ export function stillRefused(who: string | null, ask: string, now = Date.now()):
 /** What /usage said is newer than any refusal: with room again, nothing is held back. */
 export function noteUsage(who: string | null, v: unknown): void {
   const m = readMonth(v);
-  if (m && m.level !== "paused" && refused?.who === who && refused.all) refused = null;
+  if (m && (m.level !== "paused" || m.everyday === "on") && refused?.who === who && refused.all) refused = null;
   noteMonth(who, v);
 }

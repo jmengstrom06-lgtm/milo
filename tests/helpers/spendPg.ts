@@ -6,7 +6,10 @@ import path from "node:path";
 import { pgBin } from "./roomsPg";
 
 export const id = (n: string) => `00000000-0000-4000-8000-0000000000${n.charCodeAt(0).toString(16)}`;
-export function startSpend() {
+/** The migration of the everyday lane, and the one part of the phone's that it changes. */
+export const EVERYDAY = path.join(__dirname, "../../supabase/migrations/20270102000000_everyday.sql");
+/** `everyday` false: as it was before the everyday lane. */
+export function startSpend(everyday = false) {
   const bin = pgBin()!, dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-pg-spend-")), root = process.getuid?.() === 0;
   if (root) execFileSync("chown", ["postgres", dir]);
   const as = (cmd: string, args: string[]) => (root ? ["runuser", ["-u", "postgres", "--", path.join(bin, cmd), ...args]] : [path.join(bin, cmd), args]) as [string, string[]];
@@ -23,6 +26,7 @@ export function startSpend() {
     read("supabase/migrations/20261130000000_baseline.sql").replace(/^create extension.*$/m, ""), // (pg_net: only on Supabase)
     read("supabase/migrations/20261130000100_policies_functions.sql"),
     read("supabase/migrations/20261230000000_spend_limits.sql"),
+    ...(everyday ? [/-- >>> spend_left[^]*?-- <<< spend_left/.exec(read("supabase/migrations/20270101000000_phone.sql"))![0], fs.readFileSync(EVERYDAY, "utf8")] : []),
     ...["a", "b", "c"].map((n) => `insert into auth.users (id, email) values ('${id(n)}', '${n}@x.edu');`),
   ].join("\n"));
   const sql = (q: string) =>
@@ -36,10 +40,11 @@ export function startSpend() {
   /** As the server's own client runs one. */
   const rpc = async (name: string, a: Record<string, unknown>) => JSON.parse((await asUser("a", `select to_json(public.${name}(${Object.entries(a).map(([k, v]) => `${k} => ${lit(v)}`).join(", ")}))`, "service_role")) || "null");
   const month = async (n: string) => JSON.parse(await sql(`select coalesce(json_agg(json_build_object('month', month, 'spent', spent_micros, 'held', held_micros) order by month), '[]') from public.spend_months where user_id = '${id(n)}'`)) as { month: string; spent: number; held: number }[];
+  const every = async (n: string) => JSON.parse(await sql(`select coalesce(json_agg(json_build_object('spent', every_spent, 'held', every_held) order by month), '[]') from public.spend_months where user_id = '${id(n)}'`)) as { spent: number; held: number }[];
   const guest = (n: string, on = true) => sql(`update auth.users set is_anonymous = ${on} where id = '${id(n)}'`);
   const pool = async () => JSON.parse((await sql("select json_build_object('spent', spent_micros, 'limit', limit_micros) from public.spend_pools")) || "null") as { spent: number; limit: number } | null;
   return {
-    guest, pool, sql, asUser, rpc, month,
+    guest, pool, sql, asUser, rpc, month, every,
     clear: () => sql("delete from public.spend_calls; delete from public.spend_months; delete from public.spend_pools; update auth.users set is_anonymous = false; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
     stop: () => {
       try {

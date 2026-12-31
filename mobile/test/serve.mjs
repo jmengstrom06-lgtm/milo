@@ -4,7 +4,7 @@
 //
 //   node mobile/test/serve.mjs [port] [folder of the web build]      codes for any email: 123456
 //   POST /test/click {"email":"..."}   the email's link was tapped      POST /test/mac {"email":"..."}   a pretend Mac: see macFor()
-//   POST /test/month {"email":"...","percent":80,"level":"warn"}       POST /test/seed {"email":"...","rows":[{kind,item_id,data}]}
+//   POST /test/month {"email":"...","percent":80,"level":"warn","everyday":"on"}       POST /test/seed {"email":"...","rows":[{kind,item_id,data}]}
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -226,12 +226,15 @@ export async function serve(o = {}) {
     return files.set(k, { body: raw, type }), { status: 200, data: { Key: k } };
   }
   const monthOf = (u) => months.get(u.id) ?? { percent: 3, level: "ok", resets: "2027-01-01" };
-  const head = (u) => { const m = monthOf(u); return { "x-milo-month": `percent=${m.percent}; level=${m.level}; resets=${m.resets}` }; };
-  S.month = (email, percent, level = "ok") => months.set(userOf(email).id, { percent, level, resets: "2027-01-01" });
+  const head = (u) => { const m = monthOf(u); return { "x-milo-month": `percent=${m.percent}; level=${m.level}; resets=${m.resets}`, ...(m.everyday ? { "x-milo-everyday": m.everyday } : {}) }; };
+  // everyday: "on" | "day" | "out" | "none", as the real server says it (nothing: a server from before it)
+  S.month = (email, percent, level = "ok", everyday = undefined) => months.set(userOf(email).id, { percent, level, resets: "2027-01-01", ...(everyday ? { everyday } : {}) });
+  // about what the real one takes when the month is used up (backend/milo/spendCore.ts, everyday): a chat without a picture or a file
+  const quick = (b) => b.stream && (b.max_tokens ?? 0) <= 6000 && !/"type":"(?:image|document)"/.test(JSON.stringify(b.messages));
 
   async function brain(req, res, b, u) {
     const m = monthOf(u);
-    if (m.level === "paused") return send(res, 429, { error: "month_limit", why: "month_limit", text: "You've used all of this month's AI. It starts again January 1.", resets: m.resets }, head(u));
+    if (m.level === "paused" && !(m.everyday === "on" && quick(b))) return send(res, 429, { error: "month_limit", why: "month_limit", text: m.everyday === "on" ? "You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1." : "You've used all of this month's AI. It starts again January 1.", resets: m.resets, ...(m.everyday ? { everyday: m.everyday } : {}) }, head(u));
     S.bodies.push(b);
     let blocks;
     try { blocks = await S.ai(b, u); } catch (e) { return send(res, 500, { error: String(e?.message ?? e) }); }
@@ -340,7 +343,7 @@ export async function serve(o = {}) {
   async function control(what, b) {
     if (what === "log") return console.log(`APP ${b.where}: ${b.text}\n${b.stack}`), { ok: true };
     if (what === "click") return { ok: S.click(b.email) };
-    if (what === "month") return S.month(b.email, b.percent, b.level), { ok: true };
+    if (what === "month") return S.month(b.email, b.percent, b.level, b.everyday), { ok: true };
     if (what === "delay") return (S.delay = Number(b.ms) || 0), { ok: true };
     if (what === "down") return (S.down = b.down === true), { ok: true };
     if (what === "stuck") return (S.stuck = b.on === true), { ok: true };

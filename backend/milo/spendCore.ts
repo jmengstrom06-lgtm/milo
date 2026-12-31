@@ -21,7 +21,10 @@ export const knownModel = (m: unknown): m is string => typeof m === "string" && 
 /** Voice, in micro-dollars, on the high side. ESTIMATES from the public price pages on Dec 30 2026, to confirm on the first bill:
  *  ElevenLabs Flash $0.04 per 1,000 letters; Deepgram Nova-3 with a keyterm $0.0061 a minute; ElevenLabs Scribe, the way back,
  *  $0.20 an hour now and perhaps $0.40 for the older one used here. */
-export const VOICE = { letter: 40, second: 120 };
+/** `lecture`: Nova-3 without a keyterm, about $0.0043 a minute. */
+export const VOICE = { letter: 40, second: 120, lecture: 80 };
+/** Seconds of class in one call, at most (the recorder sends 2 minutes). 300 minutes a month: spend_hold. */
+export const LECTURE_CALL = 300;
 /** What the app sends at most, and what the server takes (each clearly above it):
  *  body: two 8 MB PDFs are 21.4 MB as text. bigAtOnce: one of those takes about 100 MB here, of the 256 a function has. max_tokens: 20,000 (a paper's long part). Searches: 5 in one call.
  *  At once: a big practice set (5 writers) with its checks, or a paper (3 parts, research and its checks): about 10.
@@ -108,13 +111,14 @@ export function textTokens(s: string): number {
   return Math.ceil(n);
 }
 const PICTURE = 4800; // the most one picture is
+const PLAIN = ["text", "thinking", "redacted_thinking", "tool_use", "tool_result", "server_tool_use", "web_search_tool_result"];
 const PDF_GUESS = 250_000; // 50 full pages: never what is held, a PDF that can't be counted is refused (index.ts)
 
-type Seen = { tokens: number; pictures: number; pdfs: number; hour: boolean; cached: boolean; /** a file that is somewhere else: its size is unknown */ elsewhere: boolean };
+type Seen = { tokens: number; pictures: number; pdfs: number; hour: boolean; cached: boolean; /** a file that is somewhere else: its size is unknown */ elsewhere: boolean; /** only words, tools and what tools said: no picture, no file, nothing unknown */ plain: boolean };
 /** Goes through a request once. A picture or PDF only counts as one where the AI service reads it as one: the same words inside
  *  a tool's input are text, and cost what text costs. */
 function look(body: Obj): Seen {
-  const s: Seen = { tokens: 0, pictures: 0, pdfs: 0, hour: false, cached: false, elsewhere: false };
+  const s: Seen = { tokens: 0, pictures: 0, pdfs: 0, hour: false, cached: false, elsewhere: false, plain: true };
   const mark = (b: Obj) => {
     if (!obj(b.cache_control)) return;
     s.cached = true;
@@ -132,6 +136,7 @@ function look(body: Obj): Seen {
       if (!obj(b)) { text(b); continue; }
       s.tokens += 8;
       mark(b);
+      if (!PLAIN.includes(String(b.type))) s.plain = false;
       if ((b.type === "image" || b.type === "document") && obj(b.source)) {
         const { source, type: _t, cache_control: _c, ...rest } = b;
         if (source.type === "base64") {
@@ -170,6 +175,51 @@ export function sizeOf(body: Obj): Size & { exact: "" | "must" | "try"; pictures
   const web = Array.isArray(body.tools) ? (body.tools as Obj[]).find((t) => t.type === "web_search_20250305") : undefined;
   return { base, cache: s.hour ? "1h" : s.cached ? "5m" : "", searches: web ? num(web.max_uses) : 0, maxTokens: num(body.max_tokens), exact: s.pdfs ? "must" : base > (body.stream || num(body.max_tokens) <= 1000 ? 40_000 : 3000) ? "try" : "", pictures: s.pictures > 0 };
 }
+
+// ---- the everyday lane ----
+/** What a question in it may be (docs/cost-plan.md). The dearest one costs under 6,000 micro-dollars, the number spend_look counts with. */
+export const EVERY = { tokens: 1500, big: 6000, input: 40_000 };
+const WEB = "web_search_20250305";
+const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know.";
+/** The rule every job of the app that must get a tool's answer sends (callTool, streamTool, safeToolChoice): a forced tool in words. */
+const MUST_CALL = /Always respond by calling (?:the \S+ tool exactly once|one of your tools)\. Do not reply with plain text\./;
+const wordsOf = (system: unknown): string => (typeof system === "string" ? system : Array.isArray(system) ? system.map((b) => (obj(b) && typeof b.text === "string" ? b.text : "")).join("\n") : "");
+/** May this (clean) request run outside the month? Decided from the request alone. `first`: it goes there before the month is asked,
+ *  as it is. Else `body` is what it becomes when the month has no room: a small model's answer without the web. null: neither.
+ *  Only a chat becomes smaller, never a job: a job here isn't streamed, or must get a tool's answer, or is there to look things up
+ *  (the web is its only tool). A small model that does a job badly without saying so is worse than "not this month". */
+export function everyday(body: Obj & { model: string; max_tokens: number }): { first: boolean; body: Obj & { model: string; max_tokens: number } } | null {
+  const s = look(body), tools = Array.isArray(body.tools) ? (body.tools as Obj[]) : [], web = tools.some((t) => t.type === WEB), tc = body.tool_choice;
+  if (!s.plain || s.hour) return null;
+  if (body.model === SMALL && !web && body.max_tokens <= EVERY.tokens && s.tokens <= EVERY.input) return { first: true, body };
+  const forced = (obj(tc) && (tc.type === "tool" || tc.type === "any")) || MUST_CALL.test(wordsOf(body.system)), messages = body.messages as Obj[];
+  if (body.stream !== true || body.max_tokens > EVERY.big || forced || (web && tools.length === 1) || messages.at(-1)?.role !== "user") return null;
+  const rest = tools.filter((t) => t.type !== WEB), { tools: _t, tool_choice, ...more } = body;
+  const line = { type: "text", text: NO_WEB };
+  const small: Obj & { model: string; max_tokens: number } = {
+    ...more,
+    model: SMALL,
+    max_tokens: Math.min(body.max_tokens, EVERY.tokens),
+    output_config: { effort: "low" }, // (it thinks inside max_tokens: on "high" there could be no room left for the answer)
+    system: [...(Array.isArray(body.system) ? body.system : typeof body.system === "string" && body.system ? [{ type: "text", text: body.system }] : []), line],
+    messages: messages.map(noSearches),
+    ...(rest.length ? { tools: rest, ...(tool_choice !== undefined ? { tool_choice } : {}) } : {}),
+  };
+  return look(small).tokens <= EVERY.input ? { first: false, body: small } : null;
+}
+/** A message without the searches in it. The web is not among the tools any more, and their results can only be read by the service
+ *  itself. What he wrote from them stays, without the marks that point into them. */
+function noSearches(m: Obj): Obj {
+  if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
+  const gone = (b: unknown) => obj(b) && (b.type === "server_tool_use" || b.type === "web_search_tool_result");
+  if (!m.content.some((b) => gone(b) || (obj(b) && b.citations !== undefined))) return m;
+  const content = (m.content as Obj[]).filter((b) => !gone(b)).map((b) => {
+    const { citations: _c, ...plain } = b;
+    return plain;
+  });
+  return { ...m, content: content.some((b) => b.type === "text" || b.type === "tool_use") ? content : [...content, { type: "text", text: "(I looked something up.)" }] };
+}
+
 const FOUND = 9000; // tokens one search brings back
 /** With searches the model reads everything again after each one, what it found before too. */
 const again = (base: number, searches: number) => base * searches + (FOUND * searches * (searches + 1)) / 2;
@@ -248,19 +298,45 @@ export class StreamMeter {
 
 // ---- what the student is told ----
 export type Level = "ok" | "warn" | "small" | "paused";
-export type Month = { percent: number; level: Level; resets: string; /** a guest account */ guest?: boolean };
+/** The everyday lane: it has room, today's is used up, this month's is, or there is none. */
+export const EVERYDAY = ["on", "day", "out", "none"] as const;
+export type Everyday = (typeof EVERYDAY)[number];
+export type Month = { percent: number; level: Level; resets: string; /** a guest account */ guest?: boolean; /** not there: a database from before it */ everyday?: Everyday };
 export const levelOf = (percent: number): Level => (percent >= 100 ? "paused" : percent >= 90 ? "small" : percent >= 75 ? "warn" : "ok");
 /** From the database's answer. null: it is not one. */
 export function monthOf(d: unknown): Month | null {
   if (!obj(d) || typeof d.percent !== "number" || typeof d.resets !== "string" || !/^\d{4}-\d\d-\d\d$/.test(d.resets)) return null;
   const percent = Math.min(100, Math.max(0, Math.floor(d.percent)));
-  return { percent, level: levelOf(percent), resets: d.resets, ...(d.guest === true ? { guest: true } : {}) };
+  return { percent, level: levelOf(percent), resets: d.resets, ...(d.guest === true ? { guest: true } : {}), ...(EVERYDAY.includes(d.every as Everyday) ? { everyday: d.every as Everyday } : {}) };
 }
 export const MONTH_HEADER = "x-milo-month";
+export const EVERYDAY_HEADER = "x-milo-everyday"; // (one of its own: older apps read the other one whole)
 export const monthHeader = (m: Month): string => `percent=${m.percent}; level=${m.level}; resets=${m.resets}`;
 const dayWords = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
-export const monthText = (m: Month): string =>
-  m.guest ? "You've used this month's AI for trying Milo without an account. Sign in with your email in Settings, Account, and we can keep going." : (m.percent >= 100 ? `You've used all of this month's AI. It starts again ${dayWords(m.resets)}.` : `There isn't enough left of this month's AI for that. It starts again ${dayWords(m.resets)}.`);
+/** When the day of the everyday lane is over: the server's day ends at midnight UTC, told in the clock of the first school. */
+function dayEnds(now: Date): string {
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)), zone = { timeZone: "America/Chicago" };
+  const hour = end.toLocaleTimeString("en-US", { ...zone, hour: "numeric" }).replace(/\u202f/g, " ");
+  return `${end.toLocaleDateString("en-CA", zone) === now.toLocaleDateString("en-CA", zone) ? "today" : "tomorrow"} at ${hour} Texas time`;
+}
+/** Why it stops, in the student's words. "this month's AI" is in every line: the app knows a limit by it (outOfAI). `heard`: they talked
+ *  to him, or he was about to listen. */
+export function monthText(m: Month, now = new Date(), heard = false): string {
+  const day = dayWords(m.resets);
+  if (m.guest) return "You've used this month's AI for trying Milo without an account. Sign in with your email in Settings, Account, and we can keep going.";
+  if (m.percent < 100) return `There isn't enough left of this month's AI for that. It starts again ${day}.`;
+  if (heard && m.everyday === "on") return `You've used this month's AI for talking. Type to me instead: quick questions still work. Talking starts again ${day}.`;
+  if (m.everyday === "on") return `You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again ${day}.`;
+  if (m.everyday === "day") return `You've used this month's AI for big jobs, and today's quick questions too. Quick questions start again ${dayEnds(now)}. Everything else starts again ${day}.`;
+  return `You've used all of this month's AI. It starts again ${day}.`;
+}
+export const lectureText = (m: Month): string => `I've heard all the class time that this month's AI has room for. It starts again ${dayWords(m.resets)}.`;
+
+// ---- what a call was for ----
+/** The app's own labels (src/main/costPlan.ts, a test holds them together). Kept with the call's cost and never sent on. */
+export const WHATS = ["chat", "router", "homework", "screen", "paper", "study", "make", "lookup", "classes", "files", "lecture", "room", "other"];
+/** null: an app from before the labels. */
+export const whatOf = (v: unknown): string | null => (v === undefined || v === null ? null : typeof v === "string" && WHATS.includes(v) ? v : "other");
 
 // ---- voice ----
 export const VOICE_MODEL = "eleven_flash_v2_5";

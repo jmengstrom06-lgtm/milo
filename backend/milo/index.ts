@@ -1,12 +1,12 @@
 // Milo's backend door. The app never holds AI keys: it signs in, then every paid call comes through here.
-// Routes: /milo/claude, /milo/tts, /milo/stt, /milo/deepgram-token, /milo/usage, /milo/health,
+// Routes: /milo/claude, /milo/tts, /milo/stt, /milo/lecture-stt, /milo/deepgram-token, /milo/usage, /milo/health,
 //         /milo/room (one line from Milo in a study room; needs the study_rooms migration),
 //         /milo/report, /milo/reports, /milo/report-delete ("Milo got this wrong", table wrong_reports)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { BEAT_MS, cleanBody, costMicros, forSmall, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, worst, type Month, type Size, type Tokens, emailMark } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, costMicros, everyday, EVERYDAY_HEADER, forSmall, LECTURE_CALL, lectureText, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, emailMark } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -33,10 +33,12 @@ async function allow(uid: string, kind: string, amount: number): Promise<boolean
 // ---- the monthly limit (spendCore.ts, supabase/migrations/20261230000000_spend_limits.sql) ----
 // Every AI call, and every line spoken or heard here: hold the most it can cost, make it, settle what it did cost. No hold, no
 // call. Not counted: what goes to Deepgram straight from the Mac with a pass from deepgram-token (his ears, and class recordings).
+// None is given out once the month is used up.
 // A pass lasts 10 minutes but a line opened with it can stay open longer, and nobody tells us how long: only the daily count of
 // passes holds that. To close it, the sound would have to go through a server of ours, or Deepgram's own usage be read back.
 type Call = { id: string; model: string; size: Size; held: number; month: Month | null; at: number };
 type Body = Record<string, unknown> & { model: string };
+// Small questions have an allowance of their own, outside the month (spendCore.ts, everyday; 20270102000000_everyday.sql).
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 /** Goes on after the answer has ended, or the student has left. */
 const later = (p: Promise<unknown>) => {
@@ -46,7 +48,7 @@ const later = (p: Promise<unknown>) => {
 const wait = (ms: number) => new Promise((go) => setTimeout(go, ms));
 const AI = "https://api.anthropic.com/v1/messages";
 const aiHeaders = () => ({ "content-type": "application/json", "x-api-key": ANTHROPIC(), "anthropic-version": "2023-06-01" });
-const withMonth = (res: Response, m: Month | null) => (m && res.headers.set(MONTH_HEADER, monthHeader(m)), res);
+const withMonth = (res: Response, m: Month | null) => (m && (res.headers.set(MONTH_HEADER, monthHeader(m)), m.everyday && res.headers.set(EVERYDAY_HEADER, m.everyday)), res);
 
 /** The AI service's own count of a request (free, and it makes no answer). null: it couldn't say. */
 async function counted(body: Body, ms: number): Promise<number | null> {
@@ -62,13 +64,13 @@ async function counted(body: Body, ms: number): Promise<number | null> {
 
 /** A refusal for this month. An app from before the monthly limit knows only "limit", and then says our words; any other word
  *  there made it say "give me a second". The new one says who it is. */
-const noMonth = (req: Request, m: Month) => withMonth(json(429, { error: req.headers.has(MONTH_HEADER) ? "month_limit" : "limit", why: "month_limit", text: monthText(m), resets: m.resets }), m);
+const noMonth = (req: Request, m: Month, heard = false) => withMonth(json(429, { error: req.headers.has(MONTH_HEADER) ? "month_limit" : "limit", why: "month_limit", text: monthText(m, new Date(), heard), resets: m.resets, ...(m.everyday ? { everyday: m.everyday } : {}) }), m);
 const busy = (m: Month | null, seconds = 3) => {
   const res = withMonth(json(429, { error: "busy", text: "I'm doing a lot at once. Give me a second." }), m);
   res.headers.set("retry-after", String(seconds));
   return res;
 };
-type Ask = { feature: string; model: string; most: number; small?: string | null; smallMost?: number | null; kind: string; amount: number };
+type Ask = { feature: string; model: string; most: number; small?: string | null; smallMost?: number | null; kind: string; amount: number; /** the most it can cost in the everyday lane, when it may go there */ every?: number | null; everyFirst?: boolean; what?: string | null };
 const looked = new Set<string>();
 /** This email had an account that was deleted this month: its month goes on (milo-account, spend_left). Looked up once for each
  *  account while this function lives, before its first AI. It can't be looked up: he answers all the same. */
@@ -84,23 +86,25 @@ async function sameMonth(uid: string, email: string | undefined): Promise<void> 
   }
 }
 /** Holds this much, and counts it for today, in one step. Waits a little while calls that are still running are in the way. */
-async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Response } | { id: string; model: string; held: number; month: Month }> {
+async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Response } | { id: string; model: string; held: number; month: Month; /** paid by the everyday lane */ every: boolean }> {
   for (const from = Date.now(); ; ) {
-    const { data, error } = await admin.rpc("spend_hold", { p_user: uid, p_feature: a.feature, p_model: a.model, p_held: a.most, p_small_model: a.small ?? null, p_small_held: a.smallMost ?? null, p_most_open: MOST.open, p_kind: a.kind, p_amount: a.amount });
-    const d = data as { state?: string; id?: string; model?: string } | null, month = monthOf(data);
+    const { data, error } = await admin.rpc("spend_hold", { p_user: uid, p_feature: a.feature, p_model: a.model, p_held: a.most, p_small_model: a.small ?? null, p_small_held: a.smallMost ?? null, p_most_open: MOST.open, p_kind: a.kind, p_amount: a.amount, p_every_held: a.every ?? null, p_every_first: a.everyFirst ?? false, p_what: a.what ?? null });
+    const d = data as { state?: string; id?: string; model?: string; bucket?: string } | null, month = monthOf(data);
     if (error || !month) {
       console.error("spend_hold", error?.message ?? "no answer");
       return { no: json(500, { error: "limit_check_failed", text: "I couldn't check your account just now. Try again in a moment." }) };
     }
-    if (d?.state === "ok" && d.id) return { id: d.id, model: d.model ?? a.model, held: d.model === a.small && a.small ? (a.smallMost as number) : a.most, month };
-    if (d?.state === "month_limit") return { no: noMonth(req, month) };
-    if (d?.state === "day_limit") return { no: withMonth(json(429, { error: "limit", text: LIMIT_TEXT }), month) };
+    if (d?.state === "ok" && d.id && d.bucket === "every") return { id: d.id, model: SMALL, held: a.every as number, month, every: true };
+    if (d?.state === "ok" && d.id) return { id: d.id, model: d.model ?? a.model, held: d.model === a.small && a.small ? (a.smallMost as number) : a.most, month, every: false };
+    if (d?.state === "month_limit") return { no: noMonth(req, month, ["tts", "stt"].includes(a.feature)) };
+    if (d?.state === "lecture_limit") return { no: withMonth(json(429, { error: "lecture_limit", text: lectureText(month), resets: month.resets }), month) };
+    if (d?.state === "day_limit") return { no: withMonth(json(429, { error: a.feature === "lecture" ? "lecture_limit" : "limit", text: LIMIT_TEXT }), month) };
     if (Date.now() - from > 9000 || req.signal.aborted) return { no: busy(month) }; // (the app waits and asks again)
     await wait(1500);
   }
 }
 /** Holds an AI call. The body comes back as it goes to the model that really runs. */
-async function hold(req: Request, uid: string, feature: string, asked: Body): Promise<{ no: Response } | { call: Call; body: Body }> {
+async function hold(req: Request, uid: string, feature: string, asked: Body & { max_tokens: number }, what: string | null): Promise<{ no: Response } | { call: Call; body: Body }> {
   const { exact, pictures, ...size } = sizeOf(asked);
   if (exact) {
     const n = await counted(asked, exact === "must" ? 20_000 : 3000);
@@ -108,8 +112,10 @@ async function hold(req: Request, uid: string, feature: string, asked: Body): Pr
     else if (exact === "must") return { no: json(422, { error: "pdf_not_counted", text: "I couldn't read that PDF just now. Try again in a minute, or send me fewer pages." }) };
   }
   const small = asked.model === SMALL || pictures ? null : SMALL; // (pictures stay on the big one, as in the app's own guard)
-  const r = await reserve(req, uid, { feature, model: asked.model, most: worst(asked.model, size), small, smallMost: small ? worst(small, size) : null, kind: "claude", amount: 1 });
+  const ev = feature === "claude" ? everyday(asked) : null, evSize: Size | null = ev && (ev.first ? size : sizeOf(ev.body)); // (priced as the body that is really sent)
+  const r = await reserve(req, uid, { feature, what, every: evSize && worst(SMALL, evSize), everyFirst: ev?.first, model: asked.model, most: worst(asked.model, size), small, smallMost: small ? worst(small, size) : null, kind: "claude", amount: 1 });
   if ("no" in r) return r;
+  if (r.every && ev && evSize) return { call: { ...r, size: evSize, at: Date.now() }, body: ev.body };
   return { call: { ...r, size, at: Date.now() }, body: r.model === asked.model ? asked : forSmall(asked) };
 }
 /** While it runs, what it can have cost so far is written down: that is charged if this function is killed. Ends by itself. */
@@ -170,14 +176,16 @@ async function readBody(body: ReadableStream<Uint8Array> | null, more: () => boo
 }
 
 async function claudeBody(req: Request, uid: string, raw: string, sent: () => void) {
-  let clean: ReturnType<typeof cleanBody>;
+  let clean: ReturnType<typeof cleanBody>, what: string | null;
   try {
-    clean = cleanBody(JSON.parse(raw));
+    const b = JSON.parse(raw);
+    clean = cleanBody(b); // (`what` is not in it: a label is never sent on)
+    what = whatOf(b.what);
   } catch {
     return json(400, { error: "bad_messages" });
   }
   if (!clean.ok) return json(400, { error: clean.error });
-  const h = await hold(req, uid, "claude", clean.body);
+  const h = await hold(req, uid, "claude", clean.body, what);
   if ("no" in h) return h.no;
   const { call } = h, ms = () => Date.now() - call.at, streamed = h.body.stream === true;
   const payload = JSON.stringify(h.body);
@@ -328,8 +336,42 @@ async function stt(req: Request, uid: string) {
   return text === null ? json(status, { ok: false, error: "stt_failed" }) : json(200, { ok: true, text });
 }
 
-async function deepgramToken(uid: string) {
+/** A piece of a class, for a Mac that can't hear it itself: a WAV in, its words out, in paragraphs. Counts in the month, and 300
+ *  minutes a month at most (spend_hold counts the seconds from what was held and paid). Email accounts only. */
+async function lectureStt(req: Request, uid: string, guest: boolean) {
   if (!DEEPGRAM()) return json(503, { error: "not_configured" });
+  if (guest) return json(429, { error: "lecture_limit", why: "guest", text: "Sign in with your email in Settings, Account, and I can turn your classes into notes this way." });
+  if (Number(req.headers.get("content-length") ?? 0) > 15_000_000) return json(413, { error: "too_big" });
+  const audio = new Uint8Array(await req.arrayBuffer());
+  const seconds = audio.length > 15_000_000 ? null : wavSeconds(audio);
+  if (seconds === null) return json(400, { error: "bad_audio" });
+  if (seconds > LECTURE_CALL) return json(413, { error: "too_long" });
+  const h = await voiceHold(req, uid, "lecture", seconds * VOICE.lecture, 1);
+  if ("no" in h) return h.no;
+  let text: string | null = null;
+  try {
+    const res = await fetch("https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&paragraphs=true&language=en", {
+      method: "POST",
+      headers: { Authorization: `Token ${DEEPGRAM()}`, "content-type": "audio/wav" },
+      body: audio,
+      signal: AbortSignal.timeout(80_000), // (the app waits 90)
+    });
+    if (res.ok) {
+      const alt = (await res.json())?.results?.channels?.[0]?.alternatives?.[0];
+      text = String(alt?.paragraphs?.transcript ?? alt?.transcript ?? "").trim();
+    } else console.error("lecture-stt", res.status);
+  } catch (e) {
+    console.error("lecture-stt", (e as Error).message);
+  }
+  h.ok(text !== null);
+  return text === null ? json(502, { error: "stt_failed" }) : json(200, { ok: true, text });
+}
+
+async function deepgramToken(req: Request, uid: string) {
+  if (!DEEPGRAM()) return json(503, { error: "not_configured" });
+  const month = monthOf((await admin.rpc("spend_state", { p_user: uid })).data);
+  if (!month) return json(500, { error: "limit_check_failed" });
+  if (month.percent >= 100) return noMonth(req, month, true); // (what a pass is used for can't be counted here: none without room)
   if (!(await allow(uid, "deepgram_token", 1))) return json(429, { error: "limit", text: LIMIT_TEXT });
   const res = await fetch("https://api.deepgram.com/v1/auth/grant", {
     method: "POST",
@@ -436,7 +478,7 @@ async function room(req: Request, token: string, uid: string) {
     things: things.map((t) => ({ id: t.id, by: t.added_by_name, kind: t.kind, title: t.title, data: t.data })),
     answers: answers.data.map((a) => ({ by: nameOf(a.user_id), answer: a.answer })),
   };
-  const h = await hold(req, uid, "room", { model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) });
+  const h = await hold(req, uid, "room", { model: "claude-sonnet-5-5", output_config: { effort: "low" }, ...roomPrompt(seen, how, item || undefined) }, "room");
   if ("no" in h) return h.no;
   const { call, body } = h, still = beating(call);
   const res = await fetch(AI, { method: "POST", headers: aiHeaders(), body: JSON.stringify(body) }).catch(() => null);
@@ -469,12 +511,13 @@ Deno.serve(async (req: Request) => {
   if (error || !user) return json(401, { error: "signed_out", text: "Sign in to Milo first." });
 
   try {
-    if (["claude", "tts", "stt", "usage", "room"].includes(route ?? "")) await sameMonth(user.id, user.email);
+    if (["claude", "tts", "stt", "lecture-stt", "deepgram-token", "usage", "room"].includes(route ?? "")) await sameMonth(user.id, user.email);
     switch (route) {
       case "claude": return await claude(req, user.id);
       case "tts": return await tts(req, user.id);
       case "stt": return await stt(req, user.id);
-      case "deepgram-token": return await deepgramToken(user.id);
+      case "lecture-stt": return await lectureStt(req, user.id, user.is_anonymous === true);
+      case "deepgram-token": return await deepgramToken(req, user.id);
       case "usage": return await usage(user.id);
       case "room": return await room(req, token, user.id);
       case "report": return await report(req, token);

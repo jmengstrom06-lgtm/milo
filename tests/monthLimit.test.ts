@@ -118,6 +118,42 @@ describe("a month_limit", () => {
     h.reply = () => new Response('{"content":[]}');
     expect((await ask(m)).status).toBe(200);
   });
+  it("with everyday questions left, only the very request that was refused is held back; with none left, everything", async () => {
+    const m = await load();
+    const refuse = (everyday: "on" | "day") => () => {
+      const month = { percent: 100, level: "paused" as const, resets: "2027-01-01", everyday };
+      return new Response(JSON.stringify({ error: "month_limit", text: monthText(month), resets: month.resets, everyday }), { status: 429, headers: { "x-milo-month": monthHeader(month) } });
+    };
+    h.reply = refuse("on");
+    for (let i = 0; i < 3; i++) expect(await m.limitText(await ask(m, "a photo"))).toBe("You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1.");
+    expect(h.sent).toHaveLength(1);
+    h.reply = () => new Response('{"content":[]}', { headers: { "x-milo-month": head(100, "paused") } });
+    expect((await ask(m, "a quick one")).status).toBe(200);
+    expect(h.sent).toHaveLength(2);
+    h.reply = refuse("day");
+    await ask(m, "x");
+    await ask(m, "y");
+    expect(h.sent).toHaveLength(3);
+    m.noteUsage("me", { percent: 100, level: "paused", resets: "2027-01-01", everyday: "on" }); // (a new day)
+    h.reply = () => new Response('{"content":[]}');
+    expect((await ask(m, "y")).status).toBe(200);
+  });
+  it("the line at 100% says what still works, is kept for offline, and is always known as a limit", async () => {
+    let m = await load();
+    const lines: string[] = [];
+    m.onMonthLine((l) => lines.push(l));
+    m.noteMonth("me", head(100, "paused"), "on");
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(lines).toEqual(["You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1."]);
+    vi.resetModules();
+    m = await load();
+    expect(m.monthNow("me")).toEqual({ percent: 100, level: "paused", resets: "2027-01-01", everyday: "on" });
+    m.noteMonth("me", head(100, "paused"), "day");
+    expect(m.monthLine(m.monthNow("me")!)).toMatch(/today's quick questions too\. Quick questions start again at \d/);
+    m.noteMonth("me", head(100, "paused"), "nonsense");
+    expect(m.monthLine(m.monthNow("me")!)).toBe("You've used all of this month's AI. It starts again January 1.");
+    for (const everyday of ["on", "day", "out", "none"] as const) expect(outOfAI(m.monthLine({ percent: 100, level: "paused", resets: "2027-01-01", everyday }))).toBe(true);
+  });
   it("busy (his other calls hold the rest): waits as long as the server says, then the same call runs; Stop ends the wait", async () => {
     const m = await load();
     const busy = () => new Response('{"error":"busy","text":"I\'m doing a lot at once. Give me a second."}', { status: 429, headers: { "retry-after": "3" } });
@@ -177,16 +213,21 @@ it("Settings: nothing until the server said something", async () => {
   const row = renderToStaticMarkup(createElement(MonthRow, { m: { percent: 42, resets: "2027-01-01" } }));
   expect(row).toContain("AI this month: 42%, resets January 1");
   expect(row).toContain("width:42%");
+  expect(row).not.toContain("Quick questions");
+  const all = (everyday: string) => renderToStaticMarkup(createElement(MonthRow, { m: { percent: 100, resets: "2027-01-01", everyday } }));
+  expect(all("on")).toContain("Quick questions still work.");
+  expect(all("day")).toContain("They start again at");
+  expect(all("none")).not.toMatch(/quick/i);
 });
 
 it("the real door to the server notes the month from any answer, for the account that asked", async () => {
   const door = await vi.importActual<typeof import("../src/main/account")>("../src/main/account");
   const m = await import("../src/main/monthLimit");
   vi.stubGlobal("fetch", async (u: string) =>
-    /signup/.test(u) ? new Response(JSON.stringify({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "guest-1", is_anonymous: true } })) : new Response("{}", { headers: { "x-milo-month": head(33, "ok") } }),
+    /signup/.test(u) ? new Response(JSON.stringify({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "guest-1", is_anonymous: true } })) : new Response("{}", { headers: { "x-milo-month": head(33, "ok"), "x-milo-everyday": "on" } }),
   );
   expect(await door.ensureAccount()).toBe(true);
   await door.backend("claude", { body: "{}" });
   vi.unstubAllGlobals();
-  expect(m.monthNow("guest-1")?.percent).toBe(33);
+  expect(m.monthNow("guest-1")).toMatchObject({ percent: 33, everyday: "on" });
 });

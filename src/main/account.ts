@@ -485,7 +485,7 @@ export async function backend(route: string, init: { body: BodyInit; contentType
     body: init.body,
   }));
   if (res.status === 401 && !session) return null; // (their sign-in is over: noPassText says so)
-  noteMonth(who, res.headers?.get("x-milo-month"));
+  noteMonth(who, res.headers?.get("x-milo-month"), res.headers?.get("x-milo-everyday"));
   return res;
 }
 

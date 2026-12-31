@@ -5,7 +5,7 @@ import { id, startSpend } from "./helpers/spendPg";
 
 describe.runIf(!!pgBin())("the monthly limit, in the database", () => {
   let pg: ReturnType<typeof startSpend>;
-  beforeAll(() => void (pg = startSpend()), 60_000);
+  beforeAll(() => void (pg = startSpend(true)), 60_000);
   afterAll(() => pg?.stop());
   beforeEach(() => pg.clear());
   const hold = (n: string, held: number, small: number | null = null, most = 1000) => pg.rpc("spend_hold", { p_user: id(n), p_feature: "claude", p_model: small === null ? "haiku" : "sonnet", p_held: held, p_small_model: small === null ? null : "haiku", p_small_held: small, p_most_open: most, p_kind: "claude", p_amount: 1 });
@@ -172,9 +172,9 @@ describe.runIf(!!pgBin())("the monthly limit, in the database", () => {
     });
   });
 
-  it("listening passes: 100 a day", async () => {
+  it("listening passes: 60 a day", async () => {
     const pass = (n: number) => pg.rpc("bump_usage", { p_user: id("a"), p_kind: "deepgram_token", p_amount: n });
-    expect([await pass(100), await pass(1)]).toEqual([true, false]);
+    expect([await pass(60), await pass(1)]).toEqual([true, false]);
   });
 
   it("a new month starts empty, and a call from the old one stays in the old one", async () => {
