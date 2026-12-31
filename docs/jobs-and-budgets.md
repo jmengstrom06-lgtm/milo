@@ -32,7 +32,7 @@ ignored elsewhere. **Send it whenever it is known**, it can cost more than the a
 - `fill`: how many screens there will be, about. Use this kind, not `homework`, whenever each screen goes to the AI once, in a call of its own (also when
   the answers are only shown and not typed in). When `fits` comes back, open again with that `size` and `pages` made smaller by the same part, rounded up.
 - quiz prep and exams from PDFs: the pages of all PDFs together. Open the job once the files are there. Words sent as text are no pages.
-- 0 is an answer too: words only. Left out, the server guesses (5 for homework, else 0). A wrong guess stops nothing while the month has room, but near
+- 0 is an answer too: words only. Left out, the server guesses (5 for homework and fill, else 0). A wrong guess stops nothing while the month has room, but near
   its end such a job can start and then run out. Send the real numbers, also very large ones: nothing is cut.
 
 Always status 200 when the server could decide:
