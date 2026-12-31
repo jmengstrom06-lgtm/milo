@@ -11,19 +11,20 @@
 -- before works on with this: it opens no jobs. Run the file in one piece.
 --
 -- To give no job back, nothing else changes:   update public.spend_limits set cover_micros = 0, fund_micros = 0;
+-- No brake on a day outside jobs:              update public.spend_limits set loose_day_micros = 0;
 -- More in the company fund, one month only:    update public.spend_fund set floor_micros = 50000000 where month = '2027-02-01';
 --
 -- To undo: first deploy the milo function from before, then (what failed jobs gave back stays given back):
 --   drop view public.spend_by_month, public.spend_by_student, public.spend_by_job, public.spend_by_fund;
 --   drop function public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint); drop function public.spend_job_end(uuid, uuid, text);
 --   drop function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid);
---   drop function public.spend_give(uuid, uuid, date[]); drop function public.spend_job_gives(uuid);
+--   drop function public.spend_give(uuid, uuid, date[]); drop function public.spend_job_gives(uuid); drop function public.spend_merge(uuid, date, text);
 --   drop function public.spend_fund_lock(date[]); drop function public.spend_fund_left(date);
---   drop index public.spend_calls_job;
+--   drop index public.spend_calls_job, public.spend_calls_loose;
 --   alter table public.spend_calls drop column job, drop column back_own, drop column back_fund;
 --   alter table public.spend_months drop column back_own, drop column back_fund, drop column closing_until;
 --   alter table public.spend_left drop column back_own, drop column back_fund;
---   alter table public.spend_limits drop column cover_micros, drop column fund_micros;
+--   alter table public.spend_limits drop column cover_micros, drop column fund_micros, drop column loose_day_micros;
 --   drop table public.spend_jobs, public.spend_fund;
 --   update public.spend_limits set monthly_micros = 6000000, every_micros = 2500000, every_day_micros = 300000 where plan in ('beta', 'pro');
 --   delete from public.plan_limits where kind = 'job';
@@ -41,11 +42,16 @@ end $$;
 -- everyday, a day: a fifth of its month. About 150 to 300 small questions, more than a heavy study day asks, and one odd day leaves four
 -- fifths of the month. cover, fund: what failed jobs may give back a month: ours first, then the company fund.
 alter table public.spend_limits add column cover_micros bigint not null default 500000 check (cover_micros >= 0),
-  add column fund_micros bigint not null default 2000000 check (fund_micros >= 0);
+  add column fund_micros bigint not null default 2000000 check (fund_micros >= 0),
+  add column loose_day_micros bigint check (loose_day_micros >= 0); -- (empty or 0: off)
 insert into public.spend_limits (plan, monthly_micros, every_micros, every_day_micros) values
   ('go', 3000000, 750000, 150000), ('pro', 9000000, 1000000, 200000), ('beta', 9000000, 1000000, 200000), ('max', 17000000, 1500000, 300000)
   on conflict (plan) do update set monthly_micros = excluded.monthly_micros, every_micros = excluded.every_micros, every_day_micros = excluded.every_day_micros;
 update public.spend_limits set cover_micros = 0, fund_micros = 0 where plan = 'guest'; -- (a guest account is free to make)
+-- loose_day: what the big model's calls outside a job may cost in one day (a day as everywhere: current_date). A job has its own stop; a loop
+-- outside one would have the whole month in a few hours. A third of the month: a hard day of work goes through, and two thirds are safe.
+-- Someone with a limit of their own (spend_overrides): a third of that, never under $0.50.
+update public.spend_limits set loose_day_micros = greatest(500000, monthly_micros / 3) where plan in ('go', 'pro', 'beta', 'max');
 
 -- The daily counts. A kind without a row for a plan means "none, ever" (bump_usage), so each plan needs every kind.
 -- claude: calls outside the everyday lane. The money of the month is the real limit; this one only stops a loop of tiny calls that the
@@ -82,6 +88,7 @@ create index spend_jobs_failed on public.spend_jobs (user_id, ended_at) where st
 -- (no foreign key: both go with the account, and the order of that is the database's)
 alter table public.spend_calls add column job uuid,
   add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0);
+create index spend_calls_loose on public.spend_calls (user_id, at) where bucket = 'month' and feature = 'claude' and job is null;
 create index spend_calls_job on public.spend_calls (user_id, job) where job is not null;
 alter table public.spend_months add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0),
   add column closing_until timestamptz; -- (the account is being deleted: see spend_keep)
@@ -192,6 +199,7 @@ end $$;
 -- Holds the most one call can cost, and counts it for today. state: as before (20270102000000_everyday.sql), and
 --   job_limit      its job cost so much that it can only be a loop
 --   closing        the account is being deleted
+--   day_limit, why loose   the calls outside jobs cost as much today as they may (loose_day_micros). Everyday questions and jobs go on
 --   busy, why job  it fits, but an open job keeps that room until it ends
 -- p_job: the call belongs to that job when it is this student's, open, and not older than a day. Else it is a call like any other.
 -- The answer says job: true when it does. Such a call
@@ -208,14 +216,14 @@ declare
   look jsonb; lim bigint; spent bigint; held bigint; reserved bigint; new_id uuid; guest boolean; own boolean;
   pool_left bigint; pool_held bigint := 0;
   use_model text := p_model; use_held bigint := p_held;
-  lane text := 'no'; answer text; pays text := 'month'; kept boolean := false;
+  lane text := 'no'; answer text; pays text := 'month'; kept boolean := false; loose bigint; today bigint; today_held bigint; braked boolean := false;
   j public.spend_jobs; j_spent bigint; j_held bigint; rest bigint; warm boolean;
 begin
   if p_held is null or p_held < 0 or p_amount is null or p_amount < 0 or (p_small_model is not null and (p_small_held is null or p_small_held < 0)) or p_every_held < 0 then raise exception 'bad_hold'; end if;
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   perform public.spend_sweep(p_user);
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
-  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return public.spend_look(p_user, mon) || jsonb_build_object('state', 'closing'); end if;
+  if exists (select 1 from public.spend_months where user_id = p_user and closing_until > now()) then return public.spend_look(p_user, mon) || jsonb_build_object('state', 'closing'); end if;
   if p_job is not null and p_feature = 'claude' then
     select * into j from public.spend_jobs where user_id = p_user and id = p_job and status = 'open' and opened_at > now() - interval '1 day';
   end if;
@@ -279,14 +287,23 @@ begin
         answer := 'busy';
       elsif spent + held + reserved + use_held > lim then
         answer := 'busy'; kept := true; -- (a job can go on for long: a question that may go to the everyday lane doesn't wait for it)
-      elsif not public.bump_usage(p_user, p_kind, p_amount) then
-        answer := 'day_limit';
+      elsif p_feature = 'claude' and not guest then
+        select case when s.loose_day_micros > 0 then case when o.monthly_micros is null then s.loose_day_micros else greatest(500000, o.monthly_micros / 3) end end into loose
+          from public.profiles p join public.spend_limits s on s.plan = p.plan left join public.spend_overrides o on o.user_id = p.id where p.id = p_user;
+        if loose is not null then
+          select coalesce(sum(c.cost_micros), 0), coalesce(sum(c.held_micros) filter (where c.status = 'held'), 0) into today, today_held
+            from public.spend_calls c where c.user_id = p_user and c.at >= current_date and c.bucket = 'month' and c.feature = 'claude' and c.job is null;
+          -- (by what the day really cost: a hold is many times that. So a call alone may go over, by what it costs; several at once don't)
+          if today >= loose then answer := 'day_limit'; braked := true;
+          elsif today_held > 0 and today + today_held + use_held > loose then answer := 'busy'; end if;
+        end if;
       end if;
+      if answer is null and not public.bump_usage(p_user, p_kind, p_amount) then answer := 'day_limit'; end if;
       if (answer in ('month_limit', 'day_limit') or kept) and lane = 'ok' then
         pays := 'every';
       elsif answer is not null then
         if answer in ('month_limit', 'day_limit') and lane = 'busy' then answer := 'busy'; end if;
-        return look || jsonb_build_object('state', answer) || case when kept then jsonb_build_object('why', 'job') when answer = 'month_limit' then jsonb_build_object('why', case when guest then 'guest' else 'month' end) else '{}'::jsonb end;
+        return look || jsonb_build_object('state', answer) || case when kept then jsonb_build_object('why', 'job') when braked and answer = 'day_limit' then jsonb_build_object('why', 'loose') when answer = 'month_limit' then jsonb_build_object('why', case when guest then 'guest' else 'month' end) else '{}'::jsonb end;
       end if;
     end if;
   end if;
@@ -359,7 +376,7 @@ begin
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
   look := public.spend_look(p_user, mon);
   if look is null then raise exception 'no_limit_for_user'; end if;
-  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return look || jsonb_build_object('state', 'closing', 'free', 0); end if;
+  if exists (select 1 from public.spend_months where user_id = p_user and closing_until > now()) then return look || jsonb_build_object('state', 'closing', 'free', 0); end if;
   lim := (look ->> 'limit')::bigint; spent := (look ->> 'spent')::bigint; guest := (look ->> 'guest')::boolean;
   free := greatest(0, lim - spent - (look ->> 'held')::bigint - (look ->> 'reserved')::bigint);
   if guest then
@@ -441,35 +458,54 @@ end $$;
 -- An account that is deleted and made again with the same email has no new cover either. And from here on nothing new is held for it: a call
 -- that starts after this was written down would be counted nowhere. For 2 minutes only: deleting comes right after this (backend/milo-account),
 -- and when that fails the account is still theirs to use.
+-- Both take the same locks in the same order: the student's month, then what is written down. closing_until stays on the month after a delete
+-- that failed: so it is known that the row written down is this very account's own (an account made again has a month without it).
 create or replace function public.spend_keep(p_user uuid, p_who text) returns void
 language plpgsql security definer set search_path to '' as $$
-declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; m public.spend_months;
 begin
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
-  perform 1 from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
-  update public.spend_months set closing_until = now() + interval '2 minutes' where user_id = p_user and month = mon;
+  select * into m from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
   delete from public.spend_left where month < mon;
-  insert into public.spend_left (who, month, spent_micros, every_micros, back_own, back_fund)
-    select p_who, mon, m.spent_micros + m.held_micros, m.every_spent + m.every_held, m.back_own, m.back_fund from public.spend_months m
-      where m.user_id = p_user and m.month = mon and m.spent_micros + m.held_micros + m.every_spent + m.every_held + m.back_own + m.back_fund > 0
-    on conflict (who) do update set month = excluded.month, spent_micros = greatest(public.spend_left.spent_micros, excluded.spent_micros), every_micros = greatest(public.spend_left.every_micros, excluded.every_micros),
-      back_own = greatest(public.spend_left.back_own, excluded.back_own), back_fund = greatest(public.spend_left.back_fund, excluded.back_fund);
+  -- what an account before this one left, and nobody asked for yet, is a part of this one's month. Its own from a failed delete is out of date
+  if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who); end if;
+  update public.spend_months set closing_until = now() + interval '2 minutes' where user_id = p_user and month = mon returning * into m;
+  if m.spent_micros + m.held_micros + m.every_spent + m.every_held + m.back_own + m.back_fund > 0 then
+    insert into public.spend_left (who, month, spent_micros, every_micros, back_own, back_fund) values (p_who, mon, m.spent_micros + m.held_micros, m.every_spent + m.every_held, m.back_own, m.back_fund)
+      on conflict (who) do update set month = excluded.month, spent_micros = excluded.spent_micros, every_micros = excluded.every_micros, back_own = excluded.back_own, back_fund = excluded.back_fund;
+  end if;
 end $$;
-create or replace function public.spend_take(p_user uuid, p_who text) returns void
+-- What is written down goes into this month (the larger of the two, never the sum), and is gone. The caller holds the month.
+create function public.spend_merge(p_user uuid, p_month date, p_who text) returns void
 language plpgsql security definer set search_path to '' as $$
-declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; was public.spend_left;
+declare was public.spend_left;
 begin
-  delete from public.spend_left where month < mon;
   delete from public.spend_left where who = p_who returning * into was;
   if was.who is null then return; end if;
-  insert into public.spend_months (user_id, month, spent_micros, every_spent, back_own, back_fund) values (p_user, mon, was.spent_micros, was.every_micros, was.back_own, was.back_fund)
-    on conflict (user_id, month) do update set spent_micros = greatest(public.spend_months.spent_micros, excluded.spent_micros), every_spent = greatest(public.spend_months.every_spent, excluded.every_spent),
-      back_own = greatest(public.spend_months.back_own, excluded.back_own), back_fund = greatest(public.spend_months.back_fund, excluded.back_fund);
+  update public.spend_months m set spent_micros = greatest(m.spent_micros, was.spent_micros), every_spent = greatest(m.every_spent, was.every_micros),
+    back_own = greatest(m.back_own, was.back_own), back_fund = greatest(m.back_fund, was.back_fund) where m.user_id = p_user and m.month = p_month;
+end $$;
+-- While the account is being deleted it leaves what is written down alone: that is for the next one. After a delete that failed, the row is this
+-- account's own and out of date (it counted what was only held): it goes, and the month stays as it is.
+create or replace function public.spend_take(p_user uuid, p_who text) returns void
+language plpgsql security definer set search_path to '' as $$
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; m public.spend_months;
+begin
+  if not exists (select 1 from public.spend_left where who = p_who) then return; end if; -- (nearly always)
+  insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
+  select * into m from public.spend_months where user_id = p_user and month = mon for update;
+  if m.closing_until > now() then return; end if;
+  delete from public.spend_left where month < mon;
+  if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who);
+  else
+    delete from public.spend_left where who = p_who;
+    update public.spend_months set closing_until = null where user_id = p_user and month = mon;
+  end if;
 end $$;
 
 -- (new functions can be run by everyone unless this is said)
 revoke all on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid), public.spend_fund_lock(date[]), public.spend_fund_left(date),
-  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
+  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_merge(uuid, date, text), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid),
   public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) to service_role;
 

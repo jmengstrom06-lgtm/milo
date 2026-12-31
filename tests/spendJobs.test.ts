@@ -16,7 +16,14 @@ type Books = { month: string; spent: number; held: number; every: number; every_
 
 describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
   let pg: ReturnType<typeof startSpend>;
-  beforeAll(() => void (pg = startSpend("jobs")), 60_000);
+  // (the brake on a day outside jobs is off here, or no test could use up a month: it has its own tests below)
+  const brake = (on: boolean) => pg.sql(`update public.spend_limits set loose_day_micros = ${on ? "greatest(500000, monthly_micros / 3)" : "0"} where plan in ('go', 'pro', 'beta', 'max')`);
+  let asMade = "";
+  beforeAll(async () => {
+    pg = startSpend("jobs");
+    asMade = await pg.sql("select string_agg(plan || '=' || coalesce(loose_day_micros::text, '-'), ' ' order by plan) from public.spend_limits");
+    await brake(false);
+  }, 60_000);
   afterAll(() => pg?.stop());
   beforeEach(async () => void (await pg.clear(), await plan("a", "pro")));
   const plan = (n: string, p: string) => pg.sql(`update public.profiles set plan = '${p}' where id = '${id(n)}'`);
@@ -316,8 +323,9 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
   });
   it("an account that is being deleted: what runs is written down, and nothing new starts, also when it all comes at once", async () => {
     const mark = "c".repeat(64), keep = () => pg.asUser("a", `select public.spend_keep('${id("a")}', '${mark}')`, "service_role"), left = () => pg.sql("select spent_micros + every_micros from public.spend_left").then(Number);
-    const all = await Promise.all([...Array.from({ length: 15 }, () => hold("a", 100_000)), keep(), ...Array.from({ length: 15 }, (_, i) => (i % 3 ? hold("a", 100_000) : small("a", 5000)))]) as { id?: string; state?: string; bucket?: string }[];
-    expect(await left()).toBe(all.filter((h) => h?.id).reduce((n, h) => n + (h.bucket === "every" ? 5000 : 100_000), 0));
+    const all = await Promise.all([...Array.from({ length: 15 }, () => hold("a", 100_000)), keep(), ...Array.from({ length: 15 }, (_, i) => (i % 3 ? hold("a", 100_000) : small("a", 5000)))]) as { id?: string }[];
+    expect(await left()).toBe(Number(await pg.sql("select sum(held_micros) from public.spend_calls")));
+    expect(await pg.sql("select count(*) from public.spend_calls")).toBe(String(all.filter((h) => h?.id).length));
     expect((await hold("a", 1)).state).toBe("closing");
     expect((await small("a", 1)).state).toBe("closing");
     expect((await open("a", 1000)).state).toBe("closing");
@@ -329,6 +337,53 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     await pg.clear();
     await keep();
     expect((await hold("a", 1)).state).toBe("closing");
+  });
+  describe("deleting an account, and signing up again", () => {
+    const mark = "e".repeat(64), keep = (n = "a") => pg.asUser("a", `select public.spend_keep('${id(n)}', '${mark}')`, "service_role"), take = (n = "a") => pg.asUser("a", `select public.spend_take('${id(n)}', '${mark}')`, "service_role");
+    const left = () => pg.sql("select coalesce(sum(spent_micros + back_own + back_fund), 0) from public.spend_left").then(Number), later = () => pg.sql("update public.spend_months set closing_until = closing_until - interval '3 minutes'");
+    it("another function asks for the month while it is being deleted: what was written down stays there for the new account", async () => {
+      await spend("a", 8_000_000);
+      await keep();
+      await Promise.all([take(), take()]);
+      expect(await left()).toBe(8_000_000);
+      expect((await hold("a", 1)).state).toBe("closing");
+      await pg.sql(`delete from public.usage where user_id = '${id("a")}'; delete from public.profiles where id = '${id("a")}'; delete from auth.users where id = '${id("a")}'; insert into auth.users (id, email) values ('${id("a")}', 'a@x.edu')`);
+      await take();
+      expect(await now("a")).toMatchObject({ spent: 8_000_000 });
+      expect(await left()).toBe(0);
+    });
+    it("the delete failed: the account goes on with what it really used, not with what was held; deleted later, that is what is kept", async () => {
+      const h = await hold("a", 900_000);
+      await keep();
+      await settle(h.id, 10_000);
+      await later();
+      await take();
+      expect(await now("a")).toMatchObject({ spent: 10_000 });
+      expect(await left()).toBe(0);
+      // and when nobody asked in between
+      const g = await hold("a", 900_000);
+      await keep();
+      await settle(g.id, 10_000);
+      await later();
+      await keep();
+      expect(await left()).toBe(20_000);
+    });
+    it("a new account that is deleted before it was ever asked about keeps the old one's month, not only its own", async () => {
+      await spend("a", 5_000_000);
+      await keep();
+      await pg.sql("update public.spend_months set closing_until = null, spent_micros = 0"); // (stands in for the account made again)
+      await spend("a", 1000);
+      await keep();
+      expect(await left()).toBeGreaterThanOrEqual(5_000_000);
+    });
+    it("keep, take and new calls at the same moment, 200 times over: no deadlock, and never a new month", async () => {
+      await spend("a", 3_000_000);
+      for (let i = 0; i < 10; i++) {
+        await Promise.all(Array.from({ length: 20 }, (_, k) => (k % 4 === 0 ? keep() : k % 4 === 1 ? take() : k % 4 === 2 ? hold("a", 0) : pg.sql("update public.spend_months set closing_until = null where user_id = '" + id("a") + "'"))));
+        expect(Math.max(await left(), (await now("a")).spent)).toBeGreaterThanOrEqual(3_000_000);
+      }
+      expect(await pg.sql("select deadlocks from pg_stat_database where datname = 'postgres'")).toBe("0");
+    }, 60_000);
   });
   it("a late lower price takes from the fund's part first, and the fund has it again", async () => {
     const { job } = await open("a", 1_500_000), h = await hold("a", 900_000, job);
@@ -489,6 +544,92 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     expect(await see("select kind, jobs, done, stopped, failed, not_ended, hit_stop, cents_really, cents_dearest, dollars_given_back from public.spend_by_job")).toBe("homework|2|1|0|1|0|0|50.0|70.0|0.70");
     expect(await see("select dollars, dollars_everyday, dollars_given_back from public.spend_by_month")).toBe("1.01|0.01|0.70");
   }, 60_000);
+
+  // ---------- the brake on a day outside jobs ----------
+  describe("a third of the month a day, outside jobs", () => {
+    beforeAll(() => brake(true));
+    afterAll(() => brake(false));
+    const big = (held: number, o = {}) => hold("a", held, null, { p_small_model: null, p_small_held: null, ...o });
+    it("the numbers; guests and dev have none", () => expect(asMade).toBe("beta=3000000 dev=- go=1000000 guest=- max=5666666 pro=3000000"));
+    it.each(Object.entries(PLAN))("%s: a loop stops at a third of the month, also 60 at once; jobs and quick questions go on, and tomorrow it starts again", async (p, [month]) => {
+      await plan("a", p);
+      const third = Math.floor(month / 3), piece = Math.ceil(third / 20), all = await Promise.all(Array.from({ length: 60 }, () => big(piece)));
+      expect(all.filter((r) => r.state === "ok")).toHaveLength(Math.floor(third / piece));
+      expect(all.filter((r) => r.state === "busy")).toHaveLength(60 - Math.floor(third / piece)); // (nothing is spent yet: they wait, nobody is told "tomorrow")
+      await Promise.all(all.filter((r) => r.id).map((r) => settle(r.id, piece)));
+      if (piece * Math.floor(third / piece) < third) await spend("a", piece); // (the last one, alone)
+      const no = await big(piece);
+      expect(no).toMatchObject({ state: "day_limit", why: "loose", every: "on" });
+      expect((await now("a")).spent).toBeLessThan(third + piece);
+      expect(await big(piece, { p_every_held: 5000 })).toMatchObject({ state: "ok", bucket: "every" });
+      expect((await small("a", 1000)).bucket).toBe("every");
+      expect((await hold("a", 1000, null, { p_feature: "tts", p_kind: "tts_chars" })).state).toBe("ok");
+      const { job, state } = await open("a", third);
+      expect(state).toBe("ok");
+      await spend("a", third - 1, job);
+      expect((await big(piece)).why).toBe("loose"); // (what a job costs is not in it, either way)
+      await end("a", job, "done");
+      await pg.sql("update public.spend_calls set at = at - interval '1 day'");
+      expect((await big(piece)).state).toBe("ok");
+      await balanced();
+    }, 60_000);
+    it("what counts is what the day really cost, not the most the next call could: chats on Go go on to the dollar", async () => {
+      await plan("a", "go");
+      let n = 0;
+      for (let h; (h = await big(400_000)).id; n++) await settle(h.id, 50_000);
+      expect(n).toBe(20); // (with the hold in it, it would be over at 60 cents)
+      expect((await big(1)).why).toBe("loose");
+      // what runs now fills it: wait. And alone it goes, one call over at the most
+      await pg.clear();
+      await plan("a", "go");
+      const x = await big(950_000);
+      expect((await big(100_000)).state).toBe("busy");
+      await settle(x.id, 999_999);
+      const last = await big(400_000);
+      expect(last.state).toBe("ok");
+      await settle(last.id, 400_000);
+      expect((await big(1)).why).toBe("loose");
+      expect((await now("a")).spent).toBe(1_399_999);
+    });
+    it("a job's costs don't use it up; a refused call uses up no count; the count itself says its own limit", async () => {
+      const { job } = await open("a", 4_000_000);
+      await spend("a", 3_500_000, job);
+      const h = await big(3_000_000);
+      expect(h.state).toBe("ok");
+      await settle(h.id, 3_000_000);
+      const count = () => pg.sql("select amount from public.usage where kind = 'claude'"), was = await count();
+      expect((await big(1)).why).toBe("loose");
+      expect(await count()).toBe(was);
+      await pg.sql("update public.spend_calls set at = at - interval '1 day'; update public.usage set amount = 1500 where kind = 'claude'");
+      const other = await big(1);
+      expect([other.state, other.why]).toEqual(["day_limit", undefined]);
+    });
+    it("off for one plan, for a guest and for dev; someone with a month of their own has a third of that", async () => {
+      await pg.sql(`insert into public.spend_overrides (user_id, monthly_micros) values ('${id("a")}', 30000000)`);
+      const own = await big(10_000_000);
+      expect((await big(1)).state).toBe("busy");
+      await settle(own.id, 9_999_999);
+      await settle((await big(1)).id, 1);
+      expect((await big(1)).why).toBe("loose");
+      for (const off of ["0", "null"]) {
+        await pg.clear();
+        await plan("a", "pro");
+        await pg.sql(`update public.spend_limits set loose_day_micros = ${off} where plan = 'pro'`);
+        expect((await big(9_000_000)).state).toBe("ok");
+      }
+      await brake(true);
+      await pg.clear();
+      await plan("a", "dev");
+      expect((await big(50_000_000)).state).toBe("ok");
+      await pg.clear();
+      await pg.guest("a");
+      expect((await big(500_000)).state).toBe("ok");
+    });
+    it("two hundred thousand old calls don't make it slow: it looks at today's alone", async () => {
+      await pg.sql(`insert into public.spend_calls (user_id, month, at, feature, model, held_micros, cost_micros, status) select '${id("a")}', ${MON}, now() - interval '2 days' - n * interval '1 minute', 'claude', 's', 1, 1, 'done' from generate_series(1, 200000) n; analyze public.spend_calls`);
+      expect(await pg.sql(`explain select sum(c.cost_micros) from public.spend_calls c where c.user_id = '${id("a")}' and c.at >= current_date and c.bucket = 'month' and c.feature = 'claude' and c.job is null`)).toContain("spend_calls_loose");
+    }, 60_000);
+  });
 
   // ---------- D. the books ----------
   it("two hundred things at the same moment, three students: no deadlock, and the books balance", async () => {
