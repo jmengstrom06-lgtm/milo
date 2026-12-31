@@ -1,6 +1,6 @@
 // The list, the names, the sums and the count of a whole homework. The AI is a fake here.
 import { describe, expect, it } from "vitest";
-import { forgetList, listOnce, answerThem, fillIn, groups, listQuestions, misquoted, pick, problemsOf, STATS, toldAs, toQuestions, wantsAll, workOut, type Ask, type AskPick, type Question } from "../src/main/homeworkAsk";
+import { forgetList, isWarm, listOnce, answerThem, fillIn, groups, listQuestions, misquoted, pick, problemsOf, STATS, toldAs, toQuestions, wantsAll, workOut, type Ask, type AskPick, type Question } from "../src/main/homeworkAsk";
 
 const q = (problem: string, part = "", extra = "", more: { section?: string; files?: string[] } = {}) => ({ section: "", files: [], ...more, problem, part, extra, asks: `what ${problem}${part}${extra} asks` });
 const names = (...raw: ReturnType<typeof q>[]) => toQuestions(raw).map((x) => x.label);
@@ -141,6 +141,19 @@ describe("answers", () => {
 });
 
 describe("the list is read once", () => {
+  it("whether the AI still has these pages in its memory: after a call that sent them, for 4 minutes", async () => {
+    forgetList();
+    const pages = [{ text: "homework one" }], ask = async () => ({ ok: true as const, data: { questions: [{ section: "", problem: "16", part: "a", extra: "", asks: "x", files: [] }], answers: [{ id: 1, calc: [], work: "", answer: "4", missing: "" }] } }), now = Date.now();
+    expect(isWarm(pages)).toBe(false);
+    const l = await listOnce(pages, "", ask);
+    expect([isWarm(pages), isWarm([{ text: "another one" }]), isWarm(pages, now + 5 * 60_000)]).toEqual([true, false, false]);
+    forgetList();
+    if (l.ok) await answerThem(pages, l.data, "", "", { ask });
+    expect(isWarm(pages)).toBe(true);
+    forgetList();
+    await listOnce(pages, "", async () => ({ ok: false as const, kind: "other" as never, text: "no" }));
+    expect(isWarm(pages)).toBe(false);
+  });
   it("the same homework: the same list, a copy; another file, an error, nothing found or \"you skipped some\": read again", async () => {
     forgetList();
     let reads = 0, got: unknown = { questions: [{ section: "", problem: "16", part: "a", extra: "", asks: "x", files: [] }] }, ok = true;

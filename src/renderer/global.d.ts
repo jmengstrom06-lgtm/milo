@@ -1,7 +1,7 @@
 export {};
 
 /** What writing an assignment came back with: done, or stopped / cut off with the work saved to finish later. */
-type MiloWriteResult = { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[]; connect?: boolean; stopped?: boolean; resumable?: boolean };
+type MiloWriteResult = { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[]; connect?: boolean; stopped?: boolean; resumable?: boolean; /** not started: not enough left this month. His answers are kept */ noRoom?: boolean };
 declare global {
   /** One item of main's due list (classData.dueRead), as the radar scans it. */
   type MiloDueItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean; code?: string; url?: string };

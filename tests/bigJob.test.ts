@@ -141,6 +141,23 @@ describe("the door for jobs doesn't work", () => {
   });
 });
 
+it("pages go along when they are known, 0 too; not known, nothing is said", async () => {
+  const m = await load();
+  for (const p of [20, 0, undefined, NaN]) { const o = await m.openJob("homework", 1, p); if (o.ok) await o.job.end("done"); }
+  expect(told().filter((b) => b.op === "open").map((b) => ["pages" in b, b.pages])).toEqual([[true, 20], [true, 0], [false, undefined], [false, undefined]]);
+});
+it("the account is being deleted: he says so in the server's words, with a job (which ends, and asks for nothing more) and without", async () => {
+  const text = "This account is being deleted, so I'm not starting anything new. If it's still here in two minutes, ask me again.";
+  h.ai = () => json({ error: "closing", text }, 403);
+  const m = await load();
+  expect(await m.limitText(await ask(m))).toBe(text);
+  const r = await m.asJob("paper", 5, async () => (await ask(m), { ok: false, text: (await m.limitText(await ask(m)))! }));
+  expect(r).toMatchObject({ ok: false, text: expect.stringContaining(text) });
+  expect(calls()).toHaveLength(2); // (one without, one of the job)
+  h.door = () => json({ ok: false, why: "closing", text, resets: month.resets, month });
+  expect(await m.asJob("paper", 5, async () => ({ ok: true }))).toEqual({ ok: false, text });
+});
+
 describe("no room", () => {
   it("nothing is asked of the AI, and the server's line says what fits", async () => {
     const m = await load(), j = jobOf("homework", 15)!;
@@ -166,6 +183,14 @@ describe("how it ended", () => {
     const m = await load();
     expect(await m.asJob("deck", 10, async () => (await ask(m), { ok: false, text: "The slides came back empty" }))).toEqual({ ok: false, text: "The slides came back empty. That didn't work out, so it didn't use any of your month." });
     expect(told().at(-1)).toMatchObject({ how: "failed" });
+  });
+  it("not all he hoped for, but the student has it; or he only asks something back: done", async () => {
+    const m = await load();
+    for (const x of [{ useful: true }, { cant: true }]) {
+      expect(await m.asJob("paper", 5, async () => (await ask(m), { ok: false, text: "It's a bit short.", ...x }))).toMatchObject({ text: "It's a bit short." });
+      await new Promise((go) => setTimeout(go, 5));
+      expect(told().at(-1)).toMatchObject({ op: "end", how: "done" });
+    }
   });
   it("the student pressed Stop: stopped, and nothing is said about the month", async () => {
     const m = await load();
@@ -316,13 +341,41 @@ describe("work made before anyone asked", () => {
   it("only below 75% of the month, and a few pieces a day; asked for, it is always made", async () => {
     const m = await load();
     m.limits.noteMonth("me", "percent=74; level=ok; resets=2099-01-01");
-    for (let i = 0; i < m.AHEAD_A_DAY; i++) (expect(m.roomAhead()).toBe(true), m.workedAhead());
+    for (let i = 0; i < m.AHEAD_A_DAY; i++) (expect(m.roomAhead()).toBe(true), m.workedAhead(0));
     expect(m.roomAhead()).toBe(false);
     expect(m.budget()).toBe("ok");
     vi.useFakeTimers({ now: Date.now() + 24 * 3600e3, toFake: ["Date"] });
     expect(m.roomAhead()).toBe(true);
     m.limits.noteMonth("me", "percent=75; level=warn; resets=2099-01-01");
     expect(m.roomAhead()).toBe(false);
+  });
+  it("and about 10% of the month on every plan, also the small one: 6 a day would eat it", async () => {
+    // what is there in a month, and what a usual study set and a dear one cost (backend/milo/spendCore.ts)
+    const { jobOf: of, leftOf } = await import("../backend/milo/spendCore"), set = of("study_set")!.usual;
+    for (const [i, all] of [3e6, 9e6, 17e6].entries()) {
+      vi.resetModules();
+      h.who = `student-${i}`;
+      const m = await load();
+      m.limits.noteUsage(h.who, { percent: 0, level: "ok", resets: "2099-01-01" }, leftOf(all));
+      let made = 0;
+      vi.useFakeTimers({ now: new Date("2027-03-02T12:00:00Z"), toFake: ["Date"] });
+      for (let day = 2; day < 30; day++) {
+        vi.setSystemTime(new Date(`2027-03-${String(day).padStart(2, "0")}T12:00:00Z`));
+        for (let k = 0; k < 10 && m.roomAhead(1); k++) (m.workedAhead(1), made++);
+      }
+      expect(made, String(all)).toBeGreaterThan(0);
+      expect((made * set) / all, String(all)).toBeLessThanOrEqual(0.105);
+      vi.setSystemTime(new Date("2027-04-02T12:00:00Z")); // (a new month)
+      expect(m.roomAhead(1)).toBe(true);
+      vi.useRealTimers();
+    }
+    // the plan isn't known yet: as on the smallest
+    h.who = "new";
+    vi.resetModules();
+    const m = await load();
+    m.limits.noteMonth("new", "percent=0; level=ok; resets=2099-01-01");
+    m.workedAhead(1);
+    expect(m.roomAhead(1)).toBe(false);
   });
   it("an older server: today's soft limit decides, as before", async () => expect((await load()).roomAhead()).toBe(true));
 });

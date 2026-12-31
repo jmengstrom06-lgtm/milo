@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { userId } from "./account";
 import { log as bb } from "./blackbox";
-import { monthCounted, monthNow } from "./monthLimit";
+import { monthCounted, monthNow, type Month } from "./monthLimit";
 import { readSafe, writeSafe } from "./safeFile";
 import { checkBeforeCall, countCall } from "./evalSpendCap";
 
@@ -51,12 +51,15 @@ let day = { date: today(), t: blank() };
 const session = blank();
 const meters = new Map<string, Tally>();
 let loaded = false;
+/** What was made ahead this month, in about how many percent of it (roomAhead). Kept longer than a day. */
+let early: { who: string; month: string; percent: number } | null = null;
 
 const file = () => path.join(app.getPath("userData"), "usage.json");
 function load() {
   if (loaded) return;
   loaded = true;
-  const d = readSafe<{ date?: string; t?: Tally; v?: number }>(file);
+  const d = readSafe<{ date?: string; t?: Tally; v?: number; early?: typeof early }>(file);
+  if (d?.early && typeof d.early.percent === "number") early = d.early;
   if (d?.date === today() && d.t && d.v === 2) day = { date: d.date, t: { ...blank(), ...d.t } };
 }
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,7 +68,7 @@ function save() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      writeSafe(file(), JSON.stringify({ ...day, v: 2 }));
+      writeSafe(file(), JSON.stringify({ ...day, v: 2, ...(early ? { early } : {}) }));
     } catch {
       /* not fatal */
     }
@@ -148,20 +151,32 @@ export function budget(): Budget {
 /** Work made before the student asks for it (today's practice set, the next part of a lesson, one more example): it saves them a wait, and
  *  costs them their month if they never open it. So only while less than 75% of it is used, where the app first says it runs low, and
  *  AHEAD_A_DAY pieces a day: today's set and the parts of about one long lesson. Past that nothing is refused: it is made when they
- *  press for it. With an older server today's soft limit (budget) is all there is, as before. */
-export const AHEAD_A_DAY = 6;
-export function roomAhead(): boolean {
+ *  press for it. With an older server today's soft limit (budget) is all there is, as before.
+ *  And about AHEAD_A_MONTH percent of the month, on every plan: 6 a day would be all of a small one. What a piece takes is worked out from
+ *  what the server says is left (percent used, and how many study sets still fit), so there are no dollars and no plans here. */
+export const AHEAD_A_DAY = 6, AHEAD_A_MONTH = 10;
+/** A study set of the usual size in percent of the month: rather too much than too little. Not known: as on the smallest plan. */
+function setShare(m: Month | null): number {
+  const n = m?.left?.study_set;
+  return n === undefined ? 7 : n < 1 ? Infinity : (100 - m!.percent) / (n + 0.5);
+}
+const thisMonth = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }).slice(0, 7); // (as the server counts)
+const earlyNow = (who: string) => (early?.who === who && early.month === thisMonth() ? early.percent : 0);
+/** `size`: how much of a usual study set it is. */
+export function roomAhead(size = 0): boolean {
   const who = userId();
   if (!monthCounted(who)) return true;
   load();
   const m = monthNow(who); // (null: a new month nobody has asked anything in yet)
-  return (!m || m.percent < 75) && ((day.date === today() && day.t.ahead) || 0) < AHEAD_A_DAY;
+  return (!m || m.percent < 75) && earlyNow(who!) + size * setShare(m) <= AHEAD_A_MONTH && ((day.date === today() && day.t.ahead) || 0) < AHEAD_A_DAY;
 }
 /** One piece of such work begins. */
-export function workedAhead(): void {
+export function workedAhead(size = 1): void {
   load();
   if (day.date !== today()) day = { date: today(), t: blank() };
   day.t.ahead = (day.t.ahead ?? 0) + 1;
+  const who = userId();
+  if (who && size) early = { who, month: thisMonth(), percent: earlyNow(who) + size * Math.min(100, setShare(monthNow(who))) };
   save();
 }
 let warned: Budget = "ok";

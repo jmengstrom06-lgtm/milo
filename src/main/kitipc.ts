@@ -6,14 +6,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { asJob, openJob, refusedText, type How as JobEnd } from "./bigJob";
 import { log as bb } from "./blackbox";
-import { andSay, fitWords, setKind } from "./monthWords";
+import { andSay, fitWords, setKind, setOf } from "./monthWords";
 import { bridgeConnected, call as ext } from "./bridge";
 import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileClasses } from "./library";
 import { work } from "./work";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, plainNote, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
-import { aboutProblem, buildClassGuide, type GuideFocus, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
+import { aboutProblem, buildClassGuide, type GuideFocus, type GuideResult, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { classRoad, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
@@ -101,6 +101,7 @@ const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
+const EMPTY = { ok: false as const, text: "It came back empty. Ask me again." };
 export function registerKit(d: Deps) {
   // a removed class's kept files and its exam map go with it
   sweepRemovedClasses();
@@ -206,9 +207,10 @@ export function registerKit(d: Deps) {
     };
     const kind = setKind(mode, n);
     if (way?.road === "class") {
-      const o = kind ? await openJob(kind, n) : null;
-      if (o && !o.ok) return { ok: false as const, text: refusedText(kind!, o.refused), ...(fitWords(kind!, o.refused.fits) ? { fits: o.refused.fits } : {}) };
+      const o = kind ? await openJob(kind, n, 0) : null; // (their files go along as words)
+      if (o && !o.ok) return { ok: false as const, text: refusedText(kind!, o.refused, setOf(mode)), ...(fitWords(kind!, o.refused.fits) ? { fits: o.refused.fits } : {}) };
       const left = () => mine.left || !!e.sender.isDestroyed?.(), over = async (how: JobEnd) => (o ? o.job.end(left() && how === "failed" ? "stopped" : how) : "");
+      if (left()) return void over("stopped"), { ok: false as const, text: "" }; // (they left while room was asked for)
       growingSets.set(id, mine);
       const go = () => way.go({
         left,
@@ -220,13 +222,15 @@ export function registerKit(d: Deps) {
       return (o ? o.job.in(go) : go()).then(async (r) => {
         if (mine.open) return r;
         growingSets.delete(id);
-        const back = await over(r.ok ? "done" : "failed");
-        return r.ok || !back ? r : { ...r, text: andSay(r.text, back) };
+        const made = r.ok && !r.data.items.length ? EMPTY : r, back = await over(made.ok ? "done" : "failed");
+        return made.ok || !back ? made : { ...made, text: andSay(made.text, back) };
       }, (err) => (void over("failed"), Promise.reject(err)));
     }
     const src = way?.screen ? await screen(ask, way.screen === "sure") : {};
     const make = () => makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
-    const r = await (kind ? asJob(kind, n, make, () => mine.left) : make());
+    // (with nothing in it there is nothing to use: that failed)
+    const full = async () => { const r = mine.left ? { ok: false as const, text: "" } : await make(); return r.ok && !r.data.items.length ? EMPTY : r; };
+    const r = await (kind ? asJob(kind, n, full, () => mine.left, { pages: src.jpeg ? 1 : 0, called: setOf(mode) }) : make());
     if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
     return r;
   });
@@ -449,32 +453,40 @@ export function registerKit(d: Deps) {
     n.updated = Date.now();
     saveNotes(notes);
   };
+  /** Pressed twice: one guide, and both presses get it. */
+  const guides = new Map<string, Promise<GuideResult>>();
   handle("kit:guide", async (e, request: string, portal?: string) => {
     const k = kitTask.current() ? classById(kitTask.current()!.classId) : null;
     if (!k) return { ok: true as const, kind: "ask" as const, say: "Which class is this study guide for?", exam: null };
-    const progress = (t: string) => e.sender.send("kit:guide-progress", t);
-    try {
-      const deps = await guideDeps(String(portal ?? ""), k, {
-        notes: () => load<Note[]>("notes.json", []).filter((n) => n.kind !== "guide" && noteOfClass(n, k)).map((n) => ({ title: n.title, body: n.body })),
-        saveNote: (n) => {
-          const note = addNote(n);
-          const notes = load<Note[]>("notes.json", []);
-          const mine = note && notes.find((x) => x.id === note.id);
-          if (mine) (mine.kind = "guide"), (mine.updated = Date.now()), saveNotes(notes);
-          return note;
-        },
-        linkNote,
-      }, progress);
-      // (only a homework of this class)
-      if (d.homeworkProblem) deps.focus = async () => {
-        const f = await d.homeworkProblem!(String(request ?? "").slice(0, 600));
-        return f && "course" in f && deps.course && f.course !== deps.course ? null : f;
-      };
-      return await asJob("study_guide", undefined, () => buildClassGuide(String(request ?? "").slice(0, 600), k, deps));
-    } catch (err) {
-      bb("guide", "failed", { error: (err as Error).message.slice(0, 120) });
-      return { ok: false as const, text: "I couldn't build that study guide. Try again." };
-    }
+    const progress = (t: string) => e.sender.send("kit:guide-progress", t), same = `${k.id}|${String(request ?? "").trim().toLowerCase()}`;
+    const make = async (): Promise<GuideResult> => {
+      try {
+        const deps = await guideDeps(String(portal ?? ""), k, {
+          notes: () => load<Note[]>("notes.json", []).filter((n) => n.kind !== "guide" && noteOfClass(n, k)).map((n) => ({ title: n.title, body: n.body })),
+          saveNote: (n) => {
+            const note = addNote(n);
+            const notes = load<Note[]>("notes.json", []);
+            const mine = note && notes.find((x) => x.id === note.id);
+            if (mine) (mine.kind = "guide"), (mine.updated = Date.now()), saveNotes(notes);
+            return note;
+          },
+          linkNote,
+        }, progress);
+        // (only a homework of this class)
+        if (d.homeworkProblem) deps.focus = async () => {
+          const f = await d.homeworkProblem!(String(request ?? "").slice(0, 600));
+          return f && "course" in f && deps.course && f.course !== deps.course ? null : f;
+        };
+        deps.big = (pages, run) => asJob("study_guide", undefined, run, undefined, { pages });
+        return await buildClassGuide(String(request ?? "").slice(0, 600), k, deps);
+      } catch (err) {
+        bb("guide", "failed", { error: (err as Error).message.slice(0, 120) });
+        return { ok: false as const, text: "I couldn't build that study guide. Try again." };
+      }
+    };
+    const on = guides.get(same) ?? make().finally(() => guides.delete(same));
+    guides.set(same, on);
+    return on;
   });
   /** The student tapped Connect Google after a guide was kept only in Milo's notes: sign in, then put it in Docs. */
   handle("kit:guide-docs", async (_e, noteId: string) => {

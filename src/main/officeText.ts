@@ -202,6 +202,11 @@ export type CappedPdf = { name: string; b64: string; pages: number; bytes: numbe
 /** Keep one study guide to one bounded AI call: at most `files` PDFs, `maxBytes` in all and `maxPages` pages in
  *  all (the pages split evenly, each PDF's first pages). A PDF that can't be opened or doesn't fit is left out, so
  *  it is never cited. */
+/** The pages of all of them together. undefined: one of them can't be opened, so nobody knows. */
+export async function pdfPages(all: string[]): Promise<number | undefined> {
+  const n = await Promise.all(all.map((b64) => PDFDocument.load(Buffer.from(b64, "base64"), { ignoreEncryption: true, updateMetadata: false }).then((d) => d.getPageCount(), () => NaN)));
+  return n.some(Number.isNaN) ? undefined : n.reduce((a, b) => a + b, 0);
+}
 export async function capPdfs(pdfs: { name: string; b64: string }[], lim: { files?: number; maxBytes?: number; maxPages?: number } = {}): Promise<CappedPdf[]> {
   const files = lim.files ?? 2;
   const maxBytes = lim.maxBytes ?? 8e6;

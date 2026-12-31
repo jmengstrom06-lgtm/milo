@@ -22,6 +22,16 @@ describe("the card", () => {
     expect(out.results.map((r) => r.answer)).toEqual(["A1", "A2", "A3", "A4", "A5"]);
     expect(said).toBe("Done. All 5 questions are answered on the card.");
   });
+  it("many pages the AI hasn't in its memory: the first group alone, then the rest at once. Else all at once, as ever", async () => {
+    for (const cold of [true, undefined]) {
+      let now = 0, most = 0;
+      const at: number[] = [];
+      const read: Read = async (g) => ((most = Math.max(most, ++now)), at.push(now), await new Promise((r) => setTimeout(r, 10)), now--, all(g));
+      const out = await answerList({ read, show: () => {}, stopped: () => false }, { ...list, ...(cold ? { cold } : {}) });
+      expect(out.results.map((r) => r.answer)).toEqual(["A1", "A2", "A3", "A4", "A5"]);
+      expect(at).toEqual(cold ? [1, 1, 2] : [1, 2, 3]);
+    }
+  });
   it("never Done when one is missing: a file, a question the AI left out, a group that failed", async () => {
     const a = await go(async (g) => ({ ok: true, answers: list.groups[g].map((id) => (id === 3 ? { id, answer: null, work: "", file: "Miami" } : ok(id))).filter((x) => x.id !== 5) }));
     expect(a.said).toBe("I found 5 questions, and 3 are answered on the card. 38 needs a file I couldn't get. I couldn't work out 8.A1.");

@@ -47,6 +47,14 @@ const EXAM_TOOL = {
   },
 };
 
+/** A real question: something is asked, with four choices. */
+export const goodQuestions = (d: QuizData): QuizData["questions"] => (Array.isArray(d?.questions) ? d.questions : []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
+/** Only these are shown. Not one: that is no practice test. */
+export const withQuestions = <T extends { ok: true; data: QuizData } | { ok: false; text: string }>(r: T): T | { ok: false; text: string } => {
+  if (!r.ok) return r;
+  const questions = goodQuestions(r.data);
+  return questions.length ? { ...r, data: { ...r.data, questions } } : { ok: false, text: "The practice test came back empty. Ask me again." };
+};
 export async function makeExam(course: string, kind: string, extra: string, count = 10, from?: { material?: string; docs?: string[]; className?: string }) {
   const m = classMaterials(course);
   const mine = [from?.material, m.text].filter(Boolean).join("\n\n").slice(0, 60000);

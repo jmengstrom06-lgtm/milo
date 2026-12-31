@@ -15,6 +15,7 @@
 //   5. nothing found: say so plainly. A from-memory guide is never passed off as the class's.
 
 import { answersIn } from "./homeworkFile";
+import { noJob, type AsBig } from "./monthWords";
 import { capPdfs, looksLikeText } from "./officeText";
 
 export type GuideClass = { id: string; name: string; code?: string };
@@ -59,6 +60,8 @@ export type GuideDeps = {
   saveNote: (n: { title: string; course: string; body: string }) => { id: string } | null; // (null: the disk would not take it)
   linkNote: (id: string, url: string) => void;
   google: { connected: () => boolean; create: (folders: string[], title: string, body: string) => Promise<{ url: string; filed: boolean }> };
+  /** Writing it is a big job (bigJob.ts): with the pages of the PDFs that go along. */
+  big?: AsBig;
   log: (ev: string, data: Record<string, unknown>) => void;
   progress?: (t: string) => void;
 };
@@ -333,46 +336,48 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
 
   d.log("sent", { textChars: material.files.reduce((n, f) => n + f.text.length, 0), pdfs: capped.length, pdfPages: capped.reduce((n, p) => n + p.pages, 0), pdfBytes: capped.reduce((n, p) => n + p.bytes, 0), pdfsLeftOut: rawPdfs.length - capped.length });
 
-  // 3. write it
-  say("Writing your study guide…");
-  const w = await d.write({ className: k.name, exam, covers, material, fromClass, ...(focus ? { focus } : {}) });
-  if (!w.ok) return { ok: false, text: w.text };
-  const line = focus ? `This one is about ${covers} on your homework.` : exam ? examLine(k.name, told ? { ...exam, units: [], unitWord: "" } : exam) : "";
-  const title = focus ? `${k.name}: ${focus.name} study guide` : `${k.name}: ${exam?.name && exam.name !== "your next exam" ? exam.name : "exam"} study guide`;
-  const body = guideBody({ examLine: line, sections: w.sections, sources, className: k.name });
+  // 3. write it, and all that follows: that is the big job
+  return (d.big ?? noJob)(capped.reduce((n, p) => n + p.pages, 0), async (): Promise<GuideResult> => {
+    say("Writing your study guide…");
+    const w = await d.write({ className: k.name, exam, covers, material, fromClass, ...(focus ? { focus } : {}) });
+    if (!w.ok) return { ok: false, text: w.text };
+    const line = focus ? `This one is about ${covers} on your homework.` : exam ? examLine(k.name, told ? { ...exam, units: [], unitWord: "" } : exam) : "";
+    const title = focus ? `${k.name}: ${focus.name} study guide` : `${k.name}: ${exam?.name && exam.name !== "your next exam" ? exam.name : "exam"} study guide`;
+    const body = guideBody({ examLine: line, sections: w.sections, sources, className: k.name });
 
-  // 4. Milo's own copy always; Google Docs when it's connected
-  const note = d.saveNote({ title, course: k.name, body });
-  let docUrl: string | null = null;
-  let connect = false;
-  let filed = false;
-  let docFailed = false;
-  if (!d.google.connected()) connect = true;
-  else {
-    try {
-      const doc = await d.google.create([GUIDE_FOLDER, folderName(k.name)], title, body);
-      docUrl = doc.url;
-      filed = doc.filed;
-      if (note) d.linkNote(note.id, doc.url);
-    } catch (e) {
-      if (/connect google/i.test((e as Error).message)) connect = true;
-      else docFailed = true;
-      d.log("doc_failed", { error: (e as Error).message.slice(0, 120) });
+    // 4. Milo's own copy always; Google Docs when it's connected
+    const note = d.saveNote({ title, course: k.name, body });
+    let docUrl: string | null = null;
+    let connect = false;
+    let filed = false;
+    let docFailed = false;
+    if (!d.google.connected()) connect = true;
+    else {
+      try {
+        const doc = await d.google.create([GUIDE_FOLDER, folderName(k.name)], title, body);
+        docUrl = doc.url;
+        filed = doc.filed;
+        if (note) d.linkNote(note.id, doc.url);
+      } catch (e) {
+        if (/connect google/i.test((e as Error).message)) connect = true;
+        else docFailed = true;
+        d.log("doc_failed", { error: (e as Error).message.slice(0, 120) });
+      }
     }
-  }
-  if (!note && !docUrl) return { ok: false, text: "I wrote it, but I couldn't save it. Your Mac may be out of space." };
-  d.log("built", { class: k.name, sections: w.sections.length, sources: sources.length, fromClass, doc: !!docUrl, filed, connect, chars: body.length });
+    if (!note && !docUrl) return { ok: false, text: "I wrote it, but I couldn't save it. Your Mac may be out of space." };
+    d.log("built", { class: k.name, sections: w.sections.length, sources: sources.length, fromClass, doc: !!docUrl, filed, connect, chars: body.length });
 
-  // 5. say what it is, plainly
-  const where = docUrl ? (filed ? `It's in Google Docs, in ${GUIDE_FOLDER}, ${k.name}.` : "It's in Google Docs. Connect Google again and I'll put it in a Milo Study Guides folder.") : connect ? "Google isn't connected, so it's only in Milo's notes. Want to connect?" : docFailed ? "I couldn't save it to Google Docs, so it's in Milo's notes." : "";
-  const n = material.files.length + material.pdfs.length;
-  const none = d.filesOff?.() ? `Class files are off for ${k.name}` : `I couldn't find your ${k.name} files in D2L`;
-  const from = fromD2l
-    ? `I built it from ${n} class file${n === 1 ? "" : "s"}.`
-    : fromClass
-      ? `${none}, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
-      : `${none}, so this one is from general textbook topics. Want me to use something else?`;
-  return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note?.id ?? "", docUrl, connect, reconnect: !!docUrl && !filed, sources, fromClass, exam, title };
+    // 5. say what it is, plainly
+    const where = docUrl ? (filed ? `It's in Google Docs, in ${GUIDE_FOLDER}, ${k.name}.` : "It's in Google Docs. Connect Google again and I'll put it in a Milo Study Guides folder.") : connect ? "Google isn't connected, so it's only in Milo's notes. Want to connect?" : docFailed ? "I couldn't save it to Google Docs, so it's in Milo's notes." : "";
+    const n = material.files.length + material.pdfs.length;
+    const none = d.filesOff?.() ? `Class files are off for ${k.name}` : `I couldn't find your ${k.name} files in D2L`;
+    const from = fromD2l
+      ? `I built it from ${n} class file${n === 1 ? "" : "s"}.`
+      : fromClass
+        ? `${none}, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
+        : `${none}, so this one is from general textbook topics. Want me to use something else?`;
+    return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note?.id ?? "", docUrl, connect, reconnect: !!docUrl && !filed, sources, fromClass, exam, title };
+  });
 }
 
 // ---------- the Google Doc ----------

@@ -236,13 +236,23 @@ export async function listQuestions(pages: Page[], said: string, ask: Ask = askA
 /** The list of the homework he is on, kept while its file is the same: "Store_Layouts" is one line now and one line when he
  *  asks for the rest. In memory only, for one homework, 2 hours. He says something was missed or changed: read again. */
 let kept: { key: string; list: Question[]; at: number } | null = null;
-export const forgetList = () => void (kept = null);
-export async function listOnce(pages: Page[], said = "", ask: Ask = askAi, signal?: AbortSignal): Promise<ReturnType<typeof listQuestions> extends Promise<infer R> ? R & { again?: boolean } : never> {
+export const forgetList = () => void (kept = sent = null);
+const keyOf = (pages: Page[]) => {
   const h = createHash("sha256");
   for (const p of pages) for (const v of Object.values(p)) h.update(String(v)).update("\0");
-  const key = h.digest("hex");
+  return h.digest("hex");
+};
+/** The pages the AI read last, and when: it keeps them for 5 minutes, and reading them again is then nearly free. */
+let sent: { key: string; at: number } | null = null;
+const WARM_MS = 4 * 60_000;
+export const isWarm = (pages: Page[], now = Date.now()) => sent?.key === keyOf(pages) && now - sent.at < WARM_MS;
+/** From here on it matters: sending this many pages anew costs more than the answers. */
+export const MANY_PAGES = 5;
+export async function listOnce(pages: Page[], said = "", ask: Ask = askAi, signal?: AbortSignal): Promise<ReturnType<typeof listQuestions> extends Promise<infer R> ? R & { again?: boolean } : never> {
+  const key = keyOf(pages);
   if (kept?.key === key && Date.now() - kept.at < 2 * 3600_000 && !/\b(?:miss(?:ed|ing)|(?:you|he|it) (?:skipped|left)|not all|there (?:are|is|should be)|too few|forgot|overlooked|wrong list|re-?read|read it again|updated|changed)\b/i.test(said)) return { ok: true, data: structuredClone(kept.list), again: true };
   const r = await listQuestions(pages, "", ask, signal); // (never his words: the list is the same whatever he asks for)
+  if (r.ok) sent = { key, at: Date.now() };
   if (r.ok && r.data.length) kept = { key, list: structuredClone(r.data), at: Date.now() };
   return r;
 }
@@ -337,6 +347,7 @@ export async function answerThem(pages: Page[], some: Question[], data: string, 
     });
     why = wrong.length ? `\n\nThe last try did not work for ${wrong.join("; ")}. Write each calc as one plain expression.` : "";
   }
+  if (!fail || done.size) sent = { key: keyOf(pages), at: Date.now() };
   if (!done.size && fail) return fail;
   return { ok: true, data: some.map((q) => done.get(q.id) ?? { id: q.id, answer: null, work: "" }) };
 }

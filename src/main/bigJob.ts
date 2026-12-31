@@ -83,7 +83,8 @@ const drop = (id: string) => keep((l) => l.filter((k) => k.id !== id));
 async function door(body: Record<string, unknown>): Promise<Record<string, unknown> | "none" | null> {
   try {
     const res = await backend("job", { body: JSON.stringify(body), signal: AbortSignal.timeout(ASK_MS) });
-    if (!res || res.status === 404) return "none"; // (no pass to the server at all: nothing was asked)
+    if (!res) return null; // (no pass right now: nothing was asked. A job that must be ended is told again, or what it cost stays gone)
+    if (res.status === 404) return "none";
     const d = res.status === 200 ? ((await res.json().catch(() => null)) as Record<string, unknown> | null) : null;
     if (!d || typeof d.ok !== "boolean") return null;
     if (d.month) noteUsage(userId(), d.month);
@@ -93,9 +94,9 @@ async function door(body: Record<string, unknown>): Promise<Record<string, unkno
   }
 }
 
-/** Ask the server for room. `size`: how much of it there is, in the kind's own unit; left out when nobody knows. A job inside a job is
- *  part of that one, and counts once. */
-export async function openJob(kind: JobKind, size?: number): Promise<{ ok: true; job: BigJob } | { ok: false; refused: Refused }> {
+/** Ask the server for room. `size`: how much of it there is, in the kind's own unit; `pages`: how many pages, screens and pictures go along
+ *  whole with its calls (0: words only). Each is left out when nobody knows. A job inside a job is part of that one, and counts once. */
+export async function openJob(kind: JobKind, size?: number, pages?: number): Promise<{ ok: true; job: BigJob } | { ok: false; refused: Refused }> {
   const at = here.getStore(), outer = at && !at.over ? at : null, labels = LABELS[kind] ?? [];
   if (outer) {
     const from = outer.calls;
@@ -111,9 +112,10 @@ export async function openJob(kind: JobKind, size?: number): Promise<{ ok: true;
   live.set(c.id, c);
   // (before it is asked: a crash while the server answers leaves a job there too)
   keep((l) => [...l, { id: c.id, who: c.who, at: Date.now(), how: "failed" }]);
-  const from = Date.now(), n = Number.isFinite(size) && size! >= 1 ? Math.round(size!) : undefined;
+  const from = Date.now(), n = Number.isFinite(size) && size! >= 1 ? Math.round(size!) : undefined, p = Number.isFinite(pages) && pages! >= 0 ? Math.round(pages!) : undefined;
   let refused: Refused | null = null;
-  const answer = door({ op: "open", id: c.id, kind, ...(n ? { size: n } : {}) }).then((d) => {
+  const answer = door({ op: "open", id: c.id, kind, ...(n ? { size: n } : {}), ...(p === undefined ? {} : { pages: p }) }).then((d) => {
+    if (!c.who && userId()) (c.who = userId()!), keep((l) => l.map((k) => (k.id === c.id ? { ...k, who: c.who } : k))); // (the first thing a guest does)
     if (d === null) return void (c.at = "lost");
     if (d === "none" || d.ok === false) (c.at = "none"), drop(c.id);
     else c.at = "on";
@@ -122,7 +124,7 @@ export async function openJob(kind: JobKind, size?: number): Promise<{ ok: true;
   let late: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([answer, new Promise<void>((go) => (late = setTimeout(go, OPEN_MS)))]);
   clearTimeout(late);
-  bb("job_room", "open", { kind, size: n ?? 0, at: c.at, why: (refused as Refused | null)?.why ?? "", ms: Date.now() - from });
+  bb("job_room", "open", { kind, size: n ?? 0, pages: p ?? -1, at: c.at, why: (refused as Refused | null)?.why ?? "", ms: Date.now() - from });
   if (refused) {
     live.delete(c.id);
     return { ok: false, refused };
@@ -163,8 +165,8 @@ export async function openJob(kind: JobKind, size?: number): Promise<{ ok: true;
 
 /** The whole of it: room is asked for, it runs, and it is ended by what came out (`how`). `note`: what to add when something was given back.
  *  `free`: not one AI call was made. */
-export async function bigJob<T>(kind: JobKind, size: number | undefined, run: (job: BigJob) => Promise<T>, how: (r: T) => How): Promise<{ ok: true; value: T; note: string; free: boolean } | { ok: false; refused: Refused }> {
-  const o = await openJob(kind, size);
+export async function bigJob<T>(kind: JobKind, size: number | undefined, run: (job: BigJob) => Promise<T>, how: (r: T) => How, pages?: number): Promise<{ ok: true; value: T; note: string; free: boolean } | { ok: false; refused: Refused }> {
+  const o = await openJob(kind, size, pages);
   if (!o.ok) return o;
   try {
     const value = await o.job.in(() => run(o.job));
@@ -174,17 +176,18 @@ export async function bigJob<T>(kind: JobKind, size: number | undefined, run: (j
     throw e;
   }
 }
-/** For everything that answers `{ ok, text }`: no room is an answer like any other, and a failure says when it was given back. */
-export async function asJob<T extends { ok: boolean }>(kind: JobKind, size: number | undefined, run: (job: BigJob) => Promise<T>, stopped: (r: T) => boolean = () => false): Promise<T | { ok: false; text: string; fits?: number }> {
-  const r = await bigJob(kind, size, run, (x) => (x.ok ? "done" : stopped(x) ? "stopped" : "failed"));
-  if (!r.ok) return { ok: false, text: refusedText(kind, r.refused), ...(fitWords(kind, r.refused.fits) ? { fits: r.refused.fits } : {}) };
+/** For everything that answers `{ ok, text }`: no room is an answer like any other, and a failure says when it was given back. `cant` on an
+ *  answer: he asks something back, or says kindly why not. `useful`: not all that was asked, but the student has it. Both are no failure. `called`: what its items are ("flashcards"). */
+export async function asJob<T extends { ok: boolean }>(kind: JobKind, size: number | undefined, run: (job: BigJob) => Promise<T>, stopped: (r: T) => boolean = () => false, o: { pages?: number; called?: string } = {}): Promise<T | { ok: false; text: string; fits?: number }> {
+  const r = await bigJob(kind, size, run, (x) => (x.ok || (x as { cant?: unknown }).cant || (x as { useful?: unknown }).useful ? "done" : stopped(x) ? "stopped" : "failed"), o.pages);
+  if (!r.ok) return { ok: false, text: refusedText(kind, r.refused, o.called), ...(fitWords(kind, r.refused.fits) ? { fits: r.refused.fits } : {}) };
   const v = r.value as T & { text?: unknown };
   return r.note && !v.ok && typeof v.text === "string" ? { ...v, text: andSay(v.text, r.note) } : r.value;
 }
 /** The server's words, and what he can do now. */
-export function refusedText(kind: JobKind, r: Refused): string {
-  const fit = fitWords(kind, r.fits);
-  return !fit || /\b(?:enough|room) for\b/.test(r.text) ? r.text : `${r.text} There is room for ${fit} right now.`;
+export function refusedText(kind: JobKind, r: Refused, called = "questions"): string {
+  const fit = fitWords(kind, r.fits, called), text = kind === "study_set" ? r.text.replace(/\b(\d+) items?\b/, (_, n: string) => (n === "1" ? `1 ${called.replace(/s$/, "")}` : `${n} ${called}`)) : r.text;
+  return !fit || /\b(?:enough|room) for\b/.test(text) ? text : `${text} There is room for ${fit} right now.`;
 }
 
 let sweeping: Promise<void> | null = null;

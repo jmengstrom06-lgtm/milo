@@ -240,7 +240,9 @@ describe("turned off while the files are read: none of them goes to the AI", () 
     put("Ch_6_text.txt", WORDS);
     put("Ch_6_deck.pdf", await pdfOf(1, () => WORDS));
     const quiz = { name: "Quiz 6", about: "Chapter 6 inventory", minutes: 20, due: null };
-    await prepQuiz(PORTAL, COURSE, quiz, () => {});
+    const pages: unknown[] = [];
+    await prepQuiz(PORTAL, COURSE, quiz, () => {}, (n, run) => (pages.push(n, h.exams.length), run())); // (the big job begins once the files are there: it is told how many pages go along)
+    expect([pages, h.exams.length]).toEqual([[1, 0], 1]);
     expect(h.exams[0].material).toContain("oldest costs"); // on: they are sent
     expect(h.exams[0].docs).toHaveLength(1);
     h.onDownload = off;

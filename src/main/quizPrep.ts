@@ -6,7 +6,9 @@ import { log as bb } from "./blackbox";
 import { classFilesOn } from "./classFiles";
 import { loadClasses } from "./classes";
 import { contentTopics, type Course } from "./d2l";
-import { makeExam } from "./exam";
+import { makeExam, withQuestions } from "./exam";
+import { noJob, type AsBig } from "./monthWords";
+import { pdfPages } from "./officeText";
 import { readTopic } from "./syllabus";
 import { classForCourse } from "./taskClass";
 import type { QuizInfo } from "./classData";
@@ -69,7 +71,7 @@ function courseFilesOn(c: Course): boolean {
 }
 
 /** Build the practice quiz. `quiz` is what D2L knows about the real one (or just its name). */
-export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "name" | "about" | "minutes" | "due"> | null, progress: (t: string) => void) {
+export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "name" | "about" | "minutes" | "due"> | null, progress: (t: string) => void, big: AsBig = noJob) {
   const name = quiz?.name || "the next quiz";
   progress(`Finding what ${name} covers…`);
   const topics = (courseFilesOn(c) ? await contentTopics(portal, c).catch(() => []) : []) as T[];
@@ -87,6 +89,6 @@ export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "
   bb("quiz_prep", "material", { course: c.short, quiz: name, topics: topics.length, picked: picks.map((p) => p.Title.slice(0, 40)), pdfs: docs.length, texts: texts.length });
   progress(`Writing your practice quiz for ${name}…`);
   const extra = `${name}${quiz?.due ? `, due ${new Date(quiz.due).toDateString()}` : ""}${quiz?.minutes ? `, ${quiz.minutes} minutes` : ""}${quiz?.about ? `. What the professor says it covers: ${quiz.about}` : ""}`;
-  const r = await makeExam(c.short, "quiz", extra, 8, { material: texts.join("\n\n"), docs, className: c.name });
+  const r = await big(await pdfPages(docs), () => makeExam(c.short, "quiz", extra, 8, { material: texts.join("\n\n"), docs, className: c.name }).then(withQuestions));
   return { r, used: picks.map((p) => p.Title) };
 }

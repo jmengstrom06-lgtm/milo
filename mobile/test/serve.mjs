@@ -317,6 +317,8 @@ export async function serve(o = {}) {
       if (p === "/functions/v1/milo-auth") { const x = pairs.get(json()?.pair); return send(res, 200, { code: x?.code ?? null }); }
       if (!p.startsWith("/rest/v1/") && !p.startsWith("/storage/v1/") && !p.startsWith("/functions/v1/")) return page(res, p);
       if (!u) return send(res, 401, { message: "JWT expired" });
+      // (big jobs, when a test wants them: (what is asked) => the answer. Else there is no such door, as on an older server)
+      if (p === "/functions/v1/milo/job" && S.job) return send(res, 200, S.job(json()), head(u));
       if (p === "/functions/v1/milo/claude") return await brain(req, res, json(), u);
       if (p === "/functions/v1/milo/usage") return send(res, 200, { usage: [], month: monthOf(u) });
       if (p === "/functions/v1/milo/health") return send(res, 200, { ok: true });

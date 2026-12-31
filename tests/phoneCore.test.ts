@@ -104,6 +104,16 @@ describe("the phone, alone", () => {
     expect(texts(p, r.chatId)!.slice(-3)).toEqual(["b", "c", "d"]);
   });
 
+  it("a study set is one big job, with how many and no pages for words; with nothing in it, it failed and is given back", async () => {
+    const p = await maya(), doors: any[] = [], given = "That didn't work out, so it didn't use any of your month.", month = { percent: 10, level: "ok", resets: "2027-01-01" };
+    S.job = (b: any) => (doors.push(b), { ok: true, id: b.id, month, ...(b.op === "end" ? { given: b.how === "failed" ? "all" : "none", ...(b.how === "failed" ? { text: given } : {}) } : {}) });
+    S.ai = (b: any) => [{ type: "tool_use", id: "t", name: b.tools[0].name, input: { title: "S", subject: "x", say: "", items: [] } }];
+    expect(await p.core.study.make({ request: "supply and demand", mode: "cards", count: 10, classId: null })).toEqual({ ok: false, text: `It came back empty. Ask me again. ${given}` });
+    expect(doors).toMatchObject([{ op: "open", kind: "study_set", size: 10, pages: 0 }, { op: "end", how: "failed" }]);
+    S.job = () => ({ ok: false, why: "room", text: "There isn't enough left of this month's AI for all of that. There is enough for 6 items, if you want that. It starts again January 1.", fits: 6, unit: "items", month });
+    expect(await p.core.study.make({ request: "supply and demand", mode: "cards", count: 10, classId: null })).toMatchObject({ ok: false, fits: 6, text: expect.stringContaining("There is enough for 6 flashcards, if you want that.") });
+  });
+
   it("the month is used up, and everyday questions have room: a question is answered, a big job is refused in words, and the next question is answered again", async () => {
     const p = await maya();
     S.month("maya@tcu.edu", 100, "paused", "on");

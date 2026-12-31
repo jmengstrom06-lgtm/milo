@@ -4,6 +4,7 @@
 // 3. whatever the sort, a worksheet never hands over a made-up personal answer unmarked. Two review rounds showed word
 //    lists can't tell personal questions from schoolwork, so an AI checks the ANSWERS after writing (any wording, any
 //    numbering) and each made-up sentence stays in place inside a yellow [CHECK: ...].
+import { PDFDocument } from "pdf-lib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 vi.mock("../src/main/gateway", () => ({ models: { fast: () => "fast", smart: () => "smart" } }));
@@ -11,6 +12,7 @@ vi.mock("../src/main/brain", () => ({ callClaude: vi.fn(), callTool: vi.fn(), pe
 vi.mock("../src/main/google", () => ({ docsCreate: vi.fn(async () => ({ id: "doc1", url: "https://docs/doc1" })), docsBatch: vi.fn(async () => {}) }));
 vi.mock("../src/main/d2l", () => ({ fileBase64: vi.fn() }));
 import { callClaude, callTool } from "../src/main/brain";
+import { fileBase64 } from "../src/main/d2l";
 import { docsBatch } from "../src/main/google";
 import { aiSort, answeredCount, MADE_UP_CHECK, markerRequests, markMadeUp, needsPersonalCheck, printedQuestions, ruleSort, solveText, solveToDoc, sortAssignment, speaksAsStudent, spotCount } from "../src/main/assignmentWork";
 import type { OpenedAssignment } from "../src/main/assignmentOpen";
@@ -255,6 +257,18 @@ describe("the spots are yellow in the doc", () => {
     const r0 = reqs[0].updateTextStyle.range;
     expect(text.slice(r0.startIndex - 1, r0.endIndex - 1)).toBe("[YOUR EXAMPLE: your story]");
     expect(spotCount(text)).toBe(2);
+  });
+  it("the pages of its PDFs are known before the big job begins; one that can't be opened: nobody knows", async () => {
+    const d = await PDFDocument.create();
+    for (let i = 0; i < 3; i++) d.addPage([200, 200]);
+    const b64 = Buffer.from(await d.save()).toString("base64"), told: unknown[] = [], a = { ...A("Short Answer Questions", SET), pdfs: ["one", "two"] };
+    const big = async (n: number | undefined) => (told.push(n), { ok: false as const, text: "no room" });
+    vi.mocked(fileBase64).mockResolvedValueOnce(b64).mockResolvedValueOnce(b64);
+    expect(await solveToDoc("https://d2l", a, big)).toEqual({ ok: false, text: "no room" });
+    vi.mocked(fileBase64).mockResolvedValueOnce(b64).mockResolvedValueOnce("AAAA");
+    await solveToDoc("https://d2l", a, big);
+    await solveToDoc("https://d2l", { ...a, pdfs: [] }, big);
+    expect(told).toEqual([6, undefined, 0]);
   });
   it("solveToDoc says whether the color really landed", async () => {
     writes("1. Groupthink is...\n2. [YOUR EXAMPLE: your team story]");

@@ -3,7 +3,7 @@
 
 import type { SweepOutcome, SweepResult } from "./sweepCore";
 
-export type Listed = { ok: true; lines: { id: number; label: string }[]; groups: number[][]; /** he wanted only some: how many are left out, and what these are called ("problem 16") */ some?: { left: number; told: string } };
+export type Listed = { ok: true; /** many pages, and none of them in the AI's memory: the first group goes alone, and the others read what it left there */ cold?: true; lines: { id: number; label: string }[]; groups: number[][]; /** he wanted only some: how many are left out, and what these are called ("problem 16") */ some?: { left: number; told: string } };
 type Err = { ok: false; text: string };
 export type Answer = { id: number; answer: string | null; work: string; file?: string };
 export const WAITING = "Working on it";
@@ -23,8 +23,8 @@ export async function answerList(
   show();
   const queue = list.groups.map((_, i) => i);
   let error = "", back = "";
-  const work = async () => {
-    for (let g = queue.shift(); g !== undefined && !d.stopped(); g = queue.shift()) {
+  const work = async (one = false) => {
+    for (let g = queue.shift(); g !== undefined && !d.stopped(); g = one ? undefined : queue.shift()) {
       const r = await d.read(g).catch((err: Error): Err => ({ ok: false, text: err.message }));
       if (d.stopped()) return;
       if (r.ok) (back ||= r.back ?? ""), r.answers.forEach((a) => ids.has(a.id) && got.set(a.id, a));
@@ -32,7 +32,10 @@ export async function answerList(
       show();
     }
   };
-  await Promise.all(Array.from({ length: Math.min(o.atOnce ?? 4, queue.length) }, work));
+  // Several at once that each send 30 pages anew cost almost 3 times as much as one that does and the others after it. (It takes as long as one
+  // group more: so only when no call has sent them just now.)
+  if (list.cold && queue.length > 1) await work(true);
+  await Promise.all(Array.from({ length: Math.min(o.atOnce ?? 4, queue.length) }, () => work()));
   over = true;
   if (d.stopped()) return { results: results(), missed: [], stopped: true };
   if (!got.size) return { results: [], missed: [], error: error || "I couldn't work these out. Try again in a minute." };

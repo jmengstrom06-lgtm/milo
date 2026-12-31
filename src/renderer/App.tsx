@@ -53,7 +53,7 @@ import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
 import { answerList, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
-import { andSay, FREE } from "../main/monthWords";
+import { andSay, FREE, FROM_MEMORY } from "../main/monthWords";
 import { followsUpDraft } from "../main/classResolve";
 import { onlyTeach, theirTest } from "./home/base/data";
 import { asksToTake, THEIR_TEST } from "../main/theirTest";
@@ -2154,7 +2154,7 @@ export default function App() {
         hint ? `${task}\n(The student is repeating themselves: the last try at "${hint.was}" didn't do what they wanted. Do it a different, more direct way this time. For a whole app, quit or open the app itself instead of pressing keys inside a page.)` : task
       );
       setWorking(false);
-      endedAtHome(!r.ok ? "Couldn't finish" : r.status === "stopped" ? "Stopped" : r.status === "ask" || r.status === "blocked" ? "Needs you" : r.status === "done" && r.unsure ? "Take a look" : r.replayed ? `Done. ${FREE}` : "Done"); // (done from memory, webagent.ts: no AI)
+      endedAtHome(!r.ok ? "Couldn't finish" : r.status === "stopped" ? "Stopped" : r.status === "ask" || r.status === "blocked" ? "Needs you" : r.status === "done" && r.unsure ? "Take a look" : r.replayed ? FROM_MEMORY : "Done"); // (done from memory, webagent.ts: no AI)
       // Done working: hop back to his spot first (bottom right by default), THEN say what he did.
       await moveTo(home(), "jump");
       if (!r.ok) {
@@ -3658,6 +3658,7 @@ export default function App() {
     if (w.ok) sfx.success();
     bb("write_result", { ok: w.ok, stopped: !!w.stopped, connect: !!w.connect, resumable: !!w.resumable });
     if (w.connect) setOffer({ seen: "Google needs you to sign in", options: [{ label: "Connect Google", say: "", run: () => void connectThen(() => void (w.resumable ? finishPaper() : lastItem.current ? doItForMe(lastItem.current) : undefined)) }] });
+    else if (w.noRoom) setOffer({ seen: "Your answers are saved", options: [{ label: "Try again", say: "", run: () => (setOffer(null), void finishPaper()) }] });
     else if (w.resumable) setOffer({ seen: "Your paper is saved", options: [{ label: "Finish it now", say: "", run: () => (setOffer(null), void finishPaper()) }] });
     await say(w.text);
     setBubble(null);
@@ -4440,8 +4441,12 @@ export default function App() {
       sweepLive.current = false;
       window.milo.sweepDrop(undefined, how); // (the run's window is forgotten with it)
     };
-    let fits = 0; // not enough left this month for all of it: he offers this many
-    const roomIn = <R,>(r: R): R => ((fits = (r as { fits?: number } | null)?.fits ?? fits), r);
+    let fits = 0, lessOf = ""; // not enough left this month for all of it: he offers this many (`lessOf`: by their numbers, when they don't begin at 1)
+    const roomIn = <R,>(r: R): R => {
+      const no = r as { fits?: number; less?: string } | null;
+      if (no?.fits) [fits, lessOf] = [no.fits, no.less ?? ""];
+      return r;
+    };
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
@@ -4568,7 +4573,7 @@ export default function App() {
           const all = await readThrough<SweepItem>(
             {
               step: (to, at, area) => window.milo.sweepStep(to, at, area),
-              read: (look) => window.milo.sweepRead(look, ask, name),
+              read: async (look) => roomIn(await window.milo.sweepRead(look, ask, name)),
               drop: (look) => window.milo.sweepDrop(look),
               show: (lines, p) => {
                 results.splice(0, results.length, ...lines);
@@ -4635,14 +4640,14 @@ export default function App() {
       show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
       if (fits) {
         // (pressed or said, it goes the way of anything they ask, with every check that has)
-        const less = fits === 1 ? "the first problem" : `the first ${fits} problems`, options = [{ label: `Do ${less}`, say: `do ${less}` }];
+        const less = lessOf || (fits === 1 ? "the first problem" : `the first ${fits} problems`), options = [{ label: `Do ${less}`, say: `do ${less}` }];
         chipsRef.current = { seen: "What fits this month", options };
         setOffer({ seen: "What fits this month", options });
       }
       return void say(out.error).then(() => setBubble(null));
     }
     if (out.empty) {
-      over("failed");
+      over("done"); // (nothing to answer there: he looked, and that is all there was to do)
       setMood("idle");
       await say("I don't see any questions to answer on this page.");
       setBubble(null);

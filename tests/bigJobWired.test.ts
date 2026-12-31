@@ -55,6 +55,19 @@ describe("slides, papers, documents (maker.ts, on the Mac and the phone)", () =>
     expect(new Set(h.calls.map((c) => c.job))).toEqual(new Set([h.doors[0].id]));
     expect(r).toEqual({ ok: false, text: `The slides came back empty. Ask me again. ${GIVEN_TEXT.all}` });
   });
+  it("he says kindly why not, or asks something back: that is an answer, no failure", async () => {
+    h.answer = () => ({ cant: "That's a test you take alone. I can make practice questions.", slides: [] });
+    expect(await makeThing(deck, ctx())).toMatchObject({ ok: false, text: "That's a test you take alone. I can make practice questions." });
+    await settle();
+    expect(ends()).toEqual(["done"]);
+  });
+  it("Stop while room is asked for: nothing is made", async () => {
+    const c = new AbortController(), r = makeThing(deck, ctx({ signal: c.signal }));
+    c.abort();
+    expect((await r).ok).toBe(false);
+    await settle();
+    expect([h.calls.length, ends()]).toEqual([0, ["stopped"]]);
+  });
   it("Stop is stopped", async () => {
     const c = new AbortController();
     h.answer = () => (c.abort(), {});
@@ -117,6 +130,16 @@ describe("a job on the Mac (jobs.ts)", () => {
     expect(h.calls.length).toBeGreaterThan(2);
     expect(new Set(h.calls.map((c) => c.job))).toEqual(new Set([h.doors[0].id]));
   });
+  it("Stop while room is asked for: stopped, nothing planned. Pressed twice: one job, one plan", async () => {
+    h.answer = plan;
+    const s = startJob("open the page and then read it", deps({ aborted: () => opens().length > 0 })); // (he presses it the moment room is asked for)
+    expect((await s).status).toBe("stopped");
+    await settle();
+    expect([h.calls.length, ends()]).toEqual([0, ["stopped"]]);
+    h.doors.length = 0;
+    const d = deps(), two = await Promise.all([startJob("open the page and then read it", d), startJob("open the page and then read it", d)]);
+    expect([two[0].id === two[1].id, two[0].status, opens().length]).toEqual([true, "done", 1]);
+  });
   it("stuck by itself: failed, and given back in one line", async () => {
     h.answer = (b) => (b.tools[0].name === "step_check" ? { done: false, evidence: "nothing happened", fix: "" } : plan(b));
     const j = await startJob("open the page and then read it", deps());
@@ -148,7 +171,10 @@ describe("a study set (kitipc.ts)", () => {
     h.refuse = NO(6, "items");
     for (const [m, n] of [["cards", 10], ["test", 8], ["practice", 3], ["worked", 1], ["learn", 3]] as const) await study(m, n);
     expect(opens()).toEqual([["study_set", 10], ["practice_exam", 8]]);
-    expect(await study("cards", 10)).toEqual({ ok: false, fits: 6, text: `There isn't enough left ${month} for all of that. There is room for 6 questions right now.` });
+    expect(await study("cards", 10)).toEqual({ ok: false, fits: 6, text: `There isn't enough left ${month} for all of that. There is room for 6 flashcards right now.` });
+    expect(h.doors.every((d) => d.pages === 0)).toBe(true); // (words only)
+    h.refuse = { text: `There isn't enough left ${month} for all of that. There is enough for 6 items, if you want that.`, fits: 6 };
+    expect([(await study("cards", 10)).text, (await study("practice", 10)).text].map((t) => t.match(/for (\d+ \w+),/)[1])).toEqual(["6 flashcards", "6 questions"]); // (never "items")
   });
   it("made: done. Nothing came: failed", async () => {
     h.answer = () => ({ title: "S", subject: "x", say: "", items: Array.from({ length: 6 }, (_, i) => ({ kind: "card", skill: "s", prompt: `What is number ${i}?`, answer: `answer ${i}`, hint: "", steps: [], graph: null })) });

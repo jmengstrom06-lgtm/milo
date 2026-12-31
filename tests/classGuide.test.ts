@@ -236,8 +236,11 @@ describe("review fixes: only real material, only real exams, one bounded call", 
     };
     const big = await pdf(30);
     const f = fake({ readTopic: async () => ({ pdf: big }) });
+    const told: unknown[] = [];
+    f.deps.big = (n, run) => (told.push(n, f.written.length), run());
     const r = await buildClassGuide(ASK, STAT, f.deps);
     if (!r.ok || r.kind !== "built") throw new Error("not built");
+    expect(told).toEqual([40, 0]); // (the big job is told how many pages go along, and begins with the writing)
     const sent = f.written[0].material.pdfs;
     expect(sent.map((p) => p.name)).toEqual(["CH06 Normal Distribution slides", "CH07 Sampling Distributions slides"]);
     let pages = 0;
