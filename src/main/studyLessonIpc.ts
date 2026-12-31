@@ -92,10 +92,12 @@ function section({ it, d }: Kept, i: number, step?: Tell["step"]): Promise<ApiOk
   }
   return p;
 }
-const mayBuild = () => budget() === "ok" && roomAhead() && !isPaused() && net.isOnline();
+/** How much of a usual study set a section of a lesson is, and one more example. */
+const SECTION = 0.4, EXAMPLE = 0.2;
+const mayBuild = () => budget() === "ok" && roomAhead(SECTION) && !isPaused() && net.isOnline();
 /** A section nobody pressed for yet. (Asked for twice, it is one piece of work.) */
 const early = (k: Kept, i: number) => {
-  if (!making.has(slot(k.it.id, k.d.course, i))) workedAhead();
+  if (!making.has(slot(k.it.id, k.d.course, i))) workedAhead(SECTION);
   return section(k, i);
 };
 /** While the student works: the next section, and after two misses this one told another way. */
@@ -256,8 +258,8 @@ async function startOver(id: string): Promise<LessonReply> {
 async function another(id: string, itemId: string, unasked: boolean): Promise<LessonReply> {
   const k = kept(id);
   if (!k) return GONE;
-  if (unasked && (budget() !== "ok" || !roomAhead())) return { ok: true, items: [] };
-  if (unasked) workedAhead();
+  if (unasked && (budget() !== "ok" || !roomAhead(EXAMPLE))) return { ok: true, items: [] };
+  if (unasked) workedAhead(EXAMPLE);
   const { course, set } = k.d;
   const r = await moreQuestions(course, course.i, 1, depsFor(classOf(k.it), course, course.i), set.items.find((x) => x.id === itemId)?.prompt);
   return r.ok ? { ok: true, items: r.data.map((x) => ({ ...x, worked: false })) } : r;

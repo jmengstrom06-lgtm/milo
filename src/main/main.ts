@@ -89,11 +89,11 @@ import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
-import { inArea } from "./sweepCore";
+import { inArea, labelNum, wantedRange } from "./sweepCore";
 import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PDFDocument } from "pdf-lib";
 import { dataSummary, docxParts, sheetsFor, topicOf, type Part } from "./homeworkFile";
-import { answerThem, groups, listOnce, pick, sayWhole, toldAs, wholeOf, type Page, type Question } from "./homeworkAsk";
+import { answerThem, groups, isWarm, listOnce, MANY_PAGES, pick, sayWhole, toldAs, wholeOf, type Page, type Question } from "./homeworkAsk";
 import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
@@ -124,7 +124,7 @@ import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
-import { makeExam } from "./exam";
+import { makeExam, withQuestions } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, screenElements, stopNative } from "./native";
 import { schoolPage, TRY_LINE, TRY_OK, TURN_IN_LINE } from "./commit";
@@ -1871,7 +1871,7 @@ activity.onUndo("discussion_delete", async (d) => {
 ipcMain.handle("milo:read-this", async (_e, q: { path?: string; ask: string; portal?: string }) => {
   const progress = (t: string) => toOverlay("milo:writing-live", { stage: "reading", text: t });
   try {
-    if (q?.path) return await readThis({ file: String(q.path) }, String(q.ask ?? ""), progress);
+    if (q?.path) return await once("read", q, () => readThis({ file: String(q.path) }, String(q.ask ?? ""), progress));
     // what's open: a PDF in Chrome (D2L or anywhere), or a web page's text
     const tab = await activeTab("Google Chrome").catch(() => ({ url: "", title: "" }));
     const portal = String(q?.portal ?? "");
@@ -1906,16 +1906,22 @@ ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) =
 });
 /** Write a paper into a new Google Doc, live (the student watches it appear). (Asked for room only when it can start.) */
 async function paperJob(ask: PaperAsk, course?: string, studentName?: string): ReturnType<typeof paperWork> {
-  if (paperRunning || !googleStatus().connected) return paperWork(ask, course, studentName);
-  const big = paperJobOf(ask.words);
-  // (an outline is its sources and one page)
-  return (await asJob(big.kind, ask.mode === "outline" ? 1 : big.pages, () => paperWork(ask, course, studentName), () => paperStop)) as Awaited<ReturnType<typeof paperWork>>;
-}
-async function paperWork(ask: PaperAsk, course?: string, studentName?: string) {
-  if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
+  if (paperRunning) return { ok: false, text: ONE_PAPER };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
+  const big = paperJobOf(ask.words);
+  // (from here on it runs: a Stop while room is asked for is his, and a second press starts no second one)
   paperRunning = true;
   paperStop = false;
+  try {
+    // (an outline is its sources and one page)
+    const r = await asJob(big.kind, ask.mode === "outline" ? 1 : big.pages, async () => (paperStop ? HALTED : paperWork(ask, course, studentName)), () => paperStop);
+    return (paperStop && !r.ok ? HALTED : r) as Awaited<ReturnType<typeof paperWork>>;
+  } finally {
+    paperRunning = false;
+  }
+}
+const ONE_PAPER = "I'm already writing one. Give me a minute.", HALTED = { ok: false, stopped: true, text: "Stopped." };
+async function paperWork(ask: PaperAsk, course?: string, studentName?: string): Promise<{ ok: boolean; text: string; url?: string; link?: string; linkLabel?: string; connect?: boolean; stopped?: boolean }> {
   let opened = false;
   const send = (p: unknown) => {
     overlay?.webContents.send("milo:paper-progress", p);
@@ -1951,8 +1957,6 @@ async function paperWork(ask: PaperAsk, course?: string, studentName?: string) {
     if (e instanceof GoogleNotConnected) return gerr(e);
     captureError(e, "paper");
     return { ok: false, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}` };
-  } finally {
-    paperRunning = false;
   }
 }
 ipcMain.handle("milo:google-send", async (_e, draftId: string) => {
@@ -2117,17 +2121,32 @@ ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: s
 /** Write an assignment to its spec, saving progress after every step: a stop, a quit, a crash or Google signing
  *  out never loses work, and a resume writes only what's left. */
 async function writeOpened(o: Opened, studentName: string | undefined, answers: Answers, resume: Resume): ReturnType<typeof writeWork> {
-  if (paperRunning) return writeWork(o, studentName, answers, resume);
-  // (one that goes on where it stopped: only what is left of it)
-  const left = resume ? partsLeft(resume).reduce((n, i) => n + (resume.plan.parts[i]?.words ?? 0), 0) : o.spec.totalWords, big = paperJobOf(left);
-  return (await asJob(big.kind, big.pages, () => writeWork(o, studentName, answers, resume), (r) => "stopped" in r && r.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
-}
-type Opened = { key: string; a: OpenedAssignment; spec: Spec };
-type Resume = Parameters<typeof writeToSpec>[3]["resume"];
-async function writeWork(o: Opened, studentName: string | undefined, answers: Answers, resume: Resume) {
-  if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
+  if (paperRunning) return { ok: false, text: ONE_PAPER };
+  // (from here on it runs, as in paperJob)
   paperRunning = true;
   paperStop = false;
+  // what he answered is on the disk before room is asked for: with no room this month, a crash or a Stop he never answers it twice
+  const before = loadPaper(), file = { key: o.key, a: o.a, spec: o.spec, answers, studentName, state: resume ?? null };
+  // (one that goes on where it stopped: only what is left of it)
+  const left = resume ? partsLeft(resume).reduce((n, i) => n + (resume.plan.parts[i]?.words ?? 0), 0) : o.spec.totalWords, big = paperJobOf(left);
+  let begun = false;
+  try {
+    savePaper(file);
+    const r = (await asJob(big.kind, big.pages, async () => (paperStop ? LATER : ((begun = true), writeWork(o, studentName, answers, resume))), (x) => "stopped" in x && x.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
+    if (begun) return r;
+    if (paperStop) return LATER;
+    // no room. (Another paper that is half written keeps its place: there is only one)
+    if (before && before.key !== o.key && pendingOf(before)?.done) return savePaper(before), r;
+    return { ...r, resumable: true, noRoom: true, text: `${r.text} I kept your answers. Say “finish my paper” when there's room.` };
+  } finally {
+    paperRunning = false;
+  }
+}
+const LATER = { ok: false, stopped: true, resumable: true, text: "Stopped. Say “finish my paper” whenever you want, and I'll pick up where I left off." };
+type Opened = { key: string; a: OpenedAssignment; spec: Spec };
+type Resume = Parameters<typeof writeToSpec>[3]["resume"];
+type Wrote = { ok: boolean; text: string; url?: string; checks?: Awaited<ReturnType<typeof writeToSpec>>["checks"]; connect?: boolean; stopped?: boolean; resumable?: boolean; noRoom?: boolean; /** it isn't all he hoped for, but the student has it (bigJob.ts: not a failed job) */ useful?: true };
+async function writeWork(o: Opened, studentName: string | undefined, answers: Answers, resume: Resume): Promise<Wrote> {
   let liveUrl = "";
   const send = (p: SpecProgress) => {
     overlay?.webContents.send("milo:assign-progress", p);
@@ -2137,7 +2156,6 @@ async function writeWork(o: Opened, studentName: string | undefined, answers: An
     if (p.stage === "done" && p.url && p.url !== liveUrl) openInChrome(p.url);
   };
   const keep = (state: Parameters<typeof savePaper>[0]["state"]) => savePaper({ key: o.key, a: o.a, spec: o.spec, answers, studentName, state });
-  keep(resume ?? null);
   try {
     const r = await writeToSpec(o.a.text, o.spec, answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop, resume, save: keep, live: liveDoc({ create: docsNew, batch: docsBatch, read: docsFull }) });
     clearPaper();
@@ -2148,6 +2166,7 @@ async function writeWork(o: Opened, studentName: string | undefined, answers: An
     const noSyl = o.spec.checks.some((c) => /syllabus wasn't used/.test(c)) ? " I didn't have your syllabus, so check its requirements before you turn it in." : "";
     return {
       ok: !unfinished,
+      useful: true,
       url: r.url,
       checks: r.checks,
       text: r.notWritten.length
@@ -2160,10 +2179,9 @@ async function writeWork(o: Opened, studentName: string | undefined, answers: An
     const p = pendingOf(loadPaper());
     const sofar = p && p.done ? ` ${p.done} of ${p.of} parts are written and saved.` : "";
     if (e instanceof Stopped) return { ok: false, stopped: true, resumable: true, text: `Stopped.${sofar} Say “finish my paper” whenever you want, and I'll pick up where I left off.` };
-    if (e instanceof GoogleNotConnected) return { ok: false, connect: true, resumable: true, text: `${p && p.done === p.of ? "Your paper is written and saved, but" : `I saved what I'd written,${sofar ? sofar.toLowerCase() : ""} but`} Google needs you to sign in again. Connect Google and I'll finish it without starting over.` };
+    // (all of it written and only its document is missing: that comes with the sign-in, and costs nothing more)
+    if (e instanceof GoogleNotConnected) return { ok: false, connect: true, resumable: true, ...(p && p.done === p.of ? { useful: true as const } : {}), text: `${p && p.done === p.of ? "Your paper is written and saved, but" : `I saved what I'd written,${sofar ? sofar.toLowerCase() : ""} but`} Google needs you to sign in again. Connect Google and I'll finish it without starting over.` };
     return { ok: false, resumable: !!sofar, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}.${sofar ? `${sofar} Say “finish my paper” to pick up where I left off.` : ""}` };
-  } finally {
-    paperRunning = false;
   }
 }
 // A paper that was stopped, cut off by a quit or crash, or waiting on Google: offered back, finished without rewriting.
@@ -2186,12 +2204,22 @@ ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers
   const r = await paperJob(ask, o.a.course.name, studentName);
   return r.ok ? { ...r, text: `${r.text} When you're happy with it, download it (File, Download) and turn it in on the D2L page I opened.` } : r;
 });
+/** Pressed twice for the very same thing: made once, and both presses get it. (Two would be two big jobs.) */
+const going = new Map<string, Promise<unknown>>();
+function once<T>(what: string, q: unknown, run: () => Promise<T>): Promise<T> {
+  const key = `${what} ${JSON.stringify(q)}`, on = (going.get(key) as Promise<T> | undefined) ?? run().finally(() => going.delete(key));
+  going.set(key, on);
+  return on;
+}
+let solving = false;
 ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
+  if (solving) return { ok: false, text: "I'm already on it. Give me a minute." };
   const o = opened;
   if (!o) return { ok: false, text: "Pick the assignment again first." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can put the answers in Google Docs. Say connect Google." };
+  solving = true;
   try {
-    const r = await asJob("homework", answeredCount(o.a.text) || undefined, () => solveToDoc(String(portal), o.a));
+    const r = await solveToDoc(String(portal), o.a, (pages, run) => asJob("homework", answeredCount(o.a.text) || undefined, run, undefined, { pages }));
     if (!r.ok) return r;
     openInChrome(r.url);
     did({ kind: "doc", title: `Answered ${o.a.name}`, detail: `${r.answered || "All"} questions, with the work shown`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
@@ -2200,6 +2228,8 @@ ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
   } catch (e) {
     if (e instanceof GoogleNotConnected) return gerr(e);
     return { ok: false, text: `I hit a problem: ${(e as Error).message.slice(0, 120)}` };
+  } finally {
+    solving = false;
   }
 });
 /** "Pick your syllabus file": kept for the class, then the assignment is read again with it. */
@@ -2290,7 +2320,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   }
 });
 // "Help me study for my bio quiz": a practice quiz from the files that quiz covers (the real one is never touched)
-ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string; quiz?: string }) => {
+ipcMain.handle("milo:quiz-prep", (_e, q: { portal: string; course?: string; quiz?: string }) => once("quiz", q, async () => {
   const portal = String(q?.portal ?? "");
   if (!portal) return { ok: false, text: "Connect your school's D2L first." };
   try {
@@ -2309,21 +2339,17 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     if (!course) return { ok: false, text: q.course ? `I couldn't find ${q.course} in D2L.` : "Which class is the quiz for?" };
     const quiz = hit?.x ?? (q.quiz ? { name: String(q.quiz), about: "", minutes: null, due: null } : null);
     classMem.note(course.id, quiz?.name ?? null, course.short);
-    let used: string[] = [];
-    const r = await asJob("practice_exam", 8, async () => {
-      const p = await prepQuiz(portal, course, quiz, () => {});
-      used = p.used;
-      return p.r;
-    });
+    // (a job from when its files are there: then it is known how many pages go along)
+    const { r, used } = await prepQuiz(portal, course, quiz, () => {}, (pages, run) => asJob("practice_exam", 8, run, undefined, { pages }));
     if (!r.ok) return { ok: false, text: r.text };
-    const questions = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
+    const { questions } = r.data;
     track("quiz_prep", { files: used.length, questions: questions.length, found: !!hit });
     return { ok: true, topic: r.data.topic, questions, course: course.short, quiz: quiz?.name ?? "", used };
   } catch (e) {
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again." };
     return { ok: false, text: "I couldn't reach D2L just now. Try again in a second." };
   }
-});
+}));
 ipcMain.handle("milo:final-weight", (_e, course: string, weight: number) => setFinalWeight(String(course), Number(weight)));
 // Milo's own gradebook (for classes where D2L doesn't post grades)
 ipcMain.handle("milo:grade-score", (_e, q: { course: string; name: string; earned: number; possible?: number }) => addScore(String(q.course), String(q.name), Number(q.earned), Number(q.possible) || 100));
@@ -2418,11 +2444,11 @@ ipcMain.handle("milo:syllabus", async (_e, course: string) => {
   return readSyllabus(String(course ?? ""), { pageText: page?.text && page.text.length > 200 ? page.text : undefined, jpeg: cap.ok ? toJpeg(cap.shot.full, 1568).b64 : undefined });
 });
 // Exam-proof mode: a practice test like the real one, from what this class covered.
-ipcMain.handle("milo:exam", async (_e, q: { course: string; kind?: string; extra?: string }) => {
-  const r = await asJob("practice_exam", 10, () => makeExam(String(q?.course ?? ""), String(q?.kind ?? "exam"), String(q?.extra ?? "")));
+ipcMain.handle("milo:exam", (_e, q: { course: string; kind?: string; extra?: string }) => once("exam", q, async () => {
+  const r = await asJob("practice_exam", 10, () => makeExam(String(q?.course ?? ""), String(q?.kind ?? "exam"), String(q?.extra ?? "")).then(withQuestions), undefined, { pages: 0 });
   if (!r.ok) return { ok: false, text: r.text };
-  return { ok: true, topic: r.data.topic, questions: (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4) };
-});
+  return { ok: true, topic: r.data.topic, questions: r.data.questions };
+}));
 /** "Connect my calendar": take the feed link the student just copied. */
 ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
   const raw = String(given || clipboard.readText() || "").trim();
@@ -2764,7 +2790,7 @@ async function doTask(task: string) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework; /** the big job it is, once it has room (bigJob.ts) */ job?: BigJob };
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework; /** the big job it is, once it has room (bigJob.ts) */ job?: BigJob; /** room is being asked for: asked once, whoever needs it */ asking?: Promise<NoRoom | undefined>; /** he has answers of it already */ got?: true; /** what its first look showed (askRoom) */ seen?: Seen };
 /** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
  *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
  *  window he works in and there is no list. */
@@ -2781,10 +2807,10 @@ function forgetPlaces(how: How = "stopped") {
   places.end();
   looks.end();
 }
-/** Nothing happened for 2 minutes: every picture goes. */
+/** Nothing happened for 2 minutes: every picture goes. With answers there already it was no failure, he only left it. */
 function keepPlaces() {
   if (placeTimer) clearTimeout(placeTimer);
-  placeTimer = placeRun && setTimeout(() => forgetPlaces("failed"), 2 * 60_000);
+  placeTimer = placeRun && setTimeout(() => forgetPlaces(placeRun?.got || placeRun?.hw?.solved ? "done" : "failed"), 2 * 60_000);
 }
 /** The screen in grays, for placing questions. Red and blue weigh differently, so a red line never looks like a blue one. */
 function placeGray(img: Electron.NativeImage): Gray {
@@ -2862,14 +2888,37 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
     keepPlaces();
   }
 });
-/** The run becomes a big job: room for it is asked for once, before its first look at the page is read. Undefined: he goes on. (What he
- *  only lists first, to know how much there is, is a small call: if the answers fail, the list is kept and never paid for twice.) */
-async function roomFor(run: PlaceRun | null, size?: number): Promise<{ ok: false; text: string; ask?: true; fits?: number } | undefined> {
-  if (!run || run.job) return;
-  const o = await openJob("homework", size);
-  if (!o.ok) return { ok: false, ask: true, text: refusedText("homework", o.refused), ...(o.refused.fits ? { fits: o.refused.fits } : {}) };
+type NoRoom = { ok: false; text: string; ask?: true; /** this many would start */ fits?: number; /** how he asks for those, when it isn't "the first 5 problems" */ less?: string };
+/** The run becomes a big job, once it is known how much there is to do: room for it is asked for once. Undefined: he goes on. (What he only
+ *  lists or looks at first, to know that, is a small call: if the answers fail, the list is kept and never paid for twice.) */
+function roomFor(run: PlaceRun | null, kind: "homework" | "fill", size?: number, pages?: number): Promise<NoRoom | undefined> {
+  if (!run || run.job) return Promise.resolve(undefined);
+  return (run.asking ??= askRoom(run, kind, size, pages).finally(() => (run.asking = undefined)));
+}
+async function askRoom(run: PlaceRun, kind: "homework" | "fill", size?: number, pages?: number): Promise<NoRoom | undefined> {
+  const o = await openJob(kind, size, pages);
+  if (!o.ok) return { ok: false, ask: true, text: refusedText(kind, o.refused), ...(o.refused.fits ? { fits: o.refused.fits } : {}) };
   if (run !== placeRun || run.job) return void o.job.end("stopped"), run === placeRun ? undefined : { ok: false, text: "Stopped." };
   run.job = o.job;
+}
+/** What the first look at a page showed. `n`: questions, `more`: there is more of it, further down or on the next page. */
+type Seen = { labels: string[]; more: boolean; said: string };
+/** Doing a page screen by screen: is it a big job from here on, and is there room? What the first look shows is a small thing, and so is a page
+ *  with nothing more on it, or when all he asked for is on the screen already ("the first 3 problems"). What is offered when there is no room
+ *  is never more than he sees: nobody knows yet if the page has that many. */
+async function roomToGoOn(run: PlaceRun | null): Promise<NoRoom | undefined> {
+  const s = run?.seen;
+  if (!run || run.job || !s?.labels.length || !s.more) return;
+  const ns = [...new Set(s.labels.map(labelNum).filter((n) => !Number.isNaN(n)))], seen = ns.length || s.labels.length;
+  // ("do the first problem", "do question 37": one of them, as he may have been offered)
+  const one = s.said.match(/\b(?:question|problem|number)\s+(\d{1,3})\b/i)?.[1] ?? (/\bfirst (?:question|problem)\b/i.test(s.said) ? "1" : ""), range = wantedRange(s.said) ?? (one ? { from: Number(one), to: Number(one) } : null);
+  if (range && (ns.length ? Math.max(...ns) >= range.to : seen >= range.to)) return;
+  // ("fill": each screen goes to the AI once, in a call of its own. He named a part: then it is known how many problems, and about how many screens.
+  // Else nobody knows, and the server takes the usual)
+  const size = range ? range.to - range.from + 1 : seen > 15 ? seen : undefined, no = await roomFor(run, "fill", size, range ? Math.ceil(size! / seen) : undefined);
+  if (!no?.fits) return no;
+  const n = Math.min(no.fits, seen), from = ns[0] ?? 1, less = from === 1 ? undefined : n === 1 ? `question ${from}` : `questions ${from} through ${ns[Math.min(n, ns.length) - 1]}`;
+  return { ...no, fits: n, text: less ? no.text.replace(/\bthe first (?:problem|\d+ problems)\b/, less) : sayWhole(no.text, n), ...(less ? { less } : {}) };
 }
 /** Its AI calls count in its job. */
 const inRun = <T>(run: PlaceRun | null, f: () => T): T => (run?.job ? run.job.in(f) : f());
@@ -2879,9 +2928,6 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const choosing = !!run && !run.win && !pickedArea, front = workWindow; // (he may click elsewhere while the AI reads)
   let list = null as Win[] | null;
   const asked = choosing ? listWindows().then((l) => void (list = l)) : null;
-  // (filling a page in, screen by screen. Asked while the picture is taken: he is not slower for it. A first look that only shows answers
-  // goes on to list the whole homework, and that knows how big it is)
-  const room = show ? undefined : roomFor(run);
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   if (asked) await Promise.race([asked, sleep(LIST_WAIT)]);
@@ -2892,8 +2938,6 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const small = fj.small;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
-  const no = await room;
-  if (no) return no;
   if (run && run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while the picture was taken)
   const r = await inRun(run, () => sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show, signal: run?.over.signal }));
   if (!r.ok) return r;
@@ -2902,6 +2946,17 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   if (choosing) r.data.questions = chooseFor(run, r.data.questions ?? [], shot, small.k, list, front); // (a late list counts as well)
   const seen = sweepItems(r.data, shot, small.k, show);
   if (!run || run !== placeRun) return seen.reply; // (not after a Stop)
+  if (seen.reply.items.length) run.got = true;
+  // (what he sees on the first screen with questions says how much there is. One he only shows goes on to list the whole homework, and that
+  // knows better; an area or page by page asks in milo:sweep-read)
+  // (an area he picked is all there is)
+  if (!run.seen?.more && seen.reply.items.length) run.seen = { labels: seen.reply.items.map((it) => it.label), more: !area && (seen.reply.more || !!seen.reply.next), said: askWords(extra) };
+  // (nowhere to type: the answers are shown, see sweepCore)
+  if (!show && (run.typed || seen.reply.items.filter((it) => it.kind === "none").length < Math.ceil(seen.reply.items.length * 0.7))) {
+    const no = await roomToGoOn(run);
+    if (no) return no;
+    if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  }
   const gray = onlyWindow(placeGray(shot.full), shot, run);
   placeItems(run, gray, shot.pxPerPt, mask, seen, show);
   const look = looks.begin({ shot, gray, scale: shot.pxPerPt, mask });
@@ -2913,7 +2968,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
 /** `list` = the questions he does; `data` = what is in the data files that some of them need. */
 type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number; /** groups nobody has answered yet, and how many questions have an answer */ left: Set<number>; solved: number; /** for "now do the rest", once he has given answers */ asked: NonNullable<typeof lastPick> };
-type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
+type Source = { how: string; pages: Page[]; /** pages of a PDF, screens and pictures: what goes along whole with every call */ n: number; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
 let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
 /** The homework's window alone, as sharp as the AI can see it. (The whole screen made small left it half blind.) */
@@ -2949,10 +3004,10 @@ async function homeworkSource(): Promise<Source | null> {
   const buf = Buffer.from(b64, "base64"), kind = fileKind(buf);
   if (kind === "pdf") {
     const n = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false }).then((d) => d.getPageCount(), () => 0);
-    return n && n <= PDF_PAGES ? { how: "pdf", pages: [{ pdf: b64 }], class: where, of: url } : null;
+    return n && n <= PDF_PAGES ? { how: "pdf", n, pages: [{ pdf: b64 }], class: where, of: url } : null;
   }
   const parts = kind === "docx" ? docxParts(buf) : null, pages = parts && picturesFor(parts);
-  return pages && { how: "word", pages, class: where, of: url };
+  return pages && { how: "word", n: pages.filter((p) => "b64" in p).length, pages, class: where, of: url };
 }
 async function publicPdf(url: string): Promise<string | null> {
   const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null), buf = r?.ok ? Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
@@ -3001,7 +3056,7 @@ async function screenPages(run: PlaceRun, order: number[]): Promise<Source | nul
     const img = many ? nativeImage.createFromBuffer(Buffer.from(p.jpeg, "base64")) : null, s = img?.getSize(), k = s ? Math.min(1, 1900 / Math.max(s.width, s.height)) : 1;
     return [{ b64: k < 1 ? img!.resize({ width: Math.round(s!.width * k), height: Math.round(s!.height * k), quality: "best" }).toJPEG(80).toString("base64") : p.jpeg, type: "image/jpeg" }];
   });
-  return pages.length ? { how: "screens", pages, class: courseOf(url), of: url } : null;
+  return pages.length ? { how: "screens", n: pages.length, pages, class: courseOf(url), of: url } : null;
 }
 /** The list of the questions of it. `none`: there is no such homework, he goes on another way. */
 async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
@@ -3025,14 +3080,15 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   // (a page he had begun to fill in, and nothing can be typed there: that was another job)
   void run.job?.end("done");
   run.job = undefined;
-  const no = await roomFor(run, list.length);
+  const no = await roomFor(run, "homework", list.length, from.n);
   if (no) {
     const n = no.fits ? wholeOf(list, no.fits) : 0;
     return { ...no, text: no.fits ? sayWhole(no.text, n) : no.text, fits: n || undefined };
   }
   run.pics?.clear();
+  run.got = undefined; // (from here on only its own answers count: hw.solved)
   run.hw = { busy: 0, left: new Set(groups(list).map((_, i) => i)), solved: 0, asked: { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() }, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
-  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
+  return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(from.n >= MANY_PAGES && !isWarm(from.pages) ? { cold: true as const } : {}), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
 }
 /** The data files the problems need, from the same class, counted by code: for each group of questions its own. */
 async function classData(where: Source["class"], list: Question[], every: Question[], pages: Page[]): Promise<(some: Question[]) => string> {
@@ -3231,10 +3287,12 @@ ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?
     if (placeTimer) clearTimeout(placeTimer);
     return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(() => --hw.busy || placeRun?.hw !== hw || keepPlaces());
   }
-  const no = await roomFor(placeRun);
+  const run = placeRun, no = await roomToGoOn(run);
   if (no) return { ...no, limit: true };
-  const r = await inRun(placeRun, () => looks.read(look, askWords(extra), askName(name))).catch((err: Error) => ({ ok: false as const, text: err.message }));
+  if (run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while room was asked for)
+  const r = await inRun(run, () => looks.read(look, askWords(extra), askName(name))).catch((err: Error) => ({ ok: false as const, text: err.message }));
   keepPlaces();
+  if (run && r.ok && r.items.length) run.got = true;
   bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });
   return r;
 });
@@ -3246,6 +3304,7 @@ ipcMain.handle(
   async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }, opts?: { next?: boolean }) => {
     if (!item.screen) return { ok: true };
     if (await theirTestNow()) return { ok: false }; // (a page that turned into a test since he read it)
+    keepPlaces(); // (a long page takes longer than 2 minutes to fill in: that is no quiet)
     if (opts?.next) places.moved({ kind: "next" });
     handsBusy++;
     overlay?.setFocusable(false);
@@ -3285,6 +3344,7 @@ ipcMain.handle(
     } catch (err) {
       return { ok: false, text: (err as Error).message };
     } finally {
+      if (placeRun && !placeRun.hw?.busy) keepPlaces();
       handsBusy = Math.max(0, handsBusy - 1);
       applyClickable();
       overlay?.setFocusable(true);
@@ -3560,7 +3620,7 @@ ipcMain.handle("milo:research", async (_e, question: string, history?: { q: stri
     const tell = (ev: ResearchEvent) => researchAbort === mine && overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:research-event", ev);
     const q = String(question ?? "").slice(0, 1500);
     const klass = (how.course ? classNamed(String(how.course)) : null) ?? classNamed(q);
-    const did1 = await bigJob("research", undefined, () => runReport(q, klass?.name ?? "", (s) => tell("step" in s ? { type: "status", text: s.step } : { type: "sources", items: s.sources }), mine.signal), (x): How => (!x ? "stopped" : "error" in x ? "failed" : "done"));
+    const did1 = await bigJob("research", undefined, async () => mine.signal.aborted ? null : runReport(q, klass?.name ?? "", (s) => tell("step" in s ? { type: "status", text: s.step } : { type: "sources", items: s.sources }), mine.signal), (x): How => (!x ? "stopped" : "error" in x ? "failed" : "done"));
     if (!did1.ok) return tell({ type: "error", text: refusedText("research", did1.refused) }), true;
     const r = did1.value;
     if (!r) return true; // stopped: whoever stopped it has said so
@@ -3585,8 +3645,9 @@ ipcMain.handle("milo:build", async (_e, request: string) => {
   buildAbort?.abort();
   const mine = (buildAbort = new AbortController()), tell = (ev: BuildEvent) => overlay?.webContents.send("milo:build-event", ev);
   let bad = "", made = false;
-  const r = await bigJob("other", undefined, () => buildTool(request, (ev) => (ev.type === "error" ? (bad = ev.text) : ((made ||= ev.type === "done"), tell(ev))), mine.signal), (): How => (made ? "done" : mine.signal.aborted ? "stopped" : "failed"));
+  const r = await bigJob("other", undefined, async () => mine.signal.aborted ? undefined : buildTool(request, (ev) => (ev.type === "error" ? (bad = ev.text) : ((made ||= ev.type === "done"), tell(ev))), mine.signal), (): How => (made ? "done" : mine.signal.aborted ? "stopped" : "failed"));
   // (an error is told once it is known if it was given back)
+  if (mine.signal.aborted && !r.ok) return true; // (stopped, or another one is on its way)
   if (!r.ok) tell({ type: "error", text: refusedText("other", r.refused) });
   else if (bad) tell({ type: "error", text: andSay(bad, r.note) });
   return true;

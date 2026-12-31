@@ -238,6 +238,8 @@ let running: string | null = null;
 /** Jobs whose plan is on its way, and those that were stopped meanwhile: the one stop flag is for whatever runs now, and a new
  *  job clears it. What was stopped before that stays stopped. */
 const planning = new Set<string>(), halted = new Set<string>();
+/** From the ask for room to the end of it. */
+const begun = new Set<string>();
 const stopped = (j: Job, deps: JobDeps) => deps.aborted() || halted.has(j.id);
 /** Before a job starts: a stop left over from before doesn't count for it, and still counts for the one it was meant for. */
 async function clearStop(deps: JobDeps): Promise<void> {
@@ -251,7 +253,14 @@ export const jobRunning = () => running;
 const FINAL = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my |an? )?order|check ?out|delete|finish and submit|turn (it )?in)\b/i;
 const RISKY = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my )?order|check ?out|delete|sign up|register|enroll|apply)\b/i;
 
-export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
+/** Pressed twice, before the first one works: one job, one plan, one room. */
+let starting: { goal: string; job: Promise<Job> } | null = null;
+export function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
+  if (starting?.goal === goal.trim() && !running && !deps.aborted()) return starting.job;
+  const mine = { goal: goal.trim(), job: newJob(goal, deps, opts).finally(() => starting === mine && (starting = null)) };
+  return (starting = mine).job;
+}
+async function newJob(goal: string, deps: JobDeps, opts: { approved?: boolean }): Promise<Job> {
   const j: Job = {
     id: `j${Date.now().toString(36)}`,
     goal: goal.trim(),
@@ -286,15 +295,30 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
 }
 /** One big job for the server (bigJob.ts): the plan, every step his hands do and every check. It waits for the student's yes: that part is
  *  done, and what comes after it is a job of its own. `none`: how it stands when there is no room for it this month. */
-async function asBig(j: Job, deps: JobDeps, none: JobStatus, run: () => Promise<Job>): Promise<Job> {
+async function asBig(j: Job, deps: JobDeps, none: JobStatus, go: () => Promise<Job>): Promise<Job> {
+  if (begun.has(j.id)) return j; // (pressed twice, both waiting for the one before to end)
+  if (running) return go(); // (he is busy with another one: this one gets its plan at most, and waits. Its own room is asked for when it goes on)
+  begun.add(j.id);
+  planning.add(j.id); // (a Stop from here on is his, also while room is asked for)
+  // Stop came while room was asked for: nothing is planned or done
+  const halt = () => {
+    planning.delete(j.id);
+    if (!stopped(j, deps)) return false;
+    halted.delete(j.id);
+    j.status = "stopped";
+    save(j, deps);
+    bb("job", "stopped", { id: j.id, done: j.steps.filter((s) => s.status === "done").length, asking: true });
+    return true;
+  };
+  const run = async () => (halt() ? j : go());
   const how = (x: Job): How => (x.status === "stopped" ? "stopped" : x.status === "failed" || x.status === "stuck" ? "failed" : "done");
-  const r = await bigJob("mac_job", undefined, run, how);
-  if (!r.ok) {
+  const r = await bigJob("mac_job", undefined, run, how).finally(() => (begun.delete(j.id), planning.delete(j.id)));
+  if (!r.ok && !halt()) {
     j.status = none;
     j.question = refusedText("mac_job", r.refused);
     save(j, deps);
     bb("job", "no_room", { why: r.refused.why });
-  } else if (r.note) {
+  } else if (r.ok && r.note) {
     j.question = andSay(j.question ?? "", r.note);
     save(j, deps);
   }
@@ -327,6 +351,7 @@ async function planJob(j: Job, deps: JobDeps): Promise<Job> {
 export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean } = {}): Promise<Job | null> {
   const j = id ? all().find((x) => x.id === id) : resumable();
   if (!j) return null;
+  if (begun.has(j.id)) return j; // (it goes on already)
   if (opts.approve) j.approved = true;
   j.question = undefined;
   await clearStop(deps);

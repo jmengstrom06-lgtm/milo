@@ -134,7 +134,7 @@ const SHOTS = [
   ["settings-guest", "/settings", { account: { state: "guest", email: "" } }, [down("settings", 900)]],
   ["settings-guest-ask", "/settings", { account: { state: "guest", email: "" } }, [down("settings", 900), tap("set-out")]],
   ["settings-low", "/settings", {}, [down("settings", 900)]],
-  ["settings-month-small", "/settings", { month: { percent: 91, level: "small", resets: "2027-01-01" }, account: { state: "again" }, net: { online: false }, mac: { on: false } }],
+  ["settings-month-small", "/settings", { month: { percent: 91, level: "small", resets: "2027-01-01", left: { homework: 6, paper: 0 } }, account: { state: "again" }, net: { online: false }, mac: { on: false } }],
   ["mac", "/mac", {}],
   ["mac-connect", "/mac", { mac: { linked: false, on: false } }],
   ["mac-type", "/mac", { mac: { linked: false, on: false } }, [tap("mac-type"), type("mac-code", "ABCD EFGH IJKL MNOP QRST UVWX"), tap("mac-link"), wait(1100)]],

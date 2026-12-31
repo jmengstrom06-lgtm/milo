@@ -317,11 +317,14 @@ export async function serve(o = {}) {
       if (p === "/functions/v1/milo-auth") { const x = pairs.get(json()?.pair); return send(res, 200, { code: x?.code ?? null }); }
       if (!p.startsWith("/rest/v1/") && !p.startsWith("/storage/v1/") && !p.startsWith("/functions/v1/")) return page(res, p);
       if (!u) return send(res, 401, { message: "JWT expired" });
+      // (big jobs, when a test wants them: (what is asked) => the answer. Else there is no such door, as on an older server)
+      if (p === "/functions/v1/milo/job" && S.job) return send(res, 200, S.job(json()), head(u));
       if (p === "/functions/v1/milo/claude") return await brain(req, res, json(), u);
       if (p === "/functions/v1/milo/usage") return send(res, 200, { usage: [], month: monthOf(u) });
       if (p === "/functions/v1/milo/health") return send(res, 200, { ok: true });
       if (p === "/functions/v1/milo/report") { const b = json(); reports.push(b); return send(res, 200, { ok: true, id: randomUUID() }); }
       if (p === "/functions/v1/milo-account") {
+        if (S.cantDelete) return send(res, 503, S.cantDelete); // (what the real one says when a step fails)
         if (json()?.confirm !== "delete my account") return send(res, 400, { ok: false });
         if (S.stuck) return send(res, 503, { ok: false, step: "files", more: true, text: "I couldn't delete all of your files yet. Try again in a minute." });
         for (const m of [files, going]) for (const k of [...m.keys()]) if (k.startsWith(`${u.id}/`)) m.delete(k);

@@ -10,7 +10,7 @@ function world(n = 3, over: Partial<core.Steps> = {}) {
   const w = { files: new Set<string>([`${OTHER}/f/original`, `${OTHER}/f/kept.json`]), user: true, did: [] as string[], clock: 0 };
   for (let i = 0; i < n; i++) w.files.add(`${ME}/f${i}/original`), i % 2 && w.files.add(`${ME}/f${i}/kept.json`);
   const steps: core.Steps = {
-    keepSpend: async () => void w.did.push("spend"),
+    keepSpend: async () => (w.did.push("spend"), true), wait: async () => {},
     now: () => w.clock,
     signOutOthers: async () => (w.did.push("out"), true),
     list: async (p, most) => (w.did.push("list"), [...new Set([...w.files].filter((f) => f.startsWith(`${p}/`)).map((f) => f.slice(p.length + 1).split("/")[0]))].slice(0, most)),
@@ -34,9 +34,17 @@ describe("delete my account", () => {
     expect(w.did[0]).toBe("out");
     expect(w.did.lastIndexOf("remove")).toBeLessThan(w.did.indexOf("user"));
     expect(w.did.indexOf("spend")).toBe(w.did.indexOf("user") - 1);
-    // (that can never stand in the way of being deleted)
-    const b = world(1, { keepSpend: async () => { throw new Error("down"); } });
-    expect(await deleteAccount(b.steps, ME)).toEqual({ ok: true });
+  });
+  it("the month's AI can't be written down: tried three times, then the account stays, and it says so. A stumble is no trouble", async () => {
+    for (const fails of [async () => false, async () => { throw new Error("down"); }]) {
+      let n = 0;
+      const { w, steps } = world(1, { keepSpend: () => (n++, fails()) });
+      expect(await deleteAccount(steps, ME)).toEqual({ ok: false, step: "account" });
+      expect([n, w.user, w.did.includes("user")]).toEqual([3, true, false]);
+      const twice = world(1, { keepSpend: () => (++n < 6 ? fails() : Promise.resolve(true)) });
+      expect(await deleteAccount(twice.steps, ME)).toEqual({ ok: true });
+    }
+    expect(core.SAID.account).toMatch(/couldn't delete the account itself\. Try again/);
   });
   it("any step that fails: the user is still there, it says which, and asking again finishes it", async () => {
     for (const [step, over] of [["signins", { signOutOthers: async () => false }], ["files", { list: async () => null }], ["files", { remove: async () => false }], ["files", { remove: async () => true }], ["account", { deleteUser: async () => false }]] as const) {

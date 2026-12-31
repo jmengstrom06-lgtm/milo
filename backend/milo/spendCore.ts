@@ -180,7 +180,7 @@ export function sizeOf(body: Obj): Size & { exact: "" | "must" | "try"; pictures
 /** What a question in it may be (docs/cost-plan.md). The dearest one costs under 6,000 micro-dollars, the number spend_look counts with. */
 export const EVERY = { tokens: 1500, big: 6000, input: 40_000 };
 const WEB = "web_search_20250305";
-const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know. The student's AI for big jobs is used up for now, so you are the quicker version: if they want a whole piece of work (homework, an essay, a long list of problems), say that first in a few words and help with one part of it.";
+const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know. One of the student's AI limits is reached for now, so you are the quicker version: if they want a whole piece of work (homework, an essay, a long list of problems), say that first in a few words and help with one part of it.";
 const CUT_TALK = " The start of this talk was too long to come along: if you need something from it, say so and ask them for it.";
 /** The rule every job of the app that must get a tool's answer sends (callTool, streamTool, safeToolChoice): a forced tool in words. */
 const MUST_CALL = /Always respond by calling (?:the \S+ tool exactly once|one of your tools)\. Do not reply with plain text\./;
@@ -343,48 +343,75 @@ export function monthText(m: Month, now = new Date(), heard = false): string {
   if (m.everyday === "day") return `You've used this month's AI for big jobs, and today's quick questions too. Quick questions start again ${dayEnds(now)}. Everything else starts again ${day}.`;
   return `You've used all of this month's AI. It starts again ${day}.`;
 }
+/** Today's part of the month outside big jobs is used (loose_day_micros). "today's limit" is how the app knows a limit (outOfAI). */
+export const looseText = (m: Month, now = new Date()): string => `That was a lot of AI for one day, so today's limit outside big jobs is reached. Big jobs, like a whole homework or a paper, still work${m.everyday === "on" ? ", and so do quick questions" : ""}. The rest starts again ${dayEnds(now)}.`;
 export const lectureText = (m: Month): string => `I've heard all the class time that this month's AI has room for. It starts again ${dayWords(m.resets)}.`;
 
 // ---- big jobs ----
 /** The one table of what a kind of big job costs (docs/jobs-and-budgets.md), in micro-dollars. ESTIMATES until the paid test day: from
- *  aevos-system-costs-dec31 where that has a measured number, else from the cost brief. View spend_by_job shows what they really cost.
- *  usual = base + each * size. ceiling = usual * times + room: room is the most that ONE large call of it can hold (20,000 tokens of answer
- *  are $0.20), because a job must never stop at its ceiling only since its last call might have been a dear one. */
-type Kind = { unit: string | null; std: number; most: number; base: number; each: number; times: number; room: number };
+ *  aevos-system-costs-dec31 and the cost brief, and from what each job really asks for in the app (how many calls, how long an answer may be;
+ *  tests/jobRuns.test.ts plays them). View spend_by_job shows what they really cost.
+ *  usual: a middling one. high: a dear but normal one. last: the most that ONE more call of it can hold at the end. page: pages, screens or
+ *  pictures that go along whole, on top.
+ *  Two numbers come out of it. room = high + last: must be free to start, and is kept for it. stop = 3 times that, but never more than $2.50
+ *  above it (all that can be given back in a month): only a loop gets there. */
+type Kind = { unit: string | null; std: number; usual: [number, number]; high: [number, number]; last: number; page?: { std: number; usual: number; high: number }; /** never offered in part */ whole?: true; /** fewer of it have fewer pages too */ along?: true };
 export const JOBS: Record<string, Kind> = {
-  homework: { unit: "problems", std: 15, most: 60, base: 10_000, each: 4000, times: 3, room: 150_000 }, // measured: about 6 cents for 10 to 21
-  paper: { unit: "pages", std: 5, most: 12, base: 120_000, each: 65_000, times: 2, room: 220_000 }, // 45 cents for 5 pages with sources
-  long_paper: { unit: "pages", std: 20, most: 40, base: 150_000, each: 70_000, times: 1.5, room: 250_000 }, // measured once: about $1.55
-  study_set: { unit: "items", std: 12, most: 60, base: 30_000, each: 4000, times: 2, room: 150_000 },
-  practice_exam: { unit: "questions", std: 20, most: 60, base: 30_000, each: 3000, times: 2, room: 150_000 },
-  study_guide: { unit: null, std: 1, most: 1, base: 180_000, each: 0, times: 2, room: 160_000 },
-  reading: { unit: "pages", std: 40, most: 120, base: 10_000, each: 5000, times: 2, room: 150_000 },
-  book: { unit: "pages", std: 300, most: 600, base: 100_000, each: 5000, times: 1.5, room: 150_000 }, // about $1.60
-  deck: { unit: "slides", std: 10, most: 40, base: 30_000, each: 7000, times: 2, room: 170_000 },
-  research: { unit: null, std: 1, most: 1, base: 400_000, each: 0, times: 2, room: 150_000 },
-  mac_job: { unit: "actions", std: 20, most: 60, base: 30_000, each: 10_000, times: 2.5, room: 60_000 },
-  other: { unit: null, std: 1, most: 1, base: 100_000, each: 0, times: 2, room: 150_000 },
+  homework: { unit: "problems", std: 15, usual: [10_000, 5000], high: [0, 0], last: 0, page: { std: 5, usual: 6000, high: 0 } }, // (room: homeworkRoom)
+  fill: { unit: "problems", std: 15, usual: [0, 8000], high: [0, 12_000], last: 75_000, page: { std: 5, usual: 16_000, high: 18_000 }, along: true }, // filling in on screen: one call a screen, no screen is read twice
+  paper: { unit: "pages", std: 5, usual: [260_000, 45_000], high: [490_000, 62_000], last: 150_000 }, // sources are looked for even for one page
+  long_paper: { unit: "pages", std: 20, usual: [310_000, 62_000], high: [500_000, 75_000], last: 230_000 }, // measured once: about $1.55
+  study_set: { unit: "items", std: 12, usual: [40_000, 12_500], high: [60_000, 29_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  practice_exam: { unit: "questions", std: 20, usual: [40_000, 13_000], high: [60_000, 30_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  study_guide: { unit: null, std: 1, usual: [180_000, 0], high: [400_000, 0], last: 160_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  reading: { unit: "pages", std: 40, usual: [40_000, 5200], high: [80_000, 10_900], last: 80_000 }, // 90 pages a call; a dense page is 5,000 tokens
+  book: { unit: "pages", std: 300, usual: [40_000, 5200], high: [80_000, 10_900], last: 80_000 }, // about $1.60
+  deck: { unit: "slides", std: 10, usual: [30_000, 7000], high: [60_000, 14_000], last: 190_000 },
+  research: { unit: null, std: 1, usual: [400_000, 0], high: [650_000, 0], last: 130_000 },
+  mac_job: { unit: "actions", std: 30, usual: [20_000, 7000], high: [30_000, 23_000], last: 40_000, whole: true },
+  other: { unit: null, std: 1, usual: [100_000, 0], high: [250_000, 0], last: 150_000 },
 };
-export type Job = { kind: string; size: number; usual: number; ceiling: number };
-/** What a job of this kind and size may cost. No size, or an odd one: the usual size; more than the most counts as the most. null: no such kind. */
-export function jobOf(kind: unknown, size?: unknown): Job | null {
+/** Homework: 6 problems a call, and every call reads all the pages. The list of its questions was made before the job began. From 5 pages on the
+ *  first group goes alone when the cache is cold (homeworkRun.ts): so the pages are written once, and read by the others at a 25th of the price.
+ *  The last call holds as if it wrote them too. Fewer pages: the 4 that run at once can each write them. A large page is 4,800 tokens.
+ *  Only one call: its hold is all there is. */
+const homeworkRoom = (n: number, p: number): number => {
+  const g = Math.ceil(n / 6), writes = p < 5 ? Math.min(g, 4) + 1 : 2;
+  return g === 1 ? 140_000 + 12_500 * p : writes * p * 12_000 + g * (45_000 + 500 * p) + 95_000;
+};
+const BIGGEST = 10_000, BACK_MOST = 2_500_000;
+export type Job = { kind: string; size: number; pages: number; usual: number; room: number; stop: number };
+/** What a job of this kind and size may cost. No size, or an odd one: the usual size. Never cut: a very large one is as dear as it is, and
+ *  then doesn't fit. null: no such kind. */
+export function jobOf(kind: unknown, size?: unknown, pages?: unknown): Job | null {
   if (typeof kind !== "string" || !Object.hasOwn(JOBS, kind)) return null;
-  const k = JOBS[kind], n = k.unit ? Math.min(k.most, num(size) || k.std) : 1, usual = k.base + k.each * n;
-  return { kind, size: n, usual, ceiling: Math.ceil(usual * k.times + k.room) };
+  const k = JOBS[kind], n = k.unit ? Math.min(BIGGEST, num(size) || k.std) : 1, p = k.page ? Math.min(BIGGEST, pages === 0 ? 0 : num(pages) || k.page.std) : 0;
+  const room = kind === "homework" ? homeworkRoom(n, p) : k.high[0] + k.high[1] * n + p * (k.page?.high ?? 0) + k.last;
+  return { kind, size: n, pages: p, usual: k.usual[0] + k.usual[1] * n + p * (k.page?.usual ?? 0), room, stop: Math.min(3 * room, room + BACK_MOST) };
 }
-/** How much of this job would fit in `free`: a number of its units, never more than was asked. 0: none, or it has no units. */
-export function fitsOf(j: Job, free: number): number {
+/** What must be free for it to start. A guest has $0.50 in all and is promised nothing back: twice the usual cost is enough there, or they
+ *  could never try a whole homework. */
+export const roomOf = (j: Job, guest = false): number => (guest ? Math.min(j.room, 2 * j.usual) : j.room);
+/** How much of this job would fit in `free`: a number of its units, never more than was asked. 0: none, or it has no parts. The pages stay as they
+ *  are (one problem of a homework reads all of it), but filling in on screen has fewer screens for fewer problems. */
+export function fitsOf(j: Job, free: number, guest = false): number {
   const k = JOBS[j.kind];
-  let n = k.unit ? Math.min(j.size, Math.max(0, Math.floor(((free - k.room) / k.times - k.base) / k.each) + 1)) : 0;
-  while (n > 0 && (jobOf(j.kind, n) as Job).ceiling > free) n--;
-  return n;
+  if (!k.unit || k.whole) return 0;
+  let lo = 0, hi = j.size; // (more never costs less)
+  while (lo < hi) {
+    const n = Math.ceil((lo + hi) / 2);
+    if (roomOf(jobOf(j.kind, n, k.along ? Math.ceil((j.pages * n) / j.size) : j.pages) as Job, guest) <= free) lo = n;
+    else hi = n - 1;
+  }
+  return lo;
 }
-/** About how many of each kind, one after the other, what is left would do: each costs the usual, and the last must still fit whole. */
-export const leftOf = (left: number): Record<string, number> =>
-  Object.fromEntries(Object.keys(JOBS).filter((k) => k !== "other").map((k) => { const j = jobOf(k) as Job; return [k, left < j.ceiling ? 0 : Math.floor((left - j.ceiling) / j.usual) + 1]; }));
+/** About how many of each kind could still be done one after the other in `free` (what is left, less what runs now keeps): each costs the
+ *  usual, and the last must still fit whole. */
+export const leftOf = (free: number, guest = false): Record<string, number> =>
+  Object.fromEntries(Object.keys(JOBS).filter((k) => k !== "other" && k !== "fill").map((k) => { const j = jobOf(k) as Job; return [k, free < roomOf(j, guest) ? 0 : Math.floor((free - roomOf(j, guest)) / j.usual) + 1]; }));
 export const JOB_HEADER = "x-milo-job";
 export const HOWS = ["done", "stopped", "failed"];
-export type Why = "room" | "busy" | "paused" | "guest" | "day" | "used";
+export type Why = "room" | "busy" | "paused" | "guest" | "day" | "used" | "closing";
 /** Why a job doesn't start, in the student's words. "this month's AI" is how the app knows a limit (see monthText). */
 export function jobText(why: Why, m: Month, j: Job, fits: number, again = m.resets): string {
   const unit = JOBS[j.kind].unit, day = dayWords(again), some = fits > 0 && fits < j.size ? ` There is enough for ${unit === "problems" || unit === "questions" || unit === "pages" ? `the first ${fits === 1 ? unit.slice(0, -1) : `${fits} ${unit}`}` : `${fits} ${fits === 1 ? unit?.slice(0, -1) : unit}`}, if you want that.` : "";
@@ -393,8 +420,10 @@ export function jobText(why: Why, m: Month, j: Job, fits: number, again = m.rese
   if (why === "busy") return `The job I'm on needs what's left of this month's AI. When it's done there may be room for this one too.${some}`;
   if (why === "paused") return `This kind of job didn't work out for you lately, so I'm not starting another one until ${day}. I don't want it to use up your month. Everything else still works.`;
   if (why === "day") return "That's a lot of big jobs for one day. I can start more tomorrow. Quick questions still work.";
+  if (why === "closing") return CLOSING_TEXT;
   return "That one is over already. Ask me again and I'll start a new one.";
 }
+export const CLOSING_TEXT = "This account is being deleted, so I'm not starting anything new. If it's still here in two minutes, ask me again.";
 export const JOB_LIMIT_TEXT = "This got much bigger than it should have, so I stopped it before it used up your month.";
 export const GIVEN_TEXT = { all: "That didn't work out, so it didn't use any of your month.", part: "That didn't work out, so I gave you back a part of what it used.", none: "" };
 

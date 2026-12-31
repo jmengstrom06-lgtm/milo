@@ -35,7 +35,7 @@ export type MakeCtx = {
   now?: Date;
 };
 export type MakeAsk = { what: MakeKind; /** "resume", "lab report", "poster" ... */ kind: string; text: string };
-export type Out = { ok: true; made: MadeThing; title: string; say: string } | { ok: false; text: string };
+export type Out = { ok: true; made: MadeThing; title: string; say: string } | { ok: false; text: string; /** nothing went wrong: he asks something back, or says kindly why he won't make it */ cant?: true };
 
 const RULES = `- It is finished work at a strong college level: specific, clear, no filler, nothing about yourself, no "here is your". Never a template with blanks where you could have written the thing.
 - Never invent anything about the student or the people in it: no made-up name, job, grade, date, story, result, measurement or quote. Where only they know it, put a spot like [YOUR PROFESSOR'S NAME] or [YOUR EXAMPLE: a time you ...]. Square brackets, starting with YOUR. Few of them, and only where needed.
@@ -236,7 +236,7 @@ async function makeDeck(a: MakeAsk, c: MakeCtx): Promise<Out> {
   if (c.signal.aborted) return { ok: false, text: STOPPED };
   if (!r.ok) return { ok: false, text: sorry(r.text) };
   const raw = tidy(r.data);
-  if (typeof raw.cant === "string" && raw.cant.trim() && !(Array.isArray(raw.slides) && raw.slides.length)) return { ok: false, text: raw.cant.trim() };
+  if (typeof raw.cant === "string" && raw.cant.trim() && !(Array.isArray(raw.slides) && raw.slides.length)) return { ok: false, cant: true, text: raw.cant.trim() };
   const d = readDeck({ ...raw, kind, by: byLine(c) }, m.pics);
   if (!d) return { ok: false, text: "The slides came back empty. Ask me again." };
   for (const s of d.slides) if ((s.notes?.length ?? 0) < 3) delete s.notes;
@@ -266,7 +266,7 @@ async function makeDocument(a: MakeAsk, c: MakeCtx): Promise<Out> {
   if (c.signal.aborted) return { ok: false, text: STOPPED };
   if (!r.ok) return { ok: false, text: sorry(r.text) };
   const raw = tidy(r.data);
-  if (typeof raw.cant === "string" && raw.cant.trim() && !(Array.isArray(raw.blocks) && raw.blocks.length)) return { ok: false, text: raw.cant.trim() };
+  if (typeof raw.cant === "string" && raw.cant.trim() && !(Array.isArray(raw.blocks) && raw.blocks.length)) return { ok: false, cant: true, text: raw.cant.trim() };
   const look = style || String(raw.look ?? "plain"), d = readDoc({ ...raw, kind: a.kind || "document", look, ...(["resume", "letter"].includes(look) ? {} : { head: headFor(look, c) }), cites: undefined, from: undefined }, m.pics);
   if (!d) return { ok: false, text: "It came back empty. Ask me again." };
   // "[YOUR NAME]" where the name is known is just the name
@@ -333,6 +333,7 @@ export async function makeThing(a: MakeAsk, c: MakeCtx): Promise<Out> {
   return big ? asJob<Out>(big.kind, big.size, () => makeIt(a, c), () => c.signal.aborted) : makeIt(a, c);
 }
 async function makeIt(a: MakeAsk, c: MakeCtx): Promise<Out> {
+  if (c.signal.aborted) return { ok: false, text: STOPPED }; // (Stop came while room was asked for)
   try {
     if (a.what === "slides") return await makeDeck(a, c);
     if (a.what === "sheet") return (await makeSheet(a, c)) as Out;

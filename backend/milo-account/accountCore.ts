@@ -2,6 +2,7 @@
 // 1. Every other device is signed out (this one stays until the end: when a step fails, the student can simply ask again).
 // 2. Every file under <user id>/ in chat-files goes, through the Storage API, until the list is empty.
 // 3. How much AI this month used is kept under a mark of the email until the month is over, so a new sign-up isn't a new month.
+//    Tried three times. When it can't be written down, the account stays, and the student can press again.
 // 4. The user goes, and with it every row that is theirs. 5. A file another device put up meanwhile goes too.
 // A step that fails stops it, and nothing is ever told as done that isn't.
 export const WORDS = "delete my account";
@@ -14,11 +15,12 @@ export type Steps = {
   list: (prefix: string, most: number) => Promise<string[] | null>;
   /** delete these files. false: it didn't work */
   remove: (names: string[]) => Promise<boolean>;
-  /** the month's AI, kept under a mark of the email. When it can't be, the account is deleted all the same */
-  keepSpend: () => Promise<void>;
+  /** the month's AI, kept under a mark of the email (true also when there is no email). false: it didn't work */
+  keepSpend: () => Promise<boolean>;
   /** true also when there is no such user any more */
   deleteUser: () => Promise<boolean>;
   now?: () => number;
+  wait?: (ms: number) => Promise<void>;
 };
 export type Deleted = { ok: true; left?: true } | { ok: false; step: "signins" | "files" | "account"; /** it was only a lot: ask again and it goes on */ more?: true };
 const PAGE = 100, LIMIT = 100_000, USER = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -49,7 +51,12 @@ export async function deleteAccount(d: Steps, uid: string): Promise<Deleted> {
   if (!(await d.signOutOthers())) return { ok: false, step: "signins" };
   const files = await clearFiles(d, uid, until, now);
   if (files !== "empty") return { ok: false, step: "files", ...(files === "time" ? { more: true as const } : {}) };
-  await d.keepSpend().catch(() => {});
+  let kept = false;
+  for (let i = 0; i < 3 && !kept; i++) {
+    if (i) await (d.wait ?? ((ms) => new Promise<void>((go) => setTimeout(go, ms))))(500 * i);
+    kept = await d.keepSpend().catch(() => false);
+  }
+  if (!kept) return { ok: false, step: "account" };
   if (!(await d.deleteUser())) return { ok: false, step: "account" };
   return (await clearFiles(d, uid, until + 20_000, now)) === "empty" ? { ok: true } : { ok: true, left: true };
 }

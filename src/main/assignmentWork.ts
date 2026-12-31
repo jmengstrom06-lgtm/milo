@@ -11,6 +11,8 @@ import { callClaude, callTool, persona } from "./brain";
 import { fileBase64 } from "./d2l";
 import { models } from "./gateway";
 import { docsBatch, docsCreate } from "./google";
+import { noJob, type AsBig } from "./monthWords";
+import { pdfPages } from "./officeText";
 import { MARKER } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
@@ -159,24 +161,26 @@ export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
 
 /** Problem sets and worksheets: every answer with the work shown, in a Google Doc. Spots only the student can
  *  fill ([YOUR EXAMPLE: ...], [CHECK: ...]) are bright yellow and bold, like in papers. */
-export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number; spots: number; highlighted: boolean } | { ok: false; text: string }> {
-  const docs: unknown[] = [];
+export async function solveToDoc(portal: string, a: OpenedAssignment, big: AsBig = noJob): Promise<{ ok: true; url: string; title: string; answered: number; spots: number; highlighted: boolean } | { ok: false; text: string }> {
+  const docs: unknown[] = [], b64s: string[] = [];
   for (const u of a.pdfs ?? []) {
     const b64 = await fileBase64(portal, u, 8e6).catch(() => null);
-    if (b64) docs.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } });
+    if (b64) b64s.push(b64), docs.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } });
   }
-  const s = await solveText(a, docs);
-  if (!s.ok) return s;
-  const body = s.body;
-  const title = `${a.name} (answers)`;
-  const text = `${a.name}\n${a.course.name}\n\n${body}\n`;
-  const d = await docsCreate(title, text);
-  const marks = markerRequests(text, 1);
-  // (the bracketed words are there either way; only the color can be lost)
-  const highlighted = marks.length ? await docsBatch(d.id, marks).then(() => true, () => false) : false;
-  const answered = answeredCount(body);
-  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length, spots: s.spots });
-  return { ok: true, url: d.url, title, answered, spots: s.spots, highlighted };
+  return big(await pdfPages(b64s), async () => {
+    const s = await solveText(a, docs);
+    if (!s.ok) return s;
+    const body = s.body;
+    const title = `${a.name} (answers)`;
+    const text = `${a.name}\n${a.course.name}\n\n${body}\n`;
+    const d = await docsCreate(title, text);
+    const marks = markerRequests(text, 1);
+    // (the bracketed words are there either way; only the color can be lost)
+    const highlighted = marks.length ? await docsBatch(d.id, marks).then(() => true, () => false) : false;
+    const answered = answeredCount(body);
+    bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length, spots: s.spots });
+    return { ok: true, url: d.url, title, answered, spots: s.spots, highlighted };
+  });
 }
 /** Yellow, bold highlights for every spot the student must look at, for text inserted at `start`. (pure) */
 export function markerRequests(text: string, start: number): unknown[] {

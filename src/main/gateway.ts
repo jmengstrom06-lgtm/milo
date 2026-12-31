@@ -301,6 +301,8 @@ async function send(payload: string, what: string, job: ReturnType<typeof jobNow
       if (job && (d?.error === "job_limit" || (d?.error === "month_limit" && job.at === "on"))) job.stop = typeof d.text === "string" && d.text ? d.text : JOB_LIMIT;
       else if (d?.error === "month_limit") noteRefused(userId(), payload, d);
     }
+    // (the account is being deleted: nothing more is asked for this job)
+    if (job && viaBackend.status === 403) job.stop = (await limitText(viaBackend)) ?? "";
     if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
   const key = process.env.ANTHROPIC_API_KEY;
@@ -319,6 +321,10 @@ export async function limitText(res: Response): Promise<string | null> {
   if (res.status === 413 || res.status === 422) {
     const d = (await res.clone().json().catch(() => null)) as { error?: unknown; text?: unknown } | null; // (our server's own words: too big, a PDF it can't read)
     return typeof d?.error === "string" && typeof d.text === "string" ? d.text : null;
+  }
+  if (res.status === 403) {
+    const d = (await res.clone().json().catch(() => null)) as { error?: unknown; text?: unknown } | null;
+    return d?.error === "closing" && typeof d.text === "string" ? d.text : null;
   }
   if (res.status !== 429) return null;
   try {

@@ -661,7 +661,7 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
       const r = await whole("file", `win ${++runs}`);
       const groups = r.whole.groups.length;
       expect(groups).toBeGreaterThan(1);
-      expect(doors).toEqual([{ op: "open", id: expect.any(String), kind: "homework", size: 8 }]);
+      expect(doors).toEqual([{ op: "open", id: expect.any(String), kind: "homework", size: 8, pages: 6 }]); // (the 6 pictures of the file go along with every call)
       for (let g = 0; g < groups; g++) (expect(doors).toHaveLength(1), await call("milo:sweep-read", g, "do it", "Jake"));
       await vi.waitFor(() => expect(doors[1]).toEqual({ op: "end", id: doors[0].id, how: "done" }));
       expect(within).toEqual([undefined, ...Array(groups).fill(doors[0].id)]); // (the list comes first, and says how big it is)

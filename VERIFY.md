@@ -93,6 +93,7 @@ gets the right result. For each area below: run its check, and only call it done
 - **Tests (no AI, no network):** `tests/bigJob.test.ts` (room first, the id on every call, a late answer, an older server, a crash, the ceiling, a
   $1.50 project day on the strong model), `tests/bigJobWired.test.ts` and `tests/homeworkWindowMain.test.ts` (each feature's own code: kind, size,
   how it ends, what the student reads), `tests/monthWords.test.ts` (every word, the same on the Mac and the phone).
+  `tests/bigJobServer.test.ts`: the app's code against the server's own code on a throwaway Postgres (skipped where there is none).
 - **Done means:** a whole job starts only when there is room for it, and if not the student hears what fits; a failed one says it was given back; nothing
   small waits for the server. The contract is `docs/jobs-and-budgets.md`; what makes an AI call part of a job is `src/main/bigJob.ts`.
 - **Look at it:** Home at 75, 90 and 100% on the phone (`node mobile/test/look.mjs home-month`) and on the Mac, also at 480 x 560.

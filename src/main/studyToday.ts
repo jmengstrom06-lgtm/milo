@@ -287,7 +287,7 @@ export function prebuild(): Promise<void> {
 /** The questions of a set they are in: they asked for all of it, so only what holds for anything they ask. */
 const mayGoOn = () => budget() === "ok" && !isPaused() && net.isOnline();
 /** Before anyone asked. */
-const mayBuild = () => roomAhead() && mayGoOn();
+const mayBuild = (size?: number) => roomAhead(size) && mayGoOn();
 async function build(): Promise<void> {
   const now = Date.now();
   const day = dayState(now);
@@ -306,13 +306,14 @@ async function build(): Promise<void> {
   }
   if (had && had.exam !== exam) forget(fileName(k.id));
   const plan = planOf(k, 12);
-  if (!plan || !mayBuild()) return;
+  if (!plan) return;
   const saved = pickBank(bankOf(k.id), plan, now).map(bare);
-  const count = plan.count - saved.length;
+  const count = plan.count - saved.length, size = Math.max(0, count) / 12; // (of a usual study set)
+  if (!mayBuild(size)) return;
   const tried: Day = { ...day, tries: day.tries + 1, at: now };
   // before the call, and only if it can be kept: else every look would build again
   if (!write(dayFile(), tried)) return;
-  workedAhead();
+  workedAhead(size);
   const run = (async () => {
     const r = await make(k, plan, count, saved).catch((): ApiErr => ({ ok: false, text: "" }));
     bb("study_today", "built", { class: k.id, ok: r.ok, saved: saved.length, made: r.ok ? r.data.length : 0, asked: count });

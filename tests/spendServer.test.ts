@@ -7,6 +7,7 @@ import * as reportCore from "../backend/milo/reportCore";
 import * as roomBoard from "../backend/milo/roomBoard";
 import * as roomMilo from "../backend/milo/roomMilo";
 import * as spendCore from "../backend/milo/spendCore";
+import { outOfAI } from "../src/main/limitWords";
 import * as accountCore from "../backend/milo-account/accountCore";
 import { pgBin } from "./helpers/roomsPg";
 import { id, startSpend, wav } from "./helpers/spendPg";
@@ -517,7 +518,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   });
 
   describe("big jobs, with today's numbers", () => {
-    beforeAll(() => pg.sql("update public.spend_limits set monthly_micros = 9000000, every_micros = 1000000, every_day_micros = 200000 where plan = 'pro'"));
+    beforeAll(() => pg.sql("update public.spend_limits set monthly_micros = 9000000, every_micros = 1000000, every_day_micros = 200000, loose_day_micros = 3000000 where plan = 'pro'"));
     beforeEach(() => pg.sql("update public.profiles set plan = 'pro'"));
     const J = "11111111-2222-4333-8444-55555555555", job = async (b: object, who = "a") => { const r = await post(b, { route: "job", who }); return { status: r.status, ...(await r.json()) }; };
     const open = (n: number, o: object = {}, who = "a") => job({ op: "open", id: `${J}${n}`, kind: "homework", size: 20, ...o }, who), end = (n: number, how = "failed", who = "a") => job({ op: "end", id: `${J}${n}`, how }, who);
@@ -539,21 +540,39 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect(await open(1)).toMatchObject({ ok: false, why: "used" });
     });
     it("not enough room: how much of it fits, that much starts, and never a dollar in any answer", async () => {
-      await spend(8_760_000);
+      await spend(8_670_000);
       const no = await open(1);
-      expect(no).toMatchObject({ status: 200, ok: false, why: "room", fits: 5, unit: "problems", text: expect.stringMatching(/the first 5 problems/), resets: expect.stringMatching(/-01$/) });
+      expect(no).toMatchObject({ status: 200, ok: false, why: "room", fits: 12, unit: "problems", text: expect.stringMatching(/the first 12 problems/), resets: expect.stringMatching(/-01$/) });
       expect(await open(2, { size: no.fits })).toMatchObject({ ok: true });
       const busy = await open(3, { size: 1 });
       expect(busy).toMatchObject({ ok: false, why: "busy" });
       expect(busy.fits).toBeUndefined();
       const u = await (await post({}, { route: "usage" })).json();
-      expect(u).toMatchObject({ left: { homework: 0, paper: 0 }, month: { percent: 97 } });
-      expect(JSON.stringify([no, busy, u, await end(2)])).not.toMatch(/micros|spent|"limit"|held|reserved|cover|fund|usual|ceiling|free|\$/);
+      expect(u).toMatchObject({ left: { homework: 0, paper: 0 }, month: { percent: 96 } });
+      expect(JSON.stringify([no, busy, u, await end(2)])).not.toMatch(/micros|spent|"limit"|held|reserved|cover|fund|usual|room_|stop|free|\$/);
       await spend(0);
-      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 124, paper: 18 });
+      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 76, paper: 17 });
+      // a job that runs keeps its room: that much less is left
+      await open(4);
+      expect((await (await post({}, { route: "usage" })).json()).left.homework).toBeLessThan(76 - 2);
+    });
+    it("pages go along: one problem of a homework on 36 screens has room for reading them all, and its first call runs", async () => {
+      await spend(8_450_000);
+      expect(await open(1, { size: 1, pages: 36 })).toMatchObject({ ok: false, why: "room" });
+      expect(await open(2, { size: 1 })).toMatchObject({ ok: true }); // (nobody said how many: then it runs as long as the month has room)
+      count = () => new Response(JSON.stringify({ input_tokens: 104_400 }));
+      const pic = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" }, cache_control: { type: "ephemeral" } };
+      expect((await post(ask({ max_tokens: 12_000, messages: [{ role: "user", content: [pic] }] }), { job: `${J}2` })).status).toBe(200);
+    });
+    it("an account that is being deleted starts nothing, and hears why", async () => {
+      await pg.asUser("a", `select public.spend_keep('${id("a")}', '${"d".repeat(64)}')`, "service_role");
+      const no = await post(ask());
+      expect([no.status, await no.json()]).toEqual([403, { error: "closing", text: expect.stringMatching(/being deleted/) }]);
+      expect(await open(1)).toMatchObject({ ok: false, why: "closing", text: expect.stringMatching(/being deleted/) });
+      expect(sent).toEqual([]);
     });
     it("while a job keeps the last room another big call waits, without holding the line; a question is answered at once", async () => {
-      await spend(8_500_000);
+      await spend(8_520_000);
       expect((await open(1)).ok).toBe(true);
       const from = Date.now(), no = await post(ask({ max_tokens: 12_000 }));
       expect([no.status, no.headers.get("retry-after"), (await no.json()).error]).toEqual([200, null, undefined]); // (the small one, past 90%, still fits)
@@ -566,7 +585,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect((await post(quick())).status).toBe(200);
       const res = await post(ask({ max_tokens: 12_000 }), { job: `${J}1` });
       expect([res.status, sent.at(-1)!.body.model]).toEqual([200, "claude-sonnet-5-5"]);
-    });
+    }, 60_000);
     it("a project day of $1.50 on Pro stays on the strong AI to its end, also from 82% to 99% of the month and past the daily count", async () => {
       ai = answer({ input_tokens: 2500, output_tokens: 2000 }); // 2.5 cents
       for (let i = 0; i < 60; i++) expect((await post(ask({ max_tokens: 6000 }))).status).toBe(200); // (without a job, early in the month)
@@ -585,18 +604,36 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect(new Set(sent.map((s) => s.body.model))).toEqual(new Set(["claude-sonnet-5-5"]));
       expect(await pg.sql("select count(*) from public.spend_calls where bucket = 'every'")).toBe("0");
     }, 60_000);
+    it("a loop outside a job stops at a third of the month, in clear words of its own; a big job and a question still go", async () => {
+      ai = answer({ input_tokens: 10_000, output_tokens: 8000 }); // 10 cents
+      let n = 0, last!: Response;
+      for (; n < 60; n++) if ((last = await post(ask({ max_tokens: 9000 }), { what: "homework" })).status !== 200) break; else await Promise.all(after);
+      expect(n).toBe(30);
+      expect((await settled())[0].spent).toBe(3_000_000);
+      const said = await last.json();
+      expect([last.status, last.headers.get("retry-after"), said]).toEqual([429, null, { error: "limit", why: "day_money", text: expect.stringMatching(/today's limit outside big jobs.*still work, and so do quick questions\. The rest starts again (today|tomorrow) at [67] PM Texas time\.$/) }]);
+      expect(outOfAI(said.text)).toBe(true);
+      expect((await open(1)).ok).toBe(true);
+      expect((await post(ask({ max_tokens: 9000 }), { job: `${J}1` })).status).toBe(200);
+      ai = stream([START, WORDS, END]);
+      expect((await post(chat())).headers.get("x-milo-everyday")).toBe("on");
+      expect(sent.at(-1)!.body.model).toBe("claude-haiku-5-5");
+    }, 60_000);
     it("a runaway job is stopped by the server, says so, and costs the student nothing", async () => {
       await open(1);
       ai = answer({ input_tokens: 10_000, output_tokens: 8000 }); // 10 cents
       let last: Response | null = null, n = 0;
       for (; n < 50; n++) if ((last = await post(ask({ max_tokens: 12_000 }), { job: `${J}1` })).status !== 200) break; else await Promise.all(after);
-      expect(n).toBe(5); // (a homework of 20 problems may cost 42 cents)
+      expect(n).toBe(13); // (a homework of 20 problems is a loop at $1.22)
       expect([last!.status, last!.headers.get("retry-after"), await last!.json()]).toEqual([429, null, { error: "job_limit", text: expect.stringMatching(/bigger than it should have/) }]);
       expect(await end(1)).toMatchObject({ given: "all", month: { percent: 0 } });
       expect((await post(ask({ max_tokens: 1000 }))).status).toBe(200);
-    });
+    }, 60_000);
     it("a guest is told how; a job that can't be asked for or isn't theirs changes nothing", async () => {
       await pg.guest("c");
+      guests = "c";
+      expect((await (await post({}, { route: "usage", who: "c" })).json()).left).toMatchObject({ homework: 3, paper: 0 });
+      expect(await open(9, { size: 15 }, "c")).toMatchObject({ ok: true }); // (a whole homework can be tried)
       expect(await open(1, { kind: "paper" }, "c")).toMatchObject({ ok: false, why: "guest", text: expect.stringMatching(/Sign in with your email/) });
       for (const b of [{}, { op: "open" }, { op: "open", id: "x", kind: "homework" }, { op: "open", id: `${J}1`, kind: "nonsense" }, { op: "end", id: `${J}1` }, { op: "end", id: `${J}1`, how: "refund" }, { op: "pay", id: `${J}1` }]) expect((await job(b)).status, JSON.stringify(b)).toBe(400);
       expect((await post("{", { route: "job" })).status).toBe(400);
@@ -604,7 +641,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect((await post({ op: "open" }, { route: "job", who: "x" })).status).toBe(401);
       await open(2);
       expect(await end(2, "failed", "b")).toMatchObject({ status: 200, ok: false, why: "unknown" });
-      expect(await pg.sql("select status from public.spend_jobs")).toBe("open");
+      expect(await pg.sql(`select status from public.spend_jobs where user_id = '${id("a")}'`)).toBe("open");
     });
     it("an app from before, and a database from before: no word of jobs is said to either", async () => {
       await post(ask());
