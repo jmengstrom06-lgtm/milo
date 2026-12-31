@@ -478,14 +478,14 @@ export function userId(): string | null {
 }
 
 /** Call the backend function. */
-export async function backend(route: string, init: { body: BodyInit; contentType?: string; signal?: AbortSignal; /** what an AI call is for (costPlan.ts). In a header: a server from before the labels sends an unknown field in the body on, and the AI refuses it */ what?: string }): Promise<Response | null> {
+export async function backend(route: string, init: { body: BodyInit; contentType?: string; signal?: AbortSignal; /** what an AI call is for (costPlan.ts). In a header: a server from before the labels sends an unknown field in the body on, and the AI refuses it */ what?: string; /** the big job it is part of (bigJob.ts) */ job?: string }): Promise<Response | null> {
   const token = await accessToken();
   if (!token) return null;
   const who = userId();
   const res = await withPass(token, (pass) => fetch(`${SUPABASE_URL}/functions/v1/milo/${route}`, {
     method: "POST",
     signal: init.signal ?? AbortSignal.timeout(60_000), // (a server that never answers is never waited on for good)
-    headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json", "x-milo-month": "1", ...(init.what ? { "x-milo-what": init.what } : {}) }, // (this app knows a month_limit)
+    headers: { Authorization: `Bearer ${pass}`, apikey: SUPABASE_ANON, "content-type": init.contentType ?? "application/json", "x-milo-month": "1", ...(init.what ? { "x-milo-what": init.what } : {}), ...(init.job ? { "x-milo-job": init.job } : {}) }, // (this app knows a month_limit)
     body: init.body,
   }));
   if (res.status === 401 && !session) return null; // (their sign-in is over: noPassText says so)

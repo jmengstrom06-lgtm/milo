@@ -18,7 +18,7 @@ import { isPaused } from "./pause";
 import type { ClassItem, ClassSet } from "./studyItems";
 import { hasPlan } from "./studyToday";
 import { cameLater, fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, putBack, resumeOf, sectionsFor, topicFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
-import { budget } from "./usage";
+import { budget, roomAhead, workedAhead } from "./usage";
 
 const NOT_YOURS: ApiErr = { ok: false, text: "I don't know that class." };
 const GONE: ApiErr = { ok: false, text: "I can't find that lesson any more." };
@@ -92,17 +92,23 @@ function section({ it, d }: Kept, i: number, step?: Tell["step"]): Promise<ApiOk
   }
   return p;
 }
-const mayBuild = () => budget() === "ok" && !isPaused() && net.isOnline();
+const mayBuild = () => budget() === "ok" && roomAhead() && !isPaused() && net.isOnline();
+/** A section nobody pressed for yet. (Asked for twice, it is one piece of work.) */
+const early = (k: Kept, i: number) => {
+  if (!making.has(slot(k.it.id, k.d.course, i))) workedAhead();
+  return section(k, i);
+};
 /** While the student works: the next section, and after two misses this one told another way. */
 function ahead(id: string): void {
   const k = kept(id);
   if (!k || !mayBuild()) return;
   const { course } = k.d;
   const s = course.sections[course.i];
-  if (s.status === "now" && s.retaught < 1 && wrongs(s) >= LOST) void section(k, course.i);
+  if (s.status === "now" && s.retaught < 1 && wrongs(s) >= LOST) void early(k, course.i);
   const j = course.i + 1;
   if (!course.sections[j] || course.sections[j].set) return;
-  void section(k, j).then((r) => {
+  if (!mayBuild()) return; // (the one above may have been the last piece for today)
+  void early(k, j).then((r) => {
     const now = r.ok ? kept(id) : null; // (the student went on meanwhile: only this section is put in)
     if (!r.ok || !now || now.d.course.sections[j].set) return;
     write(now.it, { ...now.d, course: { ...now.d.course, sections: now.d.course.sections.map((x, n) => (n === j ? { ...x, set: r.data } : x)) } });
@@ -246,11 +252,12 @@ async function startOver(id: string): Promise<LessonReply> {
 }
 
 /** A different example on what was just missed. The window puts it in its set, right after the one that was missed.
- *  `early`: nobody pressed for it yet. Then it is made only inside the AI budget; none: it waits for the press. */
-async function another(id: string, itemId: string, early: boolean): Promise<LessonReply> {
+ *  `unasked`: nobody pressed for it yet. Then it is made only while there is room for work ahead (usage.ts); none: it waits for the press. */
+async function another(id: string, itemId: string, unasked: boolean): Promise<LessonReply> {
   const k = kept(id);
   if (!k) return GONE;
-  if (early && budget() !== "ok") return { ok: true, items: [] };
+  if (unasked && (budget() !== "ok" || !roomAhead())) return { ok: true, items: [] };
+  if (unasked) workedAhead();
   const { course, set } = k.d;
   const r = await moreQuestions(course, course.i, 1, depsFor(classOf(k.it), course, course.i), set.items.find((x) => x.id === itemId)?.prompt);
   return r.ok ? { ok: true, items: r.data.map((x) => ({ ...x, worked: false })) } : r;

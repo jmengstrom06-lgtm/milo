@@ -1,15 +1,22 @@
 // What Milo's thinking costs, measured on every AI call, plus the guardrails that keep one student
 // from running up a huge bill. Counts per day (saved), per session, and per "meter" (a job, a bench run).
 //
-// Guardrails (per student per day, in dollars of AI time):
+// The server holds the money: every call takes room in the student's month before it is made, big jobs before they start. So for everyone
+// whose month the server counts, nothing is limited here: a heavy project day runs to its end on the strong model (Jake, Dec 31). Guests
+// too: the server gives each of them a month of their own ($0.50, less than one of these days), so a second limit here would only stop
+// the ones the server still has room for.
+//
+// Only with an older server, which says nothing about a month (guardrails per student per day, in dollars of AI time):
 //   soft limit -> the big model is swapped for the small one on anything without a picture
 //   hard limit -> no more new AI work today except quick chat on the small model
-// Defaults are generous for a $10-20/month plan; override with MILO_SOFT_BUDGET / MILO_HARD_BUDGET.
+// Override with MILO_SOFT_BUDGET / MILO_HARD_BUDGET.
 
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { userId } from "./account";
 import { log as bb } from "./blackbox";
+import { monthCounted, monthNow } from "./monthLimit";
 import { readSafe, writeSafe } from "./safeFile";
 import { checkBeforeCall, countCall } from "./evalSpendCap";
 
@@ -36,7 +43,7 @@ export function costOf(model: string, u: Usage): number {
   return (inTok * pin + (u.output_tokens ?? 0) * pout + read * p.read * mul + write * p.write * mul) / 1e6;
 }
 
-type Tally = { calls: number; cost: number; inTok: number; outTok: number; smart: number; fast: number; images: number };
+type Tally = { calls: number; cost: number; inTok: number; outTok: number; smart: number; fast: number; images: number; /** pieces of work made before anyone asked for them */ ahead?: number };
 const blank = (): Tally => ({ calls: 0, cost: 0, inTok: 0, outTok: 0, smart: 0, fast: 0, images: 0 });
 
 const today = () => new Date().toLocaleDateString("en-CA"); // 2026-11-21
@@ -132,12 +139,33 @@ export function spentToday() {
   return day.date === today() ? day.t.cost : 0;
 }
 export type Budget = "ok" | "soft" | "hard";
+/** Today's limit on this Mac. "ok" for everyone whose month the server counts: it decides, not this. */
 export function budget(): Budget {
+  if (monthCounted(userId())) return "ok";
   const s = spentToday();
   return s >= HARD() ? "hard" : s >= SOFT() ? "soft" : "ok";
 }
+/** Work made before the student asks for it (today's practice set, the next part of a lesson, one more example): it saves them a wait, and
+ *  costs them their month if they never open it. So only while less than 75% of it is used, where the app first says it runs low, and
+ *  AHEAD_A_DAY pieces a day: today's set and the parts of about one long lesson. Past that nothing is refused: it is made when they
+ *  press for it. With an older server today's soft limit (budget) is all there is, as before. */
+export const AHEAD_A_DAY = 6;
+export function roomAhead(): boolean {
+  const who = userId();
+  if (!monthCounted(who)) return true;
+  load();
+  const m = monthNow(who); // (null: a new month nobody has asked anything in yet)
+  return (!m || m.percent < 75) && ((day.date === today() && day.t.ahead) || 0) < AHEAD_A_DAY;
+}
+/** One piece of such work begins. */
+export function workedAhead(): void {
+  load();
+  if (day.date !== today()) day = { date: today(), t: blank() };
+  day.t.ahead = (day.t.ahead ?? 0) + 1;
+  save();
+}
 let warned: Budget = "ok";
-/** Called before each AI call: which model to really use, or a refusal. */
+/** Called before each AI call: which model to really use, or a refusal (a test run over its cap; an older server's day). */
 export function guard(model: string, hasImage: boolean, kind: "chat" | "work"): { model: string; refuse?: string } {
   // a test run already over its dollar cap (MILO_EVAL_MAX_USD) pays for nothing more: the call is refused
   const capped = checkBeforeCall();
