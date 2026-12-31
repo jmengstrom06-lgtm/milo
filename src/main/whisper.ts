@@ -137,19 +137,28 @@ export class EarsHealth {
 }
 const health = new EarsHealth();
 
+/** `macOnly` and this Mac couldn't: the audio waits. no_words and failed are real tries of this piece; the others are not. */
+export class NotHeard extends Error {
+  constructor(public why: "not_ready" | "resting" | "no_words" | "failed") {
+    super(`not heard: ${why}`);
+  }
+}
+
 /**
  * One lecture chunk -> text. On-device first when the student allows it and it's ready; any failure, or a blank
  * result from audio that clearly has speech in it, goes to `cloud` (which throws when it can't, so lecture.ts
- * retries now and at the next launch, as before).
+ * retries now and at the next launch, as before). macOnly (and on-device allowed): never `cloud`, it throws NotHeard.
  */
 export async function hearChunk(
   wavFile: string,
   wav: Buffer,
-  o: { wantLocal: boolean; local: LocalEars; cloud: (wav: Buffer) => Promise<string | null>; log: (event: string, data: Record<string, unknown>) => void; health?: EarsHealth }
+  o: { wantLocal: boolean; local: LocalEars; cloud: (wav: Buffer) => Promise<string | null>; log: (event: string, data: Record<string, unknown>) => void; health?: EarsHealth; macOnly?: boolean }
 ): Promise<string> {
   const seconds = Math.max(1, Math.round((wav.length - 44) / 32000));
   const h = o.health ?? health;
+  let why: NotHeard["why"] = "not_ready";
   if (o.wantLocal && h.resting()) {
+    why = "resting";
     o.log("fallback", { from: "whisper", reason: "resting" });
   } else if (o.wantLocal && o.local.ready()) {
     const t0 = Date.now();
@@ -161,9 +170,11 @@ export async function hearChunk(
         return text;
       }
       h.fail();
+      why = "no_words";
       o.log("fallback", { from: "whisper", reason: "empty_text" });
     } catch (e) {
       h.fail();
+      why = "failed";
       const err = e as Error & { killed?: boolean };
       o.log("fallback", { from: "whisper", reason: err.killed ? "timeout" : "error", error: err.message.slice(0, 80) });
     }
@@ -171,6 +182,7 @@ export async function hearChunk(
     o.local.prepare();
     o.log("fallback", { from: "whisper", reason: "not_ready" });
   }
+  if (o.wantLocal && o.macOnly) throw new NotHeard(why);
   const text = ((await o.cloud(wav)) ?? "").trim();
   o.log("heard", { engine: "cloud", secs: seconds, words: text.split(/\s+/).filter(Boolean).length });
   return text;

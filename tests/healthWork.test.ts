@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ dir: "", on: {} as Record<string, (...a: any[]) => any>, stream: null as any, claude: null as any, tool: null as any, note: null as any }));
 h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-health-work-"));
-vi.mock("electron", () => ({ app: { getPath: () => h.dir, isPackaged: false }, ipcMain: { handle: (n: string, f: any) => void (h.on[n] = f), on: () => {} }, shell: {}, clipboard: {}, nativeImage: {}, BrowserWindow: class {}, dialog: {}, safeStorage: { isEncryptionAvailable: () => false }, powerSaveBlocker: { start: () => 1, stop: () => {}, isStarted: () => true } }));
+vi.mock("electron", () => ({ app: { getPath: () => h.dir, getAppPath: () => h.dir, isPackaged: false }, ipcMain: { handle: (n: string, f: any) => void (h.on[n] = f), on: () => {} }, shell: {}, clipboard: {}, nativeImage: {}, BrowserWindow: class {}, dialog: {}, safeStorage: { isEncryptionAvailable: () => false }, powerSaveBlocker: { start: () => 1, stop: () => {}, isStarted: () => true } }));
 vi.mock("../src/main/toolStream", async (real) => ({ ...(await real<object>()), streamTool: (...a: any[]) => h.stream(...a) }));
 vi.mock("../src/main/brain", async (real) => ({ ...(await real<object>()), callClaude: (...a: any[]) => h.claude(...a), callTool: (...a: any[]) => h.tool(...a) }));
 vi.mock("../src/main/kitipc", async (real) => { const r = await real<any>(); return { ...r, addNote: (n: any) => (h.note ? h.note(n) : r.addNote(n)) }; });

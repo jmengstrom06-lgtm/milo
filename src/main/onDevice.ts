@@ -122,6 +122,7 @@ export const localVoice: LocalVoice = {
 let eBusy = false;
 let eFailedAt = 0;
 let eChecked = false; // model re-hashed (or freshly downloaded) during this launch
+let eLoading: Promise<unknown> | null = null;
 const whisperModel = () => whisperModelFor(process.arch);
 export function whisperBin(): string | null {
   const candidates = [
@@ -131,6 +132,15 @@ export function whisperBin(): string | null {
   return candidates.find((c) => fs.existsSync(c)) ?? null;
 }
 
+/** Get the model ready and wait for it, `ms` at most. "downloading": still on its way. "failed": it can't be had right now. */
+export async function waitForEars(ms: number): Promise<"ready" | "downloading" | "failed"> {
+  localEars.prepare();
+  let t: ReturnType<typeof setTimeout> | undefined;
+  if (eLoading) await Promise.race([eLoading, new Promise((r) => (t = setTimeout(r, ms)))]);
+  clearTimeout(t);
+  return localEars.ready() ? "ready" : eLoading ? "downloading" : "failed";
+}
+
 /** This Mac has the tool that turns speech into words (its model may still be on the way). */
 export const canHear = () => !!whisperBin();
 export const localEars: LocalEars = {
@@ -138,13 +148,13 @@ export const localEars: LocalEars = {
   prepare() {
     if (eBusy || eChecked || !whisperBin() || Date.now() - eFailedAt < RETRY_MS) return;
     eBusy = true;
-    void ensureAll(modelsDir(), [whisperModel()], store("lecture"))
+    eLoading = ensureAll(modelsDir(), [whisperModel()], store("lecture"))
       .then(() => (eChecked = true))
       .catch((e: Error) => {
         if (!e.message.startsWith("blocked:")) eFailedAt = Date.now();
         bb("lecture", "whisper_unavailable", { error: e.message.slice(0, 80) });
       })
-      .finally(() => (eBusy = false));
+      .finally(() => ((eBusy = false), (eLoading = null)));
   },
   run(wavFile, seconds, timeoutMs, quick) {
     const bin = whisperBin();

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { resetsAt } from "./limitWords";
 import { log as bb } from "./blackbox";
 import { limited } from "./limiter";
@@ -33,7 +36,7 @@ async function viaBackend(audio: ArrayBuffer | Uint8Array): Promise<Heard> {
     const res = await backend("stt", { body: new Uint8Array(Buffer.from(audio as ArrayBuffer)), contentType: "audio/wav" });
     if (!res) return local();
     const month = res.status === 429 ? ((await res.clone().json().catch(() => null)) as { error?: string; text?: string } | null) : null;
-    if (month?.error === "month_limit" && month.text) return { ok: false, text: month.text };
+    if (month?.error === "month_limit" && month.text) return (await onMac(audio)) ?? { ok: false, text: month.text };
     if (month?.error === "busy") return { ok: false, text: "I'm doing a lot at once. Say that again in a second." };
     if (res.status === 429) return { ok: false, text: `You've hit today's listening limit. Type to me instead, it resets at ${resetsAt()}.` };
     if (!res.ok) {
@@ -45,6 +48,26 @@ async function viaBackend(audio: ArrayBuffer | Uint8Array): Promise<Heard> {
   } catch (err) {
     bb("ears", "backend_network_error", { error: (err as Error).message });
     return local();
+  }
+}
+
+/** The month is used up for the cloud: whisper on this Mac hears them, if it is ready. Null: it can't. */
+async function onMac(audio: ArrayBuffer | Uint8Array): Promise<Heard | null> {
+  let dir = "";
+  try {
+    const { localEars } = await import("./onDevice"); // (only now: the usual way needs none of it)
+    if (!localEars.ready()) return localEars.prepare(), null;
+    const wav = Buffer.from(audio as ArrayBuffer);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-said-")); // (their voice: a folder only they can read, gone at once)
+    const file = path.join(dir, "said.wav");
+    fs.writeFileSync(file, wav);
+    const text = await localEars.run(file, Math.max(1, Math.ceil((wav.length - 44) / 32000)), 8000, true);
+    return text ? { ok: true, text } : null;
+  } catch (err) {
+    bb("ears", "on_mac_failed", { error: (err as Error).message.slice(0, 80) });
+    return null;
+  } finally {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

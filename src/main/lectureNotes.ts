@@ -52,9 +52,10 @@ export const minutesText = (ms: number) => {
 };
 
 /** The note's text, as the Notes app shows it (plain text with simple markers). */
-export function notesText(n: LectureNotes, meta: { course: string; date: string; length: string }, transcript: string): string {
+export function notesText(n: LectureNotes, meta: { course: string; date: string; length: string; note?: string }, transcript: string): string {
   const out: string[] = [];
   out.push(`${meta.course ? `${meta.course} · ` : ""}${meta.date} · ${meta.length}`);
+  if (meta.note) out.push(meta.note);
   if (n.summary) out.push("", "SUMMARY", n.summary);
   if (n.exam_alerts.length) out.push("", "⚠️ THE PROFESSOR FLAGGED (likely on the exam)", ...n.exam_alerts.map((x) => `• ${x}`));
   for (const s of n.sections) out.push("", s.heading.toUpperCase(), ...s.points.map((p) => `• ${p}`));
@@ -62,4 +63,114 @@ export function notesText(n: LectureNotes, meta: { course: string; date: string;
   if (n.questions.length) out.push("", "QUESTIONS TO REVIEW", ...n.questions.map((q) => `• ${q}`));
   if (transcript.trim()) out.push("", "FULL TRANSCRIPT", transcript.trim());
   return out.join("\n");
+}
+
+// ---- are the small model's notes good enough? (checked against the transcript, no AI) ----
+type Draft = Partial<LectureNotes>;
+const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x : []);
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[a-z][a-z'-]*/g) ?? [];
+const COMMON = new Set(
+  "about above actually after again also always another anything around because before being below between called could course different doing down during each enough every everything example first from going gonna have having here itself just kind know last later let's like little look make many maybe mean might more most much need never next number often only other over people pretty problem question really remember right same second should since some something sometimes still such take talk than that that's their them then there these they thing things think this those three through today together tomorrow under until using very want week well were what when where which while will with without would yeah your you're class lecture professor chapter"
+    .split(" ")
+);
+/** The same word in another form: "mitochondrion", "mitochondria". */
+const stem = (w: string) => (w.length > 6 ? w.slice(0, 6) : w.replace(/s$/, ""));
+const telling = (s: string) => wordsOf(s).filter((w) => w.length >= 4 && !COMMON.has(w)).map(stem);
+
+/** Enough to be worth keeping: a title, a summary and at least one section that says something. (pure) */
+export const usableNotes = (n: Draft): boolean => !!(n.title && n.summary && list(n.sections).some((s) => list(s?.points).length));
+
+const NUMBER: Record<string, number> = {};
+"zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ").forEach((w, i) => (NUMBER[w] = i));
+"zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split(" ").forEach((w, i) => (NUMBER[w] = i));
+"twenty thirty forty fifty sixty seventy eighty ninety".split(" ").forEach((w, i) => (NUMBER[w] = NUMBER[w.replace(/y$/, "ieth")] = (i + 2) * 10));
+const SCALE: Record<string, number> = { hundred: 100, thousand: 1e3, million: 1e6, billion: 1e9 };
+
+/** What a run of number words can mean: "three hundred five" 305, "twenty twenty five" 2025. */
+function spoken(run: string[]): number[] {
+  let total = 0, cur = 0;
+  const groups: number[] = [];
+  for (const w of run) {
+    if (w === "hundred") cur = (cur || 1) * 100;
+    else if (w in SCALE) (total += (cur || 1) * SCALE[w]), (cur = 0);
+    else cur += NUMBER[w];
+    if (w in SCALE) continue;
+    const last = groups[groups.length - 1];
+    if (last !== undefined && last >= 20 && last % 10 === 0 && NUMBER[w] < 10) groups[groups.length - 1] += NUMBER[w];
+    else groups.push(NUMBER[w]);
+  }
+  return groups.length > 1 ? [total + cur, Number(groups.join(""))] : [total + cur];
+}
+const digits = (s: string): number[] => (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, "")));
+/** Every number the transcript could mean, written or said. Generous on purpose. */
+function numbersSaid(t: string): Set<number> {
+  const out = new Set(digits(t));
+  const w: string[] = t.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?/g) ?? [];
+  const isNum = (x: string | undefined) => x !== undefined && (x in NUMBER || x in SCALE);
+  for (let i = 0; i < w.length; i++) {
+    if (!isNum(w[i])) continue;
+    // every stretch of number words that starts here ("and" may sit inside one)
+    for (let j = i, run: string[] = []; j < w.length && run.length < 8 && (isNum(w[j]) || (w[j] === "and" && isNum(w[j + 1]))); j++) {
+      if (w[j] === "and") continue;
+      run.push(w[j]);
+      for (const v of spoken(run)) {
+        out.add(v);
+        if (w[j + 1] === "point") {
+          let d = "", k = j + 2;
+          while (w[k] !== undefined && (/^\d+$/.test(w[k]) || NUMBER[w[k]] < 100)) d += /^\d+$/.test(w[k]) ? w[k++] : String(NUMBER[w[k++]]);
+          if (d) out.add(Number(`${v}.${d}`));
+        }
+        if (w[j + 1] === "and" && w[j + 3] === "half") out.add(v + 0.5);
+      }
+    }
+  }
+  for (let i = 0; i < w.length; i++) if (w[i] === "point" && NUMBER[w[i + 1]] < 10) out.add(Number(`0.${NUMBER[w[i + 1]]}${NUMBER[w[i + 2]] < 10 ? NUMBER[w[i + 2]] : ""}`));
+  return out;
+}
+
+/** "Test" the statistics word is no test. */
+const FLAG = /\b(?:exams?|midterms?|finals? exam|quiz(?:zes)?|(?<!\b(?:hypothesis|t|z|f) |-)tests?(?! statistic)|due(?! to\b)|read (?:the )?chapters?)\b/i;
+
+/** What is thin or wrong about these notes. Empty: they will do. (pure) */
+export function notesMiss(n: Draft, transcript: string): string[] {
+  const miss: string[] = [];
+  const sections = list(n.sections), cards = list(n.flashcards), alerts = list(n.exam_alerts);
+  const all = [n.title, n.summary, ...sections.flatMap((s) => [s?.heading, ...list(s?.points)]), ...list(n.key_terms).flatMap((k) => [k?.term, k?.definition]), ...alerts, ...cards.flatMap((c) => [c?.q, c?.a]), ...list(n.questions)].join("\n");
+  const whole = usableNotes(n) && [n.sections, n.key_terms, n.exam_alerts, n.flashcards, n.questions].every(Array.isArray) && sections.every((s) => s?.heading && list(s.points).length) && cards.every((c) => c?.q && c?.a);
+  if (!whole) miss.push("incomplete");
+
+  const said = wordsOf(transcript);
+  const words = transcript.split(/\s+/).filter(Boolean).length;
+  const needSections = words < 600 ? 1 : Math.max(2, Math.floor(words / 1500));
+  const needPoints = Math.min(Math.max(8, Math.floor(words / 200)), Math.max(2, Math.floor(words / 60)));
+  const needCards = Math.min(8, Math.max(2, Math.floor(words / 100)));
+  if (sections.length < needSections || sections.reduce((k, s) => k + list(s?.points).length, 0) < needPoints || cards.length < needCards) miss.push("thin");
+
+  // the whole class is in there, not only its start
+  if (said.length >= 300) {
+    const parts = Array.from({ length: 10 }, (_, i) => new Set(said.slice(Math.floor((i * said.length) / 10), Math.floor(((i + 1) * said.length) / 10)).filter((w) => w.length >= 5 && !COMMON.has(w)).map(stem)));
+    const inParts = new Map<string, number>();
+    for (const p of parts) for (const w of p) inParts.set(w, (inParts.get(w) ?? 0) + 1);
+    const noted = new Set(telling(all));
+    const covered = parts.filter((p) => {
+      let own = [...p].filter((w) => inParts.get(w)! <= 3);
+      if (!own.length) own = [...p]; // (a class that says the same things all the way through)
+      return own.filter((w) => noted.has(w)).length >= Math.min(2, own.length);
+    }).length;
+    if (covered < 8) miss.push("coverage");
+  }
+
+  // what the professor flagged is flagged
+  const flagged = alerts.map((a) => new Set(telling(String(a))));
+  const sentences = transcript.split(/(?<=[.!?])\s+|\n+/);
+  if (sentences.some((s) => {
+    if (!FLAG.test(s)) return false;
+    const key = [...new Set(telling(s))];
+    return !flagged.some((a) => key.filter((w) => a.has(w)).length >= Math.min(2, Math.max(1, key.length)));
+  })) miss.push("alerts");
+
+  // no number that was never said (10 and under are list and step numbers)
+  const heard = numbersSaid(transcript);
+  if (digits(all).some((v) => !(Number.isInteger(v) && v <= 10) && !heard.has(v) && !heard.has(Math.round(v * 100 * 1e6) / 1e6) && !heard.has(v / 100))) miss.push("numbers");
+  return miss;
 }
