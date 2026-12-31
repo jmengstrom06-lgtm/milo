@@ -76,6 +76,14 @@ describe("which small match counts", () => {
     ["a change that went down", m([15], "$"), "The price went from 80 to 65. What is the change?", "$15"],
     ["below zero", m([-3]), "Solve for x", "x = -3"],
     ["two numbers", m([1, 2]), "Find them", "1"],
+    ["two sentences", m([5]), "Find the mean of 4, 5 and 6. Find the standard deviation of them.", "5"],
+    ["a list of things", m([5]), "Find the mean, median, range of these", "5"],
+    ["an &", m([5]), "Find the mean & standard deviation", "5"],
+    ["as well as", m([5]), "Find the area as well as the perimeter", "5"],
+    ["parts with no space", m([5]), "(a)Find the area (b)Find the perimeter", "5"],
+    ["a second root", m([7]), "Solve x^2 = 49", "x = 7"],
+    ["asked in another unit", m([60], "km/h"), "How fast is it in meters per second?", "60 km/h"],
+    ["minus", m([7]), "What is five minus twelve?", "7"],
     ["a part's number", m([5], "", ["a"]), "Find the mean", "5"],
   ])("%s goes on to the big check", (_n, v, given, answer) => expect(plainMatch(v, given, answer)).toBe(false));
 });

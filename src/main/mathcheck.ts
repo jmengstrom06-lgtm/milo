@@ -1047,17 +1047,20 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
 /** How long the small one's try may take: the student is waiting, and the real check may still have to come. */
 const SMALL_MS = 8_000;
 /** One question, one number: anything that reads like parts or like two questions is the big check's. */
-const MANY = /(?:^|[\s;,.?:(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?[):](?=\s|$)|(?:^|\n)\s*(?:[a-h]|[ivx]{1,4}|\d{1,2})\.\s|\bpart\s+\w\b|\b(?:and|both|respectively|also|then|or)\b|\?[\s\S]*\?/i;
+const MANY = /(?:^|[\s;,.?:(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?\)|(?:^|[\s;,.?(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?:(?=\s|$)|(?:^|\n)\s*(?:[a-h]|[ivx]{1,4}|\d{1,2})\.\s|\bpart\s+\w\b|\b(?:and|both|respectively|also|then|or|plus|as well as)\b|&|[a-z]\s?(?:\^|\*\*|[²³⁴])|\|[^|]*[a-z][^|]*\|/i;
+const ASKS = /\?|\b(?:find|solve|calculate|compute|determine|evaluate|estimate|give|state)\b/gi;
 /** Which way it goes is part of the answer. */
-const SIGN = /\b(?:profit\w*|gain\w*|loss(?:es)?|los[et]\w*|deficit|surplus|chang\w*|differen\w*|slope|charge\w*|velocit\w*|acceler\w*|displace\w*|return\w*|increas\w*|decreas\w*|drop\w*|fall\w*|fell|ris\w*|rose|declin\w*|negative|below|above|under|over|owe\w*|debt|net|margin|error|direction|z.?scores?|correlat\w*)\b|[-−]\s?[$\d]/i;
+const SIGN = /\b(?:minus|subtract\w*|elastic\w*|balance|growth|profit\w*|gain\w*|loss(?:es)?|los[et]\w*|deficit|surplus|chang\w*|differen\w*|slope|charge\w*|velocit\w*|acceler\w*|displace\w*|return\w*|increas\w*|decreas\w*|drop\w*|fall\w*|fell|ris\w*|rose|declin\w*|negative|below|above|under|over|owe\w*|debt|net|margin|error|direction|z.?scores?|correlat\w*)\b|[-−]\s?[$\d]/i;
 /** Is the small one's match one to believe? Only for one plain question with one number, in the very unit of the answer. Anything
  *  less goes on to the big check, as always. (pure) */
 export function plainMatch(v: MathVerdict, given: string, answer: string, steps: { part?: string }[] = []): boolean {
   const xs = v.computed ?? [], all = `${given}\n${answer}`;
-  if (xs.length !== 1 || !(xs[0] >= 0) || (v.labels ?? []).some((l) => l.trim()) || steps.some((s) => s.part?.trim()) || MANY.test(given) || MANY.test(answer) || SIGN.test(all)) return false;
+  if (xs.length !== 1 || !(xs[0] >= 0) || (v.labels ?? []).some((l) => l.trim()) || steps.some((s) => s.part?.trim()) || MANY.test(given) || MANY.test(answer) || (given.match(ASKS)?.length ?? 0) > 1 || /\b(?:find|calculate|compute|determine|give|state)\b[^.?!]*,/i.test(given) || SIGN.test(all)) return false;
   const tidy = (t: string) => t.toLowerCase().replace(/\bpercent\b/g, "%").replace(/\bdollars?\b/g, "$").replace(/\s+/g, " ").trim();
   // the answer without its number and without "x =": what is left is its unit, all of it
   const left = tidy(answer).replace(/^[a-z]\w?\s*=\s*/, "").replace(/\d[\d,]*(?:\.\d+)?|\.\d+/, "").replace(/[\s.]+/g, "");
+  const asked = /\bin ((?:[a-z]+ per [a-z]+|[a-z]+\/[a-z]+))\b/i.exec(given)?.[1]; // (asked in a unit: the answer has to be in it, as written)
+  if (asked && !tidy(answer).includes(tidy(asked))) return false;
   return left === tidy(v.units?.[0] ?? "").replace(/[\s.]+/g, "");
 }
 async function checkWith(problem: string, answer: string, jpeg: string | undefined, run: (code: string) => Promise<MathRun>, given: string, opts: { steps?: Step[]; still?: () => boolean; blind?: boolean }): Promise<MathVerdict> {
