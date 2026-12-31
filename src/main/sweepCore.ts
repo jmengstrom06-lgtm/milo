@@ -31,7 +31,7 @@ export type SweepItemCore = {
 };
 export type SweepResult = { label: string; answer: string; filled: boolean };
 /** What the AI read on one screen. `look`: the number of its picture. */
-export type SweepReading<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown; look?: number };
+export type SweepReading<T> = { ok: true; /** no room this month to go on: these questions still go in, then he stops and says this */ short?: string; items: T[]; more: boolean; next?: unknown; area?: unknown; look?: number };
 export type SweepDeps<T extends SweepItemCore> = {
   plan: (skip: string[]) => Promise<SweepReading<T> | { ok: false; text: string }>;
   /** click a page's Next / Continue button (one question per page quizzes). Never Submit. */
@@ -51,7 +51,7 @@ export type SweepDeps<T extends SweepItemCore> = {
   /** showing answers: from the first reading on, the fast loop takes over (readThrough.ts). Absent = this loop does it. */
   through?: (first: { look: number; read: SweepReading<T> }, o: { fromTop: boolean }) => Promise<SweepOutcome>;
 };
-export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: there is more, but no scroll moved the page */ stuck?: boolean; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean; /** it failed, and was given back: the line that says so */ back?: string; /** the whole homework was listed first (homeworkRun.ts): these need a file he could not get, these he could not work out */ whole?: { need: string[]; failed: string[]; /** only these were asked for */ some?: { left: number; told: string } } };
+export type SweepOutcome = { /** he stopped after what he had: not enough left this month for the rest */ short?: string; results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: there is more, but no scroll moved the page */ stuck?: boolean; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean; /** it failed, and was given back: the line that says so */ back?: string; /** the whole homework was listed first (homeworkRun.ts): these need a file he could not get, these he could not work out */ whole?: { need: string[]; failed: string[]; /** only these were asked for */ some?: { left: number; told: string } } };
 export type SweepRange = { from: number; to: number };
 
 /** Is a question inside the area they picked? Its center, with a little slack for a loose box. (pure) */
@@ -142,6 +142,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   const seekStart = async (): Promise<Plan | null> => {
     if (opt.noScroll) return null;
     const here = await plan0([]);
+    if (here.ok && here.short && here.items.length) return here; // (these go in, wherever the set starts)
     if (opening && (done0 = await through(here, false))) return null;
     if (here.ok && here.items.length && atStart(here.items)) return here;
     if (d.stopped()) return null;
@@ -244,6 +245,13 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     // showing, and 6 screens in a row without a question: done, whatever the pictures say about the page's end
     none = plan.items.length ? 0 : none + 1;
     if (!opt.fill && results.length && none >= 6) break;
+    if (plan.short) {
+      // Nothing further down. What he typed is read back once, as ever
+      const check = opt.fill && tried ? await d.plan([]) : null;
+      if (d.stopped()) return { results, missed: [], stopped: true };
+      if (check?.ok) for (const it of check.items) if (!it.later && it.kind !== "none" && seen.has(it.label)) (results.find((r) => r.label === it.label) ?? { filled: false }).filled = false, missed.push(it.label);
+      return { results, missed, readOnly, short: plan.short, ...(check && !check.ok ? { unchecked: true } : {}) };
+    }
     if (range && (pastRange || [...seen].some((l) => labelNum(l) >= range.to))) break; // got to the last one they asked for
     if (await d.scroll(plan.area)) continue;
     // the end of this page. One question per page? Check this page took, then Next.
@@ -356,6 +364,11 @@ export const namesSome = (said: string) => !!toldToLeave(said) || /\b(?:only|jus
 /** What Milo says at the end: only what's true. `said` = what he was asked: a gap he was told to leave is not "never seen". (pure) */
 export function sweepSummary(o: SweepOutcome, fill: boolean, said = ""): string {
   const n = o.results.length;
+  if (o.short && !n) return o.short;
+  if (o.short) {
+    const { short, ...rest } = o, said1 = sweepSummary({ ...rest, unseen: [] }, fill, said).replace(/^Done\. /, "").replace(/^All (\d+) filled in\. Give it a quick look before you submit\.$/, "I filled in $1.");
+    return `${said1} ${short}`;
+  }
   const filled = o.results.filter((r) => r.filled).length;
   if (!n) return "I didn't find any questions I could answer on this page.";
   const nums = (xs: string[]) => (xs.length === 1 ? `number ${xs[0]}` : `numbers ${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);

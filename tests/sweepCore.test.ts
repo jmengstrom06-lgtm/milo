@@ -332,3 +332,21 @@ describe("only some, typed in (Dec 25)", () => {
     expect(sweepSummary(out(["8"]), true, "do it, skip problem five and number eight")).toBe("Filled 1. I left number 8 empty.");
   });
 });
+
+describe("no room this month to go on (docs/jobs-and-budgets.md)", () => {
+  const short = "There isn't enough left of this month's AI for all of the rest. It starts again January 1.", it1 = (label: string, o: object = {}) => ({ label, answer: `a${label}`, kind: "type" as const, ...o });
+  const go = async (over: object = {}, checks: unknown = { ok: true, items: [], more: true, short }) => {
+    let looks = 0, moved = 0;
+    const o = await sweepCore({ plan: async () => (looks++ ? checks : { ok: true, items: [it1("5"), it1("6"), it1("7", { later: true })], more: true, short }) as never, fill: async () => true, scroll: async () => (moved++, true), up: async () => (moved++, true), top: async () => void moved++, stopped: () => false, ...over }, { fill: true });
+    return { o, looks, moved, said: sweepSummary(o, true) };
+  };
+  it("what he sees goes in and is read back once, he goes nowhere, and he says it", async () => {
+    const r = await go();
+    expect([r.o.results.map((x) => [x.label, x.filled]), r.looks, r.moved]).toEqual([[["5", true], ["6", true]], 2, 0]);
+    expect(r.said).toBe(`I filled in 2. ${short}`);
+  });
+  it("one that didn't take, or a check that didn't run, is never called filled in", async () => {
+    expect((await go({}, { ok: true, items: [it1("6")], more: true, short })).said).toMatch(/^Filled 1 of 2\. I couldn't fill number 6\..* It starts again January 1\.$/);
+    expect((await go({}, { ok: false, text: "x" })).o.unchecked).toBe(true);
+  });
+});

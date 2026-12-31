@@ -52,7 +52,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
-import { answerList, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
+import { answerList, firstOnly, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
 import { andSay, FREE, FROM_MEMORY } from "../main/monthWords";
 import { followsUpDraft } from "../main/classResolve";
 import { onlyTeach, theirTest } from "./home/base/data";
@@ -4441,11 +4441,14 @@ export default function App() {
       sweepLive.current = false;
       window.milo.sweepDrop(undefined, how); // (the run's window is forgotten with it)
     };
-    let fits = 0, lessOf = ""; // not enough left this month for all of it: he offers this many (`lessOf`: by their numbers, when they don't begin at 1)
-    const roomIn = <R,>(r: R): R => {
-      const no = r as { fits?: number; less?: string } | null;
-      if (no?.fits) [fits, lessOf] = [no.fits, no.less ?? ""];
-      return r;
+    let fits = 0; // not enough left this month for all of it: he offers this many
+    const roomIn = <R,>(r: R): R => ((fits = (r as { fits?: number } | null)?.fits ?? fits), r);
+    const offerFits = () => {
+      if (!fits) return;
+      // (pressed or said, it goes the way of anything they ask, with every check that has)
+      const less = fits === 1 ? "the first problem" : `the first ${fits} problems`, options = [{ label: `Do ${less}`, say: `do ${less}` }];
+      chipsRef.current = { seen: "What fits this month", options };
+      setOffer({ seen: "What fits this month", options });
     };
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
@@ -4567,13 +4570,19 @@ export default function App() {
             show({ line: "Listing every question" });
             const r = roomIn(await window.milo.sweepPlan([], ask, name, { run, show: true, whole: way.looks }));
             if (stopped()) return { results, missed: [], stopped: true };
+            const few = r.ok ? null : firstOnly(first.read.items, range, r);
+            if (few) {
+              if (!few.offer) fits = 0;
+              onScreen = few.here;
+              return few.out;
+            }
             if (!r.ok || !r.whole) return { results: [], missed: [], ...(r.ok || r.none ? { empty: true } : { error: r.text }) };
             return { ...(await answerAll(r.whole)), ...(way.cut || (first.read.more && !way.moved) ? { stuck: true } : {}) };
           }
           const all = await readThrough<SweepItem>(
             {
               step: (to, at, area) => window.milo.sweepStep(to, at, area),
-              read: async (look) => roomIn(await window.milo.sweepRead(look, ask, name)),
+              read: (look) => window.milo.sweepRead(look, ask, name),
               drop: (look) => window.milo.sweepDrop(look),
               show: (lines, p) => {
                 results.splice(0, results.length, ...lines);
@@ -4638,12 +4647,7 @@ export default function App() {
       setMood("idle");
       setBox(null);
       show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
-      if (fits) {
-        // (pressed or said, it goes the way of anything they ask, with every check that has)
-        const less = lessOf || (fits === 1 ? "the first problem" : `the first ${fits} problems`), options = [{ label: `Do ${less}`, say: `do ${less}` }];
-        chipsRef.current = { seen: "What fits this month", options };
-        setOffer({ seen: "What fits this month", options });
-      }
+      offerFits();
       return void say(out.error).then(() => setBubble(null));
     }
     if (out.empty) {
@@ -4678,6 +4682,7 @@ export default function App() {
     setBubble(null);
     await hops;
     over("done");
+    if (out.short && mine === sweepRun.current) offerFits();
     if (mine === sweepRun.current) setMood("happy");
   };
   /** "Do problem 16", "do 16, only part b": when the homework is a file of the class, he works on that, with its data files,

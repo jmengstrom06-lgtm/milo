@@ -1,6 +1,6 @@
 // The card has every question of the list, and "Done" is counted. And the way over the pages: top first, then down.
 import { describe, expect, it } from "vitest";
-import { answerList, WAITING, walkPages, type Answer } from "../src/main/homeworkRun";
+import { answerList, firstOnly, WAITING, walkPages, type Answer } from "../src/main/homeworkRun";
 import { sweepSummary } from "../src/main/sweepCore";
 
 const lines = ["37a", "37b", "38", "17", "8.A1"].map((label, i) => ({ id: i + 1, label }));
@@ -97,4 +97,13 @@ describe("the way over the pages", () => {
     expect(await walkPages(page(5, 2, { fail: 2 }).d, 1)).toEqual({ ok: false, text: "I lost the homework window." });
     expect(await walkPages(page(5, 2, { stop: () => true }).d, 1)).toMatchObject({ ok: false });
   });
+});
+
+it("the whole homework has no room: the first screen's answers are shown, and what fits is offered only when it is more than that", () => {
+  const items = ["1", "2", "3"].map((label) => ({ label, answer: `A${label}`, kind: "none" as const })), no = { text: "Not all. There is enough for the first 9 problems.", rest: "Not the rest.", fits: 9 };
+  const a = firstOnly(items, null, no)!;
+  expect([a.offer, a.out.short, a.out.results.map((r) => r.answer)]).toEqual([true, no.text, ["A1", "A2", "A3"]]);
+  expect(sweepSummary(a.out, false)).toBe(`3 answers on the card for you to type in. ${no.text}`);
+  expect(firstOnly(items, { from: 2, to: 9 }, { ...no, fits: 2 })).toMatchObject({ offer: false, out: { short: "Not the rest.", results: [{ label: "2" }, { label: "3" }] } });
+  expect([firstOnly([], null, no), firstOnly(items, null, { text: "Stopped." })]).toEqual([null, null]);
 });

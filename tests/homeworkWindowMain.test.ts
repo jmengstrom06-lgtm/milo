@@ -682,7 +682,7 @@ describe("the whole homework at once (Dec 24, evening: 37 and 38 stood above 17,
       // no room: nothing is answered. The server counts questions; he offers whole problems, as the student counts them
       doors.length = within.length = 0;
       room = false;
-      expect(await whole("file", `win ${++runs}`)).toEqual({ ok: false, ask: true, fits: 2, text: "There isn't enough left of this month's AI for all of that. There is enough for the first 2 problems, if you want that. It starts again February 1." });
+      expect(await whole("file", `win ${++runs}`)).toEqual({ ok: false, ask: true, fits: 2, text: "There isn't enough left of this month's AI for all of that. There is enough for the first 2 problems, if you want that. It starts again February 1.", rest: "There isn't enough left of this month's AI for all of the rest. It starts again February 1." });
       expect([doors.length, within.length]).toEqual([1, 0]);
     } finally {
       h.server = null;

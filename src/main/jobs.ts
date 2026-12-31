@@ -238,8 +238,8 @@ let running: string | null = null;
 /** Jobs whose plan is on its way, and those that were stopped meanwhile: the one stop flag is for whatever runs now, and a new
  *  job clears it. What was stopped before that stays stopped. */
 const planning = new Set<string>(), halted = new Set<string>();
-/** From the ask for room to the end of it. */
-const begun = new Set<string>();
+/** From the ask for room to the end of it; and of those, the ones whose work is over while the server is told how it went. */
+const begun = new Set<string>(), ending = new Map<string, Promise<void>>();
 const stopped = (j: Job, deps: JobDeps) => deps.aborted() || halted.has(j.id);
 /** Before a job starts: a stop left over from before doesn't count for it, and still counts for the one it was meant for. */
 async function clearStop(deps: JobDeps): Promise<void> {
@@ -291,13 +291,13 @@ async function newJob(goal: string, deps: JobDeps, opts: { approved?: boolean })
   save(j, deps);
   bb("job", "start", { goal: j.goal.slice(0, 200), approved: j.approved });
   startMeter(j.id);
-  return asBig(j, deps, "failed", () => planJob(j, deps));
+  return asBig(j, deps, "failed", (alone) => planJob(j, deps, alone));
 }
 /** One big job for the server (bigJob.ts): the plan, every step his hands do and every check. It waits for the student's yes: that part is
  *  done, and what comes after it is a job of its own. `none`: how it stands when there is no room for it this month. */
-async function asBig(j: Job, deps: JobDeps, none: JobStatus, go: () => Promise<Job>): Promise<Job> {
+async function asBig(j: Job, deps: JobDeps, none: JobStatus, go: (alone: boolean) => Promise<Job>): Promise<Job> {
   if (begun.has(j.id)) return j; // (pressed twice, both waiting for the one before to end)
-  if (running) return go(); // (he is busy with another one: this one gets its plan at most, and waits. Its own room is asked for when it goes on)
+  if (running) return go(true); // (he is busy with another one: this one gets its plan, outside a job, and waits. Room for the work is asked for before it begins)
   begun.add(j.id);
   planning.add(j.id); // (a Stop from here on is his, also while room is asked for)
   // Stop came while room was asked for: nothing is planned or done
@@ -310,22 +310,30 @@ async function asBig(j: Job, deps: JobDeps, none: JobStatus, go: () => Promise<J
     bb("job", "stopped", { id: j.id, done: j.steps.filter((s) => s.status === "done").length, asking: true });
     return true;
   };
-  const run = async () => (halt() ? j : go());
-  const how = (x: Job): How => (x.status === "stopped" ? "stopped" : x.status === "failed" || x.status === "stuck" ? "failed" : "done");
-  const r = await bigJob("mac_job", undefined, run, how).finally(() => (begun.delete(j.id), planning.delete(j.id)));
-  if (!r.ok && !halt()) {
-    j.status = none;
-    j.question = refusedText("mac_job", r.refused);
-    save(j, deps);
-    bb("job", "no_room", { why: r.refused.why });
-  } else if (r.ok && r.note) {
-    j.question = andSay(j.question ?? "", r.note);
-    save(j, deps);
+  const run = async () => (halt() ? j : go(false));
+  let over = () => {};
+  const told = new Promise<void>((ok) => (over = ok));
+  const how = (x: Job): How => (ending.set(j.id, told), x.status === "stopped" ? "stopped" : x.status === "failed" || x.status === "stuck" ? "failed" : "done");
+  try {
+    const r = await bigJob("mac_job", undefined, run, how);
+    if (!r.ok && !halt()) {
+      j.status = none;
+      j.question = refusedText("mac_job", r.refused);
+      save(j, deps);
+      bb("job", "no_room", { why: r.refused.why });
+    } else if (r.ok && r.note) {
+      j.question = andSay(j.question ?? "", r.note);
+      save(j, deps);
+    }
+    return j;
+  } finally {
+    begun.delete(j.id), planning.delete(j.id), ending.delete(j.id);
+    over();
   }
-  return j;
 }
-/** The plan, then the work. Stopped while he plans: nothing is done, and "keep going" starts from here. */
-async function planJob(j: Job, deps: JobDeps): Promise<Job> {
+/** The plan, then the work. Stopped while he plans: nothing is done, and "keep going" starts from here. `alone`: this plan is in no big job,
+ *  because another one ran. Over by now: the work gets a job of its own. */
+async function planJob(j: Job, deps: JobDeps, alone: boolean): Promise<Job> {
   planning.add(j.id);
   const p = await plan(j.goal, []).finally(() => planning.delete(j.id));
   if (stopped(j, deps)) {
@@ -344,24 +352,30 @@ async function planJob(j: Job, deps: JobDeps): Promise<Job> {
   }
   j.steps = p.steps;
   bb("job", "planned", { steps: j.steps.map((s) => s.do.slice(0, 80)) });
-  return runJob(j, deps);
+  return alone && !running ? asBig(j, deps, "stuck", () => runJob(j, deps)) : runJob(j, deps);
 }
 
 /** Pick a job back up (after stop, a crash, or your yes). */
 export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean } = {}): Promise<Job | null> {
   const j = id ? all().find((x) => x.id === id) : resumable();
   if (!j) return null;
+  await ending.get(j.id); // (it just got stuck, and the server is being told: it goes on right after that)
   if (begun.has(j.id)) return j; // (it goes on already)
   if (opts.approve) j.approved = true;
   j.question = undefined;
   await clearStop(deps);
   if (running && running !== j.id) return runJob(j, deps); // (he is busy: it stays paused)
+  // (the step he got stuck on is tried afresh: with its three tries used he would be stuck again at once. The ones a new plan took the place of
+  // are over)
+  const lost = j.steps.filter((x) => x.status === "failed"), last = lost.pop();
+  for (const x of lost) x.status = "skipped";
+  if (last) (last.status = "todo"), (last.tries = 0);
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   if (!j.steps.length) {
     j.status = "planning"; // (stopped before there was a plan)
     save(j, deps);
     startMeter(j.id);
-    return asBig(j, deps, "stuck", () => planJob(j, deps));
+    return asBig(j, deps, "stuck", (alone) => planJob(j, deps, alone));
   }
   return asBig(j, deps, "stuck", () => runJob(j, deps)); // (no room: "stuck" keeps the button that goes on)
 }
