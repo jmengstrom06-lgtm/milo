@@ -466,6 +466,7 @@ declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::d
 begin
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   select * into m from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
+  if not found then return; end if; -- (the account went while we waited: what is written down stays as it is)
   delete from public.spend_left where month < mon;
   -- what an account before this one left, and nobody asked for yet, is a part of this one's month. Its own from a failed delete is out of date
   if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who); end if;
@@ -494,7 +495,7 @@ begin
   if not exists (select 1 from public.spend_left where who = p_who) then return; end if; -- (nearly always)
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   select * into m from public.spend_months where user_id = p_user and month = mon for update;
-  if m.closing_until > now() then return; end if;
+  if not found or m.closing_until > now() then return; end if; -- (not found: the account went while we waited, and that is for the next one)
   delete from public.spend_left where month < mon;
   if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who);
   else
