@@ -5,7 +5,7 @@ import { ON_PAGE, persona, personaParts, chatTier, noteChat } from "../../../src
 import { CACHE_BREAK, models } from "../../../src/main/gateway";
 import { fileBlocks, filesPrompt, type KeptFile } from "../../../src/main/chatFiles";
 import { ASK_STRONG, routed } from "../../../src/main/chatRoute";
-import { appNotes, chatMessages, marked, NOTES_RULE, talkInSteps, type Turn } from "../../../src/main/chatTurns";
+import { appNotes, chatMessages, marked, NOTES_RULE, oneLine, talkInSteps, type Turn } from "../../../src/main/chatTurns";
 import { saves } from "../../../src/main/costPlan";
 import { asksForRest, CUT_OFF, FROM_ELSEWHERE, outOfAI, talkBefore, talkThatFits } from "../../../src/main/limitWords";
 import { classLine } from "../../../src/main/classes";
@@ -49,7 +49,7 @@ Only their Mac can: do homework on a school site, fill in a worksheet or form, o
 - What's due: only from the list you are given. It says when the Mac last read the school. If that is more than a day ago, or never, say so, and never say they are all caught up.`;
 const page = () => ON_PAGE.split(" If they want a file")[0];
 const WRITES = /\b(?:write|draft|rewrite|essay|paper|paragraph|email|letter|post|reflection|statement|reply)\b/i, LOOKS_UP = /\b(?:latest|news|current(?:ly)?|today'?s|this (?:week|month|year)|20[2-9]\d|look (?:it )?up|search|sources?|find|who (?:is|won)|price|cite|research)\b/i;
-const attr = (s: string) => s.replace(/["<>\n]/g, " ").slice(0, 200);
+const attr = (s: string) => ((t) => (saves("CACHE") ? oneLine(t) : t))(s.replace(/["<>\n]/g, " ").slice(0, 200));
 
 /** What he is told about this moment and this chat (after the part that stays the same), and what goes for this answer only. */
 function now(c: Chat, said: string, how: How | undefined, word: "ok" | ""): { facts: string; rules: string } {
@@ -253,7 +253,9 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
     if (withFiles) messages[messages.length - 1] = withFiles.messages.at(-1)!;
   }
   const newest = messages.length - 1;
-  // the small model starts, and may pass it on as long as he hasn't said anything (chatRoute.ts)
+  // what it is, for the server: with the month used up the small model takes a question, never a job of these
+  const what = how || word === "ok" ? "homework" : files.length ? "files" : WRITES.test(ask) ? "paper" : "chat";
+  // the small model starts, and may pass it on (chatRoute.ts). Its list of tools stays the same for the whole question.
   let big = deep, out = !!route?.handoff, spoke = false;
   if (route) log("milo", "chat_route", { big, out, why: route.why });
 
@@ -276,16 +278,18 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   for (let i = 0; i < TURNS; i++) {
     const gap = words.trim() && !/\n\n$/.test(words);
     let first = true;
-    const pass = out && !spoke;
+    const pass = out, was = words;
+    let now1 = false; // (has he said anything in this turn?)
     // looking things up is the big one's: without it a small question can go in the server's free lane
     const web = big || !route ? [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }] : [];
-    const r = await streamTurn({ model: models[big ? "smart" : "fast"](), max_tokens: big ? 6000 : 1500, system, tools: [...web, ...TOOLS, ...(pass ? [ASK_STRONG] : [])], messages: cache ? marked(messages, newest, i > 0) : messages, what: files.length ? "files" : "chat", effort: big ? (route?.effort === "high" || (!route && (pictures || how)) ? "high" : "medium") : (route?.effort ?? "low") }, {
-      words: (t) => { if (t.trim()) spoke = true; if (first && gap && t.trim()) put("\n\n"); if (t.trim()) first = false; put(t); },
+    const r = await streamTurn({ model: models[big ? "smart" : "fast"](), max_tokens: big ? 6000 : 1500, system, tools: [...web, ...TOOLS, ...(pass ? [ASK_STRONG] : [])], messages: cache ? marked(messages, newest, i > 0) : messages, what, effort: big ? (route?.effort === "high" || (!route && (pictures || how)) ? "high" : "medium") : (route?.effort ?? "low") }, {
+      words: (t) => { if (t.trim()) spoke = now1 = true; if (first && gap && t.trim()) put("\n\n"); if (t.trim()) first = false; put(t); },
       search: (q) => step(`Looking up “${q.slice(0, 80)}”`),
       tool: (n) => { if (n !== "calculate" && n !== "offer_mac" && n !== "remember") step({ make_file: "Getting it ready", change_file: "Opening it", make_study_set: "Making it", draw: "Drawing it", add_due_date: "Adding it to your week", search_their_things: "Looking through your things" }[n] ?? "Working on it"); },
     }, signal, pass ? ASK_STRONG.name : undefined);
-    if (pass && !spoke && !signal.aborted && (r.ok ? r.stop === PASSED_ON || !r.blocks.some((b) => b.type === "tool_use") : !outOfAI(r.text))) {
-      log("milo", "chat_passed_on", { asked: r.ok });
+    if (pass && !signal.aborted && (r.ok ? r.stop === PASSED_ON || (!spoke && !r.blocks.some((b) => b.type === "tool_use")) : !now1 && !outOfAI(r.text))) {
+      log("milo", "chat_passed_on", { asked: r.ok, late: now1 });
+      if (words !== was) (words = ""), put(was); // (what he began with isn't the answer: the big one's takes its place)
       (big = true), (out = false), i--;
       continue;
     }
@@ -298,6 +302,11 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
     if (!uses.length || r.stop === "max_tokens") break;
     const back: unknown[] = [], over: string[] = [];
     for (const u of uses) {
+      if (u.name === ASK_STRONG.name) { // (next to another tool: the big one goes on with what that one brings)
+        (big = true), (out = false);
+        back.push({ type: "tool_result", tool_use_id: u.id, content: "The stronger model goes on from here." });
+        continue;
+      }
       const did = await runTool(String(u.name), (u.input ?? {}) as Record<string, unknown>, { chatId: id, classId: c.classId, said: ask, files, talk: before.filter((m) => m.role !== "work").map((m) => ({ role: m.role, text: m.text })), signal, step, mac: mac() }).catch((e): Did => (log("milo", "tool_failed", { tool: u.name, error: (e as Error).message }), { say: "That didn't work.", bad: true }));
       if (did.made) made.push(did.made);
       if (did.offer) offer = did.offer;
@@ -307,7 +316,7 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
       if (signal.aborted) return finish(stopped);
     }
     stepsOver();
-    if (over.length === uses.length) { ends = [...ends, ...over]; break; } // (made, and said what it is: no more words needed)
+    if (over.length && over.length === uses.filter((u) => u.name !== ASK_STRONG.name).length) { ends = [...ends, ...over]; break; } // (made, and said what it is: no more words needed)
     messages.push({ role: "assistant", content: clean(r.blocks) }, { role: "user", content: back });
   }
   if (!words.trim() && !ends.length && !made.length && !dates.length) return fail("Hmm, I blanked on that one. Try again?");

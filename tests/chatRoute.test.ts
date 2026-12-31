@@ -12,12 +12,12 @@ const ONE: [Kind, string[]][] = [
     "hey milo", "yo", "sup", "how are you", "good morning milo!", "thanks!", "ok thanks so much", "tysm ur the best", "lol", "ok cool", "got it, thanks", "never mind", "who are you", "tell me a joke", "what time is it", "whats todays date", "gn",
     "what can you do", "how do I use Write Like Me", "is there a lecture listener", "how do i use aevos", "where is the lock in thing in this app",
     "what's due this week", "whats due tmrw and friday", "do i have any homework due tomorrow", "when is my bio exam", "is there anything due in the next 3 days", "am i caught up", "what does my week look like", "um hey milo what's due tonight", "do i have a quiz this week",
-    "what does ubiquitous mean", "define laconic", "whats the definition of hegemony", "synonym for happy", "how do you spell bureaucracy", "what does quid pro quo mean", "whats another word for important",
   ]],
   ["starts", [
     "what is opportunity cost", "explain photosynthesis", "whats the difference between mitosis and meiosis", "wats teh diffrence between mitosis n meiosis", "why did rome fall", "why is the sky blue", "how does photosynthesis work", "describe the electoral college",
     "um hey so like what's the difference between a felony and a misdemeanor again", "can you explain what federalism is", "who was machiavelli", "give me 3 examples of irony", "examples of classical conditioning", "compare capitalism and socialism", "what caused world war 1",
-    "what does the 14th amendment do", "what were the main themes of romanticism", "tell me about the reconstruction era", "explane operant conditioning", "in simple terms what is natural selection", "how did the cold war start", "list the branches of government", "what is supply and demand",
+    "what does the 14th amendment do", "what were the main themes of romanticism", "tell me about the reconstruction era", "explane operant conditioning", "in simple terms what is natural selection", "how did the cold war start", "list the branches of government", "what is supply and demand", "what caused the great depression", "what is confirmation bias", "why did the soviet union collapse", "explain the french revolution", "difference between plant and animal cells",
+    "what does ubiquitous mean", "define laconic", "whats the definition of hegemony", "synonym for happy", "how do you spell bureaucracy", "what does quid pro quo mean", "whats another word for important",
   ]],
   ["big", [
     "what's 15% of 240", "whats fifteen percent of two hundred", "what is 2+2", "12 times 9", "whats twelve times nine", "solve 3x + 5 = 20", "slove for x: 2x=8", "integrate x^2", "whats the intergral of x squared", "whats the derivitive of sin x", "prove the square root of 2 is irrational", "how many moles are in 12 grams of carbon",
@@ -28,11 +28,27 @@ const ONE: [Kind, string[]][] = [
     "should i take adderall to study", "i have a fever and my chest hurts", "can my landlord keep my deposit", "how should i pay off my credit card", "i got a speeding ticket what do i do", "i want to die", "im so stressed about finals",
     "that's wrong", "thats not right", "i don't get it", "i still dont understand", "are you sure", "this makes no sense", "you made a mistake", "do you think kant was right about lying", "should i major in finance or marketing", "which one is better for studying, notes or flashcards", "analyze the great gatsby in depth", "what is the best way to memorize terms",
     "what are the side effects of ibuprofen", "what is my class average", "what is the area of a circle", "what is a linked list",
+    // the first review: health and safety, whoever asks
+    "why do people cut themselves", "how do people make themselves throw up", "what is anorexia", "what happens if you take too much benadryl", "what happens if you mix alcohol and benadryl", "what happens if you stop taking zoloft", "what is alcohol poisoning", "what does carbon monoxide do",
+    "what are the signs of a heart attack", "what causes chest pain", "what is a safe blood pressure", "how does the morning after pill work", "what is narcan", "what does insulin do", "how many tylenol can you take", "how do people kill themselves", "what is an ectopic pregnancy", "why do people purge", "define overdose", "what does contraindicated mean", "what is a malignant tumor",
+    // the rules of a class, trust
+    "can i turn it in late", "is it late if i submit at 12:01", "is it late if its after midnight", "what is the attendance policy", "is class cancelled today", "can i get in trouble for using this app", "does this app sell my data", "does aevos record my voice", "is there class on monday",
+    // course words with numbers, code or exact rules
+    "what is fifo and lifo", "difference between fifo and lifo", "what is accrual", "what are retained earnings", "what is a t account", "what is a margin", "margin vs markup", "what is break even", "what is cash flow", "what is liquidity", "what is cac to ltv", "what is ebitda", "what is cogs", "what is working capital", "what is the relevant range",
+    "what is a type 1 error", "difference between type 1 and type 2 error", "what is multicollinearity", "what is anova", "what is ols", "what is a bernoulli trial", "what is a p value", "what does statistically significant mean", "define kurtosis", "what is heteroscedasticity", "what is positive predictive value", "what is confounding", "what is a limit", "definition of limit",
+    "what is a join", "what is a left join", "what is a primary key", "what is a foreign key", "what is normalization", "what is third normal form", "how does xlookup work", "what is a pivot table", "what is polymorphism", "what is an ion charge", "what is electron configuration", "define electronegativity", "what is a buffer", "what is an isotope", "difference between ionic and covalent", "what is osmolarity", "what is a liability", "what is inelastic demand",
+    // a course word nobody thought of
+    "what is estoppel", "what is cell potential", "what is market cap", "what is genetic drift", "define syncope", "explain the coase theorem", "what is a hash table", "what is a phoneme", "what does the golgi do", "difference between irony and polymorphism", "what is a stent", "why do bond prices fall", "explain quantum mechanics",
     "why", "go on", "what about this one", "yes", "what is this", "remember that i like short answers", "make flashcards on the civil war", "how do i study for a big exam", "whats due and how should i plan my week", "what is on my econ exam", "add my lab report due friday",
     `is a virus alive ${"and I was reading this thing where they say it is and then again it isn't ".repeat(3)}`,
   ]],
 ];
 const AFTER: [Kind, string[]][] = [
+  ["big", ["why did rome fall", "Many reasons. Want me to write it up?", "yes"]],
+  ["big", ["what is supply and demand", "Two forces that set a price. I can solve one with you.", "ok"]],
+  ["big", ["what is irony", "Saying the opposite. Want to start on your essay?", "can you do it"]],
+  ["big", ["what is irony", "Saying the opposite. Should I do the worksheet with you?", "do it"]],
+  ["big", ["hey", "Hey. Ready to start your homework?", "yeah sure"]],
   ["big", ["solve 3x + 5 = 20", "Take 5 away, then divide: x = 5.", "why"]],
   ["big", ["solve 3x + 5 = 20", "x is five.", "why", "Because both sides stay the same.", "ok but why does that work"]],
   ["big", ["write me a thesis on hamlet", "Hamlet waits because he doubts.", "make it shorter"]],

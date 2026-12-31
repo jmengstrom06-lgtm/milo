@@ -196,7 +196,7 @@ const CARD_LINE = 40;
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
-type ChatStream = { id: string; first: Promise<string | null>; done: Promise<{ ok: boolean; text: string }> };
+type ChatStream = { id: string; first: Promise<string | null>; done: Promise<{ ok: boolean; text: string; anew?: true }> };
 let chatN = 0;
 const chatPieces = new Map<string, (piece: string) => void>();
 let chatHooked = false;
@@ -221,7 +221,7 @@ function startChatStream(history: { role: "user" | "assistant"; content: string 
   });
   const done = window.milo
     .askStream(id, history, remember, page)
-    .catch(() => ({ ok: false, text: "" }))
+    .catch((): Awaited<ChatStream["done"]> => ({ ok: false, text: "" }))
     .then((r) => {
       chatPieces.delete(id);
       if (!firstOut) {
@@ -5429,7 +5429,7 @@ export default function App() {
     // out loud: the first 2 or 3 sentences (about 15 s); the whole answer is in the chat
     const sp = spokenPart(reply.text);
     const spokeFirst = !!first && hushRun.current === run;
-    const rest = restart ? `Let me try that again. ${sp.say}` : spokeFirst && sp.say.startsWith(first!) ? sp.say.slice(first!.length).trim() : spokeFirst ? "" : sp.say;
+    const rest = restart ? `Let me try that again. ${sp.say}` : spokeFirst && sp.say.startsWith(first!) ? sp.say.slice(first!.length).trim() : spokeFirst && !reply.anew ? "" : sp.say; // (anew: what he said first was only the way in, the answer follows it)
     if (rest && voiceRef.current && !atHome) tts.prefetch(rest);
     if (atHome) {
       // the whole answer, as one message in the chat it was asked in (it used to stop after two or three sentences)

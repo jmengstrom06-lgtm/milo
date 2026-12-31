@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
-import { chatMessages, marked, noNotes, type Block } from "./chatTurns";
+import { chatMessages, marked, noNotes, oneLine, type Block } from "./chatTurns";
 import { saves } from "./costPlan";
 import type { Part } from "./fileWords";
 
@@ -134,7 +134,7 @@ export function partsFor(files: KeptFile[], question: string, most = TEXT_MAX): 
   });
 }
 const fence = (s: string) => ((t) => (saves("CACHE") ? noNotes(t) : t))(s.replace(/<(\/?)(file|part)/gi, "‹$1$2"));
-const attr = (s: string) => s.replace(/["<>\n]/g, " ");
+const attr = (s: string) => ((t) => (saves("CACHE") ? oneLine(t) : t))(s.replace(/["<>\n]/g, " "));
 /** The files as what is sent. `late`: they are too long to go whole, so which parts go follows the question. (pure) */
 export function fileBlocks(files: KeptFile[], history: { role: string; text: string }[], question: string): { blocks: Block[]; late: boolean; pictures: boolean } {
   const picked = partsFor(files, `${question} ${history.filter((m) => m.role === "user").slice(-2).map((m) => m.text).join(" ")}`);
