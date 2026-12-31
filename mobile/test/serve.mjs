@@ -18,7 +18,7 @@ const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 
 // ---------- the brain ----------
-const LAST = (b) => { const m = b.messages?.at(-1), c = m?.content; return typeof c === "string" ? c : (c ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n"); };
+const LAST = (b) => { const m = b.messages?.at(-1), c = m?.content; return typeof c === "string" ? c : (c ?? []).filter((x) => x.type === "text" && !x.text.startsWith("<app_notes>")).map((x) => x.text).join("\n"); };
 const RESULTS = (b) => { const c = b.messages?.at(-1)?.content; return Array.isArray(c) ? c.filter((x) => x.type === "tool_result") : []; };
 let made = 0;
 const use = (name, input) => ({ type: "tool_use", id: `toolu_${++made}`, name, input });
@@ -53,7 +53,7 @@ export function script(b) {
   if (/\b(?:budget|spreadsheet)\b/.test(low)) return [use("make_file", { what: "sheet", kind: "budget", ask: said })];
   if (/\b(?:flash ?cards|practice|quiz me)\b/.test(low)) return [use("make_study_set", { request: said, mode: /cards/.test(low) ? "cards" : "practice", count: 4 })];
   if (/\b(?:graph|draw)\b/.test(low)) return [use("draw", { request: said })];
-  if (/\b(?:shorter|change)\b/.test(low)) return [use("change_file", { id: /- id (\S+): (?:doc|slides|sheet)/.exec(JSON.stringify(b.system))?.[1] ?? "", ask: said })];
+  if (/\b(?:shorter|change)\b/.test(low)) return [use("change_file", { id: /- id (\S+): (?:doc|slides|sheet)/.exec(JSON.stringify([b.system, b.messages]))?.[1] ?? "", ask: said })];
   if (/\b(?:essay|letter|report)\b/.test(low) && /\b(?:write|make)\b/.test(low)) return [use("make_file", { what: "doc", kind: "document", ask: said })];
   if (/\bremember\b/.test(low)) return [use("remember", { fact: "Likes a worked example first." })];
   if (/\bis due\b.*\b(?:friday|tomorrow|monday)\b|\badd .*due\b/.test(low)) return [use("add_due_date", { title: "Lab report", date: new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10), time: "", class_name: "", kind: "assignment" })];

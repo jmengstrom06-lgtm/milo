@@ -86,7 +86,7 @@ import BlockIcon from "./blockmilo/BlockIcon";
 import { useBaseSaid } from "./home/base/useBase";
 import { findingOf } from "../main/findings";
 import { linkable } from "../main/report";
-import { asksForRest, FROM_ELSEWHERE, talkBefore, talkThatFits } from "../main/limitWords";
+import { asksForRest, FROM_ELSEWHERE, talkBefore } from "../main/limitWords";
 import { anotherOne, answerTo, asksIt, changesFile, changesIt, fileAsk, namedIn, stopsIt, undoesIt, whatFor, type FileAsk, type Wait } from "./makeAsk";
 import { forScreen, makes, readAt, saveInClass, takeLanding, type At, type Landing, type ScreenAsk } from "./landing";
 import { changeAsk, textOf, type Made } from "./home/base/madeList";
@@ -5359,7 +5359,9 @@ export default function App() {
     const other = newBaseRef.current ? elsewhere(savedChats(), chatNow(text)?.id ?? null, text, (id) => aevosClasses.current.find((c) => c.id === id)?.name ?? "") : "";
     return [
       ...(other ? [{ role: "user" as const, content: `${FROM_ELSEWHERE}${other}` }, { role: "assistant" as const, content: "Got it." }] : []),
-      ...talkThatFits([...msgs.map((m) => ({ role: m.role, content: m.content })), { role: "user" as const, content }]),
+      // (the whole talk: brain.ts sends the part of it that fits)
+      ...msgs.map((m) => ({ role: m.role, content: m.content })),
+      { role: "user" as const, content },
     ];
   };
   /** The talk itself, without the note on their other chats: Home writes a spoken line down meanwhile, which changes that note. */

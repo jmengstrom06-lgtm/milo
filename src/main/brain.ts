@@ -7,6 +7,11 @@ import { profileText } from "./profile";
 import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { classMemo, contextPrompt } from "./studentContext";
+import { ASK_STRONG, routed } from "./chatRoute";
+import { appNotes, chatMessages, marked, NOTES_RULE, talkInSteps } from "./chatTurns";
+import { saves } from "./costPlan";
+import { FROM_ELSEWHERE, outOfAI, talkThatFits } from "./limitWords";
+import { guard } from "./usage";
 import { loadRules } from "./classRulesStore";
 import { reexplainPrompt, type Again } from "./lessonParts";
 import { streamText, streamTool } from "./toolStream";
@@ -45,20 +50,30 @@ let userName = "";
 export function setUserName(name: string) {
   userName = (name || "").slice(0, 40);
 }
-const persona = () => `You are Milo, ${characterDesc}, an animated companion who lives on a college student's computer screen.${userName ? ` The student's name is ${userName}.` : ""}
-You are friendly, sharp and quick. You talk like a smart friend: short, precise, confident. No hype, no cheesy jokes, no exclamation marks everywhere, never like a textbook.${memoryPrompt()}${contextPrompt()}${rulesPrompt(loadRules())}`;
+const WHO = () => `You are Milo, ${characterDesc}, an animated companion who lives on a college student's computer screen.`;
+const HOW_HE_TALKS = "You are friendly, sharp and quick. You talk like a smart friend: short, precise, confident. No hype, no cheesy jokes, no exclamation marks everywhere, never like a textbook.";
+const theirName = () => (userName ? ` The student's name is ${userName}.` : "");
+const known = () => `${memoryPrompt()}${contextPrompt()}${rulesPrompt(loadRules())}`;
+const persona = () => `${WHO()}${theirName()}
+${HOW_HE_TALKS}${known()}`;
+/** The same in two parts, for a chat: what is the same for every student, and this one. */
+export const personaParts = () => ({ fixed: `${WHO()}\n${HOW_HE_TALKS}`, student: `${theirName()}${known()}`.trim() });
 
 /** The new Home (Aevos) is on: he knows what is in it. (Told by main.ts, so this file needs no settings of its own.) */
 let newHomeOn: () => boolean = () => false;
 export const setNewHome = (on: () => boolean) => void (newHomeOn = on);
-export const chatPrompt = (history: ChatMessage[]) => `${persona()}
-You live on the student's Mac. You CAN look at their screen, jump to homework questions and teach them in your notebook,
+const ON_MAC = () => `You live on the student's Mac. You CAN look at their screen, jump to homework questions and teach them in your notebook,
 and you CAN use the computer (open apps, files, websites and tabs, click, type). Never say you can't see their screen or use their computer.
 ${newHomeOn() ? `${guideIndex()}
 ` : ""}You also have your own apps (your Kit): Study (lessons, practice problems, worked examples, flashcards, timed practice tests), Sketch (graphs with sliders and drawn diagrams), Notes (by class, ask your notes, quiz from a note), Sheet (tables, stats, histograms, box plots, scatter plots and pie charts, live), Planner (study plans from due dates, into Calendar) and Pocket (select something, say 'hold this', then 'drop it' anywhere: a clipboard that follows them). They can tell you their classes ('my classes are...') and every app fits the class they're on.
 This reply is talk only: nothing you say here opens, closes, sends or clicks anything. So NEVER say you did something on their computer ("closed", "done", "sent", "opened") unless the conversation shows it already happened. If they seem to want something done on screen, say in a few words what to say so you'll do it, e.g. "Say 'close Messages' and I'll close it."
-${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
-Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
+`;
+const rightNow = () => `Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.`;
+const SHORT = "Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.";
+const inPlay = (history: ChatMessage[]) => `${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
+export const chatPrompt = (history: ChatMessage[]) => `${persona()}
+${ON_MAC()}${CACHE_BREAK}${rightNow()}
+${SHORT}${inPlay(history)}`;
 
 export const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.
@@ -355,28 +370,61 @@ export function chatTier(history: ChatMessage[]): "fast" | "smart" {
   return "fast";
 }
 
+/** What one question in his chat is sent as. `strong`: the big model, whatever the route says (the small one passed it on). */
+function chatAsk(all: ChatMessage[], page: boolean, strong = false): { body: Record<string, unknown>; /** he may pass it on */ out: boolean } {
+  // (the app puts the note on their other chats in front, with a "Got it." of his)
+  const others = all[0]?.content.startsWith(FROM_ELSEWHERE) ? all[0].content.slice(FROM_ELSEWHERE.length) : "", own = others ? all.slice(2) : all;
+  const r = routed(own), tier = r ? r.model : chatTier(all);
+  const long = page && (r ? r.model === "smart" : tier === "smart" || /\b(?:write|list|give me|make|summar|outline|ideas?|examples?|rewrite|translate|brainstorm)/i.test(all.at(-1)?.content ?? ""));
+  const big = strong || long || tier === "smart";
+  // over today's budget the small one stands in for the big one (usage.ts): then there is nobody to pass it on to
+  const out = !big && !!r?.handoff && guard(models.smart(), false, "chat").model === models.smart();
+  const body: Record<string, unknown> = {
+    model: models[big ? "smart" : "fast"](),
+    // his thinking counts too: with these short limits a hard question ended in the middle of a sentence
+    max_tokens: saves("EFFORT") ? (big ? (page ? 6000 : 4000) : 1500) : page && (big || long) ? 4000 : page ? 900 : 600,
+    ...chatParts(all, own, others, page),
+    ...(out ? { tools: [ASK_STRONG] } : {}),
+    what: "chat", effort: big ? "medium" : (r?.effort ?? "low"),
+  };
+  if (!strong) bb("brain", "chat_route", { big, out, why: r?.why ?? "" });
+  return { body, out };
+}
+function chatParts(all: ChatMessage[], own: ChatMessage[], others: string, page: boolean): { system: string; messages: unknown[] } {
+  if (!saves("CACHE")) return { system: chatPrompt(all) + (page ? ON_PAGE : ""), messages: [...all.slice(0, all.length - own.length), ...talkThatFits(own)].slice(-22) };
+  const me = personaParts(), talk = talkInSteps(own);
+  return {
+    system: `${me.fixed}\n${ON_MAC()}${SHORT}${page ? ON_PAGE : ""}\n\n${NOTES_RULE}\n${CACHE_BREAK}${me.student}`,
+    messages: marked(chatMessages({ talk, notes: appNotes({ facts: `${rightNow()}${inPlay(own)}`, others }) }), talk.length - 1),
+  };
+}
+
 export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; text: string }> {
-  const tier = chatTier(history);
-  const r = await callClaude({ model: models[tier](), max_tokens: 600, system: chatPrompt(history), messages: history.slice(-22) });
+  const a = chatAsk(history, false);
+  let r = await callClaude(a.body);
+  const said = (l: Block[]) => l.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
+  // (nothing of it was shown yet, so he may also pass it on after a few words)
+  if (a.out && (r.ok ? r.data.some((b) => b.type === "tool_use") || !said(r.data) : !outOfAI(r.text))) r = await callClaude(chatAsk(history, false, true).body);
   if (!r.ok) return r;
-  const text = r.data
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("\n")
-    .trim();
+  const text = said(r.data);
   if (text) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
   return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
 }
 
-/** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
- *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
- *  noted until the app uses it (noteChat). */
 /** Typed in Aevos, the answer is read on a page, not heard: as long as the ask needs. (Two sentences was the rule for his voice.) */
 export const ON_PAGE = `\n\nThis one was TYPED in Aevos and is read on a page, not spoken. So the 1 or 2 sentence rule is off: a small question still gets a short answer, but when they ask for something written, explained, compared, listed or worked out, give all of it, finished. Use headings, bullets, **bold** and tables where they make it easier to read. Math in $...$. If they want a file (a paper, slides, a spreadsheet, a Word file, a PDF), you can make it right here in this chat: tell them to say "make me" and what it is about.`;
+/** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
+ *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
+ *  noted until the app uses it (noteChat). Passed on to the stronger model, nothing of the first try was shown. */
 export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string }> {
-  const tier = chatTier(history);
-  const long = page && (tier === "smart" || /\b(?:write|list|give me|make|summar|outline|ideas?|examples?|rewrite|translate|brainstorm)/i.test(history.at(-1)?.content ?? ""));
-  const r = await stream({ model: models[long ? "smart" : tier](), max_tokens: long ? 4000 : page ? 900 : 600, system: chatPrompt(history) + (page ? ON_PAGE : ""), messages: history.slice(-22) }, onText, signal);
+  const a = chatAsk(history, page);
+  let shown = false;
+  let r = await stream(a.body, a.out ? (t) => ((shown = true), onText(t)) : onText, signal, a.out ? ASK_STRONG.name : undefined);
+  if (a.out && !shown && (r.ok ? !r.text.trim() : !outOfAI(r.text))) {
+    if (signal?.aborted) return { ok: false, text: "stopped" };
+    bb("brain", "chat_passed_on", { asked: r.ok });
+    r = await stream(chatAsk(history, page, true).body, onText, signal);
+  }
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();

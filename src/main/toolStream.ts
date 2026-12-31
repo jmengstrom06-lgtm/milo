@@ -152,9 +152,23 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
 }
 
 export { CUT_OFF };
+/** His first words, kept back until there are enough of them: "let me check that" and then the way out to the stronger model
+ *  (chatRoute.ts, ASK_STRONG) is never seen or heard. `keep` 0: every piece goes on at once. */
+export const FIRST_WORDS = 60;
+export function firstWords(on: (piece: string) => void, keep = FIRST_WORDS) {
+  let held = "", out = !keep;
+  const let_go = () => {
+    if (out || !held.trim()) return;
+    out = true;
+    on(held);
+  };
+  return { put: (t: string) => (out ? on(t) : ((held += t), held.trim().length >= keep && let_go())), /** no way back from here */ let_go, /** has anything been shown? */ shown: () => out };
+}
 /** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. One that stops before
- *  its end is a failure, never half an answer passed on as a whole one. */
-export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+ *  its end is a failure, never half an answer passed on as a whole one.
+ *  `out`: the name of the tool that passes the question on. Called before any word was shown, the answer is "" and nothing went
+ *  to onText; after that it is ignored. (What is left of that call is a few tokens: it runs out by itself, so it is counted right.) */
+export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal, out?: string): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
   let res: Response;
   try {
     res = await anthropic({ ...body, stream: true }, signal);
@@ -170,6 +184,7 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
   let buf = "";
   let text = "";
   let ended = false; // the service said that this was all of it
+  const words = firstWords(onText, out ? FIRST_WORDS : 0);
   let full = false;
   for (;;) {
     let value: Uint8Array | undefined;
@@ -191,7 +206,7 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
         .map((l) => l.slice(5).trim())
         .join("");
       if (!data) continue;
-      let evt: { type: string; delta?: { type: string; text?: string; stop_reason?: string }; error?: { message?: string } };
+      let evt: { type: string; content_block?: { type: string; name?: string }; delta?: { type: string; text?: string; stop_reason?: string }; error?: { message?: string } };
       try {
         evt = JSON.parse(data);
       } catch {
@@ -199,7 +214,10 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
       }
       if (evt.type === "content_block_delta" && evt.delta?.type === "text_delta" && evt.delta.text) {
         text += evt.delta.text;
-        onText(evt.delta.text);
+        words.put(evt.delta.text);
+      } else if (out && evt.type === "content_block_start" && evt.content_block?.type === "tool_use" && evt.content_block.name === out && !words.shown()) {
+        void reader.cancel().catch(() => {});
+        return { ok: true, text: "" };
       } else if (evt.type === "message_delta") full ||= evt.delta?.stop_reason === "max_tokens";
       else if (evt.type === "message_stop") ended = true;
       else if (evt.type === "error") {
@@ -212,6 +230,7 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
     bb("stream", "cut_off", { chars: text.length });
     return { ok: false, text: "the answer came back cut off" };
   }
+  words.let_go();
   if (full && text.trim()) (onText(`\n\n${CUT_OFF}`), (text = `${text.trimEnd()}\n\n${CUT_OFF}`));
   return { ok: true, text };
 }
