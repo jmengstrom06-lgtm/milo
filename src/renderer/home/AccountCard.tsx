@@ -1,5 +1,6 @@
 // Settings, Account: who is signed in on this Mac, and signing in with an email (a guest too, and someone whose sign-in ran out).
 import { useEffect, useState } from "react";
+import { resetsAt } from "../../main/limitWords";
 
 export type Acct = { signedIn: boolean; email: string; guest?: boolean; again?: string; restarting?: true; others?: true; /** `npm run dev:test`: not the real server */ test?: true };
 /** Asked before Sign out, and what is said after. */
@@ -166,7 +167,7 @@ export function DeleteAccount({ M, email }: { M: Pick<Window["milo"], "accountDe
 
 /** This month's AI, as the server counts it. An older server, or none ever reached: nothing. */
 export function MonthBar({ M, who }: { M: Partial<Pick<Window["milo"], "usage">>; who: string }) {
-  const [m, setM] = useState<{ percent: number; resets: string } | null>(null);
+  const [m, setM] = useState<Parameters<typeof MonthRow>[0]["m"] | null>(null);
   useEffect(() => {
     let on = true;
     setM(null);
@@ -175,7 +176,7 @@ export function MonthBar({ M, who }: { M: Partial<Pick<Window["milo"], "usage">>
   }, [who]);
   return m && <MonthRow m={m} />;
 }
-export function MonthRow({ m }: { m: { percent: number; resets: string } }) {
+export function MonthRow({ m }: { m: { percent: number; resets: string; everyday?: string } }) {
   const day = new Date(`${m.resets}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
   return (
     <div className="hb-set">
@@ -184,6 +185,8 @@ export function MonthRow({ m }: { m: { percent: number; resets: string } }) {
         <div role="progressbar" aria-label="AI this month" aria-valuemin={0} aria-valuemax={100} aria-valuenow={m.percent} style={{ height: 4, borderRadius: 2, background: "var(--line, #26262c)", overflow: "hidden" }}>
           <div style={{ width: `${m.percent}%`, height: "100%", background: "currentColor" }} />
         </div>
+        {m.percent >= 100 && m.everyday === "on" && <span>Quick questions still work. Photos, look-ups and big jobs start again {day}.</span>}
+        {m.percent >= 100 && m.everyday === "day" && <span>Today's quick questions are used up too. They start again at {resetsAt()}.</span>}
       </div>
     </div>
   );

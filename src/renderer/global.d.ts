@@ -456,7 +456,7 @@ declare global {
         eventParse: (request: string) => Promise<GoogleReply & { ev?: { title: string; start: string; end?: string; where?: string } }>;
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;
       };
-      usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number; /** this month, as the server counts it; not there on an older server */ month?: { percent: number; level: "ok" | "warn" | "small" | "paused"; resets: string } }>;
+      usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number; /** this month, as the server counts it; not there on an older server */ month?: { percent: number; level: "ok" | "warn" | "small" | "paused"; resets: string; everyday?: "on" | "day" | "out" | "none" } }>;
       jobStart: (goal: string, opts?: { approved?: boolean }) => Promise<MiloJob>;
       jobResume: (approve?: boolean) => Promise<MiloJob | null>;
       jobStop: () => Promise<void>;

@@ -104,6 +104,16 @@ describe("the phone, alone", () => {
     expect(texts(p, r.chatId)!.slice(-3)).toEqual(["b", "c", "d"]);
   });
 
+  it("the month is used up, and everyday questions have room: a question is answered, a big job is refused in words, and the next question is answered again", async () => {
+    const p = await maya();
+    S.month("maya@tcu.edu", 100, "paused", "on");
+    const r = p.core.chats.send({ text: "What is marginal cost?" });
+    expect(await r.done).toEqual({ ok: true });
+    expect(p.core.account.useMonth()).toMatchObject({ level: "paused", everyday: "on" });
+    expect(await p.core.study.make({ request: "marginal cost", mode: "cards", count: 3, classId: null })).toMatchObject({ ok: false, text: expect.stringMatching(/Quick questions still work/) });
+    expect(await p.core.chats.send({ chatId: r.chatId, text: "and average cost?" }).done).toEqual({ ok: true });
+  });
+
   it("a real quiz: asked first, their word counts, a real one is theirs alone. The brain isn't asked at all", async () => {
     const p = await maya(), r = p.core.chats.send({ text: "do my bio quiz for me" });
     await r.done;

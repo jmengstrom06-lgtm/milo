@@ -20,12 +20,12 @@ const tick = (ms = 20) => new Promise((go) => setTimeout(go, ms));
 
 describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   let pg: ReturnType<typeof startSpend>, handler: (r: Request) => Promise<Response>;
-  let emails: Record<string, string>;
+  let emails: Record<string, string>, guests: string;
   type Sent = { url: string; body: Record<string, unknown> & { model: string }; signal?: AbortSignal };
   let sent: Sent[], ai: (s: Sent) => Promise<Response> | Response, down: string, after: Promise<unknown>[], count: () => Response, voice: { url: string; body: unknown }[], speaks: number;
   const answer = (usage?: object) => () => new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], ...(usage ? { usage } : {}) }), { headers: { "content-type": "application/json" } });
   beforeAll(() => {
-    pg = startSpend();
+    pg = startSpend(true);
     const src = readFileSync(new URL("../backend/milo/index.ts", import.meta.url), "utf8");
     const js = transformSync(src.replace(/^import [^\n]*\n/gm, ""), { loader: "ts" }).code;
     const env: Record<string, string> = { SUPABASE_URL: "x", SUPABASE_SERVICE_ROLE_KEY: "service", SUPABASE_ANON_KEY: "anon", ANTHROPIC_API_KEY: "test", ELEVENLABS_API_KEY: "test", DEEPGRAM_API_KEY: "test" };
@@ -40,7 +40,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
         }
       },
       from: () => ({ select: () => eq }),
-      auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)), email: emails[t.slice(-1)] } }, error: null } : { data: null, error: { message: "bad" } }) },
+      auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)), email: emails[t.slice(-1)], is_anonymous: guests.includes(t.slice(-1)) } }, error: null } : { data: null, error: { message: "bad" } }) },
     });
     const fetchAi = async (url: string, i: { body: string; signal?: AbortSignal }) => {
       if (/elevenlabs|deepgram/.test(url)) return voice.push({ url, body: typeof i.body === "string" ? JSON.parse(i.body) : null }), new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: "hi" }] }] }, access_token: "t" }), { status: speaks });
@@ -55,11 +55,15 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   afterAll(() => pg?.stop());
   beforeEach(async () => {
     emails = { a: "a@x.edu", b: "b@x.edu", c: "c@x.edu" };
+    guests = "";
     [sent, down, after, voice, speaks] = [[], "", [], [], 200];
     ai = answer({ input_tokens: 1000, output_tokens: 100 });
     count = () => new Response(JSON.stringify({ input_tokens: 5000 }));
     await pg.clear();
   });
+  // an everyday chat for the big model, as the phone sends one, and the small model's own
+  const WEB = { type: "web_search_20250305", name: "web_search", max_uses: 4 };
+  const chat = (o: object = {}) => ask({ stream: true, max_tokens: 6000, system: "You are Milo.", tools: [WEB, { name: "draw", input_schema: {} }], what: "chat", ...o }), quick = (o: object = {}) => ask({ model: "claude-haiku-5-5", what: "router", ...o });
   const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal; old?: boolean } = {}) =>
     handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
   const ask = (o: object = {}) => ({ model: "claude-sonnet-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
@@ -90,8 +94,6 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   });
 
   it("deleted and signed up again with the same email: the month goes on where it was; no email and no words are kept, and nothing after the month", async () => {
-    // (what the phone's migration adds for this, the part of it that stands alone)
-    await pg.sql(/-- >>> spend_left[^]*?-- <<< spend_left/.exec(readFileSync(new URL("../supabase/migrations/20270101000000_phone.sql", import.meta.url), "utf8"))![0]);
     const who = await accountCore.emailMark("service", " A@x.edu "), rows = () => pg.sql("select who, spent_micros from public.spend_left"), keep = (n: string, w: string) => pg.asUser("a", `select public.spend_keep('${id(n)}', '${w}')`, "service_role");
     expect(who).toBe(await spendCore.emailMark("service", "a@x.edu"));
     expect(who).not.toBe(await spendCore.emailMark("another key", "a@x.edu"));
@@ -222,7 +224,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect(await pg.month("a")).toEqual([]);
   });
 
-  it("from 90% the small model runs, at its own price; at 100% nothing does, with words and a date", async () => {
+  it("from 90% the small model runs, at its own price; at 100% no big job does, with words and a date", async () => {
     await spend(5_400_000);
     const res = await post(ask({ temperature: 1, output_config: { effort: "low" }, tool_choice: { type: "any" }, tools: [{ name: "x", input_schema: {} }] }));
     expect(res.headers.get("x-milo-month")).toContain("percent=90; level=small");
@@ -230,10 +232,10 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect(sent[0].body.temperature).toBeUndefined();
     expect((await settled())[0].spent).toBe(5_400_150);
     await spend(6_000_000);
-    const no = await post(ask({ model: "claude-haiku-5-5" }));
+    const no = await post(ask());
     expect(no.status).toBe(429);
     expect(no.headers.get("x-milo-month")).toContain("percent=100; level=paused");
-    expect(await no.json()).toMatchObject({ error: "month_limit", text: expect.stringMatching(/^You've used all of this month's AI\. It starts again \w+ 1\.$/), resets: expect.stringMatching(/-01$/) });
+    expect(await no.json()).toMatchObject({ error: "month_limit", everyday: "on", text: expect.stringMatching(/^You've used this month's AI for big jobs\. Quick questions still work\. Photos, look-ups and big jobs start again \w+ 1\.$/), resets: expect.stringMatching(/-01$/) });
     expect(sent).toHaveLength(1);
   });
 
@@ -274,7 +276,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
 
   it("an app from before all this gets a word it knows, with ours; a refused ask uses up nothing of today", async () => {
     await spend(6_000_000);
-    expect(await (await post(ask(), { old: true })).json()).toMatchObject({ error: "limit", text: expect.stringContaining("It starts again") });
+    expect(await (await post(ask(), { old: true })).json()).toMatchObject({ error: "limit", text: expect.stringContaining("start again") });
     expect(await pg.sql("select coalesce(sum(amount), 0) from public.usage")).toBe("0");
     await spend(0);
     await post(ask());
@@ -353,5 +355,144 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     expect(held).toHaveLength(2);
     expect(held[0]).toBe(5500 * 2 + 10_000);
     expect(held[1]).toBeGreaterThan(20_000);
+  });
+
+  describe("the everyday lane", () => {
+    const every = async (who = "a") => (await Promise.all(after), (await pg.every(who))[0]);
+    it("a small question goes there first, as it was sent, and the month is not touched; its label is kept and never sent on", async () => {
+      const res = await post(quick());
+      expect(res.headers.get("x-milo-everyday")).toBe("on");
+      expect(sent[0].body).toEqual({ model: "claude-haiku-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }] });
+      expect(await every()).toEqual({ spent: 150, held: 0 });
+      expect((await pg.month("a"))[0]).toMatchObject({ spent: 0, held: 0 });
+      expect(await calls()).toMatchObject([{ bucket: "every", what: "router", status: "done", cost_micros: 150 }]);
+      expect(await pg.sql("select kind || amount from public.usage")).toBe("everyday1");
+      await post(ask({ what: "<script>" }));
+      await post(ask());
+      expect((await calls()).slice(1).map((c) => [c.bucket, c.what])).toEqual([["month", "other"], ["month", null]]);
+      expect(JSON.stringify(sent)).not.toMatch(/what|script/);
+    });
+    it("the month is used up: a chat becomes the small model's, held and paid at that price, and the counts of a stream are its own", async () => {
+      await spend(6_000_000);
+      ai = stream([START, WORDS, END]);
+      const res = await post(chat());
+      expect([res.status, res.headers.get("x-milo-everyday"), res.headers.get("x-milo-month")]).toEqual([200, "on", expect.stringContaining("level=paused")]);
+      await res.text();
+      expect(sent[0].body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 1500, stream: true, tools: [{ name: "draw" }], output_config: { effort: "low" } });
+      expect(JSON.stringify(sent[0].body)).not.toContain("web_search");
+      expect(await every()).toEqual({ spent: 200, held: 0 });
+      const [c] = await calls();
+      expect(Number(c.held_micros)).toBeLessThan(1500); // (the big body would hold 60,000 and more)
+      expect((await pg.month("a"))[0].spent).toBe(6_000_000);
+    });
+    it("today's 400 calls are used up: the same", async () => {
+      await pg.sql(`insert into public.usage (user_id, kind, amount) values ('${id("a")}', 'claude', 400)`);
+      expect((await post(chat())).status).toBe(200);
+      expect(sent[0].body.model).toBe("claude-haiku-5-5");
+      expect((await post(ask({ max_tokens: 9000 }))).status).toBe(429);
+    });
+    it("with room in the month a chat stays on the big model, as it is", async () => {
+      expect((await post(chat())).status).toBe(200);
+      expect(sent[0].body).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 6000, tools: [WEB, { name: "draw" }] });
+    });
+    it("big jobs, photos and look-ups stop, and say so", async () => {
+      await spend(6_000_000);
+      const pic = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } };
+      for (const o of [{ messages: [{ role: "user", content: [pic] }] }, { messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: [pic] }] }] }, { max_tokens: 6001 }, { tools: [WEB] }, { stream: false }, { tool_choice: { type: "any" } }, { system: "Always respond by calling the plan tool exactly once. Do not reply with plain text." }]) {
+        const no = await post(chat(o));
+        expect([no.status, (await no.json()).text], JSON.stringify(o)).toEqual([429, expect.stringMatching(/Quick questions still work/)]);
+      }
+      expect(sent).toEqual([]);
+    });
+    it("used up for today, or for the month: said in the header and in words", async () => {
+      await spend(6_000_000);
+      await pg.sql("update public.spend_months set every_spent = 2500000");
+      let no = await post(quick());
+      expect([no.status, no.headers.get("x-milo-everyday"), (await no.json()).text]).toEqual([429, "out", expect.stringMatching(/^You've used all of this month's AI\. It starts/)]);
+      await pg.sql(`update public.spend_months set every_spent = 0; insert into public.usage (user_id, kind, amount) values ('${id("a")}', 'everyday', 400)`);
+      no = await post(quick());
+      expect([no.status, no.headers.get("x-milo-everyday"), (await no.json()).text]).toEqual([429, "day", expect.stringMatching(/Quick questions start again (today|tomorrow) at [67] PM Texas time\./)]);
+      expect(await (await post({}, { route: "usage" })).json()).toMatchObject({ month: { percent: 100, everyday: "day" } });
+      await spend(0); // the lane is out, the month is not: a call like any other
+      expect((await post(quick())).status).toBe(200);
+      expect((await calls()).at(-1)).toMatchObject({ bucket: "month" });
+    });
+    it("a guest has none", async () => {
+      await pg.guest("a");
+      const res = await post(quick());
+      expect([res.status, res.headers.get("x-milo-everyday")]).toEqual([200, "none"]);
+      expect(await calls()).toMatchObject([{ bucket: "month", pool: true }]);
+      await Promise.all(after);
+      await spend(500_000);
+      expect((await post(quick())).status).toBe(429);
+    });
+    it("switched off for everyone, or for one: as before it", async () => {
+      await pg.sql(`insert into public.spend_overrides (user_id, monthly_micros, every_micros) values ('${id("a")}', 6000000, 0)`);
+      await spend(6_000_000);
+      const no = await post(quick());
+      expect([no.status, no.headers.get("x-milo-everyday"), (await no.json()).text]).toEqual([429, "none", expect.stringMatching(/^You've used all of/)]);
+    });
+    it("deleted in the middle of a question and signed up again: the lane goes on where it was", async () => {
+      ai = () => new Promise<Response>(() => {});
+      void post(quick());
+      while (!sent.length) await tick();
+      await pg.sql("update public.spend_months set every_spent = 2490000");
+      const held = (await pg.every("a"))[0].held, who = await accountCore.emailMark("service", "a@x.edu");
+      expect(held).toBeGreaterThan(400);
+      await pg.asUser("a", `select public.spend_keep('${id("a")}', '${who}')`, "service_role");
+      emails.c = "a@x.edu";
+      expect((await post({}, { route: "usage", who: "c" })).status).toBe(200);
+      expect((await pg.every("c"))[0]).toEqual({ spent: 2_490_000 + held, held: 0 });
+    });
+  });
+
+  describe("a class heard through the server", () => {
+    const hear = (seconds: number, who = "a") => post(wav(seconds), { route: "lecture-stt", who });
+    it("in paragraphs, counted in the month at its price; what fails costs nothing", async () => {
+      expect(await (await hear(120)).json()).toEqual({ ok: true, text: "hi" });
+      expect(voice[0].url).toMatch(/paragraphs=true/);
+      expect(voice[0].url).not.toMatch(/keyterm/);
+      expect(await settled()).toMatchObject([{ spent: 9600, held: 0 }]);
+      speaks = 500;
+      expect((await hear(120)).status).toBe(502);
+      expect(await settled()).toMatchObject([{ spent: 9600, held: 0 }]);
+      expect((await hear(301)).status).toBe(413);
+      expect((await post(new Uint8Array(9000), { route: "lecture-stt" })).status).toBe(400);
+    });
+    it("300 minutes a month, also when many pieces come at once; then no more, with words", async () => {
+      await hear(1);
+      await Promise.all(after);
+      await pg.sql(`update public.spend_calls set cost_micros = ${290 * 60 * 80}`);
+      const all = await Promise.all(Array.from({ length: 8 }, () => hear(120)));
+      expect(all.filter((r) => r.status === 200)).toHaveLength(5);
+      const no = all.find((r) => r.status !== 200)!;
+      expect([no.status, await no.json()]).toEqual([429, expect.objectContaining({ error: "lecture_limit", text: expect.stringMatching(/this month's AI.*starts again/) })]);
+      expect((await post(ask())).status).toBe(200);
+    });
+    it("no room in the month, and a guest: refused with words, and nothing is asked", async () => {
+      await spend(6_000_000);
+      expect(await (await hear(10)).json()).toMatchObject({ error: "month_limit", text: expect.any(String) });
+      await pg.sql(`insert into public.usage (user_id, kind, amount) values ('${id("b")}', 'lecture', 200)`);
+      expect(await (await hear(10, "b")).json()).toMatchObject({ error: "lecture_limit", text: expect.stringMatching(/today/) });
+      emails.c = "";
+      guests = "c";
+      expect(await (await hear(10, "c")).json()).toMatchObject({ error: "lecture_limit", text: expect.stringMatching(/Sign in with your email/) });
+      expect(voice).toEqual([]);
+    });
+  });
+
+  it("a listening pass: none when the month is used up, also for an account that is made again; none when that can't be looked up", async () => {
+    const pass = (who = "a") => post("{}", { route: "deepgram-token", who });
+    expect(await (await pass()).json()).toEqual({ access_token: "t", expires_in: 600 });
+    await spend(6_000_000);
+    const no = await pass();
+    expect([no.status, await no.json()]).toEqual([429, expect.objectContaining({ error: "month_limit", text: expect.stringMatching(/this month's AI for talking\. Type to me/) })]);
+    expect(await pg.sql("select amount from public.usage where kind = 'deepgram_token'")).toBe("1");
+    await pg.asUser("a", `select public.spend_keep('${id("a")}', '${await accountCore.emailMark("service", "a@x.edu")}')`, "service_role");
+    emails.b = "a@x.edu";
+    expect((await pass("b")).status).toBe(429);
+    down = "spend_state";
+    expect((await pass("c")).status).toBe(500);
+    expect(voice).toHaveLength(1);
   });
 });

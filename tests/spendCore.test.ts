@@ -1,6 +1,10 @@
 // The sums behind the monthly limit: prices, the most a call can cost, what may be asked, and reading a streamed answer's counts.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as C from "../backend/milo/spendCore";
+import { WHATS } from "../src/main/costPlan";
+import { safeToolChoice } from "../src/main/gateway";
+import { outOfAI } from "../src/main/limitWords";
 import { costOf } from "../src/main/usage";
 import { wav } from "./helpers/spendPg";
 
@@ -178,4 +182,72 @@ it("what the student is told: percent and a date, never dollars or a long dash",
     expect(t).toContain("January 1");
     expect(t).not.toMatch(/[$\u2014]/);
   }
+});
+
+describe("the everyday lane", () => {
+  const WEB = { type: "web_search_20250305", name: "web_search", max_uses: 4 }, T = { name: "draw", input_schema: {} };
+  const small = (o: object = {}) => C.everyday(body({ model: HAIKU, ...o })), chat = (o: object = {}) => C.everyday(body({ stream: true, max_tokens: 6000, tools: [WEB, T], ...o }));
+  const pic = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }, user = (...content: unknown[]) => ({ messages: [{ role: "user", content }] });
+
+  it("a small question goes first, exactly as it is", () => {
+    const b = body({ model: HAIKU, max_tokens: 1500, tools: [T], system: [{ type: "text", text: "x", cache_control: { type: "ephemeral" } }] });
+    expect(C.everyday(b)).toEqual({ first: true, body: b });
+    expect(C.everyday(b)!.body).toBe(b);
+  });
+  it("what only looks small doesn't", () => {
+    const words = "x7#".repeat(20_000);
+    for (const [why, o] of Object.entries({
+      long: { max_tokens: 1501 }, web: { tools: [WEB, T] }, hour: { system: [{ type: "text", text: "x", cache_control: { type: "ephemeral", ttl: "1h" } }] }, picture: user(pic),
+      "a picture a tool gave": user({ type: "tool_result", tool_use_id: "t", content: [pic] }), "a file as text": user({ type: "document", source: { type: "text", media_type: "text/plain", data: "x" } }),
+      "a file in a tool's answer": user({ type: "tool_result", tool_use_id: "t", content: [{ type: "document", source: { type: "content", content: [pic] } }] }), "a file kept elsewhere": user({ type: "container_upload", file_id: "f" }),
+      "a picture among the rules": { system: [pic] }, "too much to read": { messages: [{ role: "user", content: words }] }, "too much in the rules": { system: words }, "too much in a tool": { tools: [{ ...T, description: words }] },
+    })) expect(small(o)?.first ?? false, why).toBe(false);
+    // the words of a picture inside a tool's input are only words
+    expect(C.everyday(body({ model: HAIKU, messages: [{ role: "assistant", content: [{ type: "tool_use", id: "t", name: "draw", input: pic }] }, { role: "user", content: "ok" }] }))?.first).toBe(true);
+  });
+  it("a chat becomes a small one: no web, short, and he is told; what was given is not changed", () => {
+    const given = body({ stream: true, max_tokens: 6000, tools: [WEB, T], tool_choice: { type: "auto" }, system: "You are Milo.", output_config: { effort: "high" } }), was = structuredClone(given), got = C.everyday(given)!;
+    expect(got.first).toBe(false);
+    expect(got.body).toMatchObject({ model: HAIKU, max_tokens: 1500, stream: true, tools: [T], tool_choice: { type: "auto" }, output_config: { effort: "low" }, system: [{ text: "You are Milo." }, { text: expect.stringMatching(/can't look anything up/) }] });
+    expect(given).toEqual(was);
+    const bare = chat({ tools: undefined, max_tokens: 900 })!.body;
+    expect([bare.max_tokens, "tools" in bare, "tool_choice" in bare]).toEqual([900, false, false]);
+    expect(chat({ model: HAIKU })).toMatchObject({ first: false, body: { tools: [T] } }); // (the phone's small one has the web too)
+    expect(C.cleanBody(got.body)).toEqual({ ok: true, body: got.body });
+  });
+  it("a job never does: not in one piece, not a tool that must answer (as the app itself says it), not a look-up, not long", () => {
+    for (const o of [{ stream: false }, { max_tokens: 6001 }, { tools: [WEB] }, { tool_choice: { type: "tool", name: "draw" } }, { tool_choice: { type: "any" } }, user(pic), { messages: [{ role: "user", content: "x7#".repeat(20_000) }] }, { messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] }]) expect(chat(o), JSON.stringify(o).slice(0, 80)).toBeNull();
+    for (const tool_choice of [{ type: "tool", name: "draw" }, { type: "any" }]) for (const system of ["You are Milo.", [{ type: "text", text: "You are Milo." }]]) expect(chat(safeToolChoice({ tool_choice, system }))).toBeNull();
+  });
+  it("earlier searches are taken out whole: no half of a pair, no mark into them, no empty message", () => {
+    const cite = [{ type: "web_search_result_location", url: "https://x", encrypted_index: "E" }];
+    const messages = [
+      { role: "user", content: "a" },
+      { role: "assistant", content: [{ type: "server_tool_use", id: "s", name: "web_search", input: { query: "q" } }, { type: "web_search_tool_result", tool_use_id: "s", content: [{ type: "web_search_result", url: "https://x", encrypted_content: "E" }] }, { type: "text", text: "It is 5.", citations: cite }] },
+      { role: "user", content: "b" },
+      { role: "assistant", content: [{ type: "thinking", thinking: "", signature: "s" }, { type: "server_tool_use", id: "s2", name: "web_search", input: {} }] },
+      { role: "user", content: "c" },
+    ];
+    const got = chat({ messages })!.body.messages as { content: unknown }[];
+    expect(got[1].content).toEqual([{ type: "text", text: "It is 5." }]);
+    expect(got[3].content).toEqual([{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: "(I looked something up.)" }]);
+    expect(JSON.stringify(got)).not.toMatch(/server_tool|web_search|encrypted/);
+    expect((messages[1].content as unknown[]).length).toBe(3);
+  });
+  it("the dearest question there is stays under what the database counts with", () => {
+    expect(C.costMicros(HAIKU, { ...C.NONE, write: C.EVERY.input, out: C.EVERY.tokens })).toBeLessThan(6000);
+  });
+  it("labels are the app's own; 300 minutes of class are the database's number", () => {
+    expect(C.WHATS).toEqual([...WHATS]);
+    expect(["chat", "nope", 5, undefined, null].map(C.whatOf)).toEqual(["chat", "other", "other", null, null]);
+    expect(readFileSync(new URL("../supabase/migrations/20270102000000_everyday.sql", import.meta.url), "utf8")).toContain(`> ${300 * 60 * C.VOICE.lecture} then`);
+  });
+  it("every line is known as a limit, has no dollars, and says when, also after the day ended and in summer", () => {
+    const m = (everyday?: C.Everyday): C.Month => ({ percent: 100, level: "paused", resets: "2027-01-01", everyday });
+    const lines = [...C.EVERYDAY, undefined].flatMap((e) => [C.monthText(m(e)), C.monthText(m(e), new Date(), true)]).concat(C.lectureText(m()));
+    for (const l of lines) (expect(outOfAI(l), l).toBe(true), expect(l).toMatch(/January 1/), expect(l).not.toMatch(/[$\u2014]/));
+    expect(C.monthText(m("day"), new Date("2026-12-30T18:00:00Z"))).toContain("start again today at 6 PM");
+    expect(C.monthText(m("day"), new Date("2026-12-31T03:00:00Z"))).toContain("start again tomorrow at 6 PM");
+    expect(C.monthText(m("day"), new Date("2027-04-10T18:00:00Z"))).toContain("today at 7 PM");
+  });
 });
