@@ -113,9 +113,8 @@ export async function preview(id: string, rejected: number[]): Promise<{ rows: R
   if (!p) return null;
   const copy = SimDoc.fromContent(p.orig);
   const before = copy.full();
-  const keep = accepted(p, rejected);
-  await redoChanges(copy.io(), keep);
-  return { rows: paperRows(before, copy.full(), keep), wordsAfter: docWords(copy.content()) };
+  const { done } = await redoChanges(copy.io(), accepted(p, rejected));
+  return { rows: paperRows(before, copy.full(), done), wordsAfter: docWords(copy.content()) };
 }
 
 /** Write the accepted changes to the real Google Doc. Returns what was written (for undo) and what couldn't be. */
@@ -206,7 +205,7 @@ export async function exportText(
   const gio = google.io(g.id);
   const orig = SimDoc.fromContent(p.orig);
   const lines = orig.full().map((x) => x.text);
-  if (lines.join("").trim()) await gio.batch([{ insertText: { location: { index: 1 }, text: lines.join("\n") } }]);
+  if (lines.join("\n")) await gio.batch([{ insertText: { location: { index: 1 }, text: lines.join("\n") } }]);
   await redoChanges(gio, accepted(p, rejected));
   void shell.openExternal(g.url);
   return { ok: true, text: "It's in a new Google Doc. I opened it for you.", url: g.url };
