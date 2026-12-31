@@ -37,7 +37,7 @@ async function supabase(o: { phone: boolean; students?: boolean; leaky?: string;
         if (!me) return send(401, { error: "signed_out" });
         if (json()?.do !== "delete" || !typedIt(json()?.confirm)) return send(400, { error: "not_confirmed" });
         const r = await deleteAccount({
-          signOutOthers: async () => true, keepSpend: async () => {},
+          signOutOthers: async () => true, keepSpend: async () => true,
           list: async (at) => [...new Set([...blobs.keys()].filter((k) => k.startsWith(`${at}/`)).map((k) => k.slice(at.length + 1).split("/")[0]))],
           remove: async (l) => { for (const n of l) blobs.delete(n); await db.sql(`delete from storage.objects where name in (${l.map((n) => `'${n}'`)})`); return true; },
           deleteUser: async () => (await db.sql(`delete from auth.users where id = '${id(me)}'`), gone.add(me), true),
