@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as C from "../backend/milo/spendCore";
+import { fitsOf, GIVEN_TEXT, JOB_LIMIT_TEXT, jobOf, JOBS, jobText, leftOf, type Month } from "../backend/milo/spendCore";
 import { WHATS } from "../src/main/costPlan";
 import { safeToolChoice } from "../src/main/gateway";
 import { outOfAI } from "../src/main/limitWords";
@@ -280,5 +281,63 @@ describe("the everyday lane", () => {
     expect(C.monthText(m("day"), new Date("2026-12-30T18:00:00Z"))).toContain("start again today at 6 PM");
     expect(C.monthText(m("day"), new Date("2026-12-31T03:00:00Z"))).toContain("start again tomorrow at 6 PM");
     expect(C.monthText(m("day"), new Date("2027-04-10T18:00:00Z"))).toContain("today at 7 PM");
+  });
+});
+
+describe("big jobs: the table, what fits, what is left", () => {
+  const M: Month = { percent: 40, level: "ok", resets: "2027-02-01" };
+  it("a job costs its usual size when none is said; odd sizes are the usual one; an unknown kind is none", () => {
+    for (const k of Object.keys(JOBS)) {
+      const j = jobOf(k)!, t = JOBS[k];
+      expect(jobOf(k, t.std)).toEqual(j);
+      expect(j.usual).toBeLessThan(j.room);
+      expect(j.stop).toBe(Math.min(3 * j.room, j.room + 2_500_000)); // (a loop never costs more than can be given back in a month, beside a normal one)
+      for (const x of [j.usual, j.room, j.stop]) expect(Number.isInteger(x), k).toBe(true);
+      for (const odd of [0, -3, NaN, Infinity, "5", null, {}]) expect(jobOf(k, odd), k).toEqual(j);
+      if (t.unit) expect(jobOf(k, 1)!.room).toBeLessThan(j.room);
+    }
+    for (const k of ["", "toString", "__proto__", undefined, 7]) expect(jobOf(k)).toBeNull();
+  });
+  it("a very large one is never cut to a smaller: it is as dear as it is, and says how much fits", () => {
+    expect(jobOf("book", 900)!.size).toBe(900);
+    expect(jobOf("book", 900)!.room).toBeGreaterThan(9_000_000);
+    expect(fitsOf(jobOf("book", 900)!, 9_000_000)).toBe(811);
+    expect(jobOf("homework", 100)!.room).toBeGreaterThan(jobOf("homework", 60)!.room);
+    expect(Number.isSafeInteger(jobOf("homework", 1e15, 1e15)!.room)).toBe(true);
+  });
+  it("pages, screens and pictures that go along cost on top, where a kind has them", () => {
+    expect(jobOf("homework", 15)).toEqual(jobOf("homework", 15, 5));
+    expect(jobOf("homework", 15, 0)!.room).toBeLessThan(jobOf("homework", 15)!.room);
+    expect(jobOf("homework", 1, 36)!.room).toBeGreaterThan(388_500); // (its first call alone can hold that)
+    expect(jobOf("practice_exam", 8, 80)!.room).toBeGreaterThan(626_000);
+    expect(jobOf("deck", 10, 50)).toEqual(jobOf("deck", 10));
+    for (const k of Object.keys(JOBS)) for (const odd of [-1, NaN, "9", null]) expect(jobOf(k, 3, odd)).toEqual(jobOf(k, 3));
+  });
+  it("what fits is the most that fits: one more wouldn't", () => {
+    for (const k of Object.keys(JOBS)) for (const free of [0, 300_000, 600_000, 1_000_000, 2_500_000]) for (const pages of [undefined, 20]) {
+      const j = jobOf(k, 45, pages)!, n = fitsOf(j, free);
+      expect(n).toBeLessThanOrEqual(j.size);
+      if (n) expect(jobOf(k, n, j.pages)!.room).toBeLessThanOrEqual(free);
+      if (JOBS[k].unit && !JOBS[k].whole && n < j.size) expect(jobOf(k, n + 1, j.pages)!.room).toBeGreaterThan(free);
+    }
+    expect(fitsOf(jobOf("mac_job")!, 500_000)).toBe(0); // (nobody wants the first 20 clicks of something)
+  });
+  it("left: so many could really start one after the other at their usual cost", () => {
+    for (const free of [0, 300_000, 2_000_000, 9_000_000]) for (const [k, n] of Object.entries(leftOf(free))) {
+      const j = jobOf(k)!;
+      if (n) expect(free - (n - 1) * j.usual).toBeGreaterThanOrEqual(j.room);
+      expect(free - n * j.usual).toBeLessThan(j.room);
+    }
+    expect(leftOf(9_000_000)).toMatchObject({ homework: 74, long_paper: 5 });
+  });
+  it("in words: what fits, when it starts again, never a dollar or a dash", () => {
+    const j = jobOf("homework", 20)!, deck = jobOf("deck")!, whys = ["room", "busy", "paused", "guest", "day", "used", "closing"] as const;
+    expect(jobText("room", M, j, 5)).toBe("There isn't enough left of this month's AI for all of that. There is enough for the first 5 problems, if you want that. It starts again February 1.");
+    expect(jobText("room", M, j, 1)).toContain("the first problem,");
+    expect(jobText("busy", M, deck, 4)).toContain("enough for 4 slides");
+    expect(jobText("room", M, j, 0)).not.toContain("enough for");
+    expect(jobText("paused", M, j, 0, "2027-01-08")).toContain("until January 8");
+    for (const w of whys) for (const k of Object.keys(JOBS)) for (const n of [0, 1, 3]) expect(jobText(w, M, jobOf(k)!, n)).not.toMatch(/[$\u2014]|undefined|null|NaN|unlimited/);
+    for (const t of [JOB_LIMIT_TEXT, ...Object.values(GIVEN_TEXT)]) expect(t).not.toMatch(/[$\u2014]/);
   });
 });

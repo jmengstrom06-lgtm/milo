@@ -8,8 +8,14 @@ import { pgBin } from "./roomsPg";
 export const id = (n: string) => `00000000-0000-4000-8000-0000000000${n.charCodeAt(0).toString(16)}`;
 /** The migration of the everyday lane, and the one part of the phone's that it changes. */
 export const EVERYDAY = path.join(__dirname, "../../supabase/migrations/20270102000000_everyday.sql");
-/** `everyday` false: as it was before the everyday lane. */
-export function startSpend(everyday = false) {
+/** The three plans, jobs, and what a failed one gives back. */
+export const JOBS_SQL = path.join(__dirname, "../../supabase/migrations/20270103000000_plans_jobs.sql");
+/** The rules of today with the numbers of the everyday lane's own time, so its tests (and those before it) hold for today's rules too. */
+const OLD_NUMBERS = `update public.spend_limits set monthly_micros = 6000000, every_micros = 2500000, every_day_micros = 300000 where plan in ('beta', 'pro');
+update public.plan_limits set daily_limit = 400 where plan = 'beta' and kind = 'claude'; update public.plan_limits set daily_limit = 40000 where plan = 'beta' and kind = 'tts_chars';`;
+/** false: as it was before the everyday lane. true: with it. jobs: as it is now. */
+export type Rules = boolean | "jobs" | "jobs, old numbers";
+export function startSpend(everyday: Rules = false) {
   const bin = pgBin()!, dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-pg-spend-")), root = process.getuid?.() === 0;
   if (root) execFileSync("chown", ["postgres", dir]);
   const as = (cmd: string, args: string[]) => (root ? ["runuser", ["-u", "postgres", "--", path.join(bin, cmd), ...args]] : [path.join(bin, cmd), args]) as [string, string[]];
@@ -27,6 +33,8 @@ export function startSpend(everyday = false) {
     read("supabase/migrations/20261130000100_policies_functions.sql"),
     read("supabase/migrations/20261230000000_spend_limits.sql"),
     ...(everyday ? [/-- >>> spend_left[^]*?-- <<< spend_left/.exec(read("supabase/migrations/20270101000000_phone.sql"))![0], fs.readFileSync(EVERYDAY, "utf8")] : []),
+    ...(typeof everyday === "string" ? [fs.readFileSync(JOBS_SQL, "utf8")] : []),
+    everyday === "jobs, old numbers" ? OLD_NUMBERS : "",
     ...["a", "b", "c"].map((n) => `insert into auth.users (id, email) values ('${id(n)}', '${n}@x.edu');`),
   ].join("\n"));
   const sql = (q: string) =>
@@ -45,7 +53,7 @@ export function startSpend(everyday = false) {
   const pool = async () => JSON.parse((await sql("select json_build_object('spent', spent_micros, 'limit', limit_micros) from public.spend_pools")) || "null") as { spent: number; limit: number } | null;
   return {
     guest, pool, sql, asUser, rpc, month, every,
-    clear: () => sql("delete from public.spend_calls; delete from public.spend_months; delete from public.spend_pools; update auth.users set is_anonymous = false; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
+    clear: () => sql((typeof everyday === "string" ? "delete from public.spend_jobs; delete from public.spend_fund; delete from public.spend_left; " : "") + "delete from public.spend_calls; delete from public.spend_months; delete from public.spend_pools; update auth.users set is_anonymous = false; delete from public.spend_overrides; delete from public.usage; update public.profiles set plan = 'beta'"),
     stop: () => {
       try {
         run("pg_ctl", ["-D", data, "-m", "immediate", "stop"]);
