@@ -324,6 +324,7 @@ export async function serve(o = {}) {
       if (p === "/functions/v1/milo/health") return send(res, 200, { ok: true });
       if (p === "/functions/v1/milo/report") { const b = json(); reports.push(b); return send(res, 200, { ok: true, id: randomUUID() }); }
       if (p === "/functions/v1/milo-account") {
+        if (S.cantDelete) return send(res, 503, S.cantDelete); // (what the real one says when a step fails)
         if (json()?.confirm !== "delete my account") return send(res, 400, { ok: false });
         if (S.stuck) return send(res, 503, { ok: false, step: "files", more: true, text: "I couldn't delete all of your files yet. Try again in a minute." });
         for (const m of [files, going]) for (const k of [...m.keys()]) if (k.startsWith(`${u.id}/`)) m.delete(k);

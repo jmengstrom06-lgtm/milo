@@ -274,7 +274,7 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       fire("milo:sweep-drop", undefined, "done");
       await quiet(1);
       expect(doors()).toHaveLength(2);
-      expect(await jobs()).toMatchObject([{ kind: "homework", size: 15, status: "done", calls: 1, back: 0 }]); // (the look that says how much there is was a small thing)
+      expect(await jobs()).toMatchObject([{ kind: "fill", size: 15, status: "done", calls: 1, back: 0 }]); // (the look that says how much there is was a small thing)
     }, 60_000);
 
     it("nothing more on the page, or all he asked for is on the screen: no big job at all. Asked for a part: that is the size", async () => {
@@ -285,14 +285,14 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       expect((await page("do the first 3 problems")).items).toHaveLength(3);
       expect(doors()).toEqual([]);
       await page("do 1 through 10");
-      expect(doors()).toMatchObject([{ op: "open", kind: "homework", size: 10, pages: 4 }]);
+      expect(doors()).toMatchObject([{ op: "open", kind: "fill", size: 10, pages: 4 }]);
     }, 60_000);
 
     it("no room for the page: he offers no more than he sees, and asking for that works, also when it doesn't begin at 1", async () => {
       await app();
       h.url = "https://quiz.example/hw";
       await plan("go");
-      await spent(3_000_000 - spendCore.jobOf("homework", 8)!.room);
+      await spent(3_000_000 - spendCore.jobOf("fill", 8, 3)!.room);
       for (const [labels, less] of [[[1, 2, 3], "the first 3 problems"], [[37, 38, 39], "questions 37 through 39"], [["Name"], "the first problem"]] as const) {
         shows([...labels], true);
         const no = await page();
@@ -313,12 +313,12 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       let r = await show();
       expect([r.items.length, doors().length]).toEqual([2, 0]);
       await Promise.all([read(r.look + 1), read(r.look + 2)]); // (he reads on while the first is on its way: room is asked for once)
-      expect(doors()).toMatchObject([{ op: "open", kind: "homework", size: 15 }]);
+      expect(doors()).toMatchObject([{ op: "open", kind: "fill" }]);
       fire("milo:sweep-drop", undefined, "done");
       await quiet(1);
       sent = [];
       await plan("go");
-      await spent(3_000_000 - spendCore.jobOf("homework", 8)!.room);
+      await spent(3_000_000 - spendCore.jobOf("fill", 8, 3)!.room);
       r = await show();
       expect(await read(r.look)).toMatchObject({ ok: false, limit: true, fits: 2, text: expect.stringContaining("There is enough for the first 2 problems") });
       // (and the window makes a button of it)

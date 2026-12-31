@@ -7,6 +7,8 @@ import { sign, type Link } from "../src/main/phoneSeal";
 import { countTakes, joinAnswers } from "../src/main/lessonPlace";
 import { IS_IT_REAL } from "../src/main/testWord";
 // @ts-ignore (plain JavaScript, so it runs with nothing installed)
+import { SAID } from "../backend/milo-account/accountCore";
+// @ts-ignore
 import { serve } from "../mobile/test/serve.mjs";
 
 let S: any, phones: Phone[] = [], macs: Mac[] = [];
@@ -166,6 +168,15 @@ describe("4 and 23: deleting", () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(p.core.account.use().state).toBe("none");
     expect(S.users.size).toBe(1);
+  });
+  it("the server couldn't delete the account itself: its own line is shown, nothing here is gone, and pressing again does it", async () => {
+    const p = await maya(), c = p.core.chats.send({ text: "still mine" });
+    await c.done;
+    S.cantDelete = { ok: false, step: "account", more: false, text: SAID.account };
+    expect(await p.core.account.remove()).toEqual({ ok: false, text: SAID.account });
+    expect([p.core.account.use().state, texts(p, c.chatId)[0]]).toEqual(["in", "still mine"]);
+    S.cantDelete = null;
+    expect(await p.core.account.remove()).toEqual({ ok: true });
   });
   it("closed before the server did anything: nothing is deleted, here or there", async () => {
     let p = await maya();

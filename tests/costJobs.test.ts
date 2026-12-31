@@ -120,6 +120,11 @@ describe("REUSE: the same file is read once", () => {
       await real.passRefused("a-two");
       expect([fs.existsSync(at), await again()]).toEqual([false, 1]);
       await signIn("three"); await fill();
+      // (the server couldn't: its own line, and nothing on this Mac is touched. Pressed again, it goes)
+      const { SAID } = await import("../backend/milo-account/accountCore");
+      net.mockImplementation(async () => J({ ok: false, step: "account", text: SAID.account }, 503));
+      expect(await real.deleteAccount("DELETE", async () => { throw new Error("nothing may be cleared"); })).toEqual({ ok: false, text: SAID.account });
+      expect([real.account().signedIn, fs.existsSync(at)]).toEqual([true, true]);
       net.mockImplementation(async () => J({ ok: true }));
       expect((await real.deleteAccount("DELETE", async () => {})).ok).toBe(true);
       expect([fs.existsSync(at), await again()]).toEqual([false, 1]);

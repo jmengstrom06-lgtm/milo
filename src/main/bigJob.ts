@@ -53,7 +53,7 @@ let byLabel = false;
 /** The iPhone: a call belongs to the one job there is of its kind. (A question in a chat about the same kind of thing, asked while it
  *  runs, goes along with it. While two of a kind run, nobody can tell whose a call is: then they are ordinary calls.) */
 export const jobsByLabel = () => void (byLabel = true);
-const LABELS: Partial<Record<JobKind, What[]>> = { paper: ["paper", "make"], long_paper: ["paper", "make"], deck: ["make"], study_set: ["study"], practice_exam: ["study"], study_guide: ["study"], reading: ["study"], book: ["study"], homework: ["homework"], research: ["lookup"] };
+const LABELS: Partial<Record<JobKind, What[]>> = { paper: ["paper", "make"], long_paper: ["paper", "make"], deck: ["make"], study_set: ["study"], practice_exam: ["study"], study_guide: ["study"], reading: ["study"], book: ["study"], homework: ["homework"], fill: ["homework"], research: ["lookup"] };
 
 /** The job this call belongs to, or null. (One that is over is nobody's: something it left running is an ordinary call.) */
 export function jobNow(what?: What): Ctx | null {

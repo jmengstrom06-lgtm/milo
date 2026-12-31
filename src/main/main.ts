@@ -2891,13 +2891,13 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
 type NoRoom = { ok: false; text: string; ask?: true; /** this many would start */ fits?: number; /** how he asks for those, when it isn't "the first 5 problems" */ less?: string };
 /** The run becomes a big job, once it is known how much there is to do: room for it is asked for once. Undefined: he goes on. (What he only
  *  lists or looks at first, to know that, is a small call: if the answers fail, the list is kept and never paid for twice.) */
-function roomFor(run: PlaceRun | null, size?: number, pages?: number): Promise<NoRoom | undefined> {
+function roomFor(run: PlaceRun | null, kind: "homework" | "fill", size?: number, pages?: number): Promise<NoRoom | undefined> {
   if (!run || run.job) return Promise.resolve(undefined);
-  return (run.asking ??= askRoom(run, size, pages).finally(() => (run.asking = undefined)));
+  return (run.asking ??= askRoom(run, kind, size, pages).finally(() => (run.asking = undefined)));
 }
-async function askRoom(run: PlaceRun, size?: number, pages?: number): Promise<NoRoom | undefined> {
-  const o = await openJob("homework", size, pages);
-  if (!o.ok) return { ok: false, ask: true, text: refusedText("homework", o.refused), ...(o.refused.fits ? { fits: o.refused.fits } : {}) };
+async function askRoom(run: PlaceRun, kind: "homework" | "fill", size?: number, pages?: number): Promise<NoRoom | undefined> {
+  const o = await openJob(kind, size, pages);
+  if (!o.ok) return { ok: false, ask: true, text: refusedText(kind, o.refused), ...(o.refused.fits ? { fits: o.refused.fits } : {}) };
   if (run !== placeRun || run.job) return void o.job.end("stopped"), run === placeRun ? undefined : { ok: false, text: "Stopped." };
   run.job = o.job;
 }
@@ -2913,7 +2913,9 @@ async function roomToGoOn(run: PlaceRun | null): Promise<NoRoom | undefined> {
   // ("do the first problem", "do question 37": one of them, as he may have been offered)
   const one = s.said.match(/\b(?:question|problem|number)\s+(\d{1,3})\b/i)?.[1] ?? (/\bfirst (?:question|problem)\b/i.test(s.said) ? "1" : ""), range = wantedRange(s.said) ?? (one ? { from: Number(one), to: Number(one) } : null);
   if (range && (ns.length ? Math.max(...ns) >= range.to : seen >= range.to)) return;
-  const size = range ? range.to - range.from + 1 : Math.max(15, seen), no = await roomFor(run, size, range ? Math.ceil(size / seen) : undefined);
+  // ("fill": each screen goes to the AI once, in a call of its own. He named a part: then it is known how many problems, and about how many screens.
+  // Else nobody knows, and the server takes the usual)
+  const size = range ? range.to - range.from + 1 : seen > 15 ? seen : undefined, no = await roomFor(run, "fill", size, range ? Math.ceil(size! / seen) : undefined);
   if (!no?.fits) return no;
   const n = Math.min(no.fits, seen), from = ns[0] ?? 1, less = from === 1 ? undefined : n === 1 ? `question ${from}` : `questions ${from} through ${ns[Math.min(n, ns.length) - 1]}`;
   return { ...no, fits: n, text: less ? no.text.replace(/\bthe first (?:problem|\d+ problems)\b/, less) : sayWhole(no.text, n), ...(less ? { less } : {}) };
@@ -3078,7 +3080,7 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   // (a page he had begun to fill in, and nothing can be typed there: that was another job)
   void run.job?.end("done");
   run.job = undefined;
-  const no = await roomFor(run, list.length, from.n);
+  const no = await roomFor(run, "homework", list.length, from.n);
   if (no) {
     const n = no.fits ? wholeOf(list, no.fits) : 0;
     return { ...no, text: no.fits ? sayWhole(no.text, n) : no.text, fits: n || undefined };

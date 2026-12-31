@@ -6,7 +6,7 @@ export type Level = "ok" | "warn" | "small" | "paused";
 /** Everyday questions outside the month: there is room, today's is used up, this month's is, or there are none (a guest). */
 export type Everyday = "on" | "day" | "out" | "none";
 /** The kinds of big jobs the server knows (docs/jobs-and-budgets.md). */
-export const JOB_KINDS = ["homework", "paper", "long_paper", "study_set", "practice_exam", "study_guide", "reading", "book", "deck", "research", "mac_job", "other"] as const;
+export const JOB_KINDS = ["homework", "fill", "paper", "long_paper", "study_set", "practice_exam", "study_guide", "reading", "book", "deck", "research", "mac_job", "other"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 /** About how many of each kind, of the usual size, could still be done one after the other. */
 export type Left = Partial<Record<JobKind, number>>;
@@ -30,12 +30,12 @@ export function readLeft(v: unknown): Left | null {
   return Object.keys(l).length ? l : null;
 }
 
-const CALLED: Record<Exclude<JobKind, "other">, [one: string, more: string]> = {
+const CALLED: Record<Exclude<JobKind, "other" | "fill">, [one: string, more: string]> = {
   homework: ["homework set", "homework sets"], paper: ["paper", "papers"], long_paper: ["long paper", "long papers"], study_set: ["study set", "study sets"],
   practice_exam: ["practice test", "practice tests"], study_guide: ["study guide", "study guides"], reading: ["long reading", "long readings"], book: ["whole book", "whole books"],
   deck: ["slide deck", "slide decks"], research: ["research report", "research reports"], mac_job: ["job on your Mac", "jobs on your Mac"],
 };
-const some = (l: Left, k: Exclude<JobKind, "other">) => (l[k] ? `${l[k]} ${CALLED[k][l[k] === 1 ? 0 : 1]}` : "");
+const some = (l: Left, k: Exclude<JobKind, "other" | "fill">) => (l[k] ? `${l[k]} ${CALLED[k][l[k] === 1 ? 0 : 1]}` : "");
 /** What is left, in work: "about 12 homework sets or 3 papers". ("or": each count is all of the room.) "" when it isn't known, or nothing big fits. */
 export function leftWords(l: Left | undefined): string {
   const w = l ? [some(l, "homework"), some(l, "paper")].filter(Boolean) : [];
@@ -60,12 +60,12 @@ export function monthLine(m: Month): string {
 /** The usual size of each kind, as the server counts it when nobody says one (docs/jobs-and-budgets.md). */
 const USUAL: Partial<Record<JobKind, number>> = { homework: 15, paper: 5, long_paper: 20, study_set: 12, practice_exam: 20, reading: 40, book: 300, deck: 10 };
 /** How many times the usual one the server keeps free for the last of each kind (its `room` by its `usual`; tests/monthWords.test.ts holds them together). */
-export const LAST: Partial<Record<JobKind, number>> = { homework: 5.2, paper: 2, long_paper: 1.4, study_set: 2.9, practice_exam: 2.7, study_guide: 3.1, reading: 2.4, book: 2.1, deck: 3.9, research: 1.9, mac_job: 3.3 };
+export const LAST: Partial<Record<JobKind, number>> = { homework: 3.1, paper: 2, long_paper: 1.4, study_set: 2.9, practice_exam: 2.7, study_guide: 3.1, reading: 2.4, book: 2.1, deck: 3.9, research: 1.9, mac_job: 3.3 };
 /** What a big job of the usual size takes, said before it starts. The server tells how many still fit, never what one costs, so this is
  *  worked out: what is left, shared by how many fit, with what is kept free for the last one (LAST). With few left that is a rough
  *  guess: then how many there is room for is said instead. "" when nothing honest can be
  *  said: an older server, nothing fits, or this one is much smaller or bigger than usual (`size`, in the kind's own unit). */
-export function sizeLine(m: Month | null | undefined, kind: Exclude<JobKind, "other">, size = 0): string {
+export function sizeLine(m: Month | null | undefined, kind: Exclude<JobKind, "other" | "fill">, size = 0): string {
   const n = m?.left?.[kind] ?? 0, usual = USUAL[kind];
   if (!m || m.level === "paused" || !n || (size && usual && (size < usual * 0.4 || size > usual * 1.6))) return "";
   if (n < 5) return `Room for about ${n} more this month.`;
@@ -100,7 +100,7 @@ export const andSay = (a: string, b: string): string => (!b || a.includes(b) ? a
 /** What would fit right now, as he offers it. "" for what can't be made smaller by asking (a study guide, a job on the Mac). */
 export function fitWords(kind: JobKind, n: number | undefined, called = "questions"): string {
   if (!n || n < 1) return "";
-  if (kind === "homework") return n === 1 ? "the first problem" : `the first ${n} problems`;
+  if (kind === "homework" || kind === "fill") return n === 1 ? "the first problem" : `the first ${n} problems`;
   if (kind === "paper" || kind === "long_paper") return `a ${n} page paper`;
   if (kind === "deck") return n < 3 ? "" : `${n} slides`;
   if (kind === "study_set" || kind === "practice_exam") return n === 1 ? "" : `${n} ${kind === "study_set" ? called : "questions"}`;
