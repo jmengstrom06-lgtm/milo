@@ -8,7 +8,7 @@ import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { classMemo, contextPrompt } from "./studentContext";
 import { ASK_STRONG, routed } from "./chatRoute";
-import { appNotes, chatMessages, marked, NOTES_RULE, talkInSteps } from "./chatTurns";
+import { appNotes, chatMessages, marked, NOTES_RULE, oneLine, talkInSteps } from "./chatTurns";
 import { saves } from "./costPlan";
 import { FROM_ELSEWHERE, outOfAI, talkThatFits } from "./limitWords";
 import { guard } from "./usage";
@@ -70,7 +70,7 @@ This reply is talk only: nothing you say here opens, closes, sends or clicks any
 `;
 const rightNow = () => `Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.`;
 const SHORT = "Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.";
-const inPlay = (history: ChatMessage[]) => `${convoPrompt(convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
+const inPlay = (history: ChatMessage[], flat = false) => `${convoPrompt(flat ? oneLine(convo.snapshot()) : convo.snapshot())}${classMemo([...history].reverse().find((m) => m.role === "user")?.content ?? "")}`;
 export const chatPrompt = (history: ChatMessage[]) => `${persona()}
 ${ON_MAC()}${CACHE_BREAK}${rightNow()}
 ${SHORT}${inPlay(history)}`;
@@ -395,7 +395,7 @@ function chatParts(all: ChatMessage[], own: ChatMessage[], others: string, page:
   const me = personaParts(), talk = talkInSteps(own);
   return {
     system: `${me.fixed}\n${ON_MAC()}${SHORT}${page ? ON_PAGE : ""}\n\n${NOTES_RULE}\n${CACHE_BREAK}${me.student}`,
-    messages: marked(chatMessages({ talk, notes: appNotes({ facts: `${rightNow()}${inPlay(own)}`, others }) }), talk.length - 1),
+    messages: marked(chatMessages({ talk, notes: appNotes({ facts: `${rightNow()}${inPlay(own, true)}`, others }) }), talk.length - 1),
   };
 }
 
@@ -415,21 +415,24 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
 export const ON_PAGE = `\n\nThis one was TYPED in Aevos and is read on a page, not spoken. So the 1 or 2 sentence rule is off: a small question still gets a short answer, but when they ask for something written, explained, compared, listed or worked out, give all of it, finished. Use headings, bullets, **bold** and tables where they make it easier to read. Math in $...$. If they want a file (a paper, slides, a spreadsheet, a Word file, a PDF), you can make it right here in this chat: tell them to say "make me" and what it is about.`;
 /** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
  *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
- *  noted until the app uses it (noteChat). Passed on to the stronger model, nothing of the first try was shown. */
-export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string }> {
+ *  noted until the app uses it (noteChat). Passed on to the stronger model, nothing of the first try was shown, as a rule. `anew`: it
+ *  was passed on after words had gone out. The text is the stronger one's alone, and takes the place of what was shown. */
+export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText, page = false): Promise<{ ok: boolean; text: string; anew?: true }> {
   const a = chatAsk(history, page);
-  let shown = false;
+  let shown = false, answers = 1;
   let r = await stream(a.body, a.out ? (t) => ((shown = true), onText(t)) : onText, signal, a.out ? ASK_STRONG.name : undefined);
-  if (a.out && !shown && (r.ok ? !r.text.trim() : !outOfAI(r.text))) {
+  if (a.out && (r.ok ? !r.text.trim() : !shown && !outOfAI(r.text))) {
     if (signal?.aborted) return { ok: false, text: "stopped" };
-    bb("brain", "chat_passed_on", { asked: r.ok });
-    r = await stream(chatAsk(history, page, true).body, onText, signal);
+    bb("brain", "chat_passed_on", { asked: r.ok, late: shown });
+    answers++;
+    // (after words went out its pieces are held: they would run on from those)
+    r = await stream(chatAsk(history, page, true).body, shown ? () => {} : onText, signal);
   }
   // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
   if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();
   if (text && remember) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
-  return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
+  return { ok: true, text: text || "Hmm, I blanked on that one. Try again?", ...(shown && a.out && answers > 1 ? { anew: true as const } : {}) };
 }
 /** A reply that was started early was used after all: note it like any other. */
 export function noteChat(history: ChatMessage[], text: string) {

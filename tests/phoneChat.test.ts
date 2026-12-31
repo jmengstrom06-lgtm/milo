@@ -70,29 +70,55 @@ it("he passes it on before a word: nothing of it is shown, no step, and the big 
   expect(S.bodies[1].messages).toEqual(S.bodies[0].messages);
 });
 
-it("another tool of his is a normal turn; after it, without a word yet, he may still pass it on, and what the tool said goes along", async () => {
-  const p = await maya();
-  let n = 0;
-  S.ai = (b: any) => (/sonnet/.test(b.model) ? [say("You talked about it once.")] : ++n === 1 ? [use("search_their_things", { words: "federalism" }), use(TOOL)] : [use(TOOL)]);
-  const r = p.core.chats.send({ text: "what is federalism" });
-  expect(await r.done).toEqual({ ok: true });
-  expect(who()).toEqual(["small", "small", "big"]);
-  const l = S.bodies[2].messages;
-  expect(l.at(-2).content.map((x: any) => x.name)).toEqual(["search_their_things"]); // (a call nobody answers would be refused)
-  expect(l.at(-1).content).toMatchObject([{ type: "tool_result", tool_use_id: "t_search_their_things" }]);
-  expect(texts(p, r.chatId).at(-1)).toBe("You talked about it once.");
+it("another tool of his is a normal turn; next to it, or in the turn after, the question goes on with what that tool said, on the same list of tools", async () => {
+  for (const both of [true, false]) {
+    const p = await maya();
+    S.bodies.length = 0;
+    let n = 0;
+    S.ai = (b: any) => (/sonnet/.test(b.model) ? [say("You talked about it once.")] : ++n === 1 ? [say("Let me look."), use("search_their_things", { words: "federalism" }), ...(both ? [use(TOOL)] : [])] : [use(TOOL)]);
+    const r = p.core.chats.send({ text: "what is federalism" });
+    expect(await r.done).toEqual({ ok: true });
+    expect(who()).toEqual(both ? ["small", "big"] : ["small", "small", "big"]);
+    if (!both) expect(JSON.stringify(S.bodies[1].tools)).toBe(JSON.stringify(S.bodies[0].tools)); // (his thinking goes back with it: the list may not change)
+    const l = S.bodies.at(-1).messages, asked = l.at(-2).content.filter((x: any) => x.type === "tool_use").map((x: any) => x.id);
+    expect(l.at(-1).content.map((x: any) => x.tool_use_id)).toEqual(asked); // (every call has its answer, or the service refuses it all)
+    expect(asked).toHaveLength(both ? 2 : 1);
+    expect(texts(p, r.chatId).at(-1)).toMatch(/You talked about it once\.$/);
+  }
 });
 
-it("after real words he stays, and the call is left out; a failure before a word goes to the big one", async () => {
-  const p = await maya(), long = "Federalism splits power between a national government and the states, each with its own.";
-  S.ai = () => [say(long), use(TOOL)];
-  const r = p.core.chats.send({ text: "what is federalism" });
+it("he passes it on after words were shown: the big one's answer takes their place, also in the chat", async () => {
+  const p = await maya(), seenLive: string[] = [], long = "Good question, and a fair one to ask here. Let me hand this one to a stronger model, because it has a few parts that I want to be sure are right before you use them for anything at all.";
+  S.ai = async (b: any) => (/haiku/.test(b.model) ? [say(long), use(TOOL)] : (await new Promise((r) => setTimeout(r, 60)), [say("Shared power.")]));
+  const r = p.core.chats.send({ text: "what is federalism" }), t = setInterval(() => seenLive.push(p.core.chats.useLive(r.chatId)?.words ?? ""), 2);
   expect(await r.done).toEqual({ ok: true });
-  expect([who(), texts(p, r.chatId).at(-1)]).toEqual([["small"], long]);
+  clearInterval(t);
+  expect([who(), texts(p, r.chatId)]).toEqual([["small", "big"], ["what is federalism", "Shared power."]]);
+  expect(seenLive.filter((w) => /stronger model/.test(w) && /Shared/.test(w))).toEqual([]);
+  // the big one fails as well: his first words are not kept as if they were an answer
+  S.ai = (b: any) => (/haiku/.test(b.model) ? [say(long), use(TOOL)] : 529);
+  const q = p.core.chats.send({ text: "what is federalism" });
+  expect((await q.done).ok).toBe(false);
+  expect(texts(p, q.chatId)).toEqual(["what is federalism"]);
+});
+
+it("a failure before a word goes to the big one", async () => {
+  const p = await maya();
   S.ai = (b: any) => (/haiku/.test(b.model) ? 529 : [say("Yes.")]);
   const q = p.core.chats.send({ text: "what is federalism" });
   expect(await q.done).toEqual({ ok: true });
   expect(texts(p, q.chatId)).toEqual(["what is federalism", "Yes."]);
+});
+
+it("the label says what it is: the server never lets the small model do a job of these", async () => {
+  const p = await maya(), file = [{ uri: "data:text/plain,Quiz%203", name: "a.txt" }];
+  S.ai = () => [say("Okay.")];
+  await p.core.chats.send({ text: "thanks" }).done;
+  await p.core.chats.send({ text: "2 + 2", how: "teach" }).done;
+  await p.core.chats.send({ text: "", how: "do", files: file }).done;
+  await p.core.chats.send({ text: "what is this", files: file }).done;
+  await p.core.chats.send({ text: "write my reflection on sleep" }).done;
+  expect(S.bodies.filter((b: any) => b.stream).map((b: any) => b.what)).toEqual(["chat", "homework", "homework", "files", "paper"]);
 });
 
 it("Stop in either half: nothing more is asked", async () => {

@@ -124,7 +124,7 @@ export function elsewhere(chats: PastChat[], here: string | null, asked: string,
     // the lines about the same thing, else the last ones
     const near = hits ? said.map((m, i) => ({ i, n: words.filter((w) => plain(m.text).includes(` ${w} `)).length })).sort((a, b) => b.n - a.n || b.i - a.i)[0].i : said.length - 1;
     const from = said[near].role === "user" ? near : Math.max(0, near - 1), part = said.slice(from, from + (hits ? 4 : 2));
-    const cls = nameOf(c.classId);
+    const cls = short(nameOf(c.classId), 80);
     const title = c.messages[0] && placeOf(c.messages[0]) > since ? `"${short(c.title, 80)}"` : "a chat"; // (a chat is named by its first words: forgotten ones aren't told again)
     const block = `\n- ${title}${cls ? ` (${cls})` : ""}: ${part.map((m) => `${m.role === "user" ? "student" : "you"}: ${short(m.text, hits ? 400 : 200)}`).join(" | ")}`;
     if (out.length + block.length > most) break;

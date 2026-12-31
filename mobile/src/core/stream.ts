@@ -8,8 +8,8 @@ export type Source = { url: string; title: string };
 export type Turn = { ok: true; blocks: Block[]; stop: string } | { ok: false; text: string; stopped?: true };
 type On = { words: (t: string) => void; search?: (q: string) => void; tool?: (name: string) => void };
 
-/** Where he stopped when he passed the question on (`out`: the name of that tool) before any word or other tool of his: nothing of it
- *  is shown or told. Later on, that call is left out as if it wasn't there. */
+/** Where he stopped when he passed the question on (`out`: the name of that tool): what he said in this turn isn't the answer. Next to
+ *  another tool of his that call comes back with the rest, and is answered like it. */
 export const PASSED_ON = "passed_on";
 export async function streamTurn(body: Record<string, unknown>, on: On, signal: AbortSignal, out?: string): Promise<Turn> {
   const cut = (e: unknown): Turn => (signal.aborted ? { ok: false, text: "Stopped.", stopped: true } : { ok: false, text: (e as Error)?.name === "NoBrainError" || /too long|internet|sign in|hiccup/i.test(String((e as Error)?.message)) ? (e as Error).message : "I got cut off. Check your connection and try again." });
@@ -31,7 +31,8 @@ export async function streamTurn(body: Record<string, unknown>, on: On, signal: 
     if (e.type === "content_block_start" && e.content_block) {
       blocks[i] = { ...e.content_block };
       if (/tool_use$/.test(e.content_block.type)) json.set(i, "");
-      if (e.content_block.type === "tool_use" && !(out && e.content_block.name === out && (passed = !words.shown() && !began, true))) (began = true), words.let_go(), on.tool?.(String(e.content_block.name));
+      if (e.content_block.type === "tool_use" && out && e.content_block.name === out) passed = !began;
+      else if (e.content_block.type === "tool_use") (began = true), words.let_go(), on.tool?.(String(e.content_block.name));
     } else if (e.type === "content_block_delta" && b) {
       const d = e.delta;
       if (d.type === "text_delta") (b.text = (b.text ?? "") + d.text), words.put(d.text);
@@ -68,7 +69,7 @@ export async function streamTurn(body: Record<string, unknown>, on: On, signal: 
   if (bad) return { ok: false, text: brainTrouble(529, bad) };
   if (!ended) return cut(null);
   words.let_go();
-  return { ok: true, blocks: blocks.filter((b) => b && !(out && b.type === "tool_use" && b.name === out)).map(({ broken: _b, ...b }) => b as Block), stop };
+  return { ok: true, blocks: blocks.filter(Boolean).map(({ broken: _b, ...b }) => b as Block), stop };
 }
 const link = (u: unknown): u is string => typeof u === "string" && /^https?:\/\/[^\s)]+$/.test(u) && u.length < 600;
 /** The pages he used, each once; none named, the first few he looked at. */

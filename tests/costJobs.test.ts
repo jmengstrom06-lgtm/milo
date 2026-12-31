@@ -46,7 +46,7 @@ describe("what every call is for", () => {
     "toolStream.ts": "passes on its caller's request", "gateway.ts": "the door itself", "stream.ts": "passes on its caller's request",
   };
   const PASSED: Record<string, string> = { // the request is made a few lines above, or by the caller; and the chat's own calls
-    "brain.ts callClaude": "caller's", "brain.ts callTool": "caller's", "brain.ts askMilo": "chat", "brain.ts askMiloStream": "chat", "milo.ts answer": "chat or files",
+    "brain.ts callClaude": "caller's", "brain.ts callTool": "caller's", "brain.ts askMilo": "chat", "brain.ts askMiloStream": "chat",
     "brain.ts classify": "body", "brain.ts webActions": "body", "docWork.ts docWork": "body", "maker.ts write": "caller's", "classSet.ts send": "studyPrompts.ts", "assignmentOpen.ts said": "caller's", "reading.ts notesFrom": "body",
   };
   const DOORS = /^(?:callClaude|callTool|anthropic|streamTool|streamText|streamTurn|stream)$/;

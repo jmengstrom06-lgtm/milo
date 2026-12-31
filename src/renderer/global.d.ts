@@ -321,7 +321,7 @@ declare global {
       /** The fast look's progress: captured, located (the box), each lesson line, restart, done. */
       onLookProgress: (fn: (ev: import("../main/lookFast").LookEvent | { kind: "captured"; early?: boolean }) => void) => () => void;
       /** A chat answer, streamed: onAskChunk gets its text as it arrives; resolves to the whole answer. */
-      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean, /** typed in Aevos: read on a page, so as long as it needs */ page?: boolean) => Promise<{ ok: boolean; text: string }>;
+      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean, /** typed in Aevos: read on a page, so as long as it needs */ page?: boolean) => Promise<{ ok: boolean; text: string; /** he had begun, and a stronger model answered instead: this takes the place of what was said */ anew?: true }>;
       /** An answer started early (remember=false) was used: let Milo note it like any other. */
       askUsed: (id: string) => void;
       /** Stop a streamed answer (and stop paying for it). */
