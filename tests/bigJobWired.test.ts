@@ -163,6 +163,15 @@ describe("a job on the Mac (jobs.ts)", () => {
     expect((await resumeJob(j.id, d))!.status).toBe("done");
     expect(told).toHaveLength(n);
   });
+  it("a new plan after three tries: two mails to two people both go out, though the page still says that one was sent", async () => {
+    const step = (who: string) => ({ do: `Send the email to ${who}`, done_when: `the mail to ${who} is sent`, proof: { kind: "page_has", value: "Message sent" } });
+    let plans = 0, page = "";
+    const sent: string[] = [];
+    h.answer = (b) => (b.tools[0].name === "job_plan" ? { steps: ++plans === 1 ? [{ do: "Find the addresses", done_when: "they are there" }] : [step("Prof. Lee"), step("Prof. Kim")] } : b.tools[0].name === "step_check" ? { done: false, evidence: "not there", fix: "" } : plan(b));
+    const d = deps({ look: async () => ({ pageText: page, url: "https://x" }), doTask: async (t: string) => { const who = /Send the email to (Prof\. \w+)/.exec(t)?.[1]; if (who) (sent.push(who), (page = "Message sent")); return { ok: true, status: "done", text: "x" }; } });
+    const j = await startJob("write to both of them and then send the emails", d, { approved: true });
+    expect([j.status, sent]).toEqual(["done", ["Prof. Lee", "Prof. Kim"]]);
+  });
   it("no room: said on the card, nothing done; one that was stopped keeps its button", async () => {
     h.answer = plan;
     h.refuse = NO(7, "actions");

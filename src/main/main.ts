@@ -2144,7 +2144,9 @@ async function writeOpened(o: Opened, studentName: string | undefined, answers: 
       // it ended before one new part was written: what was half written is still the best there is, and goes back
       if (has && !resume && !r.ok && !r.useful && !pendingOf(loadPaper())?.done) {
         savePaper({ ...before!, answers: mine ? answers : before!.answers });
-        return other && r.stopped ? HALTED : r;
+        if (!other) return r;
+        // ("finish my paper" would now finish the other one: never offered for this)
+        return r.stopped ? HALTED : r.connect ? { ok: false, connect: true, text: "Google needs you to sign in again before I can write this one. Connect Google, then ask me again." } : { ok: false, text: r.text };
       }
       return r;
     }

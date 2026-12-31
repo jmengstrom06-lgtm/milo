@@ -441,7 +441,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           // stopped mid-step: if it actually happened, don't do it twice (that skipped a survey page)
           step.interrupted = false;
           let v0: Look = await deps.look({ shot: false }).catch(() => ({}));
-          let done0 = cheapCheck(step.proof, v0) === true;
+          let done0 = !step.again && cheapCheck(step.proof, v0) === true; // ("Message sent" on the page can be from something else)
           if (!done0) {
             if (!v0.pageText) v0 = await deps.look({ shot: true }).catch(() => ({}));
             const c0 = await check(step, v0, "(I was stopped partway through this step.)");
@@ -599,9 +599,11 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           const done = j.steps.filter((s) => s.status === "done");
           const p = await plan(j.goal, done, `"${step.do}" didn't work after 3 tries: ${step.note ?? ""}`);
           if (p.ok && p.steps.length) {
-            // (the step that didn't work may have happened unseen, and the new plan often has it again in other words: each new step is told to
-            // look first, and one that sends, buys or adds is checked before it is done at all)
-            j.steps = [...j.steps.slice(0, i + 1), ...p.steps.map((s) => ({ ...s, again: true as const, ...(RISKY.test(s.do) || /\badd\b/i.test(s.do) ? { interrupted: true } : {}) }))];
+            // (the step that didn't work may have happened unseen, and the new plan often has it again in other words. Only one step failed, so
+            // only one can be a repeat: up to the first that sends, buys or adds, he looks first, and that one is checked before it is done at all.
+            // Never the ones after it: a second mail, to someone else, is a new one)
+            const acts = p.steps.findIndex((s) => RISKY.test(s.do) || /\badd\b/i.test(s.do));
+            j.steps = [...j.steps.slice(0, i + 1), ...p.steps.map((s, n) => (acts < 0 || n > acts ? s : { ...s, again: true as const, ...(n === acts ? { interrupted: true } : {}) }))];
             bb("job", "replanned", { after: i + 1, steps: p.steps.map((s) => s.do.slice(0, 80)) });
             save(j, deps);
             continue;
