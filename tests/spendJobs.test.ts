@@ -372,21 +372,22 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
   }, 60_000);
   it("a changed app that calls every good job failed: never more than plan + everyday + $0.50 + $2", async () => {
     for (const p of ["go", "pro", "max"] as const) {
+      const part = PLAN[p][0] / 10; // (ten calls make a month: three times as many are tried)
       await pg.clear();
       await plan("a", p);
       const [month, every] = PLAN[p];
       await pg.sql(`update public.spend_limits set every_day_micros = every_micros`);
       for (let i = 0, stuck = 0; stuck < 3; i++) {
         await pg.sql("update public.spend_jobs set ended_at = ended_at - interval '1 day'; update public.usage set amount = 0; update public.spend_calls set at = at - interval '2 minutes'"); // (a new day each time)
-        const j = await open("a", 350_000, { kind: `kind ${i}` }), hs = await Promise.all([hold("a", 300_000, j.job), hold("a", 300_000, j.job), small("a", 6000), small("a", 6000), small("a", 6000)]);
-        await Promise.all([...hs.filter((h) => h.id).map((h) => settle(h.id, Number(h.bucket === "every" ? 6000 : h.model === "haiku" ? 1000 : 300_000))), end("a", j.job), end("a", j.job)]);
+        const j = await open("a", 2 * part, { kind: `kind ${i}` }), hs = await Promise.all([hold("a", part, j.job), hold("a", part, j.job), small("a", 6000), small("a", 6000), small("a", 6000)]);
+        await Promise.all([...hs.filter((h) => h.id).map((h) => settle(h.id, Number(h.bucket === "every" ? 6000 : h.model === "haiku" ? 1000 : part))), end("a", j.job), end("a", j.job)]);
         stuck = hs.some((h) => h.id) ? 0 : stuck + 1;
-        if (i > 150) break;
+        if (i > 400) break;
       }
       const b = await now("a");
       expect(billed(b)).toBeLessThanOrEqual(month + every + COVER + FUND);
       expect(b.own + b.fund).toBe(COVER + FUND);
-      expect(b.spent).toBeGreaterThan(month - 300_000);
+      expect(b.spent).toBeGreaterThan(month - 2 * part);
       await balanced();
     }
     await pg.sql("update public.spend_limits set every_day_micros = every_micros / 5 where plan in ('go', 'pro', 'beta', 'max')");
@@ -458,7 +459,7 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
   // step they must say the same: the answer, both books of every month, and the fund.
   type C = { id: string; n: string; mon: number; at: number; held: number; run: number | null; cost: number; st: "held" | "expired" | "over"; every: boolean; job: string | null; own: number; fund: number };
   type J = { id: string; n: string; kind: string; ceiling: number; usual: number; at: number; last: number; st: string; cover: boolean; mon: number };
-  it.each([1, 2, 3, 4, 5, 6])("random days, seed %i: the database and a simple model never disagree, and billed stays under the promise", async (seed) => {
+  it.each(process.env.SEEDS ? Array.from({ length: Number(process.env.SEEDS) }, (_, i) => i + 100) : [1, 2, 3, 4, 5, 6])("random days, seed %i: the database and a simple model never disagree, and billed stays under the promise", async (seed) => {
     let r = seed * 7919;
     const rnd = () => ((r = (r * 48_271) % 2_147_483_647) / 2_147_483_647), pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)], upto = (n: number) => Math.floor(rnd() * n);
     const FLOOR = 1_200_000, calls: C[] = [], jobs: J[] = [], plans: Record<string, keyof typeof PLAN> = { a: "go", b: "pro" }, top: Record<string, [number, number]> = {}, over: Record<string, number> = {};
@@ -484,14 +485,14 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     const sweep = (n: string) => {
       const old = calls.filter((c) => c.n === n && c.st === "held" && clock - c.at > 15);
       for (const c of old) (c.st = "expired"), (c.cost = Math.min(c.held, c.run ?? c.held));
-      for (const x of new Set(old.map((c) => c.job))) for (const j of jobs) if (j.id === x) give(j);
+      for (const x of [...new Set(old.map((c) => c.job))].sort()) for (const j of jobs) if (j.id === x) give(j);
     };
     const cost = (j: J) => sum(calls.filter((c) => c.job === j.id), (c) => (c.st === "held" ? c.held : c.cost));
     const keeps = (j: J) => (j.st === "open" && clock - j.last < 20 ? Math.max(0, j.ceiling - cost(j)) : 0);
     const kept = (n: string) => sum(jobs.filter((j) => j.n === n), keeps);
     const gives = (n: string) => jobs.filter((j) => j.n === n && j.st === "failed" && j.cover && j.mon === mon && calls.some((c) => c.job === j.id && (c.st === "held" || c.own + c.fund > 0))).length;
     const same = async (what: string) => {
-      const got = JSON.parse(await pg.sql(`select json_build_object('m', (select json_agg(json_build_array(right(user_id::text, 2), month - ${MON}, spent_micros, held_micros, every_spent, every_held, back_own, back_fund) order by user_id, month) from public.spend_months), 'f', (select json_agg(spent_micros order by month) from public.spend_fund))`)) as { m: number[][]; f: number[] };
+      const got = JSON.parse(await pg.sql(`select json_build_object('m', (select coalesce(json_agg(json_build_array(right(user_id::text, 2), month - ${MON}, spent_micros, held_micros, every_spent, every_held, back_own, back_fund) order by user_id, month), '[]') from public.spend_months), 'f', (select coalesce(json_agg(spent_micros order by month), '[]') from public.spend_fund))`)) as { m: number[][]; f: number[] };
       const all = ["a", "b"].flatMap((n) => Array.from({ length: mon + 1 }, (_, i) => ({ n, i })));
       // (a month with nothing in it may have no row)
       const mine = all.map(({ n, i }) => Object.values(m(n, i))).filter((x) => x.some(Boolean)), theirs = got.m.map((x) => x.slice(2)).filter((x) => x.some(Boolean));

@@ -60,3 +60,25 @@ holds all the same. Small things need no job.
 ## `POST usage`
 As before, and `left: { homework: 12, paper: 3, ... }`: about how many of each kind, of the usual size, could still be done one after the other. Never dollars.
 An older server has no `left`: show the percent only.
+
+## The rules behind it, and why
+- **Two books.** Used is what the student's percent shows, and goes down when a failed job is given back. Billed never does. The most one student can
+  cost in a month is the plan + its everyday lane + $0.50 + $2: Go $6.25, Pro $12.50, Max $21.00, above the largest plan they had that month when they
+  changed it. Two ways over that were there before: a call that costs more than the most we thought it could, and one that ends more than 15
+  minutes after it began (the server's functions live 7). Listening to him talk isn't in it (`docs/cost-plan.md`).
+- **Cover.** Each student's own $0.50 first, then the company fund: $2 a student, and all together $25 a month or $0.25 for each one who pays. With
+  only a part left, that part is given back: better for the student than nothing, and inside the caps. After a failure of a kind,
+  that kind starts again only while the cover still has a usual one's cost in it; else it pauses until the 1st. Only for that student.
+- **The server can't know if a job really failed.** So the word only opens the cover, never more, and only for a job of this student's own that it saw
+  opened, within 24 hours, once, 5 a day (then that kind waits until tomorrow). Guests get none.
+- **What a job keeps.** Its ceiling, less what it cost so far. What a call *holds* is the most it could ever cost, several times what it does, so a job
+  may hold more than it keeps when nobody else needs that room, twice its ceiling at most. It ends once its calls have cost the ceiling.
+  So a runaway job costs its ceiling and the calls that ran at that moment, never more than twice the ceiling.
+- **The everyday lane is never used by a job.** So a failed one is given back whole, and its small calls don't take the student's questions. Beside a job
+  that keeps the last room, a chat goes to the everyday lane at once instead of waiting.
+- **Over midnight on the 1st** each call stays in its own month's books, and is given back from that month's cover.
+- **Deleted and made again** with the same email: used, everyday and cover go on where they were. Jobs that were open are gone.
+- **Calls a day** outside the everyday lane: Go 800, Pro 1,500, Max 2,500. A project day of $1.50 is 300 to 1,500 calls. Calls in a job are
+  counted, never stopped by it. A loop outside a job is stopped by this, or by the month.
+- **For Jake,** in the Table Editor: `spend_by_student` (billed, used, given back), `spend_by_job` (what we thought a job costs, and what it did),
+  `spend_by_fund`, `spend_by_month`.
