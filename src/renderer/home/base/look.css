@@ -97,6 +97,11 @@
 .hb--base .bx-tools .all { color: #bfb5d0; }
 .hb--base .bx-room button { background: var(--panel); box-shadow: 0 0 0 1px #30264a, var(--edge); }
 .hb--base .bx-room .main { background: #2a1c57; box-shadow: 0 0 0 1px var(--hot), inset 0 1px 0 rgba(255, 255, 255, 0.22); }
+/* this month's AI, from 75% on */
+.bx-month { position: relative; z-index: 1; display: grid; gap: 7px; width: 100%; max-width: 776px; margin-top: 12px; padding: 0 2px; font-size: 14px; line-height: 1.45; color: #c5bbd6; }
+.bx-month i { display: block; height: 3px; background: #251c3a; }
+.bx-month b { display: block; height: 100%; background: var(--hot); }
+.bx-month[data-level="small"] b, .bx-month[data-level="paused"] b { background: #ffcf9e; }
 .bx-nextdue { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 776px; margin-top: 12px; }
 .hb--base .bx-nextdue button { display: grid; gap: 1px; min-width: 0; padding: 12px 14px 10px; border-radius: 7px; background: var(--panel); box-shadow: 0 0 0 1px #30264a, var(--edge); text-align: left; color: var(--text); }
 .hb--base .bx-nextdue button:first-child { background: #2a1c57; box-shadow: 0 0 0 1px var(--hot), inset 0 1px 0 rgba(255, 255, 255, 0.22); }

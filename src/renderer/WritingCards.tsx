@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { paperJobOf, sizeLine } from "../main/monthWords";
 import { ON_SCREEN } from "./onScreen";
+import { useMonth } from "./useMonth";
 
 // What Milo shows after working on the student's real writing: every edit (with undo), the sources he added,
 // and a discussion post they can edit before anything is posted. Same look as the chat panel.
@@ -280,6 +282,7 @@ export function QuestionsCard({
       const next = cur.includes(opt) ? cur.filter((o) => o !== opt) : cur.length < max ? [...cur, opt] : cur;
       return { ...x, [id]: next };
     });
+  const big = paperJobOf(spec.totalWords), size = sizeLine(useMonth(), big.kind, big.pages);
   const answered = spec.questions.filter((q) => String(a[q.id] ?? "").trim()).length;
   return (
     <div className={`${ON_SCREEN.writing} wc--tall`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Before I write ${name}`}>
@@ -326,7 +329,7 @@ export function QuestionsCard({
         ))}
       </div>
       <div className="wc__foot">
-        <small className="wc__fine">{spec.questions.length ? (answered < spec.questions.length ? "Blank ones become marked spots for you. I never make up your experiences." : "All set.") : ""}</small>
+        <small className="wc__fine">{spec.questions.length ? (answered < spec.questions.length ? "Blank ones become marked spots for you. I never make up your experiences." : "All set.") : ""}{size && <span>{size}</span>}</small>
         <button className="wc__go" onClick={() => onWrite(a)}>
           Write it
         </button>

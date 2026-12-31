@@ -6,9 +6,11 @@
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { bigJob, refusedText, type How } from "./bigJob";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
+import { andSay } from "./monthWords";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
 import { asksToTake, THEIR_TEST } from "./theirTest";
@@ -261,7 +263,7 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     approved: !!opts.approved,
     actions: 0,
   };
-  if (budget() === "hard") {
+  if (budget() === "hard") { // (only with an older server, which doesn't count the month: usage.ts)
     j.status = "failed";
     j.question = "I've done a ton of heavy lifting today, so big jobs are paused until tomorrow.";
     save(j, deps);
@@ -280,7 +282,23 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
   save(j, deps);
   bb("job", "start", { goal: j.goal.slice(0, 200), approved: j.approved });
   startMeter(j.id);
-  return planJob(j, deps);
+  return asBig(j, deps, "failed", () => planJob(j, deps));
+}
+/** One big job for the server (bigJob.ts): the plan, every step his hands do and every check. It waits for the student's yes: that part is
+ *  done, and what comes after it is a job of its own. `none`: how it stands when there is no room for it this month. */
+async function asBig(j: Job, deps: JobDeps, none: JobStatus, run: () => Promise<Job>): Promise<Job> {
+  const how = (x: Job): How => (x.status === "stopped" ? "stopped" : x.status === "failed" || x.status === "stuck" ? "failed" : "done");
+  const r = await bigJob("mac_job", undefined, run, how);
+  if (!r.ok) {
+    j.status = none;
+    j.question = refusedText("mac_job", r.refused);
+    save(j, deps);
+    bb("job", "no_room", { why: r.refused.why });
+  } else if (r.note) {
+    j.question = andSay(j.question ?? "", r.note);
+    save(j, deps);
+  }
+  return j;
 }
 /** The plan, then the work. Stopped while he plans: nothing is done, and "keep going" starts from here. */
 async function planJob(j: Job, deps: JobDeps): Promise<Job> {
@@ -312,14 +330,15 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
   if (opts.approve) j.approved = true;
   j.question = undefined;
   await clearStop(deps);
+  if (running && running !== j.id) return runJob(j, deps); // (he is busy: it stays paused)
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   if (!j.steps.length) {
     j.status = "planning"; // (stopped before there was a plan)
     save(j, deps);
     startMeter(j.id);
-    return planJob(j, deps);
+    return asBig(j, deps, "stuck", () => planJob(j, deps));
   }
-  return runJob(j, deps);
+  return asBig(j, deps, "stuck", () => runJob(j, deps)); // (no room: "stuck" keeps the button that goes on)
 }
 
 async function runJob(j: Job, deps: JobDeps): Promise<Job> {

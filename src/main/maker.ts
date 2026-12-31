@@ -2,11 +2,14 @@
 // What comes out is plain data (docShape.ts, sheetMath.ts), checked before anyone sees it. The files are built from it on this
 // Mac. Nothing here saves, sends or turns anything in. (tests/maker.test.ts)
 import { callTool } from "./brain";
+import { asJob } from "./bigJob";
 import { log as bb } from "./blackbox";
 import { partsFor, type KeptFile } from "./chatFiles";
 import { changeDeck, changeDoc, docCount, docFromWords, noDash, readDeck, readDoc, spotsIn, THEMES, tidy, type Block, type Deck, type DeckOp, type Doc, type DocOp, type Slide } from "./docShape";
 import { cutSlides } from "./deckLayout";
 import { models } from "./gateway";
+import { outOfAI } from "./limitWords";
+import { paperJobOf, type JobKind } from "./monthWords";
 import { ownVoice } from "./ownVoice";
 import { findSources, writePaper, type PaperProgress, type Source } from "./paper";
 import { citeList, mlaDate, parsePaperAsk, styleFrom, wordsFrom, type PaperAsk } from "./paperFormat";
@@ -243,7 +246,7 @@ async function makeDeck(a: MakeAsk, c: MakeCtx): Promise<Out> {
   return { ok: true, made: { app: "slides", data: { ...d, say } }, title: d.title, say };
 }
 const byLine = (c: MakeCtx) => [c.name || "[YOUR NAME]", c.course, dateLine("", c.now)].filter(Boolean).join("  ·  ");
-const sorry = (t: string, change = false) => (t === TOO_LONG ? (change ? "That's too much to change in one go. Ask for one part at a time, like “fix the grammar in the first three paragraphs”." : "That came out too long to finish. Ask for a shorter one, or one part at a time.") : /limit|credits|overloaded|moment|paused|key/i.test(t) && t.length < 200 ? t : "I couldn't finish it. Try again in a moment.");
+const sorry = (t: string, change = false) => (t === TOO_LONG ? (change ? "That's too much to change in one go. Ask for one part at a time, like “fix the grammar in the first three paragraphs”." : "That came out too long to finish. Ask for a shorter one, or one part at a time.") : (/limit|credits|overloaded|moment|paused|key/i.test(t) && t.length < 200) || outOfAI(t) ? t : "I couldn't finish it. Try again in a moment.");
 
 async function makeDocument(a: MakeAsk, c: MakeCtx): Promise<Out> {
   const m = material(c, a.text), style = /\b(?:mla|apa|chicago|turabian)\b/i.test(a.text) ? styleFrom(a.text) : "", words = /\d\s*(?:-|\s)?(?:words?|pages?)|\b(?:one|two|three|four|five)[\s-]pages?/i.test(a.text) ? wordsFrom(a.text) : 0;
@@ -318,7 +321,18 @@ async function makeCode(a: MakeAsk, c: MakeCtx): Promise<Out> {
   const say = noDash(String(r.data.say ?? "").trim()) || "Here's the file. I haven't run it.";
   return { ok: true, made: { app: "doc", data: { ...d, say } }, title: `${d.title}.${d.ext}`, say };
 }
+/** Is this a big job, and how big? Slides, and a paper with real sources. A resume, a letter, a page of text, a spreadsheet and a code
+ *  file are one call each: small things. (pure) */
+export function bigMake(a: MakeAsk): { kind: JobKind; size?: number } | null {
+  if (a.what === "slides") return /poster|flyer|flier|brochure|infographic/i.test(a.kind) ? null : { kind: "deck", size: slideCount(a.text) };
+  const p = asPaper(a), words = p?.words ?? 0, big = p && paperJobOf(words);
+  return big ? { kind: big.kind, size: big.pages } : null;
+}
 export async function makeThing(a: MakeAsk, c: MakeCtx): Promise<Out> {
+  const big = bigMake(a);
+  return big ? asJob<Out>(big.kind, big.size, () => makeIt(a, c), () => c.signal.aborted) : makeIt(a, c);
+}
+async function makeIt(a: MakeAsk, c: MakeCtx): Promise<Out> {
   try {
     if (a.what === "slides") return await makeDeck(a, c);
     if (a.what === "sheet") return (await makeSheet(a, c)) as Out;

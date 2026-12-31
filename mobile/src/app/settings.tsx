@@ -5,6 +5,7 @@ import Constants from "expo-constants";
 import { router } from "expo-router";
 import { core } from "@/core";
 import { monthDay, resetsAt } from "../../../src/main/limitWords";
+import { leftLine } from "../../../src/main/monthWords";
 import { CONSENT } from "@/ui/act";
 import { CONTACT } from "@/ui/about";
 import { ask, askText, Bar, Btn, Card, Link, Page, Row, say, Section, Toggle, Txt } from "@/ui/kit";
@@ -39,9 +40,10 @@ export default function Settings() {
       </Section>
       <Section title="This month's AI" id="settings-month">
         {month && month1 ? (
-          <View accessible accessibilityLabel={`${month1.used}. ${month1.when}`} style={{ gap: 9, paddingVertical: 10 }}>
+          <View accessible accessibilityLabel={[`${month1.used}. ${month1.when}.`, leftLine(month)].filter(Boolean).join(" ")} style={{ gap: 9, paddingVertical: 10 }}>
             <View style={{ flexDirection: "row" }}><Txt s={16.5} w={5} style={{ flex: 1 }} c={month.level === "paused" ? C.warn : C.text}>{month1.used}</Txt><Txt s={14.5} c={C.text2}>{month1.when}</Txt></View>
             <View style={{ height: 4, backgroundColor: "#251c3a" }}><View style={{ height: 4, width: `${month.percent}%`, backgroundColor: month.level === "ok" ? "#a986ff" : C.warn }} /></View>
+            {!!leftLine(month) && <Txt s={14.5} c={C.text2}>{leftLine(month)}</Txt>}
             {month.level !== "ok" && <Txt s={14.5} c={C.text2}>{month.level === "paused" && month.everyday === "on" ? "Quick questions still work. Photos, look-ups and big jobs start again then." : month.level === "paused" && month.everyday === "day" ? `Today's quick questions are used up too. They start again at ${resetsAt()}.` : month.level === "paused" ? "Your chats, cards, notes and dates still work." : month.level === "small" ? "He answers with his quicker brain until then." : "You're close to the end of it."}</Txt>}
           </View>) : <Txt s={15} c={C.text2} style={{ paddingVertical: 8 }}>Shown after your first question this month.</Txt>}
       </Section>

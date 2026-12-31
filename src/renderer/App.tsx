@@ -52,7 +52,8 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
-import { answerList, walkPages, type Answer, type Listed } from "../main/homeworkRun";
+import { answerList, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
+import { andSay, FREE } from "../main/monthWords";
 import { followsUpDraft } from "../main/classResolve";
 import { onlyTeach, theirTest } from "./home/base/data";
 import { asksToTake, THEIR_TEST } from "../main/theirTest";
@@ -3125,7 +3126,7 @@ export default function App() {
       ],
     });
     readQuiz.current = quizQs.length ? { topic: r.title, questions: quizQs } : null;
-    await say(`Done. ${r.terms} key terms, ${r.cards} flashcards${r.alerts ? `, and ${r.alerts} things that look like test material` : ""}. Saved to your ${r.course || "General"} notes. Want a quick quiz?`);
+    await say(`Done. ${r.terms} key terms, ${r.cards} flashcards${r.alerts ? `, and ${r.alerts} things that look like test material` : ""}. Saved to your ${r.course || "General"} notes.${r.missed ? ` I couldn't read pages ${r.missed}, so nothing from them is in there.` : ""}${r.free ? ` I had read this one before. ${FREE}` : ""} Want a quick quiz?`);
     setBubble(null);
   };
   const readQuiz = useRef<{ topic: string; questions: QuizQ[] } | null>(null);
@@ -4433,11 +4434,14 @@ export default function App() {
     const mine = ++sweepRun.current;
     window.milo.sweepDrop(); // (nothing of a run before this one is sent any more)
     sweepLive.current = true;
-    const over = () => {
+    /** `how` it went, for the server (a run that failed is given back). Nothing said: it was stopped. */
+    const over = (how?: "done" | "failed") => {
       if (mine !== sweepRun.current) return;
       sweepLive.current = false;
-      window.milo.sweepDrop(); // (the run's window is forgotten with it)
+      window.milo.sweepDrop(undefined, how); // (the run's window is forgotten with it)
     };
+    let fits = 0; // not enough left this month for all of it: he offers this many
+    const roomIn = <R,>(r: R): R => ((fits = (r as { fits?: number } | null)?.fits ?? fits), r);
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
@@ -4504,7 +4508,7 @@ export default function App() {
       answerList(
         {
           // (main reads the same number as the group, once there is a list)
-          read: (group) => window.milo.sweepRead(group, ask, name) as unknown as Promise<{ ok: true; answers: Answer[] } | { ok: false; text: string }>,
+          read: (group) => window.milo.sweepRead(group, ask, name) as unknown as Promise<{ ok: true; answers: Answer[]; back?: string } | { ok: false; text: string }>,
           show: (lines, left) => {
             results.splice(0, results.length, ...lines);
             show({ status: "scanning", live: true, left, line: "Working out the answers" });
@@ -4518,7 +4522,7 @@ export default function App() {
     const fromFile = async (): Promise<SweepOutcome | null> => {
       if (areaOn.current) return null;
       show({ line: "Getting the homework" });
-      const r = await window.milo.sweepPlan([], ask, name, { run, show: true, whole: "file" }).catch(() => null);
+      const r = roomIn(await window.milo.sweepPlan([], ask, name, { run, show: true, whole: "file" }).catch(() => null));
       if (!stopped() && r && !r.ok && r.ask) return { results: [], missed: [], error: r.text };
       if (stopped() || !r?.ok || !r.whole) return stopped() ? { results, missed: [], stopped: true } : (show({ line: undefined }), null);
       const readOnly = sweepFill.current;
@@ -4537,7 +4541,7 @@ export default function App() {
     const out = file ?? await sweepCore<SweepItem>(
       {
         plan: async (skip) => {
-          const r = await window.milo.sweepPlan(skip, ask, name, { run, show: showing, ...(areaOn.current ? {} : { whole: true as const }) });
+          const r = roomIn(await window.milo.sweepPlan(skip, ask, name, { run, show: showing, ...(areaOn.current ? {} : { whole: true as const }) }));
           if (r.ok) state.window = r.window;
           return r;
         },
@@ -4556,7 +4560,7 @@ export default function App() {
             if (stopped()) return { results, missed: [], stopped: true };
             if (!way.ok) throw new Error(way.text);
             show({ line: "Listing every question" });
-            const r = await window.milo.sweepPlan([], ask, name, { run, show: true, whole: way.looks });
+            const r = roomIn(await window.milo.sweepPlan([], ask, name, { run, show: true, whole: way.looks }));
             if (stopped()) return { results, missed: [], stopped: true };
             if (!r.ok || !r.whole) return { results: [], missed: [], ...(r.ok || r.none ? { empty: true } : { error: r.text }) };
             return { ...(await answerAll(r.whole)), ...(way.cut || (first.read.more && !way.moved) ? { stuck: true } : {}) };
@@ -4625,14 +4629,20 @@ export default function App() {
     if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
     if (out.error === THEIR_TEST || out.error === IS_IT_REAL) return over(), setBox(null), setSweep(null), theirsAlone(out.error, () => void runSweep(fillOverride, fromTop, orElse));
     if (out.error) {
-      over();
+      over(results.some((r) => r.answer && r.answer !== WAITING) ? "done" : "failed");
       setMood("idle");
       setBox(null);
       show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
+      if (fits) {
+        // (pressed or said, it goes the way of anything they ask, with every check that has)
+        const less = fits === 1 ? "the first problem" : `the first ${fits} problems`, options = [{ label: `Do ${less}`, say: `do ${less}` }];
+        chipsRef.current = { seen: "What fits this month", options };
+        setOffer({ seen: "What fits this month", options });
+      }
       return void say(out.error).then(() => setBubble(null));
     }
     if (out.empty) {
-      over();
+      over("failed");
       setMood("idle");
       await say("I don't see any questions to answer on this page.");
       setBubble(null);
@@ -4649,7 +4659,7 @@ export default function App() {
     sweepDoneAt.current = Date.now();
     // (the card and what he says do not wait for his hops)
     const hops = state.live && onScreen.length ? showTags(onScreen, mine, (index) => show({ index })) : (moveTo(home(), "jump"), null);
-    if (!hops && state.live) window.milo.sweepDrop();
+    if (!hops && state.live) window.milo.sweepDrop(undefined, "done");
     if (!hops) setMood(out.missed.length ? "idle" : "celebrating");
     if (!out.missed.length) sfx.success();
     bb("sweep_done", { fill: sweepFill.current, n: out.results.length, missed: out.missed });
@@ -4659,10 +4669,10 @@ export default function App() {
       window.milo.convo.note({ type: "did", what: `Answered ${out.results.length} question${out.results.length === 1 ? "" : "s"} on the worksheet${sweepFill.current && !out.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${out.missed.length ? ` (missed ${out.missed.join(", ")})` : ""}` });
       window.milo.convo.note({ type: "doc", kind: "worksheet", title: "the worksheet on screen" });
     }
-    await say(sweepSummary(out, sweepFill.current && !out.readOnly, ask));
+    await say(andSay(sweepSummary(out, sweepFill.current && !out.readOnly, ask), out.back ?? ""));
     setBubble(null);
     await hops;
-    over();
+    over("done");
     if (mine === sweepRun.current) setMood("happy");
   };
   /** "Do problem 16", "do 16, only part b": when the homework is a file of the class, he works on that, with its data files,
@@ -4689,7 +4699,7 @@ export default function App() {
       if (live()) onto(i + 1);
     }
     if (!live()) return;
-    window.milo.sweepDrop(); // the run is over: no picture of the page is kept (what the tags follow is their own patch)
+    window.milo.sweepDrop(undefined, "done"); // the run is over: no picture of the page is kept (what the tags follow is their own patch)
     setBox(null);
     onto(items.length); // (and he goes to his corner: the effect below)
   };

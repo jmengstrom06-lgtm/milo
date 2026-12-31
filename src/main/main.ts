@@ -68,6 +68,8 @@ import { denyAll, followScreen, onlyMilo, reloadOnCrash } from "./windowCare";
 import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./jobs";
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
+import { asJob, bigJob, openJob, quitJobs, refusedText, sweep as endOldJobs, type BigJob, type How } from "./bigJob";
+import { andSay, FREE, paperJobOf } from "./monthWords";
 import { monthNow, noteUsage, onMonthLine } from "./monthLimit";
 import { outOfAI } from "./limitWords";
 import { awayWatch } from "./away";
@@ -91,7 +93,7 @@ import { inArea } from "./sweepCore";
 import { chooseWindow, cut, middle, isBubble, isChat, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PDFDocument } from "pdf-lib";
 import { dataSummary, docxParts, sheetsFor, topicOf, type Part } from "./homeworkFile";
-import { answerThem, groups, listOnce, pick, toldAs, type Page, type Question } from "./homeworkAsk";
+import { answerThem, groups, listOnce, pick, sayWhole, toldAs, wholeOf, type Page, type Question } from "./homeworkAsk";
 import { fileKind } from "./officeText";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
@@ -108,9 +110,9 @@ import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusTur
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
-import { keepIfSure, solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
+import { answeredCount, keepIfSure, solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
 import { buildSpec, type Answers, type Spec } from "./assignmentSpec";
-import { Stopped, writeToSpec, type SpecProgress } from "./assignmentWriter";
+import { partsLeft, Stopped, writeToSpec, type SpecProgress } from "./assignmentWriter";
 import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSave";
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
@@ -136,7 +138,7 @@ import { backend, clockAhead, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
 import { type ResearchEvent, research } from "./research";
-import { buildTool } from "./builder";
+import { buildTool, type BuildEvent } from "./builder";
 import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
 import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
@@ -1449,17 +1451,21 @@ ipcMain.handle("milo:profile-get", () => getProfile());
 ipcMain.handle("milo:profile-set", (_e, patch: Profile) => setProfile(patch ?? {}));
 ipcMain.handle("milo:usage", async () => {
   const res = await backend("usage", { body: "{}", signal: AbortSignal.timeout(4000) }).catch(() => null); // (offline: what he said last)
-  if (res?.ok) noteUsage(userId(), ((await res.json().catch(() => null)) as { month?: unknown } | null)?.month);
+  if (res?.ok) {
+    const d = (await res.json().catch(() => null)) as { month?: unknown; left?: unknown } | null;
+    noteUsage(userId(), d?.month, d?.left);
+  }
   const month = monthNow(userId());
   return { ...usageToday(), ...(month ? { month } : {}) };
 });
 // 75%, 90% and all of this month's AI: one quiet line each, shown and not spoken, the way he shows what he is doing.
 // In Aevos when that is the window they are looking at, else by Milo on the screen: never both.
-onMonthLine((say) => {
+function quietLine(say: string) {
   const step = { say, action: "note" };
   if (homeWin()?.isFocused() && withEnv(prefs()).newHome) toHome("milo:task-step", step);
   else if (overlay && !overlay.isDestroyed()) overlay.webContents.send("milo:task-step", step);
-});
+}
+onMonthLine(quietLine);
 // ---------- Google: Gmail, Calendar, Docs (sending and adding always wait for the student's yes) ----------
 const gerr = (e: unknown) =>
   e instanceof GoogleNotConnected
@@ -1898,8 +1904,14 @@ ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) =
   const cls = named && [named.name, named.code].some((w) => w && String(request).toLowerCase().includes(w.toLowerCase().split(/\s+/)[0])) ? named : null;
   return paperJob(ask, cls?.name, studentName);
 });
-/** Write a paper into a new Google Doc, live (the student watches it appear). */
-async function paperJob(ask: PaperAsk, course?: string, studentName?: string) {
+/** Write a paper into a new Google Doc, live (the student watches it appear). (Asked for room only when it can start.) */
+async function paperJob(ask: PaperAsk, course?: string, studentName?: string): ReturnType<typeof paperWork> {
+  if (paperRunning || !googleStatus().connected) return paperWork(ask, course, studentName);
+  const big = paperJobOf(ask.words);
+  // (an outline is its sources and one page)
+  return (await asJob(big.kind, ask.mode === "outline" ? 1 : big.pages, () => paperWork(ask, course, studentName), () => paperStop)) as Awaited<ReturnType<typeof paperWork>>;
+}
+async function paperWork(ask: PaperAsk, course?: string, studentName?: string) {
   if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
   paperRunning = true;
@@ -2104,7 +2116,15 @@ ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: s
 });
 /** Write an assignment to its spec, saving progress after every step: a stop, a quit, a crash or Google signing
  *  out never loses work, and a resume writes only what's left. */
-async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, studentName: string | undefined, answers: Answers, resume: Parameters<typeof writeToSpec>[3]["resume"]) {
+async function writeOpened(o: Opened, studentName: string | undefined, answers: Answers, resume: Resume): ReturnType<typeof writeWork> {
+  if (paperRunning) return writeWork(o, studentName, answers, resume);
+  // (one that goes on where it stopped: only what is left of it)
+  const left = resume ? partsLeft(resume).reduce((n, i) => n + (resume.plan.parts[i]?.words ?? 0), 0) : o.spec.totalWords, big = paperJobOf(left);
+  return (await asJob(big.kind, big.pages, () => writeWork(o, studentName, answers, resume), (r) => "stopped" in r && r.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
+}
+type Opened = { key: string; a: OpenedAssignment; spec: Spec };
+type Resume = Parameters<typeof writeToSpec>[3]["resume"];
+async function writeWork(o: Opened, studentName: string | undefined, answers: Answers, resume: Resume) {
   if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
   paperRunning = true;
   paperStop = false;
@@ -2171,7 +2191,7 @@ ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
   if (!o) return { ok: false, text: "Pick the assignment again first." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can put the answers in Google Docs. Say connect Google." };
   try {
-    const r = await solveToDoc(String(portal), o.a);
+    const r = await asJob("homework", answeredCount(o.a.text) || undefined, () => solveToDoc(String(portal), o.a));
     if (!r.ok) return r;
     openInChrome(r.url);
     did({ kind: "doc", title: `Answered ${o.a.name}`, detail: `${r.answered || "All"} questions, with the work shown`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
@@ -2289,7 +2309,12 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     if (!course) return { ok: false, text: q.course ? `I couldn't find ${q.course} in D2L.` : "Which class is the quiz for?" };
     const quiz = hit?.x ?? (q.quiz ? { name: String(q.quiz), about: "", minutes: null, due: null } : null);
     classMem.note(course.id, quiz?.name ?? null, course.short);
-    const { r, used } = await prepQuiz(portal, course, quiz, () => {});
+    let used: string[] = [];
+    const r = await asJob("practice_exam", 8, async () => {
+      const p = await prepQuiz(portal, course, quiz, () => {});
+      used = p.used;
+      return p.r;
+    });
     if (!r.ok) return { ok: false, text: r.text };
     const questions = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
     track("quiz_prep", { files: used.length, questions: questions.length, found: !!hit });
@@ -2394,7 +2419,7 @@ ipcMain.handle("milo:syllabus", async (_e, course: string) => {
 });
 // Exam-proof mode: a practice test like the real one, from what this class covered.
 ipcMain.handle("milo:exam", async (_e, q: { course: string; kind?: string; extra?: string }) => {
-  const r = await makeExam(String(q?.course ?? ""), String(q?.kind ?? "exam"), String(q?.extra ?? ""));
+  const r = await asJob("practice_exam", 10, () => makeExam(String(q?.course ?? ""), String(q?.kind ?? "exam"), String(q?.extra ?? "")));
   if (!r.ok) return { ok: false, text: r.text };
   return { ok: true, topic: r.data.topic, questions: (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4) };
 });
@@ -2739,7 +2764,7 @@ async function doTask(task: string) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework };
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework; /** the big job it is, once it has room (bigJob.ts) */ job?: BigJob };
 /** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
  *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
  *  window he works in and there is no list. */
@@ -2747,8 +2772,10 @@ type RunWindow = { box: ScreenRect; at?: Point; id: number | null; listed?: Scre
 type Point = { x: number; y: number };
 let placeRun: PlaceRun | null = null;
 let placeTimer: ReturnType<typeof setTimeout> | null = null;
-function forgetPlaces() {
+/** `how` it went. Nobody said: it was stopped (Stop, another run, he does something else now). */
+function forgetPlaces(how: How = "stopped") {
   if (placeTimer) clearTimeout(placeTimer);
+  void placeRun?.job?.end(how).then((back) => back && quietLine(back));
   placeRun?.over.abort();
   placeTimer = placeRun = null;
   places.end();
@@ -2757,7 +2784,7 @@ function forgetPlaces() {
 /** Nothing happened for 2 minutes: every picture goes. */
 function keepPlaces() {
   if (placeTimer) clearTimeout(placeTimer);
-  placeTimer = placeRun && setTimeout(forgetPlaces, 2 * 60_000);
+  placeTimer = placeRun && setTimeout(() => forgetPlaces("failed"), 2 * 60_000);
 }
 /** The screen in grays, for placing questions. Red and blue weigh differently, so a red line never looks like a blue one. */
 function placeGray(img: Electron.NativeImage): Gray {
@@ -2835,12 +2862,26 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
     keepPlaces();
   }
 });
+/** The run becomes a big job: room for it is asked for once, before its first look at the page is read. Undefined: he goes on. (What he
+ *  only lists first, to know how much there is, is a small call: if the answers fail, the list is kept and never paid for twice.) */
+async function roomFor(run: PlaceRun | null, size?: number): Promise<{ ok: false; text: string; ask?: true; fits?: number } | undefined> {
+  if (!run || run.job) return;
+  const o = await openJob("homework", size);
+  if (!o.ok) return { ok: false, ask: true, text: refusedText("homework", o.refused), ...(o.refused.fits ? { fits: o.refused.fits } : {}) };
+  if (run !== placeRun || run.job) return void o.job.end("stopped"), run === placeRun ? undefined : { ok: false, text: "Stopped." };
+  run.job = o.job;
+}
+/** Its AI calls count in its job. */
+const inRun = <T>(run: PlaceRun | null, f: () => T): T => (run?.job ? run.job.in(f) : f());
 const askWords = (extra?: string) => String(extra ?? "").slice(0, 400), askName = (name?: string) => String(name ?? "").slice(0, 40);
 async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
   // the first look of a run: its questions choose the window (the windows are asked for while the picture is taken)
   const choosing = !!run && !run.win && !pickedArea, front = workWindow; // (he may click elsewhere while the AI reads)
   let list = null as Win[] | null;
   const asked = choosing ? listWindows().then((l) => void (list = l)) : null;
+  // (filling a page in, screen by screen. Asked while the picture is taken: he is not slower for it. A first look that only shows answers
+  // goes on to list the whole homework, and that knows how big it is)
+  const room = show ? undefined : roomFor(run);
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   if (asked) await Promise.race([asked, sleep(LIST_WAIT)]);
@@ -2851,8 +2892,10 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const small = fj.small;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
+  const no = await room;
+  if (no) return no;
   if (run && run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while the picture was taken)
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show, signal: run?.over.signal });
+  const r = await inRun(run, () => sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show, signal: run?.over.signal }));
   if (!r.ok) return r;
   if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
   if (run?.win) r.data.questions = inWindow(r.data.questions ?? [], runBox(run), shot, small.k);
@@ -2869,7 +2912,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
 /** `list` = the questions he does; `data` = what is in the data files that some of them need. */
-type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number; /** for "now do the rest", once he has given answers */ asked: NonNullable<typeof lastPick> };
+type Homework = { pages: Page[]; list: Question[]; groups: Question[][]; data: Promise<(some: Question[]) => string>; /** groups that are with the AI */ busy: number; /** groups nobody has answered yet, and how many questions have an answer */ left: Set<number>; solved: number; /** for "now do the rest", once he has given answers */ asked: NonNullable<typeof lastPick> };
 type Source = { how: string; pages: Page[]; class: { origin: string; course: number } | null; /** which homework it is, for "now do the rest" */ of: string };
 let lastPick: { of: string; said: string; labels: string[]; at: number } | null = null; // (only names and his words, in memory)
 const EDGE = 2576, TILES = 4784; // the sharpest picture the AI takes: pixels on the long side, tiles of 28 x 28
@@ -2979,8 +3022,16 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   const list = r.data.filter((q) => p.data.ids.includes(q.id)), left = r.data.length - list.length;
   bb("homework", "pick", { wanted: list.length, of: r.data.length, names: list.map((q) => q.label).join(", ").slice(0, 380) });
   if (!list.length) return { ok: false as const, ask: true, text: p.data.ask };
+  // (a page he had begun to fill in, and nothing can be typed there: that was another job)
+  void run.job?.end("done");
+  run.job = undefined;
+  const no = await roomFor(run, list.length);
+  if (no) {
+    const n = no.fits ? wholeOf(list, no.fits) : 0;
+    return { ...no, text: no.fits ? sayWhole(no.text, n) : no.text, fits: n || undefined };
+  }
   run.pics?.clear();
-  run.hw = { busy: 0, asked: { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() }, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
+  run.hw = { busy: 0, left: new Set(groups(list).map((_, i) => i)), solved: 0, asked: { of: from.of, said, labels: list.map((q) => q.label), at: Date.now() }, pages: from.pages, list, groups: groups(list), data: classData(from.class, list, r.data, from.pages) };
   return { ok: true as const, items: [], more: false, whole: { ok: true as const, lines: list.map(({ id, label }) => ({ id, label })), groups: run.hw.groups.map((g) => g.map((q) => q.id)), ...(left ? { some: { left, told: toldAs(r.data, p.data.ids) } } : {}) } };
 }
 /** The data files the problems need, from the same class, counted by code: for each group of questions its own. */
@@ -3001,11 +3052,15 @@ async function classData(where: Source["class"], list: Question[], every: Questi
 async function homeworkAnswers(run: PlaceRun, hw: Homework, group: number, said: string) {
   const some = hw.groups[group], t0 = Date.now();
   if (!some) return { ok: false as const, text: "Stopped." };
-  const r = await answerThem(hw.pages, some, (await hw.data)(some), said, { signal: run.over.signal });
+  const r = await inRun(run, async () => answerThem(hw.pages, some, (await hw.data)(some), said, { signal: run.over.signal }));
   if (run !== placeRun) return { ok: false as const, text: "Stopped." };
+  hw.left.delete(group);
+  if (r.ok) hw.solved += r.data.filter((a) => a.answer !== null).length;
+  // the last ones are in. Not one answer in all of it: it failed, and he says so if it was given back
+  const back = hw.left.size ? "" : ((await run.job?.end(hw.solved ? "done" : "failed")) ?? "");
   if (r.ok) lastPick = hw.asked;
   bb("homework", "answers", { group, asked: some.length, ok: r.ok, ...(r.ok ? { answered: r.data.filter((a) => a.answer !== null).length, no_file: r.data.filter((a) => a.file).length } : {}), ms: Date.now() - t0 });
-  return r.ok ? { ok: true as const, answers: r.data } : { ok: false as const, text: r.text };
+  return r.ok ? { ok: true as const, answers: r.data, ...(back ? { back } : {}) } : { ok: false as const, text: andSay(r.text, back) };
 }
 /** The window that counts: the one of this homework run, else the one he is working in. null = look at the whole screen. */
 function windowBox(run: PlaceRun | null): ScreenRect | null {
@@ -3176,13 +3231,15 @@ ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?
     if (placeTimer) clearTimeout(placeTimer);
     return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(() => --hw.busy || placeRun?.hw !== hw || keepPlaces());
   }
-  const r = await looks.read(look, askWords(extra), askName(name)).catch((err: Error) => ({ ok: false as const, text: err.message }));
+  const no = await roomFor(placeRun);
+  if (no) return { ...no, limit: true };
+  const r = await inRun(placeRun, () => looks.read(look, askWords(extra), askName(name))).catch((err: Error) => ({ ok: false as const, text: err.message }));
   keepPlaces();
   bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });
   return r;
 });
-/** This look is not needed. No number: the run is over, and so is everything kept for it. */
-ipcMain.on("milo:sweep-drop", (_e, look?: number) => (typeof look === "number" ? (placeRun?.pics?.delete(look), looks.drop(look)) : forgetPlaces()));
+/** This look is not needed. No number: the run is over, and so is everything kept for it (`how` it went). */
+ipcMain.on("milo:sweep-drop", (_e, look?: number, how?: unknown) => (typeof look === "number" ? (placeRun?.pics?.delete(look), looks.drop(look)) : forgetPlaces(how === "done" || how === "failed" ? how : "stopped")));
 
 ipcMain.handle(
   "milo:sweep-fill",
@@ -3503,9 +3560,11 @@ ipcMain.handle("milo:research", async (_e, question: string, history?: { q: stri
     const tell = (ev: ResearchEvent) => researchAbort === mine && overlay && !overlay.isDestroyed() && overlay.webContents.send("milo:research-event", ev);
     const q = String(question ?? "").slice(0, 1500);
     const klass = (how.course ? classNamed(String(how.course)) : null) ?? classNamed(q);
-    const r = await runReport(q, klass?.name ?? "", (s) => tell("step" in s ? { type: "status", text: s.step } : { type: "sources", items: s.sources }), mine.signal);
+    const did1 = await bigJob("research", undefined, () => runReport(q, klass?.name ?? "", (s) => tell("step" in s ? { type: "status", text: s.step } : { type: "sources", items: s.sources }), mine.signal), (x): How => (!x ? "stopped" : "error" in x ? "failed" : "done"));
+    if (!did1.ok) return tell({ type: "error", text: refusedText("research", did1.refused) }), true;
+    const r = did1.value;
     if (!r) return true; // stopped: whoever stopped it has said so
-    if ("error" in r) return tell({ type: "error", text: r.error }), true;
+    if ("error" in r) return tell({ type: "error", text: andSay(r.error, did1.note) }), true;
     const text = reportText(r);
     const note = addNote({ title: r.title, course: klass?.name ?? "", body: text });
     const saved = !!note;
@@ -3524,8 +3583,12 @@ ipcMain.on("milo:research-stop", () => researchAbort?.abort());
 let buildAbort: AbortController | null = null;
 ipcMain.handle("milo:build", async (_e, request: string) => {
   buildAbort?.abort();
-  buildAbort = new AbortController();
-  await buildTool(request, (ev) => overlay?.webContents.send("milo:build-event", ev), buildAbort.signal);
+  const mine = (buildAbort = new AbortController()), tell = (ev: BuildEvent) => overlay?.webContents.send("milo:build-event", ev);
+  let bad = "", made = false;
+  const r = await bigJob("other", undefined, () => buildTool(request, (ev) => (ev.type === "error" ? (bad = ev.text) : ((made ||= ev.type === "done"), tell(ev))), mine.signal), (): How => (made ? "done" : mine.signal.aborted ? "stopped" : "failed"));
+  // (an error is told once it is known if it was given back)
+  if (!r.ok) tell({ type: "error", text: refusedText("other", r.refused) });
+  else if (bad) tell({ type: "error", text: andSay(bad, r.note) });
   return true;
 });
 ipcMain.on("milo:build-stop", () => buildAbort?.abort());
@@ -4260,7 +4323,8 @@ app.whenReady().then(() => {
   }
   // Ready for an emailed sign-in link even if Milo restarted after sending it.
   void startCallbackServer();
-  void ensureAccount(); // a quiet account from the first launch, so Milo talks in his real voice right away
+  // a quiet account from the first launch, so Milo talks in his real voice right away. Then: big jobs a crash or a quit left open
+  void ensureAccount().then(() => endOldJobs());
   // Pick up where we left off: account, memories.
   const uid = userId();
   if (uid) identify(uid, account().email);
@@ -4341,6 +4405,7 @@ const stopEarsForQuit = () =>
     shutdownAck = resolve;
     overlay.webContents.send("milo:shutdown");
   });
+app.on("before-quit", () => quitJobs()); // (what runs now is stopped by the student, and told to the server at the next start)
 const quitter = new Quitter({
   proceed: () => setImmediate(() => app.quit()),
   // last resort: nothing left that can hold Milo open

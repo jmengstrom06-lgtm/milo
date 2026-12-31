@@ -4,7 +4,9 @@ import { app, clipboard, ipcMain, nativeImage } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { asJob, openJob, refusedText, type How as JobEnd } from "./bigJob";
 import { log as bb } from "./blackbox";
+import { andSay, fitWords, setKind } from "./monthWords";
 import { bridgeConnected, call as ext } from "./bridge";
 import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileClasses } from "./library";
@@ -202,20 +204,29 @@ export function registerKit(d: Deps) {
         /* the window is gone */
       }
     };
+    const kind = setKind(mode, n);
     if (way?.road === "class") {
+      const o = kind ? await openJob(kind, n) : null;
+      if (o && !o.ok) return { ok: false as const, text: refusedText(kind!, o.refused), ...(fitWords(kind!, o.refused.fits) ? { fits: o.refused.fits } : {}) };
+      const left = () => mine.left || !!e.sender.isDestroyed?.(), over = async (how: JobEnd) => (o ? o.job.end(left() && how === "failed" ? "stopped" : how) : "");
       growingSets.set(id, mine);
-      return way.go({
-        left: () => mine.left || !!e.sender.isDestroyed?.(),
+      const go = () => way.go({
+        left,
         opened: () => (mine.open = true),
         step: (line, set) => tell("kit:study-progress", line, set),
-        more: (m) => (m.done && growingSets.delete(id), tell("kit:study-more", m)),
-      }).then((r) => {
-        if (!mine.open) growingSets.delete(id);
-        return r;
+        // (it opened early: the job is over with its last question. What is there can be used, however few came)
+        more: (m) => (m.done && (growingSets.delete(id), void over("done")), tell("kit:study-more", m)),
       });
+      return (o ? o.job.in(go) : go()).then(async (r) => {
+        if (mine.open) return r;
+        growingSets.delete(id);
+        const back = await over(r.ok ? "done" : "failed");
+        return r.ok || !back ? r : { ...r, text: andSay(r.text, back) };
+      }, (err) => (void over("failed"), Promise.reject(err)));
     }
     const src = way?.screen ? await screen(ask, way.screen === "sure") : {};
-    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
+    const make = () => makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
+    const r = await (kind ? asJob(kind, n, make, () => mine.left) : make());
     if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
     return r;
   });
@@ -459,7 +470,7 @@ export function registerKit(d: Deps) {
         const f = await d.homeworkProblem!(String(request ?? "").slice(0, 600));
         return f && "course" in f && deps.course && f.course !== deps.course ? null : f;
       };
-      return await buildClassGuide(String(request ?? "").slice(0, 600), k, deps);
+      return await asJob("study_guide", undefined, () => buildClassGuide(String(request ?? "").slice(0, 600), k, deps));
     } catch (err) {
       bb("guide", "failed", { error: (err as Error).message.slice(0, 120) });
       return { ok: false as const, text: "I couldn't build that study guide. Try again." };

@@ -41,6 +41,8 @@ export function leftWords(l: Left | undefined): string {
   const w = l ? [some(l, "homework"), some(l, "paper")].filter(Boolean) : [];
   return w.length ? `about ${w.join(" or ")}` : "";
 }
+/** The same as a line of its own, for Settings. */
+export const leftLine = (m: Month): string => { const w = m.level === "paused" ? "" : leftWords(m.left); return w && `Room for ${w}.`; };
 /** The one quiet line for each step. */
 export function monthLine(m: Month): string {
   if (m.level === "paused") {
@@ -52,22 +54,32 @@ export function monthLine(m: Month): string {
   return `You've used ${m.percent}% of this month's AI.${left ? ` That leaves ${left}.` : ""} ${m.level === "small" ? `I'm using my quicker brain until ${monthDay(m.resets)}.` : `It starts again ${monthDay(m.resets)}.`}`;
 }
 
+/** The usual size of each kind, as the server counts it when nobody says one (docs/jobs-and-budgets.md). */
+const USUAL: Partial<Record<JobKind, number>> = { homework: 15, paper: 5, long_paper: 20, study_set: 12, practice_exam: 20, reading: 40, book: 300, deck: 10 };
 /** What a big job of the usual size takes, said before it starts. The server tells how many still fit, never what one costs, so this is
- *  worked out: what is left, shared by how many fit. With fewer than 3 left that would be off by half and more: then how many are left is
- *  said instead. "" when nothing honest can be said (an older server, nothing fits). */
-export function sizeLine(m: Month | null | undefined, kind: Exclude<JobKind, "other">): string {
-  const n = m?.left?.[kind] ?? 0;
-  if (!m || m.level === "paused" || !n) return "";
-  if (n < 3) return `Big job: room for ${n === 1 ? "about one more" : "about two more"} this month.`;
+ *  worked out: what is left, shared by how many fit. The server keeps the most a job can cost free for the last one, so with few left
+ *  this says too much (at 5 left about a fifth): below that, how many there is room for is said instead. "" when nothing honest can be
+ *  said: an older server, nothing fits, or this one is much smaller or bigger than usual (`size`, in the kind's own unit). */
+export function sizeLine(m: Month | null | undefined, kind: Exclude<JobKind, "other">, size = 0): string {
+  const n = m?.left?.[kind] ?? 0, usual = USUAL[kind];
+  if (!m || m.level === "paused" || !n || (size && usual && (size < usual * 0.4 || size > usual * 1.6))) return "";
+  if (n < 5) return `Big job: room for about ${n} more this month.`;
   const p = Math.round((100 - m.percent) / (n + 0.5));
-  return p < 1 ? "Big job: less than 1% of your month." : `Big job: about ${p}% of your month.`;
+  return p < 1 ? "Less than 1% of your month." : p < 3 ? `About ${p}% of your month.` : `Big job: about ${p}% of your month.`;
 }
+
+/** The same beside several buttons that each start one. */
+export const eachLine = (line: string): string => line && `Each one: ${line.replace(/^Big job: /, "").replace(/^[A-Z]/, (c) => c.toLowerCase())}`;
 
 /** It made no AI call at all. */
 export const FREE = "Free, didn't use any of your month.";
 /** A big job that failed was given back. */
 export const GIVEN_BACK = "That didn't work, so it didn't use any of your month.";
 export const PART_BACK = "That didn't work, so part of it is back in your month.";
+/** The kind and the size of a paper, in pages as teachers count them. */
+export const paperJobOf = (words: number): { kind: "paper" | "long_paper"; pages: number } => { const pages = Math.max(1, Math.ceil(words / 300)); return { kind: pages > 12 ? "long_paper" : "paper", pages }; };
+/** Which big job a study set is. null: a small thing, one or two calls (a worked example, a lesson's first part, "3 more like this"). */
+export const setKind = (mode: string, count: number): "study_set" | "practice_exam" | null => (count < 5 || mode === "worked" || mode === "learn" ? null : mode === "test" ? "practice_exam" : "study_set");
 /** One line after another, each with its end. */
 export const andSay = (a: string, b: string): string => (!b || a.includes(b) ? a : !a.trim() ? b : `${a.trimEnd()}${/[.!?”"]$/.test(a.trimEnd()) ? "" : "."} ${b}`);
 

@@ -176,7 +176,7 @@ export async function asJob<T extends { ok: boolean }>(kind: JobKind, size: numb
 /** The server's words, and what he can do now. */
 export function refusedText(kind: JobKind, r: Refused): string {
   const fit = fitWords(kind, r.fits);
-  return !fit || new RegExp(`\\b${r.fits}\\b`).test(r.text) ? r.text : `${r.text} There is room for ${fit} right now.`;
+  return !fit || /\b(?:enough|room) for\b/.test(r.text) ? r.text : `${r.text} There is room for ${fit} right now.`;
 }
 
 let sweeping: Promise<void> | null = null;

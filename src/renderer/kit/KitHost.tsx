@@ -3,6 +3,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PanelSize } from "../ResearchPanel";
 import { somethingOn } from "../onScreen";
+import { eachLine, sizeLine } from "../../main/monthWords";
+import { useMonth } from "../useMonth";
 import { stripMath } from "../MathText";
 import KitPanel, { KitLoading } from "./KitPanel";
 import NotesView, { type NotesHandle } from "./NotesView";
@@ -1241,7 +1243,7 @@ function Starters({ label, items, onGo }: { label: string; items: { label: strin
 }
 
 function StudyStart({ onGo, subject }: { onGo: (q: string, mode?: StudyMode) => void; subject?: Subject }) {
-  const st = startersFor(subject);
+  const st = startersFor(subject), size = eachLine(sizeLine(useMonth(), "study_set"));
   return (
     <div className="sd-start">
       <AskBox placeholder={st.studyHint} onGo={(q) => onGo(q)} />
@@ -1255,6 +1257,7 @@ function StudyStart({ onGo, subject }: { onGo: (q: string, mode?: StudyMode) => 
           onGo(weak.length ? `practice: ${weak.slice(0, 4).map((w) => w.skill).join(", ")}` : "a mix of practice problems for my classes", "practice");
         }}>My weak spots</button>
       </div>
+      {size && <small className="sd-size">{size}</small>}
     </div>
   );
 }

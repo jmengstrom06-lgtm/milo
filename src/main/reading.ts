@@ -5,10 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { PDFDocument } from "pdf-lib";
+import { asJob } from "./bigJob";
 import { callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
 import { addNote } from "./kitipc";
+import { outOfAI } from "./limitWords";
 import { saveItem } from "./library";
 import { readOnce } from "./readOnce";
 import { classFor } from "./classes";
@@ -124,12 +126,11 @@ export function readingText(n: ReadingNotes, meta: { course: string; source: str
   return out.join("\n");
 }
 
-export type ReadResult = { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: ReadingNotes["quiz"]; summary: string } | { ok: false; text: string };
+export type ReadResult = { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: ReadingNotes["quiz"]; summary: string; /** no AI was asked */ free?: true; /** pages that could not be read ("91-180") */ missed?: string } | { ok: false; text: string };
 
 /** Read a file (PDF, Word, text) or text already pulled from a page. `progress` narrates long ones. */
 export async function readThis(src: { file?: string; pdf?: Uint8Array; text?: string; name?: string }, ask: string, progress: (t: string) => void = () => {}): Promise<ReadResult> {
   const k = classFor(ask);
-  const course = k?.name ?? "";
   let inputs: { input: Input; pages: string }[] = [];
   let pages = 0;
   const name = src.name ?? (src.file ? path.basename(src.file) : "the reading");
@@ -151,14 +152,28 @@ export async function readThis(src: { file?: string; pdf?: Uint8Array; text?: st
     bb("reading", "load_failed", { error: (e as Error).message.slice(0, 120) });
     return { ok: false, text: /encrypt|password/i.test((e as Error).message) ? "That PDF is locked with a password. Open it, save an unlocked copy, and drop that on me." : "I couldn't open that file." };
   }
+  // a page of a book is about 2,500 letters
+  const long = pages || Math.ceil(inputs.reduce((n, x) => n + (x.input.kind === "text" ? x.input.text.length : 0), 0) / 2500);
+  const read = () => readAll(inputs, { k, name, pages, ask, progress });
+  return long < SHORT_READ ? read() : asJob<ReadResult>(long > 120 ? "book" : "reading", long, async (job) => {
+    const r = await read();
+    // (the very pages he read before: his notes were kept, and nothing was asked)
+    return r.ok && !job.calls ? { ...r, free: true } : r;
+  });
+}
+/** Up to this many pages it is one small call, not a big job. */
+const SHORT_READ = 10;
+async function readAll(inputs: { input: Input; pages: string }[], o: { k: ReturnType<typeof classFor>; name: string; pages: number; ask: string; progress: (t: string) => void }): Promise<ReadResult> {
+  const { k, name, pages, ask, progress } = o, course = k?.name ?? "";
   progress(pages > 40 ? `Reading all ${pages} pages…` : "Reading it…");
-  const done: ReadingNotes[] = [];
+  const done: ReadingNotes[] = [], missed: string[] = [];
   for (let i = 0; i < inputs.length; i++) {
     if (inputs.length > 1) progress(`Reading pages ${inputs[i].pages} (${i + 1} of ${inputs.length})…`);
     const n = await notesFrom(inputs[i].input, { course, ask, part: inputs.length > 1 ? inputs[i].pages : undefined });
     if ("error" in n) {
       bb("reading", "part_failed", { part: i, error: n.error.slice(0, 120) });
-      if (!done.length && i === inputs.length - 1) return { ok: false, text: /scanned|image|empty/i.test(n.error) ? "I couldn't read the text in that file." : "I couldn't finish reading that. Try again in a minute." };
+      if (!done.length && i === inputs.length - 1) return { ok: false, text: outOfAI(n.error) ? n.error : /scanned|image|empty/i.test(n.error) ? "I couldn't read the text in that file." : "I couldn't finish reading that. Try again in a minute." };
+      if (inputs[i].pages) missed.push(inputs[i].pages);
       continue;
     }
     done.push(n);
@@ -176,5 +191,5 @@ export async function readThis(src: { file?: string; pdf?: Uint8Array; text?: st
       })
     : null;
   bb("reading", "done", { pages, parts: inputs.length, sections: n.sections.length, terms: n.key_terms.length, cards: n.flashcards.length, quiz: n.quiz.length });
-  return { ok: true, title: n.title, course, noteId: note.id, studyId: study?.id ?? null, pages, terms: n.key_terms.length, cards: n.flashcards.length, alerts: n.exam_alerts.length, quiz: n.quiz, summary: n.summary };
+  return { ok: true, title: n.title, course, noteId: note.id, studyId: study?.id ?? null, pages, terms: n.key_terms.length, cards: n.flashcards.length, alerts: n.exam_alerts.length, quiz: n.quiz, summary: n.summary, ...(missed.length ? { missed: missed.join(" and ") } : {}) };
 }

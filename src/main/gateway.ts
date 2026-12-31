@@ -311,7 +311,7 @@ async function send(payload: string, what: string, job: ReturnType<typeof jobNow
   });
 }
 
-const JOB_LIMIT = "That one got bigger than I can do in one go. Try a smaller part of it.";
+const JOB_LIMIT = "This got much bigger than it should have, so I stopped it before it used up your month.";
 /** Turn a refusal of our server into words Milo can say. */
 export async function limitText(res: Response): Promise<string | null> {
   if (res.status === 413 || res.status === 422) {

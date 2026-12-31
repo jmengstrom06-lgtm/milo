@@ -85,7 +85,7 @@ export interface Core {
   study: {
     useToday(): Review[];
     /** makes a set; it is a library item when done */
-    make(a: { request: string; mode: "cards" | "practice" | "test" | "learn"; count: number; classId: string | null }): Promise<{ ok: true; id: string } | { ok: false; text: string }>;
+    make(a: { request: string; mode: "cards" | "practice" | "test" | "learn"; count: number; classId: string | null }): Promise<{ ok: true; id: string } | { ok: false; text: string; /** not enough left this month for all of them: this many would do */ fits?: number }>;
     items(id: string): { items: StudyItem[]; at: number; right: number; wrong: number };
     /** where they are in it, kept for both devices */
     place(id: string, at: number): void;
