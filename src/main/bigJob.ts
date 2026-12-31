@@ -35,6 +35,8 @@ type Ctx = {
   at: "asking" | "on" | "none" | "lost";
   /** the server's words when it may cost no more: nothing is asked for it again */
   stop: string;
+  /** an iPhone only: others of its kind that run beside it, so that nobody can tell whose a call is */
+  beside: number;
 };
 
 /** A start may cost one short round trip and no more: the student is waiting, and a job can do without (its calls are then ordinary ones,
@@ -49,7 +51,7 @@ const here = new AsyncLocalStorage<Ctx>();
 const live = new Map<string, Ctx>();
 let byLabel = false;
 /** The iPhone: a call belongs to the one job there is of its kind. (A question in a chat about the same kind of thing, asked while it
- *  runs, goes along with it. Two jobs that can't be told apart: the second one runs without.) */
+ *  runs, goes along with it. While two of a kind run, nobody can tell whose a call is: then they are ordinary calls.) */
 export const jobsByLabel = () => void (byLabel = true);
 const LABELS: Partial<Record<JobKind, What[]>> = { paper: ["paper", "make"], long_paper: ["paper", "make"], deck: ["make"], study_set: ["study"], practice_exam: ["study"], study_guide: ["study"], reading: ["study"], book: ["study"], homework: ["homework"], research: ["lookup"] };
 
@@ -58,8 +60,8 @@ export function jobNow(what?: What): Ctx | null {
   const c = here.getStore();
   if (c) return c.over ? null : c;
   if (!byLabel || !what) return null;
-  const l = [...live.values()].filter((x) => LABELS[x.kind]?.includes(what));
-  return l.length === 1 ? l[0] : null;
+  const c1 = [...live.values()].find((x) => LABELS[x.kind]?.includes(what));
+  return c1 && !c1.beside ? c1 : null;
 }
 /** The id that goes with its calls. Also while the server hasn't answered, or its answer got lost: it alone knows if the job is there. */
 export const idOf = (c: Ctx | null): string | undefined => (c && c.at !== "none" ? c.id : undefined);
@@ -95,11 +97,17 @@ async function door(body: Record<string, unknown>): Promise<Record<string, unkno
  *  part of that one, and counts once. */
 export async function openJob(kind: JobKind, size?: number): Promise<{ ok: true; job: BigJob } | { ok: false; refused: Refused }> {
   const at = here.getStore(), outer = at && !at.over ? at : null, labels = LABELS[kind] ?? [];
-  if (outer || (byLabel && [...live.values()].some((x) => LABELS[x.kind]?.some((w) => labels.includes(w))))) {
-    const from = outer?.calls ?? 0;
-    return { ok: true, job: { in: (run) => run(), end: async () => "", get calls() { return outer ? outer.calls - from : 1; } } };
+  if (outer) {
+    const from = outer.calls;
+    return { ok: true, job: { in: (run) => run(), end: async () => "", get calls() { return outer.calls - from; } } };
   }
-  const c: Ctx = { id: randomUUID(), who: userId() ?? "", kind, calls: 0, over: false, at: "asking", stop: "" };
+  const like = byLabel ? [...live.values()].find((x) => LABELS[x.kind]?.some((w) => labels.includes(w))) : undefined;
+  if (like) {
+    let over = false;
+    like.beside++;
+    return { ok: true, job: { in: (run) => run(), end: async () => (over || (like.beside--, (over = true)), ""), /* (not known here) */ calls: 1 } };
+  }
+  const c: Ctx = { id: randomUUID(), who: userId() ?? "", kind, calls: 0, over: false, at: "asking", stop: "", beside: 0 };
   live.set(c.id, c);
   // (before it is asked: a crash while the server answers leaves a job there too)
   keep((l) => [...l, { id: c.id, who: c.who, at: Date.now(), how: "failed" }]);

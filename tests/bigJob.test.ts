@@ -240,7 +240,7 @@ describe("a crash", () => {
 });
 
 describe("the iPhone, which can't carry a job through its waits", () => {
-  it("a call belongs to the one job of its kind; a second one like it runs without; a chat never does", async () => {
+  it("a call belongs to the one job of its kind, a chat never does; while two of a kind run, their calls are ordinary ones", async () => {
     const m = await load();
     m.jobsByLabel();
     // (as there: nothing is carried)
@@ -250,11 +250,14 @@ describe("the iPhone, which can't carry a job through its waits", () => {
       if (!o.ok || !two.ok) throw new Error();
       await o.job.in(() => ask(m, "slides", "make"));
       await ask(m, "chat", "chat");
+      await ask(m, "whose is it", "make");
       await two.job.end("done");
+      await two.job.end("done");
+      await ask(m, "slides again", "make");
       await o.job.end("done");
       await ask(m, "after", "make");
       expect(told().filter((b) => b.op === "open")).toHaveLength(1);
-      expect(calls().map((c) => !!c.job)).toEqual([true, false, false]);
+      expect(calls().map((c) => !!c.job)).toEqual([true, false, false, true, false]);
     } finally {
       run.mockRestore();
     }

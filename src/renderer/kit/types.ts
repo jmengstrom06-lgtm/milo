@@ -52,7 +52,7 @@ export type Plan = {
   say: string;
   days: { date: string; label: string; tasks: { text: string; kind: "study" | "review" | "due" | "exam"; topic?: string; minutes?: number }[] }[];
 };
-export type Res<T> = { ok: true; data: T } | { ok: false; text: string };
+export type Res<T> = { ok: true; data: T } | { ok: false; text: string; /** not enough left this month for all of it: this many would do */ fits?: number };
 
 export type KitApp = "study" | "sketch" | "notes" | "sheet" | "planner" | "pocket";
 export const KIT_APPS: { id: KitApp; name: string; hint: string }[] = [
