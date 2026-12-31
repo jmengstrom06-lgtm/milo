@@ -147,6 +147,22 @@ describe("a job on the Mac (jobs.ts)", () => {
     expect(j.question).toMatch(/^I got stuck on: .*That didn't work out, so it didn't use any of your month\.$/);
     expect(ends()).toEqual(["failed"]);
   });
+  it("Keep going on a mail that went out but couldn't be seen: he looks first, and never sends it blind again", async () => {
+    let sees = false;
+    h.answer = (b) => (b.tools[0].name === "job_plan" ? { steps: [{ do: "Send the email to Prof. Lee", done_when: "it is in Sent" }] } : b.tools[0].name === "step_check" && !sees ? { done: false, evidence: "Sent isn't on the screen", fix: "" } : plan(b));
+    const told: boolean[] = [], d = deps({ doTask: async (t: string) => (told.push(/FIRST look/.test(t)), { ok: true, status: "done", text: "x" }) });
+    const j = await startJob("write to Prof. Lee and then send the email", d, { approved: true });
+    // (three tries, then a new plan with the same step in it, twice: only the very first try is made without looking)
+    expect([j.status, told.length, told.filter((t) => !t).length, told[0]]).toEqual(["stuck", 9, 1, false]);
+    // the check still can't see it: every try is told to look first
+    expect((await resumeJob(j.id, d))!.status).toBe("stuck");
+    expect(told.filter((t) => !t)).toHaveLength(1);
+    const n = told.length;
+    // now it can: it had happened, and nothing is done again
+    sees = true;
+    expect((await resumeJob(j.id, d))!.status).toBe("done");
+    expect(told).toHaveLength(n);
+  });
   it("no room: said on the card, nothing done; one that was stopped keeps its button", async () => {
     h.answer = plan;
     h.refuse = NO(7, "actions");

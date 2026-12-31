@@ -336,6 +336,18 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       expect(await go("homework", spendCore.jobOf("homework", 8, 6)!.room, () => whole())).toMatchObject({ ok: true });
     }, 60_000);
 
+    it("too much for the month, and the list just before still holds its money: he is still told how much of it fits", async () => {
+      const m = await app();
+      openFile();
+      await plan("go");
+      m.forgetList();
+      await spent(3_000_000 - spendCore.jobOf("homework", 8, 6)!.room + 60_000);
+      lag = 300;
+      const no = await whole().finally(() => (lag = 0));
+      expect(no.fits).toBeGreaterThan(2);
+      expect(no.text).toContain(`There is enough for the first ${no.fits} problems`);
+    }, 60_000);
+
     it("one question on each page, shown on the card: the second page makes it a big job, and with no room he stops there, and offers nothing", async () => {
       await app();
       h.url = "https://quiz.example/hw";
@@ -469,6 +481,18 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
         await call("milo:paper-stop");
         expect(await p).toEqual({ ok: false, stopped: true, text: "Stopped." });
         expect([w.loadPaper()!.key, w.pendingOf(w.loadPaper())!.done]).toEqual(["other", 2]);
+        await quiet(1);
+      }, 60_000);
+      it.each(["k", "other"])("written afresh, and stopped before there is anything new: what was half written (%s) is still there", async (disk) => {
+        await keep(null);
+        await spent(8_950_000);
+        await call("milo:assignment-resume"); // (k is opened now)
+        const w = await keep(HALF, disk, THREE);
+        await spent(0);
+        ai = async (b) => (await call("milo:paper-stop"), good(b));
+        expect(await call("milo:assignment-write", "Jake", { q1: "my cat" })).toMatchObject({ stopped: true });
+        expect(w.loadPaper()).toMatchObject({ key: disk, answers: { q1: disk === "k" ? "my cat" : "my dog" } });
+        expect(w.pendingOf(w.loadPaper())!.done).toBe(2);
         await quiet(1);
       }, 60_000);
       it("Stop while room is asked for: stopped, nothing written, still there", async () => {

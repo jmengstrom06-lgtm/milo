@@ -22,7 +22,7 @@ import { CHECK_MS, COULDNT, within } from "./verify";
 export type StepStatus = "todo" | "doing" | "retrying" | "done" | "failed" | "skipped";
 /** A check the page itself can answer, no AI needed: "the URL has /done", "the page says Thanks", "the Name box says Test Student". */
 export type Proof = { kind: "url_has" | "page_has" | "field_is"; value: string; field?: string };
-export type JobStep = { do: string; done_when: string; proof?: Proof; status: StepStatus; tries: number; note?: string; found?: string; interrupted?: boolean };
+export type JobStep = { do: string; done_when: string; proof?: Proof; status: StepStatus; tries: number; note?: string; found?: string; interrupted?: boolean; /** tried before the student pressed Keep going: every try looks first */ again?: true };
 export type JobStatus = "planning" | "running" | "checking" | "done" | "needs_you" | "stuck" | "paused" | "stopped" | "failed";
 export type Job = {
   id: string;
@@ -369,7 +369,8 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
   // are over)
   const lost = j.steps.filter((x) => x.status === "failed"), last = lost.pop();
   for (const x of lost) x.status = "skipped";
-  if (last) (last.status = "todo"), (last.tries = 0);
+  // (it may have happened though nobody saw it, a mail that went out: he looks before the first try, and is told to look at each)
+  if (last) (last.status = "todo"), (last.tries = 0), (last.interrupted = true), (last.again = true);
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   if (!j.steps.length) {
     j.status = "planning"; // (stopped before there was a plan)
@@ -471,7 +472,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           const context = `(This is ONE step of a bigger job. Do only this step, exactly as written, then finish with done. Don't do anything the step doesn't say, even if it looks like the obvious next thing. Leave other apps, windows and files alone unless this step says otherwise; if you're lost, finish and say what you see.)`;
           const permission = j.approved ? "\n(The student already approved submitting / sending / buying for this job: go ahead without asking.)" + (j.tryAsked ? "\n(Approved using a try: press Check when this step needs it.)" : "") : "";
           const retry =
-            attempt > 0
+            attempt > 0 || step.again
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
           let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`);
@@ -598,7 +599,9 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           const done = j.steps.filter((s) => s.status === "done");
           const p = await plan(j.goal, done, `"${step.do}" didn't work after 3 tries: ${step.note ?? ""}`);
           if (p.ok && p.steps.length) {
-            j.steps = [...j.steps.slice(0, i + 1), ...p.steps];
+            // (the step that didn't work may have happened unseen, and the new plan often has it again in other words: each new step is told to
+            // look first, and one that sends, buys or adds is checked before it is done at all)
+            j.steps = [...j.steps.slice(0, i + 1), ...p.steps.map((s) => ({ ...s, again: true as const, ...(RISKY.test(s.do) || /\badd\b/i.test(s.do) ? { interrupted: true } : {}) }))];
             bb("job", "replanned", { after: i + 1, steps: p.steps.map((s) => s.do.slice(0, 80)) });
             save(j, deps);
             continue;

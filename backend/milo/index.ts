@@ -464,7 +464,12 @@ async function job(req: Request, uid: string, guest: boolean) {
     let { data, error } = await open();
     // The call just before it (the first look at a page, the list of a homework) is answered, and holds its room a moment longer: then it isn't
     // full, and looked at again. Not for long: the app waits 1 s for this answer, and goes on without it.
-    for (let d = data as Opened; !error && d?.state === "busy" && (Number(d.free) || 0) + (Number(d.held) || 0) >= need && Date.now() - from + LOOK_MS <= SETTLING_MS; d = data as Opened) {
+    // The same when it is too much for the month all the same: what it held is a part of "the first 5 problems".
+    const inTheWay = (d: Opened) => {
+      const free = Number(d?.free) || 0, held = Number(d?.held) || 0;
+      return d?.state === "busy" ? free + held >= need : d?.state === "room" && held > 0 && fitsOf(j, free + held, guest) > fitsOf(j, free, guest);
+    };
+    for (let d = data as Opened; !error && inTheWay(d) && Date.now() - from + LOOK_MS <= SETTLING_MS; d = data as Opened) {
       await wait(LOOK_MS);
       ({ data, error } = await open());
     }

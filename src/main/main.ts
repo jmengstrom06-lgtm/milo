@@ -2140,7 +2140,14 @@ async function writeOpened(o: Opened, studentName: string | undefined, answers: 
       if (other) savePaper(file);
       return writeWork(o, studentName, answers, resume);
     }, (x) => "stopped" in x && x.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
-    if (begun) return r;
+    if (begun) {
+      // it ended before one new part was written: what was half written is still the best there is, and goes back
+      if (has && !resume && !r.ok && !r.useful && !pendingOf(loadPaper())?.done) {
+        savePaper({ ...before!, answers: mine ? answers : before!.answers });
+        return other && r.stopped ? HALTED : r;
+      }
+      return r;
+    }
     if (paperStop) return other ? HALTED : LATER;
     if (other) return r; // (no room)
     return { ...r, resumable: true, noRoom: true, text: `${r.text} I kept ${mine ? "what's written, and your answers" : "your answers"}. Say “finish my paper” when there's room.` };
