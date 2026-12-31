@@ -278,7 +278,7 @@ export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ m
 
 async function send(payload: string, what: string, signal?: AbortSignal): Promise<Response> {
   let trouble = "";
-  const viaBackend = await backend("claude", { body: `{"what":"${what}",${payload.slice(1)}`, signal }).catch((e) => {
+  const viaBackend = await backend("claude", { body: payload, what, signal }).catch((e) => {
     bb("gateway", "backend_network_error", { error: (e as Error).message });
     // stopped, out of time, or no connection: never "sign in" to someone who is
     const by = signal?.aborted ? (signal.reason as Error) : (e as Error);

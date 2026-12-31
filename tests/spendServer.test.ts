@@ -63,9 +63,9 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   });
   // an everyday chat for the big model, as the phone sends one, and the small model's own
   const WEB = { type: "web_search_20250305", name: "web_search", max_uses: 4 };
-  const chat = (o: object = {}) => ask({ stream: true, max_tokens: 6000, system: "You are Milo.", tools: [WEB, { name: "draw", input_schema: {} }], what: "chat", ...o }), quick = (o: object = {}) => ask({ model: "claude-haiku-5-5", what: "router", ...o });
-  const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal; old?: boolean } = {}) =>
-    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
+  const chat = (o: object = {}) => ask({ stream: true, max_tokens: 6000, system: "You are Milo.", tools: [WEB, { name: "draw", input_schema: {} }], ...o }), quick = (o: object = {}) => ask({ model: "claude-haiku-5-5", ...o });
+  const post = (b: unknown, o: { who?: string; route?: string; signal?: AbortSignal; old?: boolean; what?: string } = {}) =>
+    handler(new Request(`https://x/functions/v1/milo/${o.route ?? "claude"}`, { method: "POST", signal: o.signal, headers: { Authorization: `Bearer token-${o.who ?? "a"}`, ...(o.old ? {} : { "x-milo-month": "1" }), ...(o.what ? { "x-milo-what": o.what } : {}) }, body: typeof b === "string" || b instanceof Uint8Array ? (b as BodyInit) : JSON.stringify(b) }));
   const ask = (o: object = {}) => ({ model: "claude-sonnet-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }], ...o });
   const settled = async () => (await Promise.all(after), await pg.month("a"));
   const calls = async () => JSON.parse(await pg.sql("select coalesce(json_agg(c order by at), '[]') from public.spend_calls c")) as Record<string, unknown>[];
@@ -360,17 +360,17 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   describe("the everyday lane", () => {
     const every = async (who = "a") => (await Promise.all(after), (await pg.every(who))[0]);
     it("a small question goes there first, as it was sent, and the month is not touched; its label is kept and never sent on", async () => {
-      const res = await post(quick());
+      const res = await post(quick(), { what: "router" });
       expect(res.headers.get("x-milo-everyday")).toBe("on");
       expect(sent[0].body).toEqual({ model: "claude-haiku-5-5", max_tokens: 1000, messages: [{ role: "user", content: "hello" }] });
       expect(await every()).toEqual({ spent: 150, held: 0 });
       expect((await pg.month("a"))[0]).toMatchObject({ spent: 0, held: 0 });
       expect(await calls()).toMatchObject([{ bucket: "every", what: "router", status: "done", cost_micros: 150 }]);
       expect(await pg.sql("select kind || amount from public.usage")).toBe("everyday1");
-      await post(ask({ what: "<script>" }));
+      await post(ask({ what: "homework" }), { what: "<script>" }); // (a label in the body, from an app in between: dropped)
       await post(ask());
       expect((await calls()).slice(1).map((c) => [c.bucket, c.what])).toEqual([["month", "other"], ["month", null]]);
-      expect(JSON.stringify(sent)).not.toMatch(/what|script/);
+      expect(JSON.stringify(sent)).not.toMatch(/what|script|homework/);
     });
     it("the month is used up: a chat becomes the small model's, held and paid at that price, and the counts of a stream are its own", async () => {
       await spend(6_000_000);
@@ -403,6 +403,24 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
         expect([no.status, (await no.json()).text], JSON.stringify(o)).toEqual([429, expect.stringMatching(/Quick questions still work/)]);
       }
       expect(sent).toEqual([]);
+    });
+    it("at 100% a job that says so is refused, however much it looks like a chat; a chat, and an app without labels, are answered", async () => {
+      await spend(6_000_000);
+      for (const what of ["homework", "paper", "files", "nonsense"]) {
+        const no = await post(chat(), { what });
+        expect([no.status, (await no.json()).error], what).toEqual([429, "month_limit"]);
+      }
+      expect(sent).toEqual([]);
+      expect((await post(chat(), { what: "chat" })).status).toBe(200);
+      expect((await post(chat())).status).toBe(200);
+      expect((await post(chat({ stream: false }), { what: "chat" })).status).toBe(429); // (the label opens nothing)
+    });
+    it("a long talk full of math is answered, not refused", async () => {
+      await spend(6_000_000);
+      const messages = Array.from({ length: 13 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "x^2+3x-7=0; ".repeat(500) }));
+      expect((await post(chat({ messages }), { what: "chat" })).status).toBe(200);
+      expect((sent[0].body.messages as unknown[]).length).toBeLessThan(13);
+      expect((await calls())[0]).toMatchObject({ bucket: "every", what: "chat" });
     });
     it("used up for today, or for the month: said in the header and in words", async () => {
       await spend(6_000_000);

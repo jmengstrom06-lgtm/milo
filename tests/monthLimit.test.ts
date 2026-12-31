@@ -8,13 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { monthHeader, monthText } from "../backend/milo/spendCore";
 import { nextMonth, outOfAI } from "../src/main/limitWords";
 
-const h = vi.hoisted(() => ({ dir: "", who: "me" as string | null, sent: [] as string[], reply: () => new Response("{}") }));
+const h = vi.hoisted(() => ({ dir: "", who: "me" as string | null, sent: [] as string[], labels: [] as unknown[], reply: () => new Response("{}") }));
 vi.mock("electron", () => ({ app: { getPath: () => h.dir, getVersion: () => "0", isPackaged: false, getAppPath: () => "/tmp" } }));
 vi.mock("../src/main/account", () => {
   return {
     userId: () => h.who, OFFLINE: "offline", noPassText: () => "sign in",
-    backend: async (_r: string, i: { body: string }) => {
-      h.sent.push(i.body);
+    backend: async (_r: string, i: { body: string; what?: string }) => {
+      h.sent.push(i.body), h.labels.push(i.what);
       const res = h.reply();
       (await import("../src/main/monthLimit")).noteMonth(h.who, res.headers.get("x-milo-month")); // (as the real one does)
       return res;
@@ -77,6 +77,17 @@ describe("what the server says about the month", () => {
     expect(m.monthNow("me", Date.parse("2027-01-01T05:00:00Z"))).not.toBeNull(); // (still December in Chicago)
     expect(m.monthNow("me", Date.parse("2027-01-01T07:00:00Z"))).toBeNull();
   });
+});
+
+it("the label of a call goes next to the body, never in it (an older server would send it on, and the AI refuses it)", async () => {
+  const m = await load();
+  h.labels = [];
+  h.reply = () => new Response('{"content":[]}');
+  await m.anthropic({ what: "homework", messages: [{ role: "user", content: "hi" }] });
+  await m.anthropic({ messages: [{ role: "user", content: "hi" }] });
+  expect(h.labels).toEqual(["homework", "other"]);
+  expect(Object.keys(JSON.parse(h.sent[0]))).toEqual(["model", "messages"]);
+  expect(h.sent[0]).toBe(h.sent[1]);
 });
 
 describe("a month_limit", () => {
@@ -223,11 +234,14 @@ it("Settings: nothing until the server said something", async () => {
 it("the real door to the server notes the month from any answer, for the account that asked", async () => {
   const door = await vi.importActual<typeof import("../src/main/account")>("../src/main/account");
   const m = await import("../src/main/monthLimit");
-  vi.stubGlobal("fetch", async (u: string) =>
-    /signup/.test(u) ? new Response(JSON.stringify({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "guest-1", is_anonymous: true } })) : new Response("{}", { headers: { "x-milo-month": head(33, "ok"), "x-milo-everyday": "on" } }),
+  const labels: unknown[] = [];
+  vi.stubGlobal("fetch", async (u: string, i: { headers: Record<string, string> }) => (/functions/.test(u) && labels.push(i.headers["x-milo-what"]),
+    /signup/.test(u) ? new Response(JSON.stringify({ access_token: "t", refresh_token: "r", expires_in: 3600, user: { id: "guest-1", is_anonymous: true } })) : new Response("{}", { headers: { "x-milo-month": head(33, "ok"), "x-milo-everyday": "on" } })),
   );
   expect(await door.ensureAccount()).toBe(true);
-  await door.backend("claude", { body: "{}" });
+  await door.backend("claude", { body: "{}", what: "paper" });
+  await door.backend("usage", { body: "{}" });
   vi.unstubAllGlobals();
+  expect(labels).toEqual(["paper", undefined]);
   expect(m.monthNow("guest-1")).toMatchObject({ percent: 33, everyday: "on" });
 });

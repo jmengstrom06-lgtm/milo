@@ -230,11 +230,11 @@ export async function serve(o = {}) {
   // everyday: "on" | "day" | "out" | "none", as the real server says it (nothing: a server from before it)
   S.month = (email, percent, level = "ok", everyday = undefined) => months.set(userOf(email).id, { percent, level, resets: "2027-01-01", ...(everyday ? { everyday } : {}) });
   // about what the real one takes when the month is used up (backend/milo/spendCore.ts, everyday): a chat without a picture or a file
-  const quick = (b) => b.stream && (b.max_tokens ?? 0) <= 6000 && !/"type":"(?:image|document)"/.test(JSON.stringify(b.messages));
+  const quick = (b, label) => (!label || label === "chat") && b.stream && (b.max_tokens ?? 0) <= 6000 && !/"type":"(?:image|document)"/.test(JSON.stringify(b.messages));
 
   async function brain(req, res, b, u) {
     const m = monthOf(u);
-    if (m.level === "paused" && !(m.everyday === "on" && quick(b))) return send(res, 429, { error: "month_limit", why: "month_limit", text: m.everyday === "on" ? "You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1." : "You've used all of this month's AI. It starts again January 1.", resets: m.resets, ...(m.everyday ? { everyday: m.everyday } : {}) }, head(u));
+    if (m.level === "paused" && !(m.everyday === "on" && quick(b, req.headers["x-milo-what"]))) return send(res, 429, { error: "month_limit", why: "month_limit", text: m.everyday === "on" ? "You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1." : "You've used all of this month's AI. It starts again January 1.", resets: m.resets, ...(m.everyday ? { everyday: m.everyday } : {}) }, head(u));
     S.bodies.push(b);
     let blocks;
     try { blocks = await S.ai(b, u); } catch (e) { return send(res, 500, { error: String(e?.message ?? e) }); }

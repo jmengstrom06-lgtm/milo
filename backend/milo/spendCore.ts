@@ -181,43 +181,56 @@ export function sizeOf(body: Obj): Size & { exact: "" | "must" | "try"; pictures
 export const EVERY = { tokens: 1500, big: 6000, input: 40_000 };
 const WEB = "web_search_20250305";
 const NO_WEB = "You can't look anything up on the web right now. If this needs it, say so in a few words, and help with what you know.";
+const CUT_TALK = " The start of this talk was too long to come along: if you need something from it, say so and ask them for it.";
 /** The rule every job of the app that must get a tool's answer sends (callTool, streamTool, safeToolChoice): a forced tool in words. */
 const MUST_CALL = /Always respond by calling (?:the \S+ tool exactly once|one of your tools)\. Do not reply with plain text\./;
 const wordsOf = (system: unknown): string => (typeof system === "string" ? system : Array.isArray(system) ? system.map((b) => (obj(b) && typeof b.text === "string" ? b.text : "")).join("\n") : "");
 /** May this (clean) request run outside the month? Decided from the request alone. `first`: it goes there before the month is asked,
  *  as it is. Else `body` is what it becomes when the month has no room: a small model's answer without the web. null: neither.
  *  Only a chat becomes smaller, never a job: a job here isn't streamed, or must get a tool's answer, or is there to look things up
- *  (the web is its only tool). A small model that does a job badly without saying so is worse than "not this month". */
-export function everyday(body: Obj & { model: string; max_tokens: number }): { first: boolean; body: Obj & { model: string; max_tokens: number } } | null {
+ *  (the web is its only tool), or says that it is one. That label only ever keeps a request out: without one, or with "chat", all the
+ *  rest still has to be so. A small model that does a job badly without saying so is worse than "not this month". */
+export function everyday(body: Obj & { model: string; max_tokens: number }, label: string | null = null): { first: boolean; body: Obj & { model: string; max_tokens: number } } | null {
   const s = look(body), tools = Array.isArray(body.tools) ? (body.tools as Obj[]) : [], web = tools.some((t) => t.type === WEB), tc = body.tool_choice;
   if (!s.plain || s.hour) return null;
   if (body.model === SMALL && !web && body.max_tokens <= EVERY.tokens && s.tokens <= EVERY.input) return { first: true, body };
   const forced = (obj(tc) && (tc.type === "tool" || tc.type === "any")) || MUST_CALL.test(wordsOf(body.system)), messages = body.messages as Obj[];
-  if (body.stream !== true || body.max_tokens > EVERY.big || forced || (web && tools.length === 1) || messages.at(-1)?.role !== "user") return null;
+  if ((label !== null && label !== "chat") || body.stream !== true || body.max_tokens > EVERY.big || forced || (web && tools.length === 1) || messages.at(-1)?.role !== "user") return null;
   const rest = tools.filter((t) => t.type !== WEB), { tools: _t, tool_choice, ...more } = body;
-  const line = { type: "text", text: NO_WEB };
-  const small: Obj & { model: string; max_tokens: number } = {
+  const system = Array.isArray(body.system) ? body.system : typeof body.system === "string" && body.system ? [{ type: "text", text: body.system }] : [];
+  const talk = messages.map(bare);
+  const small = (from: number): Obj & { model: string; max_tokens: number } => ({
     ...more,
     model: SMALL,
     max_tokens: Math.min(body.max_tokens, EVERY.tokens),
     output_config: { effort: "low" }, // (it thinks inside max_tokens: on "high" there could be no room left for the answer)
-    system: [...(Array.isArray(body.system) ? body.system : typeof body.system === "string" && body.system ? [{ type: "text", text: body.system }] : []), line],
-    messages: messages.map(noSearches),
+    system: [...system, { type: "text", text: NO_WEB + (from ? CUT_TALK : "") }],
+    messages: talk.slice(from),
     ...(rest.length ? { tools: rest, ...(tool_choice !== undefined ? { tool_choice } : {}) } : {}),
-  };
-  return look(small).tokens <= EVERY.input ? { first: false, body: small } : null;
+  });
+  // a long talk: the oldest questions go, each with everything that came of it, until the rest fits. The newest always stays whole
+  const size = talk.map((m) => look({ messages: [m] }).tokens);
+  let left = size.reduce((a, b) => a + b, 0);
+  for (let from = 0; from < talk.length; left -= size[from++]) {
+    if (!asks(talk[from])) continue;
+    if (look({ ...small(from), messages: [] }).tokens + left <= EVERY.input) return { first: false, body: small(from) };
+  }
+  return null;
 }
-/** A message without the searches in it. The web is not among the tools any more, and their results can only be read by the service
+/** A question of theirs, not what a tool gave back: a talk can start there. */
+const asks = (m: Obj): boolean => m.role === "user" && !(Array.isArray(m.content) && m.content.some((b) => obj(b) && b.type === "tool_result"));
+/** An answer of his without the thinking and the searches in it. Thinking belongs to the very request it was made in, and the tools and
+ *  the rules are others now. The web is not among the tools any more, and their results can only be read by the service
  *  itself. What he wrote from them stays, without the marks that point into them. */
-function noSearches(m: Obj): Obj {
+function bare(m: Obj): Obj {
   if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
-  const gone = (b: unknown) => obj(b) && (b.type === "server_tool_use" || b.type === "web_search_tool_result");
+  const gone = (b: unknown) => obj(b) && ["thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result"].includes(String(b.type));
   if (!m.content.some((b) => gone(b) || (obj(b) && b.citations !== undefined))) return m;
   const content = (m.content as Obj[]).filter((b) => !gone(b)).map((b) => {
     const { citations: _c, ...plain } = b;
     return plain;
   });
-  return { ...m, content: content.some((b) => b.type === "text" || b.type === "tool_use") ? content : [...content, { type: "text", text: "(I looked something up.)" }] };
+  return { ...m, content: content.some((b) => b.type === "text" || b.type === "tool_use") ? content : [...content, { type: "text", text: "(I was working on that.)" }] };
 }
 
 const FOUND = 9000; // tokens one search brings back
@@ -335,6 +348,7 @@ export const lectureText = (m: Month): string => `I've heard all the class time 
 // ---- what a call was for ----
 /** The app's own labels (src/main/costPlan.ts, a test holds them together). Kept with the call's cost and never sent on. */
 export const WHATS = ["chat", "router", "homework", "screen", "paper", "study", "make", "lookup", "classes", "files", "lecture", "room", "other"];
+export const WHAT_HEADER = "x-milo-what";
 /** null: an app from before the labels. */
 export const whatOf = (v: unknown): string | null => (v === undefined || v === null ? null : typeof v === "string" && WHATS.includes(v) ? v : "other");
 

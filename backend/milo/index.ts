@@ -6,7 +6,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { BEAT_MS, cleanBody, costMicros, everyday, EVERYDAY_HEADER, forSmall, LECTURE_CALL, lectureText, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, emailMark } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, costMicros, everyday, EVERYDAY_HEADER, forSmall, LECTURE_CALL, lectureText, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, WHAT_HEADER, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, emailMark } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -112,7 +112,7 @@ async function hold(req: Request, uid: string, feature: string, asked: Body & { 
     else if (exact === "must") return { no: json(422, { error: "pdf_not_counted", text: "I couldn't read that PDF just now. Try again in a minute, or send me fewer pages." }) };
   }
   const small = asked.model === SMALL || pictures ? null : SMALL; // (pictures stay on the big one, as in the app's own guard)
-  const ev = feature === "claude" ? everyday(asked) : null, evSize: Size | null = ev && (ev.first ? size : sizeOf(ev.body)); // (priced as the body that is really sent)
+  const ev = feature === "claude" ? everyday(asked, what) : null, evSize: Size | null = ev && (ev.first ? size : sizeOf(ev.body)); // (priced as the body that is really sent)
   const r = await reserve(req, uid, { feature, what, every: evSize && worst(SMALL, evSize), everyFirst: ev?.first, model: asked.model, most: worst(asked.model, size), small, smallMost: small ? worst(small, size) : null, kind: "claude", amount: 1 });
   if ("no" in r) return r;
   if (r.every && ev && evSize) return { call: { ...r, size: evSize, at: Date.now() }, body: ev.body };
@@ -176,16 +176,14 @@ async function readBody(body: ReadableStream<Uint8Array> | null, more: () => boo
 }
 
 async function claudeBody(req: Request, uid: string, raw: string, sent: () => void) {
-  let clean: ReturnType<typeof cleanBody>, what: string | null;
+  let clean: ReturnType<typeof cleanBody>;
   try {
-    const b = JSON.parse(raw);
-    clean = cleanBody(b); // (`what` is not in it: a label is never sent on)
-    what = whatOf(b.what);
+    clean = cleanBody(JSON.parse(raw));
   } catch {
     return json(400, { error: "bad_messages" });
   }
   if (!clean.ok) return json(400, { error: clean.error });
-  const h = await hold(req, uid, "claude", clean.body, what);
+  const h = await hold(req, uid, "claude", clean.body, whatOf(req.headers.get(WHAT_HEADER)));
   if ("no" in h) return h.no;
   const { call } = h, ms = () => Date.now() - call.at, streamed = h.body.stream === true;
   const payload = JSON.stringify(h.body);

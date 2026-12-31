@@ -230,9 +230,40 @@ describe("the everyday lane", () => {
     ];
     const got = chat({ messages })!.body.messages as { content: unknown }[];
     expect(got[1].content).toEqual([{ type: "text", text: "It is 5." }]);
-    expect(got[3].content).toEqual([{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: "(I looked something up.)" }]);
+    expect(got[3].content).toEqual([{ type: "text", text: "(I was working on that.)" }]);
     expect(JSON.stringify(got)).not.toMatch(/server_tool|web_search|encrypted/);
     expect((messages[1].content as unknown[]).length).toBe(3);
+  });
+  it("a label only keeps out: a job that says so never becomes small, and 'chat' lets nothing in", () => {
+    const b = body({ stream: true, max_tokens: 6000, tools: [WEB, T] }), job = body({ max_tokens: 6000 });
+    for (const w of ["homework", "paper", "files", "study", "make", "other"]) expect(C.everyday(b, w), w).toBeNull();
+    for (const w of [null, "chat"]) expect([C.everyday(b, w)?.first, C.everyday(job, w)]).toEqual([false, null]);
+    expect(C.everyday(body({ model: HAIKU }), "homework")?.first).toBe(true); // (small already: nothing is made worse)
+  });
+  it("no thinking of any kind goes along, also not next to a tool's answer", () => {
+    const think = { type: "thinking", thinking: "t", signature: "s" }, hid = { type: "redacted_thinking", data: "x" }, use = { type: "tool_use", id: "t", name: "draw", input: {} };
+    const got = chat({ messages: [{ role: "user", content: "a" }, { role: "assistant", content: [think, { type: "text", text: "b" }, hid] }, { role: "user", content: "c" }, { role: "assistant", content: [think, use] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }] })!.body.messages as { content: unknown }[];
+    expect(got.map((m) => m.content)).toEqual(["a", [{ type: "text", text: "b" }], "c", [use], [{ type: "tool_result", tool_use_id: "t", content: "ok" }]]);
+  });
+  it("a long talk loses its oldest questions, each whole, until it fits; the newest one with its tools always stays", () => {
+    const math = "x^2+3x-7=0; ".repeat(1000), use = (id: string) => ({ role: "assistant", content: [{ type: "tool_use", id, name: "draw", input: {} }] }), back = (id: string, content = math) => ({ role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] });
+    const turn = (n: number) => [{ role: "user", content: `q${n} ${math}` }, use(`t${n}`), back(`t${n}`), { role: "assistant", content: `a${n}` }];
+    const messages = [...[1, 2, 3, 4].flatMap(turn), { role: "user", content: "the newest" }, use("t5"), back("t5", "ok")];
+    const whole = body({ stream: true, max_tokens: 6000, tools: [WEB, T], messages });
+    expect(C.sizeOf(whole).base).toBeGreaterThan(C.EVERY.input);
+    const got = C.everyday(whole)!, left = got.body.messages as { role: string; content: unknown }[];
+    expect(C.sizeOf(got.body).base).toBeLessThanOrEqual(C.EVERY.input);
+    expect(left).toEqual(messages.slice(-left.length)); // (the end of it, nothing changed)
+    expect(left.length).toBeGreaterThan(3);
+    expect((left.length - 3) % 4).toBe(0); // (whole turns: it starts with a question)
+    expect(left[0].role).toBe("user");
+    const uses = JSON.stringify(left).match(/"id":"t\d"/g)!.length;
+    expect(JSON.stringify(left).match(/"tool_use_id"/g)).toHaveLength(uses);
+    expect(JSON.stringify(got.body.system)).toContain("start of this talk was too long");
+    expect(JSON.stringify(chat()!.body.system)).not.toContain("start of this talk");
+    // the newest alone is too much: refused, never cut
+    expect(chat({ messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: math.repeat(6) }] })).toBeNull();
+    expect(chat({ messages: [{ role: "user", content: "a" }, use("t"), back("t", math.repeat(6))] })).toBeNull();
   });
   it("the dearest question there is stays under what the database counts with", () => {
     expect(C.costMicros(HAIKU, { ...C.NONE, write: C.EVERY.input, out: C.EVERY.tokens })).toBeLessThan(6000);

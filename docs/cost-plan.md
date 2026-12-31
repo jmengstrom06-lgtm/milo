@@ -22,10 +22,11 @@ the paid test day.
   - Falls back there when the month (or day) has no room: a chat for the big model with no picture or file, at most 6000
     `max_tokens`, no forced tool, up to 40,000 in. It becomes a small model call: web search taken out, 1500 `max_tokens`, one line
     added that he can't look things up right now. Big jobs stop, as before: never done badly in silence.
+    A chat is streamed. A label other than `chat` keeps a call out; no label lets one in. A longer talk loses its oldest questions.
   - Guests have none (accounts are free to make). `every_micros = 0` switches it off.
   - Told in a header of its own, `x-milo-everyday: on | day | out | none`. `x-milo-month` stays as it is (older apps read it).
   - A deleted account that comes back the same month keeps what it used.
-- **Label.** `what` in the body: kept with the call, taken out before the AI. Views `spend_by_month` and `spend_by_student`, for Jake
+- **Label.** `what` on a call, sent in the header `x-milo-what`: kept with the call's cost, never sent to the AI. Views `spend_by_month` and `spend_by_student`, for Jake
   only.
 - **`POST lecture-stt`.** The way a lecture is heard when this Mac can't: a 16 kHz mono WAV in, `{ ok, text }` out. Counts in the
   student's month (feature `lecture`, 80 micro-dollars a second) and at most 300 minutes a month. No room: 429
