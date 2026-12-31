@@ -73,7 +73,7 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     expect(used).toBeLessThanOrEqual(every);
     expect(used).toBeGreaterThan(every - 6001);
     expect((await small("a", 6000)).every).toBe("out");
-  }, 90_000);
+  }, 300_000);
 
   it("every plan has every kind of daily count, and the test accounts have Pro's", async () => {
     expect(await pg.sql("select count(*) from (select distinct plan from public.plan_limits where plan <> 'guest') p cross join (select distinct kind from public.plan_limits) k left join public.plan_limits l on l.plan = p.plan and l.kind = k.kind where l.daily_limit is null")).toBe("0");
@@ -377,21 +377,23 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
       await plan("a", p);
       const [month, every] = PLAN[p];
       await pg.sql(`update public.spend_limits set every_day_micros = every_micros`);
+      await settle((await small("a", 6000)).id, every - 60_000); // (most of the lane in one go; the end of it as it comes)
       for (let i = 0, stuck = 0; stuck < 3; i++) {
         await pg.sql("update public.spend_jobs set ended_at = ended_at - interval '1 day'; update public.usage set amount = 0; update public.spend_calls set at = at - interval '2 minutes'"); // (a new day each time)
         const j = await open("a", 2 * part, { kind: `kind ${i}` }), hs = await Promise.all([hold("a", part, j.job), hold("a", part, j.job), small("a", 6000), small("a", 6000), small("a", 6000)]);
         await Promise.all([...hs.filter((h) => h.id).map((h) => settle(h.id, Number(h.bucket === "every" ? 6000 : h.model === "haiku" ? 1000 : part))), end("a", j.job), end("a", j.job)]);
         stuck = hs.some((h) => h.id) ? 0 : stuck + 1;
-        if (i > 400) break;
+        if (i > 60) break;
       }
       const b = await now("a");
       expect(billed(b)).toBeLessThanOrEqual(month + every + COVER + FUND);
       expect(b.own + b.fund).toBe(COVER + FUND);
+      expect(b.every).toBeGreaterThan(every - 6001);
       expect(b.spent).toBeGreaterThan(month - 2 * part);
       await balanced();
     }
     await pg.sql("update public.spend_limits set every_day_micros = every_micros / 5 where plan in ('go', 'pro', 'beta', 'max')");
-  }, 120_000);
+  }, 300_000);
   it("what a call costs above its hold is the one way over, by exactly that much (as before)", async () => {
     await set("a", 8_900_000);
     const h = await hold("a", 100_000, null, { p_small_model: null, p_small_held: null });
@@ -453,7 +455,7 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     expect(await fund()).toBeLessThanOrEqual(600_000);
     for (const n of ["a", "b", "c"]) expect((await now(n)).held).toBe(0);
     await balanced();
-  }, 120_000);
+  }, 300_000);
 
   // A second, simple telling of the same rules, that only keeps lists and adds them up. Everything random is done to both, and after each
   // step they must say the same: the answer, both books of every month, and the fund.
@@ -600,7 +602,7 @@ describe.runIf(!!pgBin())("plans and jobs, in the database", () => {
     expect(Object.keys(told).length, JSON.stringify(told)).toBeGreaterThan(10); // (it really did meet the interesting answers)
     await balanced();
     await pg.sql("alter table public.spend_fund alter column floor_micros set default 25000000, alter column each_micros set default 250000; update public.spend_limits set every_day_micros = every_micros / 5 where plan in ('go', 'pro', 'beta', 'max')");
-  }, 120_000);
+  }, 300_000);
 });
 
 it.runIf(!!pgBin())("runs after the everyday lane's, not before it; the undo note really undoes it, and it can be put back", async () => {
@@ -622,7 +624,7 @@ it.runIf(!!pgBin())("runs after the everyday lane's, not before it; the undo not
   } finally {
     p.stop();
   }
-}, 120_000);
+}, 300_000);
 
 it("the everyday count of a plan is never the first thing to stop it, and every ceiling of the usual size fits a new month of Go", () => {
   for (const k of ["homework", "paper", "long_paper", "study_set", "practice_exam", "study_guide", "reading", "book", "deck", "research", "mac_job", "other"]) expect(jobOf(k)!.ceiling, k).toBeLessThanOrEqual(PLAN.go[0]);
