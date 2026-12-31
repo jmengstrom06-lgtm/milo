@@ -7,7 +7,7 @@ the paid test day.
 ## The bar
 1. No ability gets worse. A saving that makes an answer worse is switched off (`src/main/costPlan.ts`, one switch for each,
    and one place for the defaults).
-2. The heaviest student: $6 + $2.50 of AI and lectures a month, held by the server. (Listening to him talk goes straight from the
+2. The heaviest student: what their plan has, held by the server (Go, Pro, Max: `docs/jobs-and-budgets.md`; the $6 + $2.50 below is from before the plans). (Listening to him talk goes straight from the
    Mac to the speech service: only counted in passes, $0.0065 a minute.)
    A medium student: about $4.50 a month before, about $4 after. (The first estimate, $6, said two thirds of the questions went to
    the big model. Counted by the reviewer on 113 everyday lines, the old rules sent 12 to 24% there; the new ones send 30%, for math,

@@ -1,11 +1,12 @@
 // The monthly spending limit in the database itself, on a real Postgres.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pgBin } from "./helpers/roomsPg";
-import { id, startSpend } from "./helpers/spendPg";
+import { id, startSpend, type Rules } from "./helpers/spendPg";
 
-describe.runIf(!!pgBin())("the monthly limit, in the database", () => {
+// twice: as it was made, and with everything that came after it (its numbers, today's rules)
+describe.runIf(!!pgBin()).each<[string, Rules]>([["", true], [", with jobs", "jobs, old numbers"]])("the monthly limit, in the database%s", (_, rules) => {
   let pg: ReturnType<typeof startSpend>;
-  beforeAll(() => void (pg = startSpend(true)), 60_000);
+  beforeAll(() => void (pg = startSpend(rules)), 60_000);
   afterAll(() => pg?.stop());
   beforeEach(() => pg.clear());
   const hold = (n: string, held: number, small: number | null = null, most = 1000) => pg.rpc("spend_hold", { p_user: id(n), p_feature: "claude", p_model: small === null ? "haiku" : "sonnet", p_held: held, p_small_model: small === null ? null : "haiku", p_small_held: small, p_most_open: most, p_kind: "claude", p_amount: 1 });

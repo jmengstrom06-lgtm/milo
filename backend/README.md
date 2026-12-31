@@ -18,6 +18,9 @@ Copies of what's deployed, so changes are reviewed like the app.
   own, outside the $6. Off for everyone: `update public.spend_limits set every_micros = 0;`. What it all costs, in the Table Editor:
   `spend_by_month` (each thing Milo does) and `spend_by_student`. `lecture-stt` hears a class for a Mac that can't, 300 minutes a
   month at most.
+  **Plans, jobs, failed jobs given back** (migration `20270103000000_plans_jobs.sql`, after the everyday one): run it FIRST, then deploy the whole
+  folder (the folder from before works with it too). The rules, the numbers and the route `job`: `docs/jobs-and-budgets.md`. The numbers above
+  for a month are replaced by the plans'. Give nothing back: `update public.spend_limits set cover_micros = 0, fund_micros = 0;`.
   Still open: what goes to Deepgram straight from the Mac (`deepgram-token`) has only the daily count of passes (60, and none once the
   month is used up); a second email starts a new month.
 - `milo-auth/` – email sign-in hand-off. Copied from live on Nov 30 2026.
