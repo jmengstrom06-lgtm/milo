@@ -1037,12 +1037,28 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
   // shown the lesson or its answer, so it can't repeat a mistake that is in them. The same result is a match. Anything else says
   // nothing: then the check is made as always.
   if (saves("MATH_SMALL") && given.trim().length >= 40 && (jpeg || !/\b(?:figure|diagram|graph|chart|table|picture|shown|above|below)\b/i.test(given))) {
-    const v = await checkWith(problem, answer, jpeg, run, given, { ...opts, blind: true }).catch(() => null);
-    bb("mathcheck", "small", { status: v?.status ?? "failed" });
-    if (v?.status === "match") return v;
+    const v = await checkWith(problem, answer, jpeg, run, given, { ...opts, blind: true }).catch(() => null), sure = v?.status === "match" && plainMatch(v, given, answer, opts.steps);
+    bb("mathcheck", "small", { status: v?.status ?? "failed", sure });
+    if (v && sure) return v;
     if (opts.still && !opts.still()) return { status: "unchecked", why: "stopped" };
   }
   return checkWith(problem, answer, jpeg, run, given, opts);
+}
+/** How long the small one's try may take: the student is waiting, and the real check may still have to come. */
+const SMALL_MS = 8_000;
+/** One question, one number: anything that reads like parts or like two questions is the big check's. */
+const MANY = /(?:^|[\s;,.?:(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?[):](?=\s|$)|(?:^|\n)\s*(?:[a-h]|[ivx]{1,4}|\d{1,2})\.\s|\bpart\s+\w\b|\b(?:and|both|respectively|also|then|or)\b|\?[\s\S]*\?/i;
+/** Which way it goes is part of the answer. */
+const SIGN = /\b(?:profit\w*|gain\w*|loss(?:es)?|los[et]\w*|deficit|surplus|chang\w*|differen\w*|slope|charge\w*|velocit\w*|acceler\w*|displace\w*|return\w*|increas\w*|decreas\w*|drop\w*|fall\w*|fell|ris\w*|rose|declin\w*|negative|below|above|under|over|owe\w*|debt|net|margin|error|direction|z.?scores?|correlat\w*)\b|[-−]\s?[$\d]/i;
+/** Is the small one's match one to believe? Only for one plain question with one number, in the very unit of the answer. Anything
+ *  less goes on to the big check, as always. (pure) */
+export function plainMatch(v: MathVerdict, given: string, answer: string, steps: { part?: string }[] = []): boolean {
+  const xs = v.computed ?? [], all = `${given}\n${answer}`;
+  if (xs.length !== 1 || !(xs[0] >= 0) || (v.labels ?? []).some((l) => l.trim()) || steps.some((s) => s.part?.trim()) || MANY.test(given) || MANY.test(answer) || SIGN.test(all)) return false;
+  const tidy = (t: string) => t.toLowerCase().replace(/\bpercent\b/g, "%").replace(/\bdollars?\b/g, "$").replace(/\s+/g, " ").trim();
+  // the answer without its number and without "x =": what is left is its unit, all of it
+  const left = tidy(answer).replace(/^[a-z]\w?\s*=\s*/, "").replace(/\d[\d,]*(?:\.\d+)?|\.\d+/, "").replace(/[\s.]+/g, "");
+  return left === tidy(v.units?.[0] ?? "").replace(/[\s.]+/g, "");
 }
 async function checkWith(problem: string, answer: string, jpeg: string | undefined, run: (code: string) => Promise<MathRun>, given: string, opts: { steps?: Step[]; still?: () => boolean; blind?: boolean }): Promise<MathVerdict> {
   const r = await within(
@@ -1050,7 +1066,7 @@ async function checkWith(problem: string, answer: string, jpeg: string | undefin
       {
         what: "homework",
         ...(opts.blind ? { model: models.fast() } : {}),
-        max_tokens: opts.blind ? 1500 : 900, // (the small one's thinking counts too)
+        max_tokens: opts.blind ? 1600 : 900, // (his thinking counts too; over 1500 it is a job of its own, never one of the everyday questions)
         system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the result of EVERY part of the problem from the problem's own numbers, in part order (a, b, c...), and returns them as an array. Work it out from scratch; don't copy the proposed answer or the lesson. Return only each part's result (a part with two results, like an interval, gives both): no middle steps. Follow the problem's own rounding (for example "round up"). In parts, give the label of each number you return; in units, its unit; in answer_part, the part the proposed answer is for when it covers only one part.`,
         tools: [COMPUTE],
         tool_choice: { type: "auto" },
@@ -1067,7 +1083,7 @@ async function checkWith(problem: string, answer: string, jpeg: string | undefin
       COMPUTE.name,
       opts?.still
     ),
-    CHECK_MS,
+    opts.blind ? SMALL_MS : CHECK_MS,
     { ok: false as const, text: "timed out" }
   );
   if (!r.ok) {

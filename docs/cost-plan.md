@@ -65,16 +65,22 @@ the paid test day.
 
 ### 5. Round 2 (Dec 31): built, all OFF until the paid test day
 Each has its own switch (`MILO_SAVE_<NAME>=1` turns it on), and falls back to how it was when there is any doubt.
-- **PDF_WORDS.** The AI pays for every PDF page twice: its words and a picture of it. A page that is only words goes as its words, read on
-  this Mac. A page with a figure, a table, a formula, a drawing, few or lost letters goes as it is; a file with doubt goes whole
-  (`pdfWords.ts`). Readings, practice exams, class guides, grade weights. Not homework: there the look of a problem matters.
-- **MATH_SMALL.** The math check, first by the small model, from the problem and its picture. It never sees the lesson or the answer.
-  The same result is a match; anything else and the check is made as always.
-- **SEARCH_SMALL.** The small model looks for sources. Only addresses the search itself returned count; too few and the big one looks.
+- **MATH_SMALL.** The math check, first by the small model, from the problem and its picture, 8 seconds at most. It never sees the lesson or
+  the answer. Its match counts only for one plain question with one number, in the answer's very unit, where nothing turns on a sign. Else
+  the check is made as always. (Both models making the same mistake can't be seen in code: measure it.)
+- **SEARCH_SMALL.** The small model looks for sources, 30 seconds at most. Only addresses the search itself returned count, each once; too
+  few and the big one looks. Its notes become the paper's facts: compare them with the pages on the test day.
+- **BOX_SMALL.** The second look that only tightens the box around a problem, by the model that found the problem.
 - **WATCH_SMALL.** Watch Me Work: the small model looks first, the big one decides whenever something might be wrong. A look the student
   asks for is always the big one's.
 - **THINK_HOMEWORK, _SCREEN, _PAPER, _STUDY, _MAKE, _LOOKUP, _CLASSES.** Medium thinking where a call says nothing (Sonnet's own is
   high), one kind of work at a time. Likely the largest saving, and the one that can cost quality: never on without its test.
+- Watch Me Work was in no cost table: about $0.60 to $1.80 an hour on the big model (60 to 120 looks), an estimate. Look at this one first.
+- Found, not done (small, or they change a prompt): a scanned syllabus goes along whole with every question about the class
+  (`classesAsk.ts`), an assignment's instructions are read twice (`assignmentSpec.ts`), `readAiPolicy` has 400 tokens for thinking and answer
+  together (is it cut off?).
+- Built, attacked twice, thrown away: sending a PDF's plain pages as words. Tables, raised numbers, bold words and marks kept getting lost, and
+  a rule strict enough to be safe saves next to nothing on real course files.
 - Looked at and left out: the question list of a homework on the small model. The answers read the same pages from the cache the list
   made, and each model has its own cache: it would save about nothing and could lose a question.
 

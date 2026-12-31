@@ -7,7 +7,7 @@
 const DEFAULTS = {
   ROUTE: true, HANDOFF: true, EFFORT: true, CACHE: true, REUSE: true, SORT: true, WATCH: true, LECTURE_LOCAL: true, LECTURE_NOTES: true,
   // Round 2 (Dec 31), docs/cost-plan.md. Off: each is measured on the paid test day first, then goes on here, or never.
-  PDF_WORDS: false, MATH_SMALL: false, SEARCH_SMALL: false, WATCH_SMALL: false,
+  MATH_SMALL: false, SEARCH_SMALL: false, WATCH_SMALL: false, BOX_SMALL: false,
   // thinking on medium where nothing is said about it, one kind of work at a time (gateway.ts, paced)
   THINK_HOMEWORK: false, THINK_SCREEN: false, THINK_PAPER: false, THINK_STUDY: false, THINK_MAKE: false, THINK_LOOKUP: false, THINK_CLASSES: false,
 };

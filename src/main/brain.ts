@@ -1128,6 +1128,7 @@ export async function locateInCrop(
   return callTool(
     {
       what: "screen",
+      ...(saves("BOX_SMALL") ? { model: models.fast() } : {}), // (as locateProblem, which finds the problem in the first place)
       max_tokens: 800,
       system:
         "You find exact pixel bounding boxes in screenshots. If the question sits inside a visible card, box, or bordered area, return that container's exact edges. Otherwise return a tight box around the question text and its answer blank.",

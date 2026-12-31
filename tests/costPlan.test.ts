@@ -6,11 +6,11 @@ import { paced } from "../src/main/gateway";
 afterEach(() => vi.unstubAllEnvs());
 it("each saving has its own switch, and one for all", () => {
   // round 2 waits for the paid test day: off here, and "1" switches one on
-  const waits = SAVINGS.filter((s) => /^THINK_|^PDF_WORDS$|_SMALL$/.test(s));
+  const waits = SAVINGS.filter((s) => /^THINK_|_SMALL$/.test(s));
   expect(waits.length).toBe(11);
   expect(SAVINGS.filter((s) => !saves(s))).toEqual(waits);
-  vi.stubEnv("MILO_SAVE_PDF_WORDS", "1");
-  expect([saves("PDF_WORDS"), saves("MATH_SMALL")]).toEqual([true, false]);
+  vi.stubEnv("MILO_SAVE_SEARCH_SMALL", "1");
+  expect([saves("SEARCH_SMALL"), saves("MATH_SMALL")]).toEqual([true, false]);
   vi.stubEnv("MILO_SAVE_ROUTE", "0");
   expect([saves("ROUTE"), saves("CACHE")]).toEqual([false, true]);
   vi.stubEnv("MILO_SAVE", "0");

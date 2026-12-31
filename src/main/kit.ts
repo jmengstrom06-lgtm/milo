@@ -1,7 +1,6 @@
 // Milo's Kit: the AI behind his own apps (Study Deck, Sketch, Sheet, Notes, Planner).
 
 import { callClaude, callTool, persona, type ApiErr, type ApiOk } from "./brain";
-import { pdfForAI } from "./pdfWords";
 import { log as bb } from "./blackbox";
 
 /** Set before each Kit request: the class it's for (see classes.ts). */
@@ -560,7 +559,7 @@ const GUIDE_TOOL = {
 };
 export async function writeClassGuide(q: import("./classGuide").Parameters0): Promise<{ ok: true; title: string; sections: import("./classGuide").GuideSection[] } | { ok: false; text: string }> {
   const m = q.material;
-  const docs = (await Promise.all(m.pdfs.map((p) => pdfForAI(p.b64, p.name)))).flat();
+  const docs = m.pdfs.map((p) => ({ type: "document", title: p.name, source: { type: "base64", media_type: "application/pdf", data: p.b64 } }));
   const parts = [
     ...m.files.map((f) => `## File: ${f.name}\n${f.text}`),
     m.syllabus ? `## Syllabus (these units)\n${m.syllabus}` : "",

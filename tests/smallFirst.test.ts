@@ -9,7 +9,7 @@ vi.mock("../src/main/gateway", async (real) => ({
   },
 }));
 import { watchCheck } from "../src/main/brain";
-import { checkMath } from "../src/main/mathcheck";
+import { checkMath, plainMatch } from "../src/main/mathcheck";
 
 const small = (b: Record<string, any>) => /haiku/.test(b.model ?? "");
 const JPEG = "/9j/4AAQ";
@@ -20,13 +20,13 @@ describe("the math check, small first", () => {
   const run = async (code: string) => ({ ok: true as const, value: [Number(code)] });
   const check = (answer = "$48") => checkMath("Revenue. 12 times 4 is 48", answer, JPEG, run as never, GIVEN);
   it("off: one check, by the big one", async () => {
-    sent.say = () => ({ code: "48", parts: [], checkable: true });
+    sent.say = () => ({ code: "48", parts: [], units: ["$"], checkable: true });
     expect((await check()).status).toBe("match");
     expect(sent.bodies.map(small)).toEqual([false]);
   });
   it("the same result: done, and it saw the picture but never our answer or steps", async () => {
     vi.stubEnv("MILO_SAVE_MATH_SMALL", "1");
-    sent.say = () => ({ code: "48", parts: [], checkable: true });
+    sent.say = () => ({ code: "48", parts: [], units: ["$"], checkable: true });
     expect((await check()).status).toBe("match");
     expect(sent.bodies.map(small)).toEqual([true]);
     const c = JSON.stringify(sent.bodies[0].messages);
@@ -38,7 +38,7 @@ describe("the math check, small first", () => {
     vi.stubEnv("MILO_SAVE_MATH_SMALL", "1");
     for (const first of [{ code: "50", parts: [], checkable: true }, { code: "", parts: [], checkable: false }]) {
       sent.bodies = [];
-      sent.say = (b) => (small(b) ? first : { code: "48", parts: [], checkable: true });
+      sent.say = (b) => (small(b) ? first : { code: "48", parts: [], units: ["$"], checkable: true });
       expect((await check()).status).toBe("match");
       expect(sent.bodies.map(small)).toEqual([true, false]);
     }
@@ -48,10 +48,36 @@ describe("the math check, small first", () => {
   });
   it("a wrong answer is still caught, by the big one", async () => {
     vi.stubEnv("MILO_SAVE_MATH_SMALL", "1");
-    sent.say = () => ({ code: "48", parts: [], checkable: true });
+    sent.say = () => ({ code: "48", parts: [], units: ["$"], checkable: true });
     expect((await check("$52")).status).toBe("mismatch");
     expect(sent.bodies.map(small)).toEqual([true, false]);
   });
+});
+describe("which small match counts", () => {
+  const m = (computed: number[], unit = "", labels: string[] = []) => ({ status: "match" as const, computed, labels, units: computed.map(() => unit) });
+  it("one plain question, one number, the answer's own unit", () => {
+    expect(plainMatch(m([48], "$"), "What is the total revenue in dollars?", "$48")).toBe(true);
+    expect(plainMatch(m([7]), "Solve 2x + 3 = 17 for x.", "x = 7")).toBe(true);
+    expect(plainMatch(m([1200.5], "km/h"), "How fast is the plane?", "1,200.5 km/h")).toBe(true);
+    expect(plainMatch(m([12], "%"), "What share of them is red?", "12 percent")).toBe(true);
+  });
+  it.each([
+    ["half an answer", m([2.22]), "a) Find the first mean. b) Find the second mean.", "2.22"],
+    ["roman parts", m([2.22]), "i) Find the first mean. ii) Find the second.", "2.22"],
+    ["numbered parts", m([2.22]), "(1) Find the first mean. (2) Find the second.", "2.22"],
+    ["parts in words", m([2.22]), "Part A: Find the first mean. Part B: Find the second.", "2.22"],
+    ["two things asked", m([5]), "Find the mean and the standard deviation of 4, 5, 6", "5"],
+    ["two questions", m([5]), "What is the mean? What is the median?", "5"],
+    ["another unit", m([60], "km/h"), "How fast is it in m/s?", "60 m/s"],
+    ["no unit", m([60]), "How fast is it in m/s?", "60 m/s"],
+    ["half the unit", m([60], "miles"), "How fast is it in feet per second?", "60 miles per hour"],
+    ["a unit with a power", m([48], "cm"), "What is the area?", "48 cm^2"],
+    ["a profit that is a loss", m([150], "$"), "It sold for 300, it was bought for 450. What is the profit?", "$150"],
+    ["a change that went down", m([15], "$"), "The price went from 80 to 65. What is the change?", "$15"],
+    ["below zero", m([-3]), "Solve for x", "x = -3"],
+    ["two numbers", m([1, 2]), "Find them", "1"],
+    ["a part's number", m([5], "", ["a"]), "Find the mean", "5"],
+  ])("%s goes on to the big check", (_n, v, given, answer) => expect(plainMatch(v, given, answer)).toBe(false));
 });
 describe("watch me work, small first", () => {
   const size = { width: 10, height: 10 }, fine = { found_mistake: false, confidence: 1, hint: "" }, bad = { found_mistake: true, confidence: 0.9, hint: "Check it" };

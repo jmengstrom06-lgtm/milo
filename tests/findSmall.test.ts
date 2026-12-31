@@ -25,3 +25,8 @@ it("too few, no list, or it failed: the big one looks", async () => {
     expect(r.urls).toEqual(["https://big.org/a"]);
   }
 });
+it("another page of the same site is another address, tracking marks aren't, and one page twice is one source", async () => {
+  expect((await go(said(["https://a.org/p.asp?id=999", "https://a.org/p.asp?id=372"], ["https://a.org/p.asp?id=372"]))).asked).toHaveLength(2);
+  expect((await go(said(["https://a.org/1?utm_source=x", "https://a.org/1"], ["https://a.org/1"]))).asked).toHaveLength(2);
+  expect((await go(said(["https://a.org/1?utm_source=x", "https://b.org/2"], ["https://a.org/1", "https://b.org/2"]))).asked).toHaveLength(1);
+});
