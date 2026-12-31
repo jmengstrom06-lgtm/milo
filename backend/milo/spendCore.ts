@@ -355,9 +355,10 @@ export const lectureText = (m: Month): string => `I've heard all the class time 
  *  pictures that go along whole, on top.
  *  Two numbers come out of it. room = high + last: must be free to start, and is kept for it. stop = 3 times that, but never more than $2.50
  *  above it (all that can be given back in a month): only a loop gets there. */
-type Kind = { unit: string | null; std: number; usual: [number, number]; high: [number, number]; last: number; page?: { std: number; usual: number; high: number }; /** never offered in part */ whole?: true };
+type Kind = { unit: string | null; std: number; usual: [number, number]; high: [number, number]; last: number; page?: { std: number; usual: number; high: number }; /** never offered in part */ whole?: true; /** fewer of it have fewer pages too */ along?: true };
 export const JOBS: Record<string, Kind> = {
-  homework: { unit: "problems", std: 15, usual: [10_000, 5000], high: [0, 0], last: 130_000, page: { std: 5, usual: 6000, high: 0 } }, // (high: homeworkHigh)
+  homework: { unit: "problems", std: 15, usual: [10_000, 5000], high: [0, 0], last: 0, page: { std: 5, usual: 6000, high: 0 } }, // (room: homeworkRoom)
+  fill: { unit: "problems", std: 15, usual: [0, 8000], high: [0, 12_000], last: 75_000, page: { std: 5, usual: 16_000, high: 18_000 }, along: true }, // filling in on screen: one call a screen, no screen is read twice
   paper: { unit: "pages", std: 5, usual: [260_000, 45_000], high: [490_000, 62_000], last: 150_000 }, // sources are looked for even for one page
   long_paper: { unit: "pages", std: 20, usual: [310_000, 62_000], high: [500_000, 75_000], last: 230_000 }, // measured once: about $1.55
   study_set: { unit: "items", std: 12, usual: [40_000, 12_500], high: [60_000, 29_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
@@ -370,9 +371,14 @@ export const JOBS: Record<string, Kind> = {
   mac_job: { unit: "actions", std: 30, usual: [20_000, 7000], high: [30_000, 23_000], last: 40_000, whole: true },
   other: { unit: null, std: 1, usual: [100_000, 0], high: [250_000, 0], last: 150_000 },
 };
-/** The list of questions, then the answers, 6 problems a call, and every call reads all the pages. Mostly from the cache (a 25th of the
- *  price), but when it is gone, the 4 that run at once each write it anew. A large page is 4,800 tokens. */
-const homeworkHigh = (n: number, p: number) => { const g = Math.ceil(n / 6); return 20_000 + g * 45_000 + p * 12_000 * (1 + Math.min(g, 4)) + g * p * 500; };
+/** Homework: 6 problems a call, and every call reads all the pages. The list of its questions was made before the job began. From 5 pages on the
+ *  first group goes alone when the cache is cold (homeworkRun.ts): so the pages are written once, and read by the others at a 25th of the price.
+ *  The last call holds as if it wrote them too. Fewer pages: the 4 that run at once can each write them. A large page is 4,800 tokens.
+ *  Only one call: its hold is all there is. */
+const homeworkRoom = (n: number, p: number): number => {
+  const g = Math.ceil(n / 6), writes = p < 5 ? Math.min(g, 4) + 1 : 2;
+  return g === 1 ? 140_000 + 12_500 * p : writes * p * 12_000 + g * (45_000 + 500 * p) + 95_000;
+};
 const BIGGEST = 10_000, BACK_MOST = 2_500_000;
 export type Job = { kind: string; size: number; pages: number; usual: number; room: number; stop: number };
 /** What a job of this kind and size may cost. No size, or an odd one: the usual size. Never cut: a very large one is as dear as it is, and
@@ -380,20 +386,21 @@ export type Job = { kind: string; size: number; pages: number; usual: number; ro
 export function jobOf(kind: unknown, size?: unknown, pages?: unknown): Job | null {
   if (typeof kind !== "string" || !Object.hasOwn(JOBS, kind)) return null;
   const k = JOBS[kind], n = k.unit ? Math.min(BIGGEST, num(size) || k.std) : 1, p = k.page ? Math.min(BIGGEST, pages === 0 ? 0 : num(pages) || k.page.std) : 0;
-  const high = kind === "homework" ? homeworkHigh(n, p) : k.high[0] + k.high[1] * n + p * (k.page?.high ?? 0), room = high + k.last + (kind === "homework" ? p * 12_000 : 0);
+  const room = kind === "homework" ? homeworkRoom(n, p) : k.high[0] + k.high[1] * n + p * (k.page?.high ?? 0) + k.last;
   return { kind, size: n, pages: p, usual: k.usual[0] + k.usual[1] * n + p * (k.page?.usual ?? 0), room, stop: Math.min(3 * room, room + BACK_MOST) };
 }
 /** What must be free for it to start. A guest has $0.50 in all and is promised nothing back: twice the usual cost is enough there, or they
  *  could never try a whole homework. */
 export const roomOf = (j: Job, guest = false): number => (guest ? Math.min(j.room, 2 * j.usual) : j.room);
-/** How much of this job would fit in `free`: a number of its units, never more than was asked. 0: none, or it has no parts. */
+/** How much of this job would fit in `free`: a number of its units, never more than was asked. 0: none, or it has no parts. The pages stay as they
+ *  are (one problem of a homework reads all of it), but filling in on screen has fewer screens for fewer problems. */
 export function fitsOf(j: Job, free: number, guest = false): number {
   const k = JOBS[j.kind];
   if (!k.unit || k.whole) return 0;
   let lo = 0, hi = j.size; // (more never costs less)
   while (lo < hi) {
     const n = Math.ceil((lo + hi) / 2);
-    if (roomOf(jobOf(j.kind, n, j.pages) as Job, guest) <= free) lo = n;
+    if (roomOf(jobOf(j.kind, n, k.along ? Math.ceil((j.pages * n) / j.size) : j.pages) as Job, guest) <= free) lo = n;
     else hi = n - 1;
   }
   return lo;
@@ -401,7 +408,7 @@ export function fitsOf(j: Job, free: number, guest = false): number {
 /** About how many of each kind could still be done one after the other in `free` (what is left, less what runs now keeps): each costs the
  *  usual, and the last must still fit whole. */
 export const leftOf = (free: number, guest = false): Record<string, number> =>
-  Object.fromEntries(Object.keys(JOBS).filter((k) => k !== "other").map((k) => { const j = jobOf(k) as Job; return [k, free < roomOf(j, guest) ? 0 : Math.floor((free - roomOf(j, guest)) / j.usual) + 1]; }));
+  Object.fromEntries(Object.keys(JOBS).filter((k) => k !== "other" && k !== "fill").map((k) => { const j = jobOf(k) as Job; return [k, free < roomOf(j, guest) ? 0 : Math.floor((free - roomOf(j, guest)) / j.usual) + 1]; }));
 export const JOB_HEADER = "x-milo-job";
 export const HOWS = ["done", "stopped", "failed"];
 export type Why = "room" | "busy" | "paused" | "guest" | "day" | "used" | "closing";

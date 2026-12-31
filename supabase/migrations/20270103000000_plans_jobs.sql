@@ -18,7 +18,7 @@
 --   drop view public.spend_by_month, public.spend_by_student, public.spend_by_job, public.spend_by_fund;
 --   drop function public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint); drop function public.spend_job_end(uuid, uuid, text);
 --   drop function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid);
---   drop function public.spend_give(uuid, uuid, date[]); drop function public.spend_job_gives(uuid);
+--   drop function public.spend_give(uuid, uuid, date[]); drop function public.spend_job_gives(uuid); drop function public.spend_merge(uuid, date, text);
 --   drop function public.spend_fund_lock(date[]); drop function public.spend_fund_left(date);
 --   drop index public.spend_calls_job, public.spend_calls_loose;
 --   alter table public.spend_calls drop column job, drop column back_own, drop column back_fund;
@@ -223,7 +223,7 @@ begin
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   perform public.spend_sweep(p_user);
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
-  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return public.spend_look(p_user, mon) || jsonb_build_object('state', 'closing'); end if;
+  if exists (select 1 from public.spend_months where user_id = p_user and closing_until > now()) then return public.spend_look(p_user, mon) || jsonb_build_object('state', 'closing'); end if;
   if p_job is not null and p_feature = 'claude' then
     select * into j from public.spend_jobs where user_id = p_user and id = p_job and status = 'open' and opened_at > now() - interval '1 day';
   end if;
@@ -293,8 +293,9 @@ begin
         if loose is not null then
           select coalesce(sum(c.cost_micros), 0), coalesce(sum(c.held_micros) filter (where c.status = 'held'), 0) into today, today_held
             from public.spend_calls c where c.user_id = p_user and c.at >= current_date and c.bucket = 'month' and c.feature = 'claude' and c.job is null;
-          if today + use_held > loose then answer := 'day_limit'; braked := true;
-          elsif today + today_held + use_held > loose then answer := 'busy'; end if; -- (what runs now holds more than it will cost: soon)
+          -- (by what the day really cost: a hold is many times that. So a call alone may go over, by what it costs; several at once don't)
+          if today >= loose then answer := 'day_limit'; braked := true;
+          elsif today_held > 0 and today + today_held + use_held > loose then answer := 'busy'; end if;
         end if;
       end if;
       if answer is null and not public.bump_usage(p_user, p_kind, p_amount) then answer := 'day_limit'; end if;
@@ -375,7 +376,7 @@ begin
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
   look := public.spend_look(p_user, mon);
   if look is null then raise exception 'no_limit_for_user'; end if;
-  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return look || jsonb_build_object('state', 'closing', 'free', 0); end if;
+  if exists (select 1 from public.spend_months where user_id = p_user and closing_until > now()) then return look || jsonb_build_object('state', 'closing', 'free', 0); end if;
   lim := (look ->> 'limit')::bigint; spent := (look ->> 'spent')::bigint; guest := (look ->> 'guest')::boolean;
   free := greatest(0, lim - spent - (look ->> 'held')::bigint - (look ->> 'reserved')::bigint);
   if guest then
@@ -457,35 +458,54 @@ end $$;
 -- An account that is deleted and made again with the same email has no new cover either. And from here on nothing new is held for it: a call
 -- that starts after this was written down would be counted nowhere. For 2 minutes only: deleting comes right after this (backend/milo-account),
 -- and when that fails the account is still theirs to use.
+-- Both take the same locks in the same order: the student's month, then what is written down. closing_until stays on the month after a delete
+-- that failed: so it is known that the row written down is this very account's own (an account made again has a month without it).
 create or replace function public.spend_keep(p_user uuid, p_who text) returns void
 language plpgsql security definer set search_path to '' as $$
-declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; m public.spend_months;
 begin
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
-  perform 1 from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
-  update public.spend_months set closing_until = now() + interval '2 minutes' where user_id = p_user and month = mon;
+  select * into m from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
   delete from public.spend_left where month < mon;
-  insert into public.spend_left (who, month, spent_micros, every_micros, back_own, back_fund)
-    select p_who, mon, m.spent_micros + m.held_micros, m.every_spent + m.every_held, m.back_own, m.back_fund from public.spend_months m
-      where m.user_id = p_user and m.month = mon and m.spent_micros + m.held_micros + m.every_spent + m.every_held + m.back_own + m.back_fund > 0
-    on conflict (who) do update set month = excluded.month, spent_micros = greatest(public.spend_left.spent_micros, excluded.spent_micros), every_micros = greatest(public.spend_left.every_micros, excluded.every_micros),
-      back_own = greatest(public.spend_left.back_own, excluded.back_own), back_fund = greatest(public.spend_left.back_fund, excluded.back_fund);
+  -- what an account before this one left, and nobody asked for yet, is a part of this one's month. Its own from a failed delete is out of date
+  if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who); end if;
+  update public.spend_months set closing_until = now() + interval '2 minutes' where user_id = p_user and month = mon returning * into m;
+  if m.spent_micros + m.held_micros + m.every_spent + m.every_held + m.back_own + m.back_fund > 0 then
+    insert into public.spend_left (who, month, spent_micros, every_micros, back_own, back_fund) values (p_who, mon, m.spent_micros + m.held_micros, m.every_spent + m.every_held, m.back_own, m.back_fund)
+      on conflict (who) do update set month = excluded.month, spent_micros = excluded.spent_micros, every_micros = excluded.every_micros, back_own = excluded.back_own, back_fund = excluded.back_fund;
+  end if;
 end $$;
-create or replace function public.spend_take(p_user uuid, p_who text) returns void
+-- What is written down goes into this month (the larger of the two, never the sum), and is gone. The caller holds the month.
+create function public.spend_merge(p_user uuid, p_month date, p_who text) returns void
 language plpgsql security definer set search_path to '' as $$
-declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; was public.spend_left;
+declare was public.spend_left;
 begin
-  delete from public.spend_left where month < mon;
   delete from public.spend_left where who = p_who returning * into was;
   if was.who is null then return; end if;
-  insert into public.spend_months (user_id, month, spent_micros, every_spent, back_own, back_fund) values (p_user, mon, was.spent_micros, was.every_micros, was.back_own, was.back_fund)
-    on conflict (user_id, month) do update set spent_micros = greatest(public.spend_months.spent_micros, excluded.spent_micros), every_spent = greatest(public.spend_months.every_spent, excluded.every_spent),
-      back_own = greatest(public.spend_months.back_own, excluded.back_own), back_fund = greatest(public.spend_months.back_fund, excluded.back_fund);
+  update public.spend_months m set spent_micros = greatest(m.spent_micros, was.spent_micros), every_spent = greatest(m.every_spent, was.every_micros),
+    back_own = greatest(m.back_own, was.back_own), back_fund = greatest(m.back_fund, was.back_fund) where m.user_id = p_user and m.month = p_month;
+end $$;
+-- While the account is being deleted it leaves what is written down alone: that is for the next one. After a delete that failed, the row is this
+-- account's own and out of date (it counted what was only held): it goes, and the month stays as it is.
+create or replace function public.spend_take(p_user uuid, p_who text) returns void
+language plpgsql security definer set search_path to '' as $$
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; m public.spend_months;
+begin
+  if not exists (select 1 from public.spend_left where who = p_who) then return; end if; -- (nearly always)
+  insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
+  select * into m from public.spend_months where user_id = p_user and month = mon for update;
+  if m.closing_until > now() then return; end if;
+  delete from public.spend_left where month < mon;
+  if m.closing_until is null then perform public.spend_merge(p_user, mon, p_who);
+  else
+    delete from public.spend_left where who = p_who;
+    update public.spend_months set closing_until = null where user_id = p_user and month = mon;
+  end if;
 end $$;
 
 -- (new functions can be run by everyone unless this is said)
 revoke all on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid), public.spend_fund_lock(date[]), public.spend_fund_left(date),
-  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
+  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_merge(uuid, date, text), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid),
   public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) to service_role;
 

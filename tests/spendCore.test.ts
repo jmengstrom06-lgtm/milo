@@ -309,6 +309,12 @@ describe("big jobs: the table, what fits, what is left", () => {
     expect(jobOf("homework", 15)).toEqual(jobOf("homework", 15, 5));
     expect(jobOf("homework", 15, 0)!.room).toBeLessThan(jobOf("homework", 15)!.room);
     expect(jobOf("homework", 1, 36)!.room).toBeGreaterThan(388_500); // (its first call alone can hold that)
+    // on Go: a usual homework with 60% of the month used, a very large one in a new month, one problem of 40 screens with 70% used
+    for (const p of [0, 1, 4, 5, 10, 20]) expect(jobOf("homework", 15, p)!.room, String(p)).toBeLessThanOrEqual(1_200_000);
+    expect(jobOf("homework", 30, 40)!.room).toBeLessThanOrEqual(3_000_000);
+    expect(jobOf("homework", 1, 40)!.room).toBeLessThanOrEqual(900_000);
+    expect(fitsOf(jobOf("homework", 15, 20)!, 600_000)).toBeGreaterThanOrEqual(6);
+    expect(fitsOf(jobOf("homework", 30, 40)!, 900_000)).toBeGreaterThanOrEqual(6);
     expect(jobOf("practice_exam", 8, 80)!.room).toBeGreaterThan(626_000);
     expect(jobOf("deck", 10, 50)).toEqual(jobOf("deck", 10));
     for (const k of Object.keys(JOBS)) for (const odd of [-1, NaN, "9", null]) expect(jobOf(k, 3, odd)).toEqual(jobOf(k, 3));
@@ -317,10 +323,19 @@ describe("big jobs: the table, what fits, what is left", () => {
     for (const k of Object.keys(JOBS)) for (const free of [0, 300_000, 600_000, 1_000_000, 2_500_000]) for (const pages of [undefined, 20]) {
       const j = jobOf(k, 45, pages)!, n = fitsOf(j, free);
       expect(n).toBeLessThanOrEqual(j.size);
-      if (n) expect(jobOf(k, n, j.pages)!.room).toBeLessThanOrEqual(free);
-      if (JOBS[k].unit && !JOBS[k].whole && n < j.size) expect(jobOf(k, n + 1, j.pages)!.room).toBeGreaterThan(free);
+      if (n && !JOBS[k].along) expect(jobOf(k, n, j.pages)!.room).toBeLessThanOrEqual(free);
+      if (JOBS[k].unit && !JOBS[k].whole && !JOBS[k].along && n < j.size) expect(jobOf(k, n + 1, j.pages)!.room).toBeGreaterThan(free);
     }
     expect(fitsOf(jobOf("mac_job")!, 500_000)).toBe(0); // (nobody wants the first 20 clicks of something)
+  });
+  it("filling in on screen: fewer problems stand on fewer screens", () => {
+    const j = jobOf("fill", 30, 30)!, n = fitsOf(j, 600_000);
+    expect(j.room).toBeLessThan(1_200_000);
+    expect(n).toBeGreaterThanOrEqual(10);
+    expect(jobOf("fill", n, Math.ceil((30 * n) / 30))!.room).toBeLessThanOrEqual(600_000);
+    expect(jobOf("fill", n + 1, n + 1)!.room).toBeGreaterThan(600_000);
+    expect(jobText("room", M, j, n)).toContain(`the first ${n} problems`);
+    expect(leftOf(9e6)).not.toHaveProperty("fill");
   });
   it("left: so many could really start one after the other at their usual cost", () => {
     for (const free of [0, 300_000, 2_000_000, 9_000_000]) for (const [k, n] of Object.entries(leftOf(free))) {
@@ -328,7 +343,7 @@ describe("big jobs: the table, what fits, what is left", () => {
       if (n) expect(free - (n - 1) * j.usual).toBeGreaterThanOrEqual(j.room);
       expect(free - n * j.usual).toBeLessThan(j.room);
     }
-    expect(leftOf(9_000_000)).toMatchObject({ homework: 74, long_paper: 5 });
+    expect(leftOf(9_000_000)).toMatchObject({ homework: 76, long_paper: 5 });
   });
   it("in words: what fits, when it starts again, never a dollar or a dash", () => {
     const j = jobOf("homework", 20)!, deck = jobOf("deck")!, whys = ["room", "busy", "paused", "guest", "day", "used", "closing"] as const;

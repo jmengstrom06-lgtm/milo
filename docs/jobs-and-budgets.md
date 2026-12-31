@@ -14,7 +14,8 @@ job in one table, `JOBS` in `backend/milo/spendCore.ts` (estimates until the pai
 
 | kind | `size` counts | without a size |
 |---|---|---|
-| `homework` | problems he will answer | 15, and 5 `pages` |
+| `homework` | problems he will answer, from one reading of all its pages | 15, and 5 `pages` |
+| `fill` (new) | problems he fills in on screen, screen by screen | 15, and 5 `pages` |
 | `paper` | pages | 5 |
 | `long_paper` | pages | 20 |
 | `study_set` | items | 12 |
@@ -25,10 +26,11 @@ job in one table, `JOBS` in `backend/milo/spendCore.ts` (estimates until the pai
 | `mac_job` | actions (leave it out: nobody knows them before) | 30 |
 | `study_guide`, `research`, `other` | nothing | |
 
-**`pages` (new, optional):** how many pages, screens and pictures go along whole with the calls. For `homework`, `practice_exam`, `study_set` and `study_guide`;
+**`pages` (new, optional):** how many pages, screens and pictures go along whole with the calls. For `homework`, `fill`, `practice_exam`, `study_set` and `study_guide`;
 ignored elsewhere. **Send it whenever it is known**, it can cost more than the answers:
-- homework: every screenshot, PDF page or picture in a Word file, also when only one problem of it is asked for. Filling in a page on screen: the
-  screens, and the questions as `size`.
+- homework: every screenshot, PDF page or picture in a Word file, also when only one problem of it is asked for.
+- `fill`: how many screens there will be, about. Use this kind, not `homework`, whenever each screen goes to the AI once, in a call of its own (also when
+  the answers are only shown and not typed in). When `fits` comes back, open again with that `size` and `pages` made smaller by the same part, rounded up.
 - quiz prep and exams from PDFs: the pages of all PDFs together. Open the job once the files are there. Words sent as text are no pages.
 - 0 is an answer too: words only. Left out, the server guesses (5 for homework, else 0). A wrong guess stops nothing while the month has room, but near
   its end such a job can start and then run out. Send the real numbers, also very large ones: nothing is cut.
@@ -72,6 +74,7 @@ holds all the same. Small things need no job.
 
 ## A day outside big jobs
 Calls without a job may cost a third of the plan's month in one day: Go $1, Pro $3, Max $5.67 (`loose_day_micros` in `spend_limits`, 0 or empty = off; guests and dev: off).
+It is measured by what the day really cost so far, not by what the next call could cost. So the last call can go over it, by its own cost.
 Reached: `429 { error: "limit", why: "day_money", text }`. Show `text`, and don't ask again today: big jobs and quick questions still work. A chat that may
 go to the everyday lane is answered there, as always. What jobs cost isn't counted in it, so **send `x-milo-job` on every call of a big job.**
 
@@ -100,12 +103,16 @@ An older server has no `left`: show the percent only.
   with exactly their room left. Each one that starts ends. What they write is an estimate until the paid test day: then compare `spend_by_job`
   (`over_room`, `hit_stop`).
 - **What doesn't fit on Go:** a book of 300 pages needs room for $3.43 (dense pages), so Go is offered the first 260 or so. With a fifth of Go left ($0.60), papers, exams
-  of 20 and Mac jobs don't start any more; a usual homework, study set, reading or deck still does.
+  of 20 and Mac jobs don't start any more; a usual homework, study set, reading or deck still does. A homework of 15 problems starts with 60% of Go used, also
+  on 20 screens; 30 problems on 40 screens in a new month; one problem of 40 screens with 70% used.
+- **Homework counts on the app:** its list of questions is made before the job is opened, and from 5 pages on, when the pages are no longer in the AI's
+  cache, the first group of answers goes alone. So the pages are paid once.
 - **The everyday lane is never used by a job.** So a failed one is given back whole, and its small calls don't take the student's questions. Beside a job
   that keeps the last room, a chat goes to the everyday lane at once instead of waiting.
 - **Over midnight on the 1st** each call stays in its own month's books, and is given back from that month's cover.
 - **Deleted and made again** with the same email: used, everyday and cover go on where they were. Jobs that were open are gone. From the moment that is
-  written down the account starts no new call, for 2 minutes at most.
+  written down the account starts no new call, for 2 minutes at most. When it can't be written down after three tries, nothing is deleted but the files, and
+  the student is told so and can press again.
 - **Calls a day** outside the everyday lane: Go 800, Pro 1,500, Max 2,500. A project day of $1.50 is 300 to 1,500 calls. Calls in a job are
   counted, never stopped by it. A loop outside a job is stopped by this, or by the third of the month a day above.
 - **For Jake,** in the Table Editor: `spend_by_student` (billed, used, given back), `spend_by_job` (what we thought a job costs, and what it did),

@@ -24,7 +24,7 @@ Deno.serve(async (req: Request) => {
         signOutOthers: async () => say("sign out", (await admin.auth.admin.signOut(token, "others")).error),
         list: async (prefix, most) => { const x = await files.list(prefix, { limit: most }); return say("list", x.error) ? (x.data ?? []).map((f) => f.name) : null; },
         remove: async (names) => say("remove", (await files.remove(names)).error),
-        keepSpend: async () => { if (data.user.email) say("keep spend", (await admin.rpc("spend_keep", { p_user: uid, p_who: await emailMark(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, data.user.email) })).error); },
+        keepSpend: async () => !data.user.email || say("keep spend", (await admin.rpc("spend_keep", { p_user: uid, p_who: await emailMark(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, data.user.email) })).error),
         deleteUser: async () => { const { error: e } = await admin.auth.admin.deleteUser(uid); return e?.status === 404 || say("delete user", e); },
       },
       uid,
