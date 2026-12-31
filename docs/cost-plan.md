@@ -63,11 +63,32 @@ the paid test day.
   are thin.
 - A restart in the middle of a class goes on with the next piece, never over the first ones.
 
+### 5. Round 2 (Dec 31): built, all OFF until the paid test day
+Each has its own switch (`MILO_SAVE_<NAME>=1` turns it on), and MATH, SEARCH and WATCH fall back to how it was when there is doubt.
+- **MATH_SMALL.** The math check, first by the small model, from the problem and its picture, 8 seconds at most. It never sees the lesson or
+  the answer. Its match counts only for one plain question with one number, in the answer's very unit, where nothing turns on a sign. Else
+  the check is made as always. (Both models making the same mistake can't be seen in code: on the test day the big check runs beside every small match, and how often they differ decides.)
+- **SEARCH_SMALL.** The small model looks for sources, 30 seconds at most. Only addresses the search itself returned count, each once; too
+  few and the big one looks. Its notes become the paper's facts: compare them with the pages on the test day.
+- **BOX_SMALL.** The second look that only tightens the box around a problem, by the model that found the problem.
+- **WATCH_SMALL.** Watch Me Work: the small model looks first, the big one decides when the small one suspects something. A mistake the small
+  one misses is not seen: count those on the test day. A look the student asks for is always the big one's.
+- **THINK_HOMEWORK, _SCREEN, _PAPER, _STUDY, _MAKE, _LOOKUP, _CLASSES.** Medium thinking where a call says nothing (Sonnet's own is
+  high), one kind of work at a time. Likely the largest saving, and the one that can cost quality: never on without its test.
+- Watch Me Work was in no cost table: about $0.60 to $1.80 an hour on the big model (60 to 120 looks), an estimate. Look at this one first.
+- Found, not done (small, or they change a prompt): a scanned syllabus goes along whole with every question about the class
+  (`classesAsk.ts`), an assignment's instructions are read twice (`assignmentSpec.ts`), `readAiPolicy` has 400 tokens for thinking and answer
+  together (is it cut off?).
+- Built, attacked twice, thrown away: sending a PDF's plain pages as words. Tables, raised numbers, bold words and marks kept getting lost, and
+  the rule strict enough to be safe sent nearly every page of three of the five documents tried whole.
+- Looked at and left out: the question list of a homework on the small model. The answers read the same pages from the cache the list
+  made, and each model has its own cache: it would save about nothing and could lose a question.
+
 ## Not done, on purpose
 - Anthropic's advisor tool: billed outside the counts our limit settles by, and it pauses the voice.
 - A second call that grades each chat answer: the words are on the screen already.
 - Half-price batches: a student is waiting for nearly everything.
-- Smaller pictures, a 1 hour cache, small model look-ups: a risk to quality or no gain. Look at them again with real numbers.
+- Smaller pictures, a 1 hour cache: a risk to quality or no gain. Look at them again with real numbers.
 - Listening (Flux) through our own server, to count its seconds: later. Until then only the passes are counted.
 
 ## Before a student gets it

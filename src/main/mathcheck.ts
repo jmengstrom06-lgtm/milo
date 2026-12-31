@@ -10,6 +10,8 @@ import fs from "node:fs";
 import { Worker } from "node:worker_threads";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
+import { saves } from "./costPlan";
+import { models } from "./gateway";
 import { CHECK_MS, within } from "./verify";
 
 /**
@@ -1031,11 +1033,43 @@ type Step = { part?: string; say: string; write: string };
  *  opts.still: may the problem still be sent? Asked before a second try (callTool). */
 export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[]; still?: () => boolean } = {}): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
+  // First the small model, from the problem itself (the picture too, so a number that was read wrong is still caught). It is not
+  // shown the lesson or its answer, so it can't repeat a mistake that is in them. The same result is a match. Anything else says
+  // nothing: then the check is made as always.
+  if (saves("MATH_SMALL") && given.trim().length >= 40 && (jpeg || !/\b(?:figure|diagram|graph|chart|table|picture|shown|above|below)\b/i.test(given))) {
+    const v = await checkWith(problem, answer, jpeg, run, given, { ...opts, blind: true }).catch(() => null), sure = v?.status === "match" && plainMatch(v, given, answer, opts.steps);
+    bb("mathcheck", "small", { status: v?.status ?? "failed", sure });
+    if (v && sure) return v;
+    if (opts.still && !opts.still()) return { status: "unchecked", why: "stopped" };
+  }
+  return checkWith(problem, answer, jpeg, run, given, opts);
+}
+/** How long the small one's try may take: the student is waiting, and the real check may still have to come. */
+const SMALL_MS = 8_000;
+/** One question, one number: anything that reads like parts or like two questions is the big check's. */
+const MANY = /(?:^|[\s;,.?:(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?\)|(?:^|[\s;,.?(])(?:[a-h]|[ivx]{1,4}|\d{1,2})\s?:(?=\s|$)|(?:^|\n)\s*(?:[a-h]|[ivx]{1,4}|\d{1,2})\.\s|\bpart\s+\w\b|\b(?:and|both|respectively|also|then|or|plus|as well as)\b|&|[a-z]\s?(?:\^|\*\*|[²³⁴])|\|[^|]*[a-z][^|]*\|/i;
+const ASKS = /\?|\b(?:find|solve|calculate|compute|determine|evaluate|estimate|give|state)\b/gi;
+/** Which way it goes is part of the answer. */
+const SIGN = /\b(?:minus|subtract\w*|elastic\w*|balance|growth|profit\w*|gain\w*|loss(?:es)?|los[et]\w*|deficit|surplus|chang\w*|differen\w*|slope|charge\w*|velocit\w*|acceler\w*|displace\w*|return\w*|increas\w*|decreas\w*|drop\w*|fall\w*|fell|ris\w*|rose|declin\w*|negative|below|above|under|over|owe\w*|debt|net|margin|error|direction|z.?scores?|correlat\w*)\b|[-−]\s?[$\d]/i;
+/** Is the small one's match one to believe? Only for one plain question with one number, in the very unit of the answer. Anything
+ *  less goes on to the big check, as always. (pure) */
+export function plainMatch(v: MathVerdict, given: string, answer: string, steps: { part?: string }[] = []): boolean {
+  const xs = v.computed ?? [], all = `${given}\n${answer}`;
+  if (xs.length !== 1 || !(xs[0] >= 0) || (v.labels ?? []).some((l) => l.trim()) || steps.some((s) => s.part?.trim()) || MANY.test(given) || MANY.test(answer) || (given.match(ASKS)?.length ?? 0) > 1 || /\b(?:find|calculate|compute|determine|give|state)\b[^.?!]*,/i.test(given) || SIGN.test(all)) return false;
+  const tidy = (t: string) => t.toLowerCase().replace(/\bpercent\b/g, "%").replace(/\bdollars?\b/g, "$").replace(/\s+/g, " ").trim();
+  // the answer without its number and without "x =": what is left is its unit, all of it
+  const left = tidy(answer).replace(/^[a-z]\w?\s*=\s*/, "").replace(/\d[\d,]*(?:\.\d+)?|\.\d+/, "").replace(/[\s.]+/g, "");
+  const asked = /\bin ((?:[a-z]+ per [a-z]+|[a-z]+\/[a-z]+))\b/i.exec(given)?.[1]; // (asked in a unit: the answer has to be in it, as written)
+  if (asked && !tidy(answer).includes(tidy(asked))) return false;
+  return left === tidy(v.units?.[0] ?? "").replace(/[\s.]+/g, "");
+}
+async function checkWith(problem: string, answer: string, jpeg: string | undefined, run: (code: string) => Promise<MathRun>, given: string, opts: { steps?: Step[]; still?: () => boolean; blind?: boolean }): Promise<MathVerdict> {
   const r = await within(
     callTool<{ code: string; checkable: boolean; parts?: unknown; units?: unknown; answer_part?: unknown }>(
       {
         what: "homework",
-        max_tokens: 900,
+        ...(opts.blind ? { model: models.fast() } : {}),
+        max_tokens: opts.blind ? 1600 : 900, // (his thinking counts too; over 1500 it is a job of its own, never one of the everyday questions)
         system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the result of EVERY part of the problem from the problem's own numbers, in part order (a, b, c...), and returns them as an array. Work it out from scratch; don't copy the proposed answer or the lesson. Return only each part's result (a part with two results, like an interval, gives both): no middle steps. Follow the problem's own rounding (for example "round up"). In parts, give the label of each number you return; in units, its unit; in answer_part, the part the proposed answer is for when it covers only one part.`,
         tools: [COMPUTE],
         tool_choice: { type: "auto" },
@@ -1044,7 +1078,7 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
             role: "user",
             content: [
               ...(jpeg ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } }] : []),
-              { type: "text", text: `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}${given.trim() ? `Problem as printed: ${given.slice(0, 3000)}\n\n` : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
+              { type: "text", text: opts.blind ? `${jpeg ? "The problem is on the screen. Below is which one it is, as somebody typed it: where a number differs, the picture is right.\n\n" : ""}Problem as printed: ${given.slice(0, 3000)}\n\nThere is no proposed answer yet: compute every part it asks for.` : `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}${given.trim() ? `Problem as printed: ${given.slice(0, 3000)}\n\n` : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
             ],
           },
         ],
@@ -1052,7 +1086,7 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
       COMPUTE.name,
       opts?.still
     ),
-    CHECK_MS,
+    opts.blind ? SMALL_MS : CHECK_MS,
     { ok: false as const, text: "timed out" }
   );
   if (!r.ok) {

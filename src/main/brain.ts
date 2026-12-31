@@ -1128,6 +1128,7 @@ export async function locateInCrop(
   return callTool(
     {
       what: "screen",
+      ...(saves("BOX_SMALL") ? { model: models.fast() } : {}), // (as locateProblem, which finds the problem in the first place)
       max_tokens: 800,
       system:
         "You find exact pixel bounding boxes in screenshots. If the question sits inside a visible card, box, or bordered area, return that container's exact edges. Otherwise return a tight box around the question text and its answer blank.",
@@ -1605,15 +1606,25 @@ const WATCH_TOOL = {
   },
 };
 
-export async function watchCheck(jpegBase64: string, size: { width: number; height: number }): Promise<ApiOk<WatchResult> | ApiErr> {
+/** Watch Me Work. Most looks find nothing, and each one costs a picture: the small model looks first and passes on whatever might be
+ *  wrong, the big one decides what is said (WATCH_SMALL). The student asked: the big one looks at once. */
+export async function watchCheck(jpegBase64: string, size: { width: number; height: number }, asked = false): Promise<ApiOk<WatchResult> | ApiErr> {
+  if (saves("WATCH_SMALL") && !asked) {
+    const first = await watchLook(jpegBase64, size, true);
+    if (first.ok && first.data.found_mistake === false) return first;
+  }
+  return watchLook(jpegBase64, size, false);
+}
+function watchLook(jpegBase64: string, size: { width: number; height: number }, small: boolean): Promise<ApiOk<WatchResult> | ApiErr> {
   return callTool(
     {
       what: "screen",
-      max_tokens: 1200,
+      ...(small ? { model: models.fast() } : {}),
+      max_tokens: small ? 2000 : 1200,
       system: `${persona()}
 You are quietly watching the student work. Look at their own in-progress work on screen (math steps, answers they typed, spreadsheet formulas, code, essay sentences).
 Flag ONLY a clear, concrete error that is already written: a wrong number or calculation, wrong formula or cell reference, a bug, a factual or grammar error.
-Do not flag unfinished work, style preferences, or anything you're unsure about. Most of the time the answer is found_mistake=false.`,
+${small ? "Work every calculation out yourself. Someone more careful looks after you: set found_mistake=true also when you only suspect something, and false only when all you can read is right or unfinished. Not for style." : "Do not flag unfinished work, style preferences, or anything you're unsure about. Most of the time the answer is found_mistake=false."}`,
       tools: [WATCH_TOOL],
       tool_choice: { type: "auto" },
       messages: [

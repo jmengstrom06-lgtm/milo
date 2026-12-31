@@ -2,6 +2,7 @@
 import { lookup } from "node:dns/promises";
 import { isIPv4 } from "node:net";
 import { callClaude, callTool, persona } from "./brain";
+import { searchWith } from "./findSmall";
 import { models } from "./gateway";
 import { log as bb } from "./blackbox";
 import { pdfPages } from "./pdfText";
@@ -72,14 +73,14 @@ const deps = (signal: AbortSignal): Deps => ({
   plan: async (q, course) => must(await callTool<Plan>({ what: "lookup", model: models.fast(), max_tokens: 900, system: `You plan research for a college student${course ? ` in ${course}` : ""}. Break the request into 2 to 4 things to find out, including the strongest case against the obvious answer when it is a debate. If they asked for cases, examples or a number of sources, plan for that.`, tools: [PLAN], tool_choice: { type: "auto" }, messages: [{ role: "user", content: q }] }, PLAN.name)),
   search: async (q, plan) => {
     const papers = /\b(?:scholarly|academic|peer.?reviewed|journal|studies)\b/i.test(q) ? scholarly(plan.questions[0].search, 4).catch(() => []) : Promise.resolve([]);
-    const r = await callClaude({
+    const r = await searchWith({
       what: "lookup",
       model: models.smart(),
       max_tokens: 5000,
       system: "You find sources for a student's report. Search the web (up to 5 searches), then call report_sources with 5 to 8 strong, different sources you actually saw: real URLs exactly as found, never invented. Prefer courts and government, universities, journals, and major news. No AI summaries, no ads, no essay mills, no shops.",
       tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }, SOURCES],
       messages: [{ role: "user", content: `Request: ${q}\nThings to find out:\n${plan.questions.map((x) => `- ${x.ask} (search: ${x.search})`).join("\n")}` }],
-    });
+    }, SOURCES.name, 4, signal);
     const found = r.ok ? ((r.data.find((b) => b.type === "tool_use" && b.name === SOURCES.name) as { input?: { sources?: Src[] } } | undefined)?.input?.sources ?? []) : [];
     // the addresses the search really returned
     const norm = (u: string) => u.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();

@@ -3,6 +3,7 @@
 
 import { ownVoice } from "./ownVoice";
 import { callClaude, callTool, persona } from "./brain";
+import { searchWith } from "./findSmall";
 import { markUnknown, webCites } from "./citeCheck";
 import { log as bb } from "./blackbox";
 import { saves, type What } from "./costPlan";
@@ -78,14 +79,14 @@ async function plan(ask: PaperAsk, course: string): Promise<Plan> {
 
 /** Search the web and keep only sources whose pages really exist. */
 export async function findSources(topic: string, searches: string[], what: What = "paper"): Promise<(Source & { notes: string })[]> {
-  const r = await callClaude({
+  const r = await searchWith({
     what,
     model: models.smart(),
     max_tokens: 3000,
     system: `You find sources for a college paper. Search the web (up to 5 searches), then call the paper_sources tool with 4 to 8 strong sources you actually saw in the results: real URLs exactly as found, never invented. Prefer scholarly, government, major news and reputable organizations.`,
     tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }, SOURCES_TOOL],
     messages: [{ role: "user", content: `Topic: ${topic}\nSuggested searches:\n- ${searches.slice(0, 5).join("\n- ")}` }],
-  });
+  }, SOURCES_TOOL.name, 4);
   if (!r.ok) {
     bb("paper", "sources_failed", { error: r.text.slice(0, 120) });
     return [];
