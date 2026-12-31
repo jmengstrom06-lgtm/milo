@@ -5,8 +5,10 @@ the same thing, do on the student's own Mac what it can do, and let the server h
 the paid test day.
 
 ## The bar
-1. No ability gets worse. A saving that makes an answer worse is switched off (`src/main/costPlan.ts`, one switch for each).
-2. A medium student: from about $6 to under $4.50 a month. The heaviest: under about $9, held by the server.
+1. No ability gets worse. A saving that makes an answer worse is switched off (`src/main/costPlan.ts`, one switch for each,
+   and one place for the defaults).
+2. A medium student: from about $6 to under $4.50 a month. The heaviest: $6 + $2.50 of AI and
+   lectures, held by the server. (Listening to him talk goes straight from the Mac to the speech service: only counted in passes.)
 3. At 100% of the month Milo still answers everyday questions.
 4. What each feature costs can be read (`what` on every call, view `spend_by_month`).
 

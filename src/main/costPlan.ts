@@ -2,10 +2,16 @@
 // turns out to make an answer worse goes off alone: MILO_SAVE_<NAME>=0, or MILO_SAVE=0 for all of them.
 // Nothing here reaches a student before the paid test day in January has shown the answers are as good.
 
-export const SAVINGS = ["ROUTE", "HANDOFF", "EFFORT", "CACHE", "REUSE", "SORT", "WATCH", "LECTURE_LOCAL", "LECTURE_NOTES"] as const;
-export type Saving = (typeof SAVINGS)[number];
+/** On or off for everyone: the one place the paid test day's result goes. (An installed app and the iPhone read no settings from
+ *  outside, so this is what they have.) */
+const DEFAULTS = { ROUTE: true, HANDOFF: true, EFFORT: true, CACHE: true, REUSE: true, SORT: true, WATCH: true, LECTURE_LOCAL: true, LECTURE_NOTES: true };
+export type Saving = keyof typeof DEFAULTS;
+export const SAVINGS = Object.keys(DEFAULTS) as Saving[];
 /** Is this saving on? Read each time, so a test or a bench can compare both ways in one run. */
-export const saves = (s: Saving): boolean => process.env.MILO_SAVE !== "0" && process.env[`MILO_SAVE_${s}`] !== "0";
+export const saves = (s: Saving): boolean => {
+  const said = process.env[`MILO_SAVE_${s}`];
+  return process.env.MILO_SAVE !== "0" && (said === "1" || (DEFAULTS[s] && said !== "0"));
+};
 
 /** What an AI call was for: `what` on a request. Only a label, for the cost of each thing Milo does. The server keeps it with the
  *  call's cost and never sends it on, and no limit looks at it (anyone can claim anything). */
