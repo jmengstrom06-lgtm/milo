@@ -4,7 +4,7 @@ import { saves } from "./costPlan";
 
 export const GAP_MS = 30_000;
 /** A screen that never stands still (a video beside their work) is looked at all the same, this far apart. */
-export const RESTLESS_MS = 120_000;
+export const RESTLESS_MS = 60_000;
 
 /** Two tiny pictures of the screen (4 bytes a pixel): did it change? (pure) */
 export function changed(a: Buffer | null, b: Buffer): boolean {

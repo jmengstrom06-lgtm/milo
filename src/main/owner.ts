@@ -77,6 +77,7 @@ function moveAll(from: string, to: string, now: number): void {
 function run(dir: string, s: Switch, now: number): void {
   const note = at(dir, "owner-switch.json");
   if (s.phase === "out") {
+    for (const n of thingsIn(dir)) if (n.startsWith("read-once.json")) fs.rmSync(at(dir, n), { force: true }); // (only saves reading a file twice: never put away)
     const looks = readSafe<Record<string, unknown>>(at(dir, "prefs.json"));
     if (looks) writeSafe(at(dir, "students", "looks.json"), JSON.stringify(Object.fromEntries(MAC_PREFS.filter((k) => k in looks).map((k) => [k, looks[k]]))));
     moveAll(dir, folderOf(dir, s.from), now);

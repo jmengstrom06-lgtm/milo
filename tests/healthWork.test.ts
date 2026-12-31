@@ -143,6 +143,13 @@ describe("4. a spreadsheet they added is a spreadsheet", () => {
       const r = await go({ do: "file_change", ids: [await put("slides", "Talk")], text: "make my slides shorter" });
       expect(r).toMatchObject({ ok: false, text: expect.stringMatching(/can't change a PowerPoint file itself yet.*make slides from this file/) });
     });
+    it("a question about a file gets all of his thinking: it may be a problem to solve", async () => {
+      let sent: any;
+      h.claude = async (b: unknown) => ((sent = b), { ok: true, data: [{ type: "text", text: "x = 4" }] });
+      expect(await go({ do: "file_ask", ids: [await put("pdf", "Problems")], text: "do number 4" })).toMatchObject({ ok: true });
+      expect(sent.max_tokens).toBe(6000);
+      expect(sent.effort).toBeUndefined();
+    });
     it("5. Stop ends a question about a file", async () => {
       h.claude = (_b: unknown, s: AbortSignal) => new Promise((ok) => s.addEventListener("abort", () => ok({ ok: false, text: "stopped" })));
       const asked = go({ do: "file_ask", ids: [await put("pdf", "Reading")], text: "what is this" });

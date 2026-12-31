@@ -46,8 +46,10 @@ the paid test day.
 ### 3. Big jobs
 - **REUSE.** The same syllabus or notes file, not changed, is read once.
 - **SORT.** Picking which problems to do is sorting: the small model.
-- **EFFORT.** Making slides, documents, sheets, study sets: medium. Solving, grading, papers, photos: as they are.
-- **WATCH.** Watch Me Work looks again only when the screen changed and stood still, at least 30 seconds apart.
+- **EFFORT.** Study sets, guides, notes, plans, practice exams: medium. Slides, documents and sheets: medium only when plainly not
+  handed in (a checklist, my week, my budget), so nearly all of them save nothing. Solving, grading, papers, photos: as they are.
+- **WATCH.** Watch Me Work looks again only when the screen changed and stood still, at least 30 seconds apart. One that
+  never stands still (a video beside the work): about once a minute.
 - `what` on every call.
 
 ### 4. Lectures
