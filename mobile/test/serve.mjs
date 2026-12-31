@@ -66,7 +66,7 @@ export function script(b) {
 export async function serve(o = {}) {
   const users = new Map(), tokens = new Map(), refresh = new Map(), otps = new Map(), pairs = new Map(), rows = new Map(), files = new Map(), going = new Map(), memories = [], links = [], jobs = [], months = new Map(), hits = [], reports = [], macs = new Map();
   let clock = 0, last = 0;
-  const S = { ai: script, delay: o.delay ?? 0, hits, users, rows, files, memories, links, jobs, reports, months, /** the internet of everyone here */ down: false, /** stands in the way of one request: (method, path, body) => status or undefined */ inTheWay: null, bodies: [] };
+  const S = { ai: script, delay: o.delay ?? 0, hits, users, rows, files, memories, links, jobs, reports, months, /** the internet of everyone here */ down: false, /** stands in the way of one request: (method, path, body) => status or undefined */ inTheWay: null, bodies: [], whats: [] };
   const stamp = () => { const t = Math.max(Date.now() + clock, last + 0.001); last = t; return new Date(Math.floor(t)).toISOString().replace("Z", `${String(Math.floor((t % 1) * 1000)).padStart(3, "0")}Z`); };
   const now = () => Date.now() + clock;
   S.ahead = (ms) => { clock = ms; last = 0; };
@@ -235,7 +235,7 @@ export async function serve(o = {}) {
   async function brain(req, res, b, u) {
     const m = monthOf(u);
     if (m.level === "paused" && !(m.everyday === "on" && quick(b, req.headers["x-milo-what"]))) return send(res, 429, { error: "month_limit", why: "month_limit", text: m.everyday === "on" ? "You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again January 1." : "You've used all of this month's AI. It starts again January 1.", resets: m.resets, ...(m.everyday ? { everyday: m.everyday } : {}) }, head(u));
-    S.bodies.push(b);
+    S.bodies.push(b); S.whats.push({ stream: !!b.stream, what: req.headers["x-milo-what"] });
     let blocks;
     try { blocks = await S.ai(b, u); } catch (e) { return send(res, 500, { error: String(e?.message ?? e) }); }
     if (typeof blocks === "number") return send(res, blocks, { type: "error", error: { type: "api_error", message: "made up trouble" } }, head(u));

@@ -107,7 +107,7 @@ describe("the bytes before the newest question", () => {
     expect(two.messages.at(-1).content).toBe("is it on the exam");
     expect(filesPrompt([file()], [], "x", "")).toMatchObject({ what: "files", max_tokens: 6000 });
     expect(filesPrompt([file()], [], "x", "")).not.toHaveProperty("effort"); // (pictures: his deepest thinking)
-    expect(filesPrompt([file({ pics: [] })], [], "x", "")).toMatchObject({ effort: "medium" });
+    expect(filesPrompt([file({ pics: [] })], [], "x", "")).not.toHaveProperty("effort"); // (a problem in a file: all of his thinking)
   });
   it("a file too long to go whole goes with the question, as what goes along follows it; switched off, all do", () => {
     const long = file({ parts: Array.from({ length: 100 }, (_, i) => ({ label: `Page ${i + 1}`, text: "x ".repeat(1000) })) }), h = [{ role: "user", text: "hi" }, { role: "milo", text: "Hi." }];

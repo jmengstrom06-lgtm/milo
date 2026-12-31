@@ -4,7 +4,7 @@
 import { ON_PAGE, persona, personaParts, chatTier, noteChat } from "../../../src/main/brain";
 import { CACHE_BREAK, models } from "../../../src/main/gateway";
 import { fileBlocks, filesPrompt, type KeptFile } from "../../../src/main/chatFiles";
-import { ASK_STRONG, routed } from "../../../src/main/chatRoute";
+import { ASK_STRONG, longWriting, routed } from "../../../src/main/chatRoute";
 import { appNotes, chatMessages, marked, NOTES_RULE, oneLine, talkInSteps, type Turn } from "../../../src/main/chatTurns";
 import { saves } from "../../../src/main/costPlan";
 import { asksForRest, CUT_OFF, FROM_ELSEWHERE, outOfAI, talkBefore, talkThatFits } from "../../../src/main/limitWords";
@@ -254,7 +254,7 @@ async function answer(id: string, add1: NewFile[], how: How | undefined, signal:
   }
   const newest = messages.length - 1;
   // what it is, for the server: with the month used up the small model takes a question, never a job of these
-  const what = how || word === "ok" ? "homework" : files.length ? "files" : WRITES.test(ask) ? "paper" : "chat";
+  const what = how || word === "ok" ? "homework" : files.length ? "files" : longWriting(ask) ? "paper" : "chat";
   // the small model starts, and may pass it on (chatRoute.ts). Its list of tools stays the same for the whole question.
   let big = deep, out = !!route?.handoff, spoke = false;
   if (route) log("milo", "chat_route", { big, out, why: route.why });

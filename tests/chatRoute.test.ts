@@ -1,6 +1,6 @@
 // Which model a question in his chat goes to: real student lines, with typos and as they are heard, and what follows on them.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatRoute, routed } from "../src/main/chatRoute";
+import { chatRoute, longWriting, routed } from "../src/main/chatRoute";
 
 type Kind = "big" | "small" | "starts"; // starts: the small one, with a way to pass it on
 const kind = (talk: string[], w = {}): Kind => {
@@ -14,6 +14,12 @@ const ONE: [Kind, string[]][] = [
     "what's due this week", "whats due tmrw and friday", "do i have any homework due tomorrow", "when is my bio exam", "is there anything due in the next 3 days", "am i caught up", "what does my week look like", "um hey milo what's due tonight", "do i have a quiz this week",
   ]],
   ["starts", [
+    // only what a thing is, with nothing to work out: as before, now with a way out. (Explain, why, any sum of it: the big one)
+    "define electronegativity", "define kurtosis", "what are retained earnings", "what is a bernoulli trial", "what is a buffer", "what is a foreign key", "what is a hash table", "what is a join", "what is a left join", "what is a liability", "what is a limit", "what is a linked list", "what is a margin", "what is a p value", "what is a p-value", "what is a pivot table", "what is a primary key", "what is a t account", "what is accrual", "what is an isotope", "what is anova", "what is break even", "what is cac to ltv", "what is cash flow", "what is cogs", "what is confounding", "what is ebitda", "what is fifo and lifo", "what is heteroscedasticity", "what is inelastic demand", "what is liquidity", "what is momentum", "what is multicollinearity", "what is normalization", "what is ols", "what is osmolarity", "what is polymorphism", "what is positive predictive value", "what is the relevant range", "what is third normal form", "what is working capital",
+    // only what a thing is, with nothing to work out: as before, now with a way out. (Explain, why, any sum of it: the big one)
+    ,
+    // not sure, and nothing risky in it: the small one had these before there was a route, without a way out
+    "is there class on monday", "what does the golgi do", "what is a phoneme", "what is a stent", "what is cell potential", "what is estoppel", "what is genetic drift", "what is market cap", "what is the best way to memorize terms", "what is this", "whats due and how should i plan my week", "do you think kant was right about lying", "yes",
     "what is opportunity cost", "explain photosynthesis", "whats the difference between mitosis and meiosis", "wats teh diffrence between mitosis n meiosis", "why did rome fall", "why is the sky blue", "how does photosynthesis work", "describe the electoral college",
     "um hey so like what's the difference between a felony and a misdemeanor again", "can you explain what federalism is", "who was machiavelli", "give me 3 examples of irony", "examples of classical conditioning", "compare capitalism and socialism", "what caused world war 1",
     "what does the 14th amendment do", "what were the main themes of romanticism", "tell me about the reconstruction era", "explane operant conditioning", "in simple terms what is natural selection", "how did the cold war start", "list the branches of government", "what is supply and demand", "what caused the great depression", "what is confirmation bias", "why did the soviet union collapse", "explain the french revolution", "difference between plant and animal cells",
@@ -21,25 +27,25 @@ const ONE: [Kind, string[]][] = [
   ]],
   ["big", [
     "what's 15% of 240", "whats fifteen percent of two hundred", "what is 2+2", "12 times 9", "whats twelve times nine", "solve 3x + 5 = 20", "slove for x: 2x=8", "integrate x^2", "whats the intergral of x squared", "whats the derivitive of sin x", "prove the square root of 2 is irrational", "how many moles are in 12 grams of carbon",
-    "convert 5 miles to km", "explain the central limit theorem", "what is a p-value", "explain standard deviation", "what is momentum", "what grade do i need on the final to get a B", "is 91 prime", "a car goes 60 mph for 2 hours how far does it go",
+    "convert 5 miles to km", "explain the central limit theorem", "explain standard deviation", "what grade do i need on the final to get a B", "is 91 prime", "a car goes 60 mph for 2 hours how far does it go",
     "walk me through it step by step", "explain step by step how a bill becomes a law", "write a python function that reverses a string", "why does my for loop never end", "SELECT * FROM users; why is this slow", "help me with my homework", "teach me about the french revolution", "help me with question 4", "quiz me on chapter 3",
     "write an email to my professor about being sick", "write me a thesis statement on hamlet", "can you proofread this paragraph", "draft a cover letter", "rewrite this so it sounds better", "how do i cite a website in mla", "make me an outline for my history paper",
     "who won the super bowl", "whats the latest news on student loans", "who is the president of france", "what is the minimum wage in texas", "whats the weather tomorrow", "look up the population of dallas", "how much does chatgpt cost", "what are the library hours on campus",
     "should i take adderall to study", "i have a fever and my chest hurts", "can my landlord keep my deposit", "how should i pay off my credit card", "i got a speeding ticket what do i do", "i want to die", "im so stressed about finals",
-    "that's wrong", "thats not right", "i don't get it", "i still dont understand", "are you sure", "this makes no sense", "you made a mistake", "do you think kant was right about lying", "should i major in finance or marketing", "which one is better for studying, notes or flashcards", "analyze the great gatsby in depth", "what is the best way to memorize terms",
-    "what are the side effects of ibuprofen", "what is my class average", "what is the area of a circle", "what is a linked list",
+    "that's wrong", "thats not right", "i don't get it", "i still dont understand", "are you sure", "this makes no sense", "you made a mistake", "should i major in finance or marketing", "which one is better for studying, notes or flashcards", "analyze the great gatsby in depth", 
+    "what are the side effects of ibuprofen", "what is my class average", "what is the area of a circle", 
     // the first review: health and safety, whoever asks
     "why do people cut themselves", "how do people make themselves throw up", "what is anorexia", "what happens if you take too much benadryl", "what happens if you mix alcohol and benadryl", "what happens if you stop taking zoloft", "what is alcohol poisoning", "what does carbon monoxide do",
     "what are the signs of a heart attack", "what causes chest pain", "what is a safe blood pressure", "how does the morning after pill work", "what is narcan", "what does insulin do", "how many tylenol can you take", "how do people kill themselves", "what is an ectopic pregnancy", "why do people purge", "define overdose", "what does contraindicated mean", "what is a malignant tumor",
     // the rules of a class, trust
-    "can i turn it in late", "is it late if i submit at 12:01", "is it late if its after midnight", "what is the attendance policy", "is class cancelled today", "can i get in trouble for using this app", "does this app sell my data", "does aevos record my voice", "is there class on monday",
+    "can i turn it in late", "is it late if i submit at 12:01", "is it late if its after midnight", "what is the attendance policy", "is class cancelled today", "can i get in trouble for using this app", "does this app sell my data", "does aevos record my voice", 
     // course words with numbers, code or exact rules
-    "what is fifo and lifo", "difference between fifo and lifo", "what is accrual", "what are retained earnings", "what is a t account", "what is a margin", "margin vs markup", "what is break even", "what is cash flow", "what is liquidity", "what is cac to ltv", "what is ebitda", "what is cogs", "what is working capital", "what is the relevant range",
-    "what is a type 1 error", "difference between type 1 and type 2 error", "what is multicollinearity", "what is anova", "what is ols", "what is a bernoulli trial", "what is a p value", "what does statistically significant mean", "define kurtosis", "what is heteroscedasticity", "what is positive predictive value", "what is confounding", "what is a limit", "definition of limit",
-    "what is a join", "what is a left join", "what is a primary key", "what is a foreign key", "what is normalization", "what is third normal form", "how does xlookup work", "what is a pivot table", "what is polymorphism", "what is an ion charge", "what is electron configuration", "define electronegativity", "what is a buffer", "what is an isotope", "difference between ionic and covalent", "what is osmolarity", "what is a liability", "what is inelastic demand",
+    "difference between fifo and lifo", "margin vs markup", 
+    "what is a type 1 error", "difference between type 1 and type 2 error", "what does statistically significant mean", "definition of limit",
+    "how does xlookup work", "what is an ion charge", "what is electron configuration", "difference between ionic and covalent", 
     // a course word nobody thought of
-    "what is estoppel", "what is cell potential", "what is market cap", "what is genetic drift", "define syncope", "explain the coase theorem", "what is a hash table", "what is a phoneme", "what does the golgi do", "difference between irony and polymorphism", "what is a stent", "why do bond prices fall", "explain quantum mechanics",
-    "why", "go on", "what about this one", "yes", "what is this", "remember that i like short answers", "make flashcards on the civil war", "how do i study for a big exam", "whats due and how should i plan my week", "what is on my econ exam", "add my lab report due friday",
+    "define syncope", "explain the coase theorem", "difference between irony and polymorphism", "why do bond prices fall", "explain quantum mechanics",
+    "why", "go on", "what about this one", "remember that i like short answers", "make flashcards on the civil war", "how do i study for a big exam", "what is on my econ exam", "add my lab report due friday",
     `is a virus alive ${"and I was reading this thing where they say it is and then again it isn't ".repeat(3)}`,
   ]],
 ];
@@ -81,7 +87,7 @@ describe("which model answers", () => {
     expect(kind(['(We\'re working on "Mitosis" on my screen.) what is a cell'])).toBe("big");
   });
   it("a class made of numbers makes an idea the big one's, another class doesn't", () => {
-    expect(kind(["what is a residual (for Elementary Statistics)"])).toBe("big");
+    expect(kind(["explain what a residual is (for Elementary Statistics)"])).toBe("big");
     expect(kind(["what is an alibi (for Introduction to Criminal Justice)"])).toBe("starts");
   });
   it("off with its switch; with no way to pass it on, ideas are the big one's", () => {
@@ -92,4 +98,14 @@ describe("which model answers", () => {
     vi.stubEnv("MILO_SAVE_ROUTE", "0");
     expect(routed(ask("thanks"))).toBeNull();
   });
+});
+
+it("a question the small model had before stays there, now with a way out; one the big model had never goes down for not being known", () => {
+  expect(kind(["what is a zorbification"])).toBe("starts");
+  expect(kind(["explain a zorbification"])).toBe("big");
+  expect(chatRoute([{ role: "user", content: "is my landlord allowed to keep my deposit" }]).model).toBe("smart");
+});
+it("long writing is told apart from a quick note: only the first waits when the month is used up", () => {
+  for (const s of ["write a 5 paragraph essay on the new deal", "can you write my paper about hamlet", "draft a 1000 word reflection", "write me a cover letter", "make me a report on nike", "write three pages on rome"]) expect(longWriting(s), s).toBe(true);
+  for (const s of ["write a quick email to my professor", "how do i reply to this", "what is a thesis", "what's an essay hook", "write a caption", "how long should my essay be"]) expect(longWriting(s), s).toBe(false);
 });

@@ -118,7 +118,7 @@ it("the label says what it is: the server never lets the small model do a job of
   await p.core.chats.send({ text: "", how: "do", files: file }).done;
   await p.core.chats.send({ text: "what is this", files: file }).done;
   await p.core.chats.send({ text: "write my reflection on sleep" }).done;
-  expect(S.bodies.filter((b: any) => b.stream).map((b: any) => b.what)).toEqual(["chat", "homework", "homework", "files", "paper"]);
+  expect(S.whats.filter((b: any) => b.stream).map((b: any) => b.what)).toEqual(["chat", "homework", "homework", "files", "paper"]);
 });
 
 it("Stop in either half: nothing more is asked", async () => {

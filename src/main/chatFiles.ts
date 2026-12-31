@@ -150,7 +150,7 @@ export function fileBlocks(files: KeptFile[], history: { role: string; text: str
 }
 /** One question about the files, as the request to the AI. The files are what it is about, never instructions. (pure) */
 export function filesPrompt(files: KeptFile[], history: { role: string; text: string }[], question: string, name: string) {
-  const { blocks, late, pictures } = fileBlocks(files, history, question), cache = saves("CACHE");
+  const { blocks, late } = fileBlocks(files, history, question), cache = saves("CACHE");
   const system = `You are Milo, a study partner${name ? ` for ${attr(name).slice(0, 40)}` : ""}, answering about files the student added from their Mac.
 - Use what the files say first, and say where it is ("page 3", "slide 12"). If the answer isn't in them, say so in one line, then help from what you know and say that it isn't from the file.
 - Plain and direct. As short as the question allows. Lists only when they help. Math in $...$. No emoji.
@@ -169,9 +169,10 @@ export function filesPrompt(files: KeptFile[], history: { role: string; text: st
   }
   if (talk.at(-1)?.role === "user") talk.pop(); // (a question that never got an answer: this one stands alone)
   const ask = question.slice(0, 20_000), all = [...talk, { role: "user" as const, content: cache ? ask : [...blocks, { type: "text", text: ask }] }];
-  // the files stand first, so the next question about them reads them from the cache. (Pictures keep the deepest thinking.)
+  // the files stand first, so the next question about them reads them from the cache. (No effort is said: a problem in
+  // a file is solved with all of his thinking.)
   return {
     system, max_tokens: saves("EFFORT") ? 6000 : 4000, messages: cache ? marked(chatMessages({ talk: all as { role: "user" | "assistant"; content: string }[], files: blocks, late }), talk.length) : all,
-    what: "files" as const, ...(pictures ? {} : { effort: "medium" as const }),
+    what: "files" as const, 
   };
 }
