@@ -75,7 +75,7 @@ it("another tool of his is a normal turn; next to it, or in the turn after, the 
     const p = await maya();
     S.bodies.length = 0;
     let n = 0;
-    S.ai = (b: any) => (/sonnet/.test(b.model) ? [say("You talked about it once.")] : ++n === 1 ? [say("Let me look."), use("search_their_things", { words: "federalism" }), ...(both ? [use(TOOL)] : [])] : [use(TOOL)]);
+    S.ai = (b: any) => (/sonnet/.test(b.model) ? [say("You talked about it once.")] : ++n === 1 ? [{ type: "thinking", thinking: "hm", signature: "s" }, say("Let me look."), use("search_their_things", { words: "federalism" }), ...(both ? [use(TOOL)] : [])] : [use(TOOL)]);
     const r = p.core.chats.send({ text: "what is federalism" });
     expect(await r.done).toEqual({ ok: true });
     expect(who()).toEqual(both ? ["small", "big"] : ["small", "small", "big"]);
@@ -83,6 +83,7 @@ it("another tool of his is a normal turn; next to it, or in the turn after, the 
     const l = S.bodies.at(-1).messages, asked = l.at(-2).content.filter((x: any) => x.type === "tool_use").map((x: any) => x.id);
     expect(l.at(-1).content.map((x: any) => x.tool_use_id)).toEqual(asked); // (every call has its answer, or the service refuses it all)
     expect(asked).toHaveLength(both ? 2 : 1);
+    expect(JSON.stringify(l)).not.toContain('"thinking"'); // (the big one has other tools: the service can refuse the small one's thinking there)
     expect(texts(p, r.chatId).at(-1)).toMatch(/You talked about it once\.$/);
   }
 });

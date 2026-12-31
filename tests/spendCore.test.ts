@@ -208,7 +208,7 @@ describe("the everyday lane", () => {
   it("a chat becomes a small one: no web, short, and he is told; what was given is not changed", () => {
     const given = body({ stream: true, max_tokens: 6000, tools: [WEB, T], tool_choice: { type: "auto" }, system: "You are Milo.", output_config: { effort: "high" } }), was = structuredClone(given), got = C.everyday(given)!;
     expect(got.first).toBe(false);
-    expect(got.body).toMatchObject({ model: HAIKU, max_tokens: 1500, stream: true, tools: [T], tool_choice: { type: "auto" }, output_config: { effort: "low" }, system: [{ text: "You are Milo." }, { text: expect.stringMatching(/can't look anything up/) }] });
+    expect(got.body).toMatchObject({ model: HAIKU, max_tokens: 1500, stream: true, tools: [T], tool_choice: { type: "auto" }, output_config: { effort: "low" }, system: [{ text: "You are Milo." }, { text: expect.stringMatching(/can't look anything up.*quicker version/) }] });
     expect(given).toEqual(was);
     const bare = chat({ tools: undefined, max_tokens: 900 })!.body;
     expect([bare.max_tokens, "tools" in bare, "tool_choice" in bare]).toEqual([900, false, false]);

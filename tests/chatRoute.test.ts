@@ -1,6 +1,6 @@
 // Which model a question in his chat goes to: real student lines, with typos and as they are heard, and what follows on them.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatRoute, longWriting, routed } from "../src/main/chatRoute";
+import { chatRoute, jobOf, routed } from "../src/main/chatRoute";
 
 type Kind = "big" | "small" | "starts"; // starts: the small one, with a way to pass it on
 const kind = (talk: string[], w = {}): Kind => {
@@ -105,7 +105,19 @@ it("a question the small model had before stays there, now with a way out; one t
   expect(kind(["explain a zorbification"])).toBe("big");
   expect(chatRoute([{ role: "user", content: "is my landlord allowed to keep my deposit" }]).model).toBe("smart");
 });
-it("long writing is told apart from a quick note: only the first waits when the month is used up", () => {
-  for (const s of ["write a 5 paragraph essay on the new deal", "can you write my paper about hamlet", "draft a 1000 word reflection", "write me a cover letter", "make me a report on nike", "write three pages on rome"]) expect(longWriting(s), s).toBe(true);
-  for (const s of ["write a quick email to my professor", "how do i reply to this", "what is a thesis", "what's an essay hook", "write a caption", "how long should my essay be"]) expect(longWriting(s), s).toBe(false);
+const line = (...l: string[]) => l.map((content, i) => ({ role: (l.length - i) % 2 ? "user" : "assistant", content }));
+it("a job is told apart from a question: only the first waits when the month is used up", () => {
+  for (const s of ["write a 5 paragraph essay on the new deal", "can you write my paper about hamlet", "draft a 1000 word reflection", "write me a cover letter", "make me a report on nike", "write three pages on rome", "essay on hamlet please", "write my lab conclusion", "write about the causes of world war 1 for my history class"]) expect(jobOf(line(s)), s).toBe("paper");
+  for (const s of ["do my homework: 1. solve x+2=4 2. integrate x 3. prove it", "1. 2x=4\n2. 3x=9\n3. x=1", "finish the rest of my worksheet", "can you do this assignment"]) expect(jobOf(line(s)), s).toBe("homework");
+  for (const s of ["write a quick email to my professor", "how do i reply to this", "what is a thesis", "what's an essay hook", "write a caption", "how long should my essay be", "how do i write a thesis statement", "how do i do a works cited for my paper", "give me one tip for my speech", "does my professor need the report in pdf", "is it ok to do 2 pages", "do you know what a book review is", "what's 15% of 240", "thanks"]) expect(jobOf(line(s)), s).toBe(null);
+  expect(jobOf(line("write an essay on rome", "Here is the first part. Want me to go on?", "go on"))).toBe("paper");
+  expect(jobOf(line("why did rome fall", "Many reasons. Want more?", "yes"))).toBe(null);
+});
+it("their own safety, body, money and law, in their own words: the big one", () => {
+  for (const s of ["i want to disappear", "i dont want to be here anymore", "i feel like nobody would miss me", "whats the point of anything anymore", "someone touched me at a party", "my ex keeps following me home", "i ate something and my throat is swelling", "my heart is racing after an energy drink", "i think i broke my finger", "i keep skipping meals", "i havent slept in two days", "my boss didnt pay me", "should i sell my shares", "i owe the school money", "should i form an llc for my startup"]) expect(kind([s]), s).toBe("big");
+});
+it("the due list is only for what's due; doubt without its apostrophe is doubt; sums in words are sums; lists have to be whole", () => {
+  for (const s of ["which test do i use for two groups", "is there a test for equal variance i can use", "what is my next assignment asking"]) expect(kind([s]), s).not.toBe("small");
+  for (const s of ["thats not it", "nah thats not what my book says", "that cant be right", "you got it backwards", "pretty sure its the other way around"]) expect(kind(["what is federalism", "Power is shared.", s]), s).toBe("big");
+  for (const s of ["whats the chance of two heads in a row", "what is half of three quarters", "what is seven eighths as a decimal", "whats the profit if sales double", "what is the interest on a loan for a year", "translate she would have gone into french", "list the cranial nerves", "summarize marbury v madison", "brainstorm startup ideas"]) expect(kind([s]), s).toBe("big");
 });

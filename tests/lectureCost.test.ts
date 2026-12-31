@@ -207,6 +207,18 @@ describe("LECTURE_LOCAL", () => {
     expect([fs.existsSync(file(id, "chunk-000.wav")), fs.existsSync(file(id, "chunk-001.wav"))]).toEqual([false, true]);
   });
 
+  it("a piece this Mac breaks on and the server refuses doesn't hold the class for good: a told gap after days", async () => {
+    h.backend = server(400, { error: "bad_audio" });
+    const id = await noisy();
+    h.run = vi.fn(async (f: string) => { if (f.endsWith("chunk-001.wav")) throw new Error("crash"); return WORDS; });
+    fs.rmSync(file(id, "chunk-001.txt"), { force: true });
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: false, later: true });
+    vi.setSystemTime(Date.now() + 5 * 24 * 3600_000);
+    expect(await done(lecture.finishLecture(id))).toMatchObject({ ok: true });
+    expect(h.notes[0].body).toMatch(/couldn't be heard\./);
+    expect(fs.existsSync(file(id, "chunk-001.wav"))).toBe(true);
+  });
+
   it("a piece that couldn't be saved is a told gap, not a class that never ends", async () => {
     const real = fs.writeFileSync;
     const full = vi.spyOn(fs, "writeFileSync").mockImplementation(((f: any, d: any, o: any) => {
@@ -289,6 +301,8 @@ describe("the checks on the small model's notes", () => {
   const also = (more: string, change: Partial<typeof good> = {}) => notesMiss({ ...good, ...change }, `${talk} ${more}`);
   it.each([
     "Osmosis gradients will be on the final.",
+    "Expect osmosis gradients on Thursday's test.",
+    "I will ask you about osmosis gradients.",
     "Meiosis crossover. You need to know this.",
     "Know this cold: meiosis crossover.",
     "Meiosis crossover will be tested.",

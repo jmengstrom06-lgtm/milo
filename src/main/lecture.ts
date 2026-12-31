@@ -342,13 +342,13 @@ async function finish(id: string): Promise<Finished> {
       return false;
     }
   });
-  // Given up on, and said in the note: a piece that was never saved, and a noisy one (this Mac heard no words in it) that the
-  // server still hasn't heard after days, or has no way to. Everything else waits: offline, a broken server, no room.
+  // Given up on, and said in the note: a piece that was never saved, and one this Mac can't hear that the server still hasn't heard
+  // after days, or (a noisy one, with no words in it) has no way to. Everything else waits: offline, a broken server, no room.
   const long = Date.now() - m.due.at >= HEAR_END_MS;
   const gaps = waiting.filter((n) => {
     if (!has(n, "wav") && !has(n, "txt")) return true;
     const f = m.fails?.[n];
-    return saves("LECTURE_LOCAL") && macGaveUp(f) && f!.noWords && (long || (noRoute && heard));
+    return saves("LECTURE_LOCAL") && macGaveUp(f) && (long || (f!.noWords && noRoute && heard));
   });
   const missing = waiting.length - gaps.length;
   const transcript = Array.from({ length: m.chunks }, (_, n) => {

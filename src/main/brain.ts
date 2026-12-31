@@ -7,7 +7,7 @@ import { profileText } from "./profile";
 import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { classMemo, contextPrompt } from "./studentContext";
-import { ASK_STRONG, HAD_BIG, longWriting, routed } from "./chatRoute";
+import { ASK_STRONG, HAD_BIG, jobOf, routed } from "./chatRoute";
 import { appNotes, chatMessages, marked, NOTES_RULE, oneLine, talkInSteps } from "./chatTurns";
 import { saves } from "./costPlan";
 import { FROM_ELSEWHERE, outOfAI, talkThatFits } from "./limitWords";
@@ -385,7 +385,7 @@ function chatAsk(all: ChatMessage[], page: boolean, strong = false): { body: Rec
     max_tokens: saves("EFFORT") ? (big ? (page ? 6000 : 4000) : 1500) : page && (big || long) ? 4000 : page ? 900 : 600,
     ...chatParts(all, own, others, page),
     ...(out ? { tools: [ASK_STRONG] } : {}),
-    what: longWriting(own.at(-1)?.content ?? "") ? "paper" : "chat", effort: big ? "medium" : (r?.effort ?? "low"),
+    what: jobOf(own) ?? "chat", effort: big ? "medium" : (r?.effort ?? "low"),
   };
   if (!strong) bb("brain", "chat_route", { big, out, why: r?.why ?? "" });
   return { body, out };
