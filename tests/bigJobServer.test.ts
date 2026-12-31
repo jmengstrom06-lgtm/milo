@@ -69,7 +69,7 @@ const lastWords = (b: Body) => { const c = b.messages.at(-1)!.content; return ty
 
 describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () => {
   let pg: ReturnType<typeof startSpend>, handler: (r: Request) => Promise<Response>;
-  let after: Promise<unknown>[], net: (route: string, body: any) => void | Promise<void>, ai: (b: Body) => Reply | Promise<Reply>, tokens: number;
+  let after: Promise<unknown>[], net: (route: string, body: any) => void | Promise<void>, ai: (b: Body) => Reply | Promise<Reply>, tokens: number, lag = 0; // (lag: how long the server takes to write down what a call cost)
   type Call = { route: string; body: any; job: string | null; who: string; status: number; in: boolean; answer: any };
   let sent: Call[];
   const questions = Array.from({ length: 8 }, (_, i) => ({ section: "", problem: String(i + 1), part: "", extra: "", asks: `q ${i + 1}`, files: [] as string[] }));
@@ -112,7 +112,7 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
     const js = transformSync(fs.readFileSync(new URL("../backend/milo/index.ts", import.meta.url), "utf8").replace(/^import [^\n]*\n/gm, ""), { loader: "ts" }).code;
     const env: Record<string, string> = { SUPABASE_URL: "x", SUPABASE_SERVICE_ROLE_KEY: "service", SUPABASE_ANON_KEY: "anon", ANTHROPIC_API_KEY: "test" }, eq = { eq: () => eq, then: (ok: (r: unknown) => unknown) => ok({ data: [] }) };
     const createClient = () => ({
-      rpc: async (name: string, a: Record<string, unknown>) => pg.rpc(name, a).then((data) => ({ data, error: null }), (e: Error) => ({ data: null, error: { message: e.message } })),
+      rpc: async (name: string, a: Record<string, unknown>) => (name === "spend_settle" && lag ? tick(lag) : Promise.resolve()).then(() => pg.rpc(name, a)).then((data) => ({ data, error: null }), (e: Error) => ({ data: null, error: { message: e.message } })),
       from: () => ({ select: () => eq }),
       auth: { getUser: async (t: string) => (/^token-[abc]$/.test(t) ? { data: { user: { id: id(t.slice(-1)), email: `${t.slice(-1)}@x.edu`, is_anonymous: false } }, error: null } : { data: null, error: { message: "bad" } }) },
     });
@@ -139,7 +139,7 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
   }, 60_000);
   afterAll(() => { pg?.stop(); vi.unstubAllGlobals(); fs.rmSync(h.dir, { recursive: true, force: true }); });
   beforeEach(async () => {
-    [sent, after, net, ai, tokens] = [[], [], () => {}, good, 5000];
+    [sent, after, net, ai, tokens, lag] = [[], [], () => {}, good, 5000, 0];
     Object.assign(h, { url: "", files: {}, docs: [], told: [], google: true, signedOut: false });
     await pg.clear();
     fs.rmSync(path.join(h.dir, "open-jobs.json"), { force: true });
@@ -288,22 +288,55 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       expect(doors()).toMatchObject([{ op: "open", kind: "fill", size: 10, pages: 4 }]);
     }, 60_000);
 
-    it("no room for the page: he offers no more than he sees, and asking for that works, also when it doesn't begin at 1", async () => {
+    it("no room for the whole page: the answers he has read already still go in, he says so once, and asks no more. All he named is there: no word of it", async () => {
       await app();
       h.url = "https://quiz.example/hw";
       await plan("go");
       await spent(3_000_000 - spendCore.jobOf("fill", 8, 3)!.room);
-      for (const [labels, less] of [[[1, 2, 3], "the first 3 problems"], [[37, 38, 39], "questions 37 through 39"], [["Name"], "the first problem"]] as const) {
-        shows([...labels], true);
-        const no = await page();
-        expect(no).toMatchObject({ ok: false, ask: true, fits: labels.length, text: expect.stringContaining(`There is enough for ${less}, if you want that.`) });
-        const asked = `do ${no.less ?? (no.fits === 1 ? "the first problem" : `the first ${no.fits} problems`)}`;
-        expect(asked).toBe(`do ${less}`);
-        expect((await page(asked)).items).toHaveLength(labels.length); // (it doesn't hear no again, for ever)
-      }
+      shows([1, 2, 3], true);
+      const r = await page();
+      expect(r).toMatchObject({ ok: true, items: [{ label: "1" }, { label: "2" }, { label: "3" }], short: expect.stringMatching(/^There isn't enough left of this month's AI for all of the rest\. It starts again [A-Z][a-z]+ 1\.$/) });
+      expect((await next(`e2e ${runs}`)).short).toBe(r.short); // (the look that checks what he typed)
+      expect(doors().filter((d) => d.op === "open")).toHaveLength(1);
+      expect((await page("do the first 3 problems")).short).toBeUndefined();
+      expect(doors().filter((d) => d.op === "open")).toHaveLength(1);
     }, 60_000);
 
-    it("one question on each page, shown on the card: the second page makes it a big job, and with no room the same offer, never more than he saw", async () => {
+    it("one problem is one; 'problem 2 and then everything after it' is all of it", async () => {
+      await app();
+      h.url = "https://quiz.example/hw";
+      shows([1, 2, 3], true);
+      for (const said of ["do problem 2", "please just answer question 3"]) await page(said);
+      expect(doors()).toEqual([]);
+      await page("do problem 2 and then everything after it");
+      expect(doors()).toMatchObject([{ op: "open", kind: "fill" }]);
+      expect(doors()[0].size).toBeUndefined();
+    }, 60_000);
+
+    it("the look or the list just before still holds its money for a moment: the job that fits starts all the same, within the second he waits", async () => {
+      const m = await app(), go = async (kind: "fill" | "homework", need: number, run: () => Promise<any>) => {
+        await settled();
+        await pg.clear();
+        await plan("go");
+        await spent(3_000_000 - need - 40_000);
+        [lag, sent] = [300, []];
+        const r = await run();
+        expect(sent.filter((x) => x.route === "job" && x.body.op === "open").map((x) => [x.body.kind, x.answer.ok])).toEqual([[kind, true]]);
+        fire("milo:sweep-drop");
+        await quiet(1);
+        lag = 0;
+        return r;
+      };
+      h.url = "https://quiz.example/hw";
+      shows([1, 2, 3], true);
+      expect((await go("fill", spendCore.jobOf("fill")!.room, () => page())).short).toBeUndefined();
+      ai = good;
+      openFile();
+      m.forgetList();
+      expect(await go("homework", spendCore.jobOf("homework", 8, 6)!.room, () => whole())).toMatchObject({ ok: true });
+    }, 60_000);
+
+    it("one question on each page, shown on the card: the second page makes it a big job, and with no room he stops there, and offers nothing", async () => {
       await app();
       h.url = "https://quiz.example/hw";
       shows([1, 2]);
@@ -320,9 +353,7 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       await plan("go");
       await spent(3_000_000 - spendCore.jobOf("fill", 8, 3)!.room);
       r = await show();
-      expect(await read(r.look)).toMatchObject({ ok: false, limit: true, fits: 2, text: expect.stringContaining("There is enough for the first 2 problems") });
-      // (and the window makes a button of it)
-      expect(fs.readFileSync(new URL("../src/renderer/App.tsx", import.meta.url), "utf8")).toMatch(/read: async \(look\) => roomIn\(await window\.milo\.sweepRead\(look, ask, name\)\)/);
+      expect(await read(r.look)).toEqual({ ok: false, limit: true, text: expect.stringMatching(/for all of the rest\. It starts again/) });
     }, 60_000);
 
     it("five pages without a question are no failed jobs: homework goes on", async () => {
@@ -392,11 +423,11 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
 
     describe("an assignment, written to its own rules", () => {
       const PART = { heading: "Intro", goal: "g", words: 300, sources: 0 };
-      const keep = async (texts: string[] | null) => {
+      const keep = async (texts: string[] | null, key = "k", parts = [PART]) => {
         await app();
         const w = await import("../src/main/writeSave");
         w.saveDir(h.dir);
-        w.savePaper({ key: "k", a: { name: "Essay", text: "Write it", course: { id: 1, name: "English", short: "ENG" }, url: "", pdfs: [] }, spec: { parts: [PART], totalWords: 300, minWords: 300, sourceRule: { minTotal: 0, perPart: 0, scholarly: false }, choices: [], questions: [], checks: [], style: "APA", aiPolicy: "" }, answers: { q1: "my dog" }, studentName: "Jake", state: texts && { plan: { title: "T", parts: [PART] }, srcs: [[]], researched: [true], texts } } as never);
+        w.savePaper({ key, a: { name: "Essay", text: "Write it", course: { id: 1, name: "English", short: "ENG" }, url: "", pdfs: [] }, spec: { parts, totalWords: 300, minWords: 300, sourceRule: { minTotal: 0, perPart: 0, scholarly: false }, choices: [], questions: [], checks: [], style: "APA", aiPolicy: "" }, answers: { q1: "my dog" }, studentName: "Jake", state: texts && { plan: { title: "T", parts }, srcs: parts.map(() => []), researched: parts.map(() => true), texts } } as never);
         return w;
       };
       it("no room: what the student answered is kept, and he can go on with it later", async () => {
@@ -406,6 +437,39 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
         expect(r).toMatchObject({ ok: false, resumable: true, noRoom: true, text: expect.stringMatching(/^There isn't enough left of this month's AI.*I kept your answers\. Say “finish my paper” when there's room\.$/) });
         expect(w.loadPaper()).toMatchObject({ answers: { q1: "my dog" } });
         expect(calls()).toEqual([]);
+      }, 60_000);
+      const THREE = ["One", "Two", "Three"].map((heading) => ({ ...PART, heading })), HALF = [words(300), words(300), ""];
+      it("half written, and written afresh: with no room, or stopped before it began, what is there stays, with his new answers", async () => {
+        const w = await keep(HALF, "k", THREE);
+        await spent(8_950_000);
+        await call("milo:assignment-resume");
+        const again = () => call("milo:assignment-write", "Jake", { q1: "my cat" });
+        expect(await again()).toMatchObject({ resumable: true, noRoom: true, text: expect.stringContaining("I kept what's written, and your answers.") });
+        expect([w.pendingOf(w.loadPaper())!.done, w.loadPaper()!.answers]).toEqual([2, { q1: "my cat" }]);
+        await spent(0);
+        net = (r, b) => (r === "job" && b.op === "open" ? (tick(400) as Promise<void>) : undefined);
+        const p = again();
+        await tick(100);
+        await call("milo:paper-stop");
+        expect(await p).toMatchObject({ stopped: true, resumable: true });
+        expect(w.pendingOf(w.loadPaper())!.done).toBe(2);
+        await quiet(1);
+      }, 60_000);
+      it("another paper is half written: stopped, or no room, and that one is still there", async () => {
+        await keep(null);
+        await spent(8_950_000);
+        await call("milo:assignment-resume"); // (this one is opened now)
+        const w = await keep(HALF, "other", THREE), write1 = () => call("milo:assignment-write", "Jake", { q1: "my cat" });
+        expect((await write1()).noRoom).toBeUndefined();
+        expect(w.loadPaper()).toMatchObject({ key: "other", answers: { q1: "my dog" } });
+        await spent(0);
+        net = (r, b) => (r === "job" && b.op === "open" ? (tick(400) as Promise<void>) : undefined);
+        const p = write1();
+        await tick(100);
+        await call("milo:paper-stop");
+        expect(await p).toEqual({ ok: false, stopped: true, text: "Stopped." });
+        expect([w.loadPaper()!.key, w.pendingOf(w.loadPaper())!.done]).toEqual(["other", 2]);
+        await quiet(1);
       }, 60_000);
       it("Stop while room is asked for: stopped, nothing written, still there", async () => {
         const w = await keep(null);
@@ -485,6 +549,35 @@ describe.runIf(!!pgBin())("big jobs, the app's code on the server's code", () =>
       expect(j.status).toBe("done");
       await quiet(1);
       expect(await jobs()).toMatchObject([{ kind: "mac_job", size: 30, status: "done", calls: calls().length, back: 0 }]);
+    }, 60_000);
+    it("asked for while another one works, which is over before this plan is there: its work is a job of its own", async () => {
+      await app();
+      const J = await import("../src/main/jobs");
+      let letA = () => {}, letB = () => {}, working = false;
+      const a = J.startJob("open the first page and then read it", deps({ doTask: async () => (await new Promise<void>((g) => ((letA = g), (working = true))), { ok: true, status: "done", text: "x" }) }));
+      await vi.waitFor(() => expect(working).toBe(true), { timeout: 5000 });
+      ai = async (b) => { if (b.tools?.[0].name === "job_plan") await new Promise<void>((g) => (letB = g)); return good(b); };
+      const b = J.startJob("open the second page and then read it", deps());
+      await tick(300);
+      letA();
+      await a;
+      await tick(300); // (the server has heard that it is over)
+      letB();
+      expect((await b).status).toBe("done");
+      await quiet(2);
+      expect((await jobs()).map((j) => [j.kind, j.status, j.calls > 1])).toEqual([["mac_job", "done", true], ["mac_job", "done", true]]);
+      expect(calls().filter((c) => !c.in)).toHaveLength(1); // (only its plan)
+    }, 60_000);
+    it("Keep going pressed the moment it got stuck: it goes on, once the server knows of the first", async () => {
+      await app();
+      const J = await import("../src/main/jobs");
+      net = (r, b) => (r === "job" && b.op === "end" ? (tick(600) as Promise<void>) : undefined);
+      let bad = true, press: Promise<any> | null = null;
+      ai = (b) => (b.tools?.[0].name === "step_check" && bad ? { tool: "step_check", input: { done: false, evidence: "nothing", fix: "" } } : good(b));
+      await J.startJob("open the page and then read it", deps({ emit: (x: any) => { if (x.status === "stuck" && !press) (bad = false), (press = tick(100).then(() => J.resumeJob(x.id, deps()))); } }));
+      expect((await press as any).status).toBe("done");
+      await quiet(2);
+      expect((await jobs()).map((j) => j.status)).toEqual(["failed", "done"]);
     }, 60_000);
     it("stuck by itself: failed, given back, said on the card", async () => {
       await app();

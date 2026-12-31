@@ -69,7 +69,7 @@ import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
 import { asJob, bigJob, openJob, quitJobs, refusedText, sweep as endOldJobs, type BigJob, type How } from "./bigJob";
-import { andSay, FREE, paperJobOf } from "./monthWords";
+import { andSay, forTheRest, FREE, paperJobOf } from "./monthWords";
 import { monthNow, noteUsage, onMonthLine } from "./monthLimit";
 import { outOfAI } from "./limitWords";
 import { awayWatch } from "./away";
@@ -2125,19 +2125,25 @@ async function writeOpened(o: Opened, studentName: string | undefined, answers: 
   // (from here on it runs, as in paperJob)
   paperRunning = true;
   paperStop = false;
-  // what he answered is on the disk before room is asked for: with no room this month, a crash or a Stop he never answers it twice
-  const before = loadPaper(), file = { key: o.key, a: o.a, spec: o.spec, answers, studentName, state: resume ?? null };
+  // what he answered is on the disk before room is asked for: with no room this month, a crash or a Stop he never answers it twice. What is
+  // written already stays until something new is: the parts of this very paper, and another half written one (there is only one place)
+  const before = loadPaper(), has = !!pendingOf(before)?.done, mine = has && before!.key === o.key, other = has && !mine;
+  const file = { key: o.key, a: o.a, spec: o.spec, answers, studentName, state: resume ?? (mine ? before!.state : null) };
   // (one that goes on where it stopped: only what is left of it)
   const left = resume ? partsLeft(resume).reduce((n, i) => n + (resume.plan.parts[i]?.words ?? 0), 0) : o.spec.totalWords, big = paperJobOf(left);
   let begun = false;
   try {
-    savePaper(file);
-    const r = (await asJob(big.kind, big.pages, async () => (paperStop ? LATER : ((begun = true), writeWork(o, studentName, answers, resume))), (x) => "stopped" in x && x.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
+    if (!other) savePaper(file);
+    const r = (await asJob(big.kind, big.pages, async () => {
+      if (paperStop) return LATER;
+      begun = true;
+      if (other) savePaper(file);
+      return writeWork(o, studentName, answers, resume);
+    }, (x) => "stopped" in x && x.stopped === true)) as Awaited<ReturnType<typeof writeWork>>;
     if (begun) return r;
-    if (paperStop) return LATER;
-    // no room. (Another paper that is half written keeps its place: there is only one)
-    if (before && before.key !== o.key && pendingOf(before)?.done) return savePaper(before), r;
-    return { ...r, resumable: true, noRoom: true, text: `${r.text} I kept your answers. Say “finish my paper” when there's room.` };
+    if (paperStop) return other ? HALTED : LATER;
+    if (other) return r; // (no room)
+    return { ...r, resumable: true, noRoom: true, text: `${r.text} I kept ${mine ? "what's written, and your answers" : "your answers"}. Say “finish my paper” when there's room.` };
   } finally {
     paperRunning = false;
   }
@@ -2790,7 +2796,7 @@ async function doTask(task: string) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework; /** the big job it is, once it has room (bigJob.ts) */ job?: BigJob; /** room is being asked for: asked once, whoever needs it */ asking?: Promise<NoRoom | undefined>; /** he has answers of it already */ got?: true; /** what its first look showed (askRoom) */ seen?: Seen };
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null; /** sharp pictures of the screens, by look, when the whole homework is read at once */ pics?: Map<number, Promise<{ jpeg: string }> | null>; hw?: Homework; /** the big job it is, once it has room (bigJob.ts) */ job?: BigJob; /** room is being asked for: asked once, whoever needs it */ asking?: Promise<NoRoom | undefined>; /** he has answers of it already */ got?: true; /** there was no room to go on: these words, for the rest of it */ short?: string; /** what its first look showed (askRoom) */ seen?: Seen };
 /** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
  *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
  *  window he works in and there is no list. */
@@ -2888,7 +2894,7 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
     keepPlaces();
   }
 });
-type NoRoom = { ok: false; text: string; ask?: true; /** this many would start */ fits?: number; /** how he asks for those, when it isn't "the first 5 problems" */ less?: string };
+type NoRoom = { ok: false; text: string; ask?: true; /** this many would start */ fits?: number };
 /** The run becomes a big job, once it is known how much there is to do: room for it is asked for once. Undefined: he goes on. (What he only
  *  lists or looks at first, to know that, is a small call: if the answers fail, the list is kept and never paid for twice.) */
 function roomFor(run: PlaceRun | null, kind: "homework" | "fill", size?: number, pages?: number): Promise<NoRoom | undefined> {
@@ -2904,21 +2910,20 @@ async function askRoom(run: PlaceRun, kind: "homework" | "fill", size?: number, 
 /** What the first look at a page showed. `n`: questions, `more`: there is more of it, further down or on the next page. */
 type Seen = { labels: string[]; more: boolean; said: string };
 /** Doing a page screen by screen: is it a big job from here on, and is there room? What the first look shows is a small thing, and so is a page
- *  with nothing more on it, or when all he asked for is on the screen already ("the first 3 problems"). What is offered when there is no room
- *  is never more than he sees: nobody knows yet if the page has that many. */
-async function roomToGoOn(run: PlaceRun | null): Promise<NoRoom | undefined> {
+ *  with nothing more on it, or when all he asked for is on the screen already ("the first 3 problems"). No room: what is read already is paid
+ *  for and goes in all the same, and these are the words for the rest. Asked for once: after a no this run goes no further. */
+async function roomToGoOn(run: PlaceRun | null): Promise<string | undefined> {
   const s = run?.seen;
+  if (run?.short) return run.short;
   if (!run || run.job || !s?.labels.length || !s.more) return;
   const ns = [...new Set(s.labels.map(labelNum).filter((n) => !Number.isNaN(n)))], seen = ns.length || s.labels.length;
-  // ("do the first problem", "do question 37": one of them, as he may have been offered)
-  const one = s.said.match(/\b(?:question|problem|number)\s+(\d{1,3})\b/i)?.[1] ?? (/\bfirst (?:question|problem)\b/i.test(s.said) ? "1" : ""), range = wantedRange(s.said) ?? (one ? { from: Number(one), to: Number(one) } : null);
+  // ("do problem 37", and nothing else: one of them. "Do problem 2 and then everything after it" is not)
+  const one = s.said.match(/^\W*(?:(?:please|milo|hey|ok(?:ay)?|can you|could you|just|only|now)\W+)*(?:do|answer|solve|finish|complete|fill in)\s+(?:only\s+|just\s+)?(?:question|problem|number)\s+(\d{1,3})\W*(?:please|for me|milo)?\W*$/i)?.[1], range = wantedRange(s.said) ?? (one ? { from: Number(one), to: Number(one) } : null);
   if (range && (ns.length ? Math.max(...ns) >= range.to : seen >= range.to)) return;
   // ("fill": each screen goes to the AI once, in a call of its own. He named a part: then it is known how many problems, and about how many screens.
   // Else nobody knows, and the server takes the usual)
   const size = range ? range.to - range.from + 1 : seen > 15 ? seen : undefined, no = await roomFor(run, "fill", size, range ? Math.ceil(size! / seen) : undefined);
-  if (!no?.fits) return no;
-  const n = Math.min(no.fits, seen), from = ns[0] ?? 1, less = from === 1 ? undefined : n === 1 ? `question ${from}` : `questions ${from} through ${ns[Math.min(n, ns.length) - 1]}`;
-  return { ...no, fits: n, text: less ? no.text.replace(/\bthe first (?:problem|\d+ problems)\b/, less) : sayWhole(no.text, n), ...(less ? { less } : {}) };
+  return no && (run.short = no.text === "Stopped." ? undefined : forTheRest(no.text));
 }
 /** Its AI calls count in its job. */
 const inRun = <T>(run: PlaceRun | null, f: () => T): T => (run?.job ? run.job.in(f) : f());
@@ -2953,8 +2958,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   if (!run.seen?.more && seen.reply.items.length) run.seen = { labels: seen.reply.items.map((it) => it.label), more: !area && (seen.reply.more || !!seen.reply.next), said: askWords(extra) };
   // (nowhere to type: the answers are shown, see sweepCore)
   if (!show && (run.typed || seen.reply.items.filter((it) => it.kind === "none").length < Math.ceil(seen.reply.items.length * 0.7))) {
-    const no = await roomToGoOn(run);
-    if (no) return no;
+    await roomToGoOn(run);
     if (run !== placeRun) return { ok: false as const, text: "Stopped." };
   }
   const gray = onlyWindow(placeGray(shot.full), shot, run);
@@ -2962,7 +2966,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const look = looks.begin({ shot, gray, scale: shot.pxPerPt, mask });
   if (seen.reply.next) run.pics = undefined; // (one question on each page: he reads page by page, as before)
   run.pics?.set(look, Promise.resolve({ jpeg: sharp(shot, run) }));
-  return { ...seen.reply, look, window: windowNow(run) };
+  return { ...seen.reply, look, window: windowNow(run), ...(run.short ? { short: run.short } : {}) };
 }
 
 // ---- The whole homework at once (Dec 24): its file when the tab shows one, else every screen, top to bottom -----------
@@ -3083,7 +3087,7 @@ async function wholeHomework(run: PlaceRun, from: Source | null, said: string) {
   const no = await roomFor(run, "homework", list.length, from.n);
   if (no) {
     const n = no.fits ? wholeOf(list, no.fits) : 0;
-    return { ...no, text: no.fits ? sayWhole(no.text, n) : no.text, fits: n || undefined };
+    return { ...no, text: no.fits ? sayWhole(no.text, n) : no.text, fits: n || undefined, rest: forTheRest(no.text) };
   }
   run.pics?.clear();
   run.got = undefined; // (from here on only its own answers count: hw.solved)
@@ -3288,7 +3292,7 @@ ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?
     return homeworkAnswers(placeRun, hw, Number(look), askWords(extra)).finally(() => --hw.busy || placeRun?.hw !== hw || keepPlaces());
   }
   const run = placeRun, no = await roomToGoOn(run);
-  if (no) return { ...no, limit: true };
+  if (no) return { ok: false as const, limit: true, text: no };
   if (run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while room was asked for)
   const r = await inRun(run, () => looks.read(look, askWords(extra), askName(name))).catch((err: Error) => ({ ok: false as const, text: err.message }));
   keepPlaces();

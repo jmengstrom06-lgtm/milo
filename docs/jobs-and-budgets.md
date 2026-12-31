@@ -41,6 +41,8 @@ Always status 200 when the server could decide:
 - `{ ok: false, why, text, fits?, unit?, resets, month }`: show `text`, it is ready for the student. `fits`: this many of `unit` would
   start right now ("the first 5 problems"): offer that, and open it with a NEW id and that `size`.
 
+A call that was just answered holds its room a moment longer. When only that is in the way, the server looks again for up to 0.7 s before it says `busy`.
+
 | `why` | means | |
 |---|---|---|
 | `room` | not enough left this month | offer `fits`, or wait for `resets` |

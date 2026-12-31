@@ -446,7 +446,9 @@ async function usage(uid: string) {
 /** A uuid as the app makes one, or null: then the call is one like any other. */
 const jobId = (v: unknown): string | null => (typeof v === "string" && UUID.test(v) ? v.toLowerCase() : null);
 /** A big job starts (is there room for all it may cost?) or ends (a failed one is given back). The rules: spend_job_open, spend_job_end. */
+const SETTLING_MS = 700, LOOK_MS = 200;
 async function job(req: Request, uid: string, guest: boolean) {
+  const from = Date.now();
   let b: Record<string, unknown> | null = null;
   try {
     b = JSON.parse((await readCapped(req.body, 2000)) ?? "null");
@@ -457,8 +459,16 @@ async function job(req: Request, uid: string, guest: boolean) {
   if (b?.op === "open" && id) {
     const j = jobOf(b.kind, b.size, b.pages);
     if (!j) return json(400, { error: "bad_kind" });
-    const { data, error } = await admin.rpc("spend_job_open", { p_user: uid, p_id: id, p_kind: j.kind, p_size: j.size, p_usual: j.usual, p_room: roomOf(j, guest), p_stop: j.stop });
-    const month = monthOf(data), d = data as { state?: string; free?: number; again?: string } | null;
+    const need = roomOf(j, guest), open = () => admin.rpc("spend_job_open", { p_user: uid, p_id: id, p_kind: j.kind, p_size: j.size, p_usual: j.usual, p_room: need, p_stop: j.stop });
+    type Opened = { state?: string; free?: number; held?: number; again?: string } | null;
+    let { data, error } = await open();
+    // The call just before it (the first look at a page, the list of a homework) is answered, and holds its room a moment longer: then it isn't
+    // full, and looked at again. Not for long: the app waits 1 s for this answer, and goes on without it.
+    for (let d = data as Opened; !error && d?.state === "busy" && (Number(d.free) || 0) + (Number(d.held) || 0) >= need && Date.now() - from + LOOK_MS <= SETTLING_MS; d = data as Opened) {
+      await wait(LOOK_MS);
+      ({ data, error } = await open());
+    }
+    const month = monthOf(data), d = data as Opened;
     if (error || !month || !d?.state) return console.error("spend_job_open", error?.message ?? "no answer"), json(500, { error: "limit_check_failed" });
     if (d.state === "ok") return withMonth(json(200, { ok: true, id, month }), month);
     const why = d.state as Why, fits = ["room", "busy", "guest"].includes(why) ? fitsOf(j, Number(d.free) || 0, guest) : 0, resets = d.again ?? month.resets;

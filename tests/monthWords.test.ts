@@ -14,7 +14,7 @@ describe("what is left, in work", () => {
   it("75, 90 and 100, with how much work that is", () => {
     expect(monthLine(m(76, "warn", { homework: 24, paper: 3 }))).toBe("You've used 76% of this month's AI. That leaves about 24 homework sets or 3 papers. It starts again February 1.");
     expect(monthLine(m(92, "small", { homework: 6, paper: 0 }))).toBe("You've used 92% of this month's AI. That leaves about 6 homework sets. Big jobs still get my best brain. Quick questions get my faster one until February 1.");
-    expect(monthLine(m(99, "small", { homework: 0, paper: 0 }))).toBe("You've used 99% of this month's AI. Quick questions get my faster one until February 1.");
+    expect(monthLine(m(99, "small", { homework: 0, paper: 0 }))).toBe("You've used 99% of this month's AI. There isn't enough left for a whole homework or a paper. Quick questions still work, with my faster brain, until February 1.");
     expect(monthLine(m(97, "small", { homework: 1, paper: 0 }))).toContain("about 1 homework set.");
     expect(monthLine(m(100, "paused", { homework: 0 }, "on"))).toBe("You've used this month's AI for big jobs. Quick questions still work. Photos, look-ups and big jobs start again February 1.");
   });
@@ -22,7 +22,7 @@ describe("what is left, in work", () => {
   it("nothing big fits any more: nothing is promised", () => expect([leftWords({ homework: 0, paper: 0 }), leftLine(m(99, "small", { homework: 0 }))]).toEqual(["", ""]));
   it("an older server, which knows no big jobs, makes every call smaller past 90%: said as it was", () => expect([monthLine(m(92, "small")), smallLine(m(92, "small"))]).toEqual(["You've used 92% of this month's AI. I'm using my quicker brain until February 1.", "He uses his quicker brain until then."]));
   it("the phone's Settings past 90%", () => {
-    expect([smallLine(m(92, "small", { homework: 6 })), smallLine(m(99, "small", { homework: 0 })), smallLine(m(80, "warn", { homework: 6 }))]).toEqual(["Big jobs still get his best brain. Quick questions get his faster one until then.", "Quick questions get his faster one until then.", ""]);
+    expect([smallLine(m(92, "small", { homework: 6 })), smallLine(m(99, "small", { homework: 0 })), smallLine(m(80, "warn", { homework: 6 }))]).toEqual(["Big jobs still get his best brain. Quick questions get his faster one until then.", "There isn't enough left for a whole homework or a paper. Quick questions still work, with his faster brain, until then.", ""]);
     expect(read("mobile/src/app/settings.tsx")).toContain("smallLine(month)");
   });
   it("Settings", () => expect(leftLine(m(40, "ok", { homework: 80, paper: 11 }))).toBe("Room for about 80 homework sets or 11 papers."));

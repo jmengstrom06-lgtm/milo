@@ -43,6 +43,7 @@ export function leftWords(l: Left | undefined): string {
 }
 /** The same as a line of its own, for Settings. */
 export const leftLine = (m: Month): string => { const w = m.level === "paused" ? "" : leftWords(m.left); return w && `Room for ${w}.`; };
+const NOTHING_BIG = "There isn't enough left for a whole homework or a paper.";
 /** The one quiet line for each step. */
 export function monthLine(m: Month): string {
   if (m.level === "paused") {
@@ -53,7 +54,7 @@ export function monthLine(m: Month): string {
   const left = leftWords(m.left);
   // (a big job always runs on the model it asks for, also past 90%: docs/jobs-and-budgets.md. An older server, which counts no jobs, makes every
   // one smaller)
-  const small = !m.left ? `I'm using my quicker brain until ${monthDay(m.resets)}.` : `${left ? "Big jobs still get my best brain. " : ""}Quick questions get my faster one until ${monthDay(m.resets)}.`;
+  const small = !m.left ? `I'm using my quicker brain until ${monthDay(m.resets)}.` : left ? `Big jobs still get my best brain. Quick questions get my faster one until ${monthDay(m.resets)}.` : `${NOTHING_BIG} Quick questions still work, with my faster brain, until ${monthDay(m.resets)}.`;
   return `You've used ${m.percent}% of this month's AI.${left ? ` That leaves ${left}.` : ""} ${m.level === "small" ? small : `It starts again ${monthDay(m.resets)}.`}`;
 }
 
@@ -77,7 +78,7 @@ export function sizeLine(m: Month | null | undefined, kind: Exclude<JobKind, "ot
 export const eachLine = (line: string): string => line && `Each one: ${line.replace(/^Big job: /, "").replace(/^[A-Z]/, (c) => c.toLowerCase())}`;
 
 /** The same as the Settings of the phone says it, under the bar. (He is "he" there.) "" when it isn't past 90%. */
-export const smallLine = (m: Month): string => (m.level !== "small" ? "" : !m.left ? "He uses his quicker brain until then." : `${leftWords(m.left) ? "Big jobs still get his best brain. " : ""}Quick questions get his faster one until then.`);
+export const smallLine = (m: Month): string => (m.level !== "small" ? "" : !m.left ? "He uses his quicker brain until then." : leftWords(m.left) ? "Big jobs still get his best brain. Quick questions get his faster one until then." : `${NOTHING_BIG} Quick questions still work, with his faster brain, until then.`);
 /** A job on the Mac that he knew by heart: no AI call at all. */
 export const FROM_MEMORY = "Done from memory.";
 /** It made no AI call at all. */
@@ -97,6 +98,8 @@ export const setOf = (mode: string): string => (mode === "cards" ? "flashcards" 
 /** One line after another, each with its end. */
 export const andSay = (a: string, b: string): string => (!b || a.includes(b) ? a : !a.trim() ? b : `${a.trimEnd()}${/[.!?”"]$/.test(a.trimEnd()) ? "" : "."} ${b}`);
 
+/** The server has no room for what comes after what he has done already: its words without the offer, and for the rest. */
+export const forTheRest = (text: string): string => text.replace(/ There is (?:enough|room) for [^.]*\./, "").replace("for all of that", "for all of the rest");
 /** What would fit right now, as he offers it. "" for what can't be made smaller by asking (a study guide, a job on the Mac). */
 export function fitWords(kind: JobKind, n: number | undefined, called = "questions"): string {
   if (!n || n < 1) return "";
