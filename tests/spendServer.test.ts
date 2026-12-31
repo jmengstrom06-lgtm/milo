@@ -25,7 +25,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
   let sent: Sent[], ai: (s: Sent) => Promise<Response> | Response, down: string, after: Promise<unknown>[], count: () => Response, voice: { url: string; body: unknown }[], speaks: number;
   const answer = (usage?: object) => () => new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }], ...(usage ? { usage } : {}) }), { headers: { "content-type": "application/json" } });
   beforeAll(() => {
-    pg = startSpend(true);
+    pg = startSpend("jobs, old numbers");
     const src = readFileSync(new URL("../backend/milo/index.ts", import.meta.url), "utf8");
     const js = transformSync(src.replace(/^import [^\n]*\n/gm, ""), { loader: "ts" }).code;
     const env: Record<string, string> = { SUPABASE_URL: "x", SUPABASE_SERVICE_ROLE_KEY: "service", SUPABASE_ANON_KEY: "anon", ANTHROPIC_API_KEY: "test", ELEVENLABS_API_KEY: "test", DEEPGRAM_API_KEY: "test" };

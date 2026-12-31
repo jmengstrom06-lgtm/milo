@@ -3,14 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { pgBin } from "./helpers/roomsPg";
-import { EVERYDAY, id, startSpend } from "./helpers/spendPg";
+import { EVERYDAY, id, startSpend, type Rules } from "./helpers/spendPg";
 import { startSync } from "./helpers/syncPg";
 
 const NINE = { p_feature: "claude", p_model: "sonnet", p_held: 60_000, p_small_model: "haiku", p_small_held: 3000, p_most_open: 24, p_kind: "claude", p_amount: 1 };
 
-describe.runIf(!!pgBin())("the everyday lane, in the database", () => {
+// twice: as it was made, and with everything that came after it (its numbers, today's rules)
+describe.runIf(!!pgBin()).each<[string, Rules]>([["", true], [", with jobs", "jobs, old numbers"]])("the everyday lane, in the database%s", (_, rules) => {
   let pg: ReturnType<typeof startSpend>;
-  beforeAll(() => void (pg = startSpend(true)), 60_000);
+  beforeAll(() => void (pg = startSpend(rules)), 60_000);
   afterAll(() => pg?.stop());
   beforeEach(() => pg.clear());
   const first = (n = "a", held = 5000, o = {}) => pg.rpc("spend_hold", { p_user: id(n), ...NINE, p_model: "haiku", p_held: held, p_small_model: null, p_small_held: null, p_every_held: held, p_every_first: true, p_what: "chat", ...o });
@@ -129,7 +130,7 @@ describe.runIf(!!pgBin())("the everyday lane, in the database", () => {
   it("a student runs none of it and sees neither Jake's lists nor the calls; Jake's lists add up", async () => {
     await settle((await first()).id, 5000);
     await settle((await chat("b", { p_what: "homework" })).id, 1_234_567);
-    const types = "uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text";
+    const types = "uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text" + (rules === true ? "" : ", uuid");
     for (const role of ["anon", "authenticated"]) {
       expect(await pg.sql(`select has_function_privilege('${role}', 'public.spend_hold(${types})', 'execute')`)).toBe("f");
       for (const q of ["select * from public.spend_by_month", "select * from public.spend_by_student", "select * from public.spend_calls", "select * from public.spend_limits", `select public.spend_hold('${id("a")}', 'x', 'm', 1, null, null, 9, 'claude', 1)`, `select public.spend_look('${id("b")}', current_date)`, `select public.spend_sweep('${id("b")}')`, `select public.spend_settle('${id("a")}', 'done', 0, 0, 0, 0, 0, 0)`]) await expect(pg.asUser("a", q, role), `${role}: ${q}`).rejects.toThrow(/permission denied/);
