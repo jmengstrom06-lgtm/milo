@@ -67,10 +67,11 @@ const nth = (p: Problem) => PROBLEMS.indexOf(p) + 71;
 export const problemPage = (p: Problem) => `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#fff"><div style="width:700px;padding:26px 30px;font:20px/1.55 Georgia,serif;color:#111"><b>${nth(p)}.</b> ${esc(p.text)}<div style="margin-top:14px">${p.more ?? ""}</div></div></body></html>`;
 export const problemWords = (p: Problem) => `${nth(p)}. ${p.text}`;
 
-/** Are these numbers in the text, as numbers of their own? A share may stand as a percentage. As close as the last digit written, and
+/** Are these numbers in the text, as numbers of their own? A share may stand as a percentage or a fraction. As close as the last digit written, and
  *  never more than 1.2% off. (The homework bench's own rule takes any 2 for 1.7: fine for its long answers, not for these.) (pure) */
 export function near(text: string, want: number[]): boolean {
   const got = [...text.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").matchAll(/\d+(?:\.(\d+))?|\.(\d+)/g)].map((m) => ({ v: Number(m[0]), half: 0.51 * 10 ** -((m[1] ?? m[2])?.length ?? 0) }));
+  for (const [, a, b, c, d] of text.matchAll(/(\d+)\s*\/\s*(\d+)|\\[dt]?frac\{(\d+)\}\{(\d+)\}/g)) got.push({ v: Number(a ?? c) / Number(b ?? d), half: 0 });
   return want.every((w) => got.some(({ v, half }) => [w, ...(w < 1 ? [100 * w] : [])].some((x) => Math.abs(v - x) <= Math.min(Math.max(half, 0.0005 * x), 0.012 * x))));
 }
 

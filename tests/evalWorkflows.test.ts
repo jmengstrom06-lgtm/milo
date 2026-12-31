@@ -164,6 +164,7 @@ describe("PR bench workflows", () => {
     const job = pre.slice(pre.indexOf("\n  measure:\n"), pre.indexOf("\n  preflight:\n")), stop = Number(/MILO_EVAL_MAX_USD: "(\d+)"/.exec(job)![1]);
     expect(job).toContain("if: inputs.bench == 'measure'\n");
     expect(stop).toBeLessThanOrEqual(14);
+    expect(job).not.toMatch(/MILO_SUPABASE|SUPABASE_TEST/); // (with a server the calls go through it as a guest's, uncounted)
     expect(spend.expectedCost("full", ["measure"])).toBeGreaterThan(stop);
     expect(spend.jobCost("preflight-eval", "measure")).toBe(spend.expectedCost("full", ["measure"]));
     expect(job.indexOf(`daily-spend.cjs check full '["measure"]'`)).toBeGreaterThan(0);

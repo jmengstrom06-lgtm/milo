@@ -32,6 +32,7 @@ export const LEFT_OUT = [
   "listening: his ears, his voice, a lecture (the speech services bill apart from the AI)",
   "Friends rooms (npm run eval:rooms, on the test server)",
   "how often Watch Me Work really looks: here one look is measured. An hour is 60 to 120 looks at most, by its own rule",
+  "our own research server: without it OpenAlex gives about 10 searches a day, and Crossref does the rest (it needs no key)",
   "real photos of handwriting: these pictures are printed text, which is easier to read",
   "thinking less for screen, papers, study, making, look-ups and classes: only homework has answers that code can check",
 ];
@@ -87,7 +88,7 @@ const EASY: Ask[] = [
 const HALF = String.raw`(?:1\/2|0?\.5\b|\\[dt]?frac\{?1\}?\{?2\}?)`;
 /** 3 and 1/2, both of them above zero, however it is written. (pure) */
 export function roots(a: string): boolean {
-  const t = a.replace(/−/g, "-").replace(/x\s*-\s*3|2x\s*-\s*1/g, " "); // (without the factors)
+  const t = a.replace(/−/g, "-").replace(/½/g, "1/2").replace(/x\s*-\s*3|2x\s*-\s*1/g, " "); // (without the factors)
   return !new RegExp(String.raw`(?<!\w)x(?:_\w|_\{\w\})?\s*=\s*-\s*(?:3(?![\d./]|\s*x)|${HALF})`).test(t) && /(?<![-+]\s*)(?<![\d./^])3(?![\d./]|\s*x)/.test(t) && new RegExp(String.raw`(?<!-\s*)${HALF}`).test(t);
 }
 const HARD: Ask[] = [
@@ -298,11 +299,14 @@ export function steps(pics: Pics, reading: string, found: () => Promise<Found[]>
     if (!r || "error" in r) return no(r ? r.error : "stopped");
     return { ok: true, secs: (Date.now() - t0) / 1000, ...checks({ [`4 or more sources (${r.sources.length})`]: r.sources.length >= 4, [`2 or more pages really read (${r.opened})`]: r.opened >= 2 }), marks: await notesHold(await found()), read: `${r.title}\n${r.lead}\n${r.body}\n${r.sources.map((s) => `[${s.n}] ${s.title} ${s.url}`).join("\n")}` };
   });
+  let dbs: [number, number][] = []; // what each search found: OpenAlex, Crossref
+  onLog((src, ev, d) => { if (src === "research" && ev === "search") dbs.push([Number(d.openalex) || 0, Number(d.crossref) || 0]); });
   add("7 making", "Do it for me: a 1,500 word brief in a Google Doc", 0.45, 1.2, "policy brief", async () => {
+    dbs = [];
     const spec = await buildSpec(BRIEF);
     if (!spec) return no(`no spec (${lastSpecError})`);
     const r = await writeToSpec(BRIEF, spec, {}, { live: liveDoc(fakeDocs().io), onProgress: () => {}, makeDoc: async () => ({ url: "doc://test" }) });
-    return { ok: true, ...checks({ [`1,350 words or more (${r.words})`]: r.words >= 1350, [`5 or more sources (${r.sources})`]: r.sources >= 5, "no citation without a source": !r.unknownCites }), read: r.texts.join("\n\n") };
+    return { ok: true, ...checks({ [`1,350 words or more (${r.words})`]: r.words >= 1350, [`5 or more sources (${r.sources})`]: r.sources >= 5, "no citation without a source": !r.unknownCites }), marks: { [`research without our own server, ${dbs.length} searches: ${dbs.reduce((n, x) => n + x[0], 0)} articles from OpenAlex, ${dbs.reduce((n, x) => n + x[1], 0)} from Crossref${dbs.some((x) => x[0] + x[1]) ? "" : ". NO ARTICLES AT ALL, so this is the price of a brief without sources"}. Searches that found nothing`]: dbs.filter((x) => !(x[0] + x[1])).map(() => "both empty") }, read: r.texts.join("\n\n") };
   });
 
   // ---- 8. thinking less ----

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { guessed, meter, readLines, stamped, type Body } from "../evals/measure/meter";
+import { guessed, meter, strays, readLines, stamped, type Body } from "../evals/measure/meter";
 import { tooEarly, HEAD, markdown, marks, median, plain, runAll, split, table, versus, type Deps, type Done, type Line, type Row, type Step } from "../evals/measure/runner";
 import { judge, near, PAIRS, PROBLEMS, problemWords, touches } from "../evals/measure/screens";
 import { standin } from "../evals/measure/standin";
@@ -119,6 +119,21 @@ describe("what is counted", () => {
     expect(await m.settle()).toEqual([]);
     m.end();
   });
+  it("an AI call may only go straight to the AI: anything else stops everything, in a dry run too", async () => {
+    const ai = JSON.stringify({ model: "m", messages: [] });
+    expect(["https://x.supabase.co/functions/v1/milo/claude", "https://x.supabase.co/auth/v1/signup", "http://127.0.0.1:5000/functions/v1/milo-research/search", "https://eu.anthropic.com/v1/messages", `${AI}/batches`].map((u) => !!strays(u, "{}"))).toEqual([true, true, true, true, true]);
+    expect([!!strays("https://proxy.example/", ai), strays(AI, ai), strays("https://milo-supabase-test-not-set.invalid/auth/v1/signup", "{}"), strays("https://api.crossref.org/works?query=x", undefined)]).toEqual([true, "", "", ""]);
+    let sent = 0;
+    const m = meter(file(), { quietMs: 1, waitMs: 1, fake: () => (sent++, new Response("{}")) });
+    m.begin("");
+    await expect(fetch("https://milo-supabase-test-not-set.invalid/auth/v1/signup", { method: "POST", body: "{}" })).rejects.toThrow("fetch failed");
+    expect(m.strayed()).toBe("");
+    await expect(fetch("https://x.supabase.co/auth/v1/signup?a=1", { method: "POST", body: "{}" })).rejects.toThrow("x.supabase.co");
+    expect(m.strayed()).toBe("https://x.supabase.co/auth/v1/signup");
+    await expect(ask({ model: "m" })).rejects.toThrow("x.supabase.co");
+    expect(sent).toBe(0);
+    m.end();
+  });
   it("with a stand-in nothing else goes out, and each sitting has a front of its own", async () => {
     const sent: Body[] = [], m = meter(file(), { fake: (b) => (sent.push(b), standin(b)), quietMs: 1, waitMs: 1 });
     expect((await fetch("https://example.com/")).status).toBe(404);
@@ -171,7 +186,7 @@ describe("the material", () => {
     expect(graded("whole-file", 21, ["!! whole-file: That took too long. Try again."])).toEqual({ ok: false, why: "That took too long. Try again." });
   });
   it("near: rounded is fine, another small number isn't", () => {
-    expect([near("about 1.29", [9 / 7]), near("35 g", [35.064]), near("42.1%", [0.4213]), near(".42", [0.4213]), near("$30,000", [30000])]).toEqual([true, true, true, true, true]);
+    expect([near("about 1.29", [9 / 7]), near("35 g", [35.064]), near("42.1%", [0.4213]), near(".42", [0.4213]), near("91/216", [91 / 216]), near("$\\frac{9}{7}$", [9 / 7]), near("$30,000", [30000])]).toEqual(Array(7).fill(true));
     expect([near("1 or 2", [1.7]), near("1", [9 / 7]), near("2012", [12]), near("$300,000", [30000])]).toEqual([false, false, false, false]);
   });
   it("no answer stands in its own problem, number and picture included", () => {
@@ -193,7 +208,7 @@ describe("the material", () => {
     }
   });
   it("the roots of 2x² - 7x + 3: both, and above zero", () => {
-    for (const a of ["x = 3 or x = 1/2", "$(2x - 1)(x - 3) = 0$, so $x = \\frac{1}{2}$ or $x = 3$", "2x² − 7x = −3 ... **x = 3** and **x = 0.5**", "$x = \\frac{7+5}{4} = 3$, $x = \\frac{7-5}{4} = \\dfrac{1}{2}$"]) expect([a, roots(a)]).toEqual([a, true]);
+    for (const a of ["x = 3 or x = 1/2", "$(2x - 1)(x - 3) = 0$, so $x = \\frac{1}{2}$ or $x = 3$", "2x² − 7x = −3 ... **x = 3** and **x = 0.5**", "x = 3, x = ½", "$x = \\frac{7+5}{4} = 3$, $x = \\frac{7-5}{4} = \\dfrac{1}{2}$"]) expect([a, roots(a)]).toEqual([a, true]);
     for (const a of ["x = -3 or x = -1/2", "x = −3, x = −0.5", "$x = -3$ and $x = -\\frac{1}{2}$", "x = 3 or x = -1/2", "2x² - 7x + 3 = 0, so x = 1/2 and x = 2", "x = 3"]) expect([a, roots(a)]).toEqual([a, false]);
   });
   it("a number of the notes counts as on the page only as a number of its own", () => {

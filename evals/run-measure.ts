@@ -14,6 +14,8 @@ import dotenv from "dotenv";
 import { chromium } from "playwright";
 import { onLog } from "../src/main/blackbox";
 import { setNewHome } from "../src/main/brain";
+import { SUPABASE_URL } from "../src/main/account";
+import { NO_TEST_PROJECT_URL } from "../src/main/supabaseTarget";
 import { checkBeforeCall, costLogTotal } from "../src/main/evalSpendCap";
 import { pageText } from "../src/main/report";
 import { aiErrorListener } from "./aiErrorReport";
@@ -83,6 +85,7 @@ async function main() {
   dotenv.config({ path: path.join(__dirname, "..", ".env") });
   if (!DRY && !process.env.ANTHROPIC_API_KEY) throw new Error("No ANTHROPIC_API_KEY, so nothing can be measured. MEASURE_DRY=1 walks through it with a stand-in AI.");
   if (!DRY && tooEarly(Date.now())) throw new Error("Not before January 1, 2027 (Chicago time): December's test money is used up.");
+  if (SUPABASE_URL !== NO_TEST_PROJECT_URL) throw new Error("MILO_SUPABASE_... is set: every call would go through that server and not straight to the AI, so nothing would be counted. Take it out for this run.");
   process.env.MILO_EVAL_MAX_USD ||= "12";
   const cap = Number(process.env.MILO_EVAL_MAX_USD), minutes = Number(process.env.MEASURE_MAX_MIN) || 110;
   if (!(cap > 0 && cap <= MOST)) throw new Error(`MILO_EVAL_MAX_USD has to be over 0 and at most ${MOST}`);
@@ -116,7 +119,7 @@ async function main() {
   const r = await runAll(all, {
     cap, spent, settle: m.settle, within: m.within, giveUp: m.giveUp,
     begin: (s) => m.begin(`${sitting}-${s.sitting ?? n++}`),
-    over: () => dead || (Date.now() - t0 > minutes * 60_000 ? `over ${minutes} minutes` : ""),
+    over: () => dead || (m.strayed() && `an AI call was going to ${m.strayed()} and not straight to the AI: it wouldn't have been counted`) || (Date.now() - t0 > minutes * 60_000 ? `over ${minutes} minutes` : ""),
     each: (res, x) => {
       write(res);
       console.log(`[${res.rows.length + res.skipped.length}/${all.length}] ${x.job} | ${x.arm} | ${x.item} | ${usd(x.usd)} | ${x.secs.toFixed(1)} s | ${!x.ok ? `FAILED: ${x.why}` : x.of ? `${x.right}/${x.of} right` : "read it"} | spent ${usd(spent())}`);
@@ -132,7 +135,7 @@ async function main() {
   const o = write(r), lines = readLines(log);
   console.log(`\n${report(r, o, false)}\n\n${lines.length} AI calls, ${usd(o.spent)} in all. Everything: ${FILE}`);
   // a bench that measured nothing must not look fine
-  if (!r.rows.some((x) => x.ok)) process.exitCode = 1;
+  if (!r.rows.some((x) => x.ok) || m.strayed()) (console.log(`::error::${r.stopped || (m.strayed() ? `An AI call was going to ${m.strayed()}` : "Nothing was measured")}`), (process.exitCode = 1));
 }
 void main()
   .catch((e) => {

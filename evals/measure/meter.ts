@@ -11,6 +11,15 @@ export type Body = { model?: string; max_tokens?: number; stream?: boolean; tool
 export type Found = { model: string; sources: { title?: string; url?: string; notes?: string }[] };
 const AI = "https://api.anthropic.com/v1/messages";
 
+/** Where a test run without a server of ours is sent: a name that never resolves (supabaseTarget.ts). */
+const NOWHERE = /^https?:\/\/[^/]+\.invalid(?:[/:]|$)/;
+/** An AI call that wouldn't go straight to the AI, or a sign-in on a server of ours, after which all of them wouldn't: where it was
+ *  going. Else "". (pure) */
+export function strays(url: string, body: unknown): string {
+  if (url === AI || NOWHERE.test(url)) return "";
+  const ai = typeof body === "string" && /"model"\s*:/.test(body) && /"messages"\s*:/.test(body);
+  return ai || /\/(?:functions\/v1|auth\/v1)\//.test(url) || /^https?:\/\/[^/]*anthropic\.com/.test(url) ? url.replace(/[?#].*$/, "").slice(0, 120) : "";
+}
 /** The mark goes into what the cache reads first: the first tool of ours, else the rules. (pure) */
 export function stamped(b: Body, mark: string): Body {
   if (!mark) return b;
@@ -39,11 +48,16 @@ export function meter(file: string, o: { /** a stand-in for the AI: then nothing
   const whose = new AsyncLocalStorage<object>();
   let job = { over: false, stop: new AbortController() }, open = new Set<Body>(); // (the step that runs, and its calls without an answer yet)
   let mark = "", from = readLines(file).length, last = 0, answered: Body[] = [], lost: Body[] = [], found: Promise<Found | null>[] = [];
+  let off = ""; // an AI call was going somewhere else: from then on nothing goes out at all
   let short = 0; // answers that were still being read when their job was stopped: what they told by then isn't their price
   const halt = () => { if (!job.stop.signal.aborted) (short = answered.length - (readLines(file).length - from)), job.stop.abort(new Error("over its time")); };
   const meant = (input: unknown) => String(input instanceof Request ? input.url : input);
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!meant(input).startsWith(AI)) return o.fake ? new Response("not found", { status: 404 }) : real(input, init);
+    // (the same way in a dry run: what stops a paid run stops it too)
+    off ||= strays(meant(input), init?.body);
+    if (off) throw new Error(`an AI call was going to ${off}`);
+    if (NOWHERE.test(meant(input))) throw new TypeError("fetch failed"); // (no server of ours: at once, without waiting for the name)
+    if (meant(input) !== AI) return o.fake ? new Response("not found", { status: 404 }) : real(input, init);
     const body = stamped(JSON.parse(String(init?.body)) as Body, mark);
     const mine = (whose.getStore() ?? job) as typeof job, now = () => mine === job && open.has(body);
     if (mine !== job || mine.over) throw new Error("its job is over"); // (given up on: it pays for nothing more, and not on the next one's bill)
@@ -85,6 +99,8 @@ export function meter(file: string, o: { /** a stand-in for the AI: then nothing
       }
       return readLines(file).slice(from);
     },
+    /** where an AI call was going that didn't go straight to the AI, or "" */
+    strayed: () => off,
     /** what the searches of this step handed over, the last one last */
     found: async (): Promise<Found[]> => (await Promise.all(found)).filter((x): x is Found => !!x),
     end: () => void (globalThis.fetch = real),
