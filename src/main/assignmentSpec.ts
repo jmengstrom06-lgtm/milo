@@ -237,6 +237,7 @@ export let lastSpecError = "";
 export async function buildSpec(brief: string): Promise<Spec | null> {
   const askSpec = () => callTool<Record<string, unknown>>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 16000,
       system: `${persona()}\nYou read a college assignment's full instructions (from the course site, attached prompt and syllabus) and write down EXACTLY what it requires. Follow the instructions literally: every part, count, length, structure, percentage, source rule and format detail they state. Never shrink or simplify the work. When they say to choose from the assigned reading/topics, list the real options from the material. Ask the student only for what only they know.`,
@@ -264,6 +265,7 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
   const heads = (Array.isArray(r.data.part_headings) ? r.data.part_headings : arr(r.data.part_headings)).map((h) => String(h)).filter(Boolean);
   const pr = await callTool<Record<string, unknown>>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 12000,
       system: `${persona()}\nDetail each required part of a college assignment exactly as its instructions say: same parts, same order, every structure element and weight, real lengths (pages x 275 words).`,

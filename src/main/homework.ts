@@ -61,7 +61,7 @@ Rules:
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
   const page = src.pageText ? `\n\nThe page (${src.title ?? ""} — ${src.url ?? ""}):\n${src.pageText.slice(0, 16000)}` : "";
   content.push({ type: "text", text: `They said: "${src.hint}". Today is ${new Date().toDateString()}.${page}` });
-  const r = await callTool<GamePlan>({ max_tokens: 1800, system, tools: [PLAN_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content }] }, PLAN_TOOL.name);
+  const r = await callTool<GamePlan>({ what: "homework", max_tokens: 1800, system, tools: [PLAN_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content }] }, PLAN_TOOL.name);
   if (!r.ok) return r;
   const p = r.data;
   p.steps = (p.steps ?? []).filter((s) => s && s.text).slice(0, 7);

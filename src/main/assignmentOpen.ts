@@ -7,6 +7,7 @@ import { log as bb } from "./blackbox";
 import { attachmentText } from "./assignmentMatch";
 import { callClaude } from "./brain";
 import { models } from "./gateway";
+import { readOnce } from "./readOnce";
 import { readTopic, syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus, type StoredSyllabus } from "./syllabusStore";
 import { assignmentFileUrl, assignmentsFor, contentTopics, courses, d2lGet, D2L_LE as LE, d2lOrigin, d2lStrip, discussionTopics, matchCourse, type Course } from "./d2l";
@@ -46,17 +47,23 @@ async function getSyllabus(portal: string, c: Course): Promise<StoredSyllabus | 
   saveSyllabus(c.id, s);
   return { ...s, at: Date.now() };
 }
+const NOTHING = /^nothing\.?$/i;
+/** The AI's words, "" when it couldn't. The same file and question again: what it said the first time (readOnce.ts). */
+const said = (body: Record<string, unknown>): Promise<string> =>
+  readOnce(body, async () => {
+    const r = await callClaude(body).catch(() => null);
+    const v = r?.ok ? r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() : "";
+    return { v, good: !!v && !NOTHING.test(v) && !(r?.ok && r.cut) };
+  });
 /** Everything the syllabus says about this one assignment, so it can be followed exactly. "" if nothing. */
 async function fromSyllabus(syl: StoredSyllabus, name: string): Promise<string> {
   const ask = `Copy out EVERYTHING this syllabus says about the assignment "${name}" (and anything clearly the same thing, e.g. "journal" for "Journaling"), close to word for word: the deliverable, how many parts/entries/topics and how long each, required structure and percentages, what counts as strong work, source rules (how many, what kind, what doesn't count), format and citation style, voice, privacy rules, due date, points, late policy. Also copy any list the student has to choose from for it (e.g. the topics or readings in the course calendar) and the course's AI policy. If it says nothing about this assignment, answer exactly: nothing.`;
   const content: unknown[] = syl.pdf ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: syl.pdf } }, { type: "text", text: ask }] : [{ type: "text", text: `${ask}\n\nSyllabus:\n${syl.text.slice(0, 120000)}` }];
-  const r = await callClaude({ model: models.smart(), max_tokens: 6000, messages: [{ role: "user", content }] }).catch(() => null);
-  const out = r?.ok ? r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() : "";
-  return /^nothing\.?$/i.test(out) ? "" : out.slice(0, 14000);
+  const out = await said({ what: "homework", model: models.smart(), max_tokens: 6000, messages: [{ role: "user", content }] });
+  return NOTHING.test(out) ? "" : out.slice(0, 14000);
 }
 async function pdfSummary(pdf: string, name: string, title: string): Promise<string> {
-  const r = await callClaude({ model: models.fast(), max_tokens: 3000, messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } }, { type: "text", text: `Copy out everything this file says about completing "${name}", close to word for word.` }] }] }).catch(() => null);
-  const t = r?.ok ? r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() : "";
+  const t = await said({ what: "homework", model: models.fast(), max_tokens: 3000, messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } }, { type: "text", text: `Copy out everything this file says about completing "${name}", close to word for word.` }] }] });
   return t ? `From "${title}" in Content:\n${t.slice(0, 8000)}` : "";
 }
 /** Content files the instructions point to ("see Journal Guidelines in Module 5"), best first. (pure) */

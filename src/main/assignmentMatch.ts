@@ -42,6 +42,7 @@ export async function attachmentText(portal: string, a: DAssignment): Promise<st
   if (!b64) return "";
   if (/\.pdf$/i.test(f.name)) {
     const r = await callClaude({
+      what: "paper",
       model: models.fast(),
       max_tokens: 1200,
       system: "List every requirement in this assignment prompt as short bullet points (length, sources, format, sections, topic, due date). Only what it says.",
@@ -98,6 +99,7 @@ export function syllabusSection(part: SyllabusPart): string {
 
 async function pdfPart(pdf: string, title: string, name: string): Promise<SyllabusPart> {
   const r = await callClaude({
+    what: "paper",
     model: models.fast(),
     max_tokens: 1500,
     system: "Copy out what this syllabus says that applies to one assignment, close to word for word: length (words or pages), format (font, spacing, citation style), source rules, required sections, and anything written about this assignment itself. Only what it says. If it says nothing that applies, answer exactly: nothing.",
@@ -147,6 +149,7 @@ export async function findAssignment(portal: string, paper: { key: string; title
       const list = open.map((a, i) => `[${i}] ${a.course.short} · ${a.name}${a.due ? ` · due ${new Date(a.due).toDateString()}` : ""} · ${a.instructions.slice(0, 160).replace(/\s+/g, " ")}`).join("\n");
       const r = await callTool<{ pick: number; why: string }>(
         {
+          what: "paper",
           model: models.fast(),
           max_tokens: 300,
           system: "A college student has a paper open. Pick the class assignment it's for, using the paper's title and topic, what the student said, and the assignment names, instructions and due dates. Only pick one if it clearly matches a writing assignment; otherwise -1.",

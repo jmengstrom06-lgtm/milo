@@ -149,6 +149,7 @@ export function classLine(c: Klass | null): string {
 export async function parseClasses(text: string): Promise<ApiOk<{ classes: { name: string; code: string; subject: Subject }[]; say: string }> | ApiErr> {
   return callTool(
     {
+      what: "classes",
       max_tokens: 1000,
       model: process.env.MILO_FAST_MODEL || "claude-haiku-5-5",
       system: `${persona()}

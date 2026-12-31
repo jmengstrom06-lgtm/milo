@@ -1034,6 +1034,7 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
   const r = await within(
     callTool<{ code: string; checkable: boolean; parts?: unknown; units?: unknown; answer_part?: unknown }>(
       {
+        what: "homework",
         max_tokens: 900,
         system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the result of EVERY part of the problem from the problem's own numbers, in part order (a, b, c...), and returns them as an array. Work it out from scratch; don't copy the proposed answer or the lesson. Return only each part's result (a part with two results, like an interval, gives both): no middle steps. Follow the problem's own rounding (for example "round up"). In parts, give the label of each number you return; in units, its unit; in answer_part, the part the proposed answer is for when it covers only one part.`,
         tools: [COMPUTE],

@@ -37,6 +37,7 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
   emit({ type: "status", text: "Thinking about where to look" });
   const res = await anthropic(
     {
+      what: "lookup",
       model: model(),
       max_tokens: 1400,
       stream: true,
@@ -155,7 +156,7 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
 
 async function fallback(question: string, emit: (e: ResearchEvent) => void, history: Turn[] = []) {
   emit({ type: "status", text: "Answering from what I know" });
-  const res = await anthropic({ model: model(), max_tokens: 900, system: SYSTEM, messages: thread(history, question) });
+  const res = await anthropic({ what: "lookup", model: model(), max_tokens: 900, system: SYSTEM, messages: thread(history, question) });
   if (!res.ok) return emit({ type: "error", text: `Research hit an error (${res.status}).` });
   const data = (await res.json()) as { content?: { type: string; text?: string }[] };
   const answer = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();

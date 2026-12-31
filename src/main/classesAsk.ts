@@ -99,6 +99,7 @@ export function answerContent(ask: string, snap: Snapshot, now: number, syllabi:
 export async function answerClasses(ask: string, snap: Snapshot, now = Date.now(), syllabi: SyllabusPart[] = []): Promise<{ ok: true; data: ClassAnswer } | { ok: false; text: string }> {
   const r = await callTool<{ answer: string; course?: string; rows?: { label: string; value: string; note?: string }[]; action?: Record<string, string>; need_more?: boolean }>(
     {
+      what: "classes",
       model: models.smart(),
       max_tokens: 1500,
       system: `${persona()}\n${RULES}\nAlways answer by calling classes_answer.${snap.all ? "" : `\nOnly ${snap.classes.map((c) => c.course.short).join(", ")} was read. If the question is about a different class (or needs all of them), set need_more.`}`,

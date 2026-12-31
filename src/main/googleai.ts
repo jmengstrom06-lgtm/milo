@@ -30,6 +30,7 @@ export async function composeEmail(request: string) {
   const me = getProfile();
   const r = await callTool<{ to: string; subject: string; body: string }>(
     {
+      what: "make",
       model: models.fast(),
       max_tokens: 900,
       system: `${persona()}\nWrite the email the student asked for. Student: ${me.name ?? "the student"}${me.school ? ` at ${me.school}` : ""}.
@@ -73,6 +74,7 @@ const EVENT_TOOL = {
 export async function parseEvent(request: string) {
   return callTool<{ title: string; start: string; end?: string; where?: string }>(
     {
+      what: "other",
       model: models.fast(),
       max_tokens: 400,
       system: `${persona()}\nTurn the student's words into one calendar event. Right now it is ${localNow()}. "Tuesday" means the next Tuesday from today.${new Date().getHours() < 4 ? ` It's after midnight and they haven't slept yet, so "tomorrow" means later today (${new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}) and "tonight" means the night that just ended only if they say so.` : ""}`,

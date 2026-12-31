@@ -171,6 +171,7 @@ async function plan(goal: string, done: JobStep[], problem?: string) {
   const why = problem ? `\nThe last plan got stuck: ${problem}\nPlan the REST of the job a different way.` : "";
   const r = await callTool<{ steps: { do: string; done_when: string; proof?: Proof }[] }>(
     {
+      what: "screen",
       max_tokens: 2500,
       system: `${persona()}\n${RULES}\n${profileText()}\nBreak the student's goal into the steps still needed, in order. Each step must be small enough to do in one go (usually 1 to 4 actions) and include every detail (URLs, exact text, choices) so it can be done without the original goal. Group typing into one form into one or two steps. Any submit / send / buy / place-order / post / delete action must be its OWN step (never combined with filling things in), so the student can approve it.
 If the goal already includes what the assignment asks (instructions, rubric, what the syllabus says), that IS the assignment: never plan steps to go read the syllabus, rubric, instructions or course pages again. Plan only the doing (write it, fill it in), starting from the page that's already open.
@@ -203,6 +204,7 @@ function screenContent(v: Look, text: string) {
 async function check(step: JobStep, v: Look, said: string) {
   return within(callTool<{ done: boolean; evidence: string; fix: string }>(
     {
+      what: "screen",
       model: v.pageText && !v.jpeg ? models.fast() : models.smart(),
       max_tokens: 600,
       system: `${persona()}\n${RULES}\nCheck one step. Be strict about the step's OWN action: only say done if the screen or page clearly shows that action happened. Milo's hands sometimes claim success when nothing happened. But if "done when" asks for something this page can't show (an order summary that isn't on it, something from another page), judge by the action itself, don't fail it for that.`,
@@ -217,6 +219,7 @@ async function check(step: JobStep, v: Look, said: string) {
 async function finalCheck(goal: string, steps: JobStep[], v: Look) {
   return callTool<{ complete: boolean; missing: string[]; summary: string }>(
     {
+      what: "screen",
       model: v.pageText && !v.jpeg ? models.fast() : models.smart(),
       max_tokens: 900,
       system: `${persona()}\n${RULES}\nThe steps are finished. Check the WHOLE goal against what's on screen and the steps. Every step marked done was already checked on screen when it happened: trust it, never re-verify it. If the page shows the finished result (a confirmation, "thanks", the saved change), the goal is complete. Only list something as missing if the goal asked for it and NO step did it. If the goal asked a question, the summary must answer it.`,

@@ -54,6 +54,8 @@ export async function makeExam(course: string, kind: string, extra: string, coun
   const docs = (from?.docs ?? []).slice(0, 2).map((d) => ({ type: "document", source: { type: "base64", media_type: "application/pdf", data: d } }));
   return callTool<QuizData>(
     {
+      what: "study",
+      effort: "medium",
       max_tokens: 6000,
       system: `${persona()}\nWrite a practice ${kind || "exam"} for a college student. Make it feel like the real thing: the same kinds of questions a professor would put on a ${kind || "exam"}, at real difficulty, not easy recall. Build it from the class material given. ${count} questions.`,
       tools: [EXAM_TOOL],

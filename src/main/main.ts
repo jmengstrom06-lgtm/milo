@@ -114,6 +114,7 @@ import { Stopped, writeToSpec, type SpecProgress } from "./assignmentWriter";
 import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSave";
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
+import { changed, WatchGate } from "./watchGate";
 import { citeLine, styleOf } from "./citations";
 import { callTool, doPartFromText } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
@@ -1701,6 +1702,7 @@ ipcMain.handle("milo:cite-page", async (_e, ask: string) => {
   type M = { title: string; authors: string[]; site: string; date: string };
   const r = await callTool<M>(
     {
+      what: "paper",
       model: models.fast(),
       max_tokens: 400,
       system: "Read the start of a web page and pull out its citation details exactly as shown. Empty strings when something isn't shown. Never guess an author or date.",
@@ -3319,17 +3321,11 @@ ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?:
 });
 
 // ---------- watch me work ------------------------------------------------------------------
-let lastThumb: Buffer | null = null;
+const watchGate = new WatchGate();
 
 /** Tiny grayscale fingerprint of the screen, to skip checks when nothing changed. */
 function thumb(img: Electron.NativeImage) {
   return img.resize({ width: 64, height: 40, quality: "good" }).toBitmap();
-}
-function changed(a: Buffer | null, b: Buffer) {
-  if (!a || a.length !== b.length) return true;
-  let diff = 0;
-  for (let i = 0; i < b.length; i += 4) diff += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
-  return diff / (b.length / 4) > 2.5; // average change per pixel
 }
 
 ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
@@ -3339,8 +3335,7 @@ ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
   if (!cap.ok) return cap;
   const { shot } = cap;
   const t = thumb(shot.full);
-  if (!force && !changed(lastThumb, t)) return { ok: true, changed: false };
-  lastThumb = t;
+  if (!watchGate.look(t, force)) return { ok: true, changed: false };
   const small = force ? (await focusedJpeg(shot, 1568, "", false)).small : toJpeg(shot.full, 1568);
   const r = await watchCheck(small.b64, small.size);
   if (!r.ok) return r;
@@ -3357,7 +3352,7 @@ ipcMain.handle("milo:watch-check", async (_e, force: boolean) => {
       : null;
   return { ok: true, changed: true, mistake: r.data.found_mistake && (r.data.confidence ?? 0) >= 0.75 && !!box, box, hint: r.data.hint };
 });
-ipcMain.on("milo:watch-reset", () => (lastThumb = null));
+ipcMain.on("milo:watch-reset", () => watchGate.reset());
 /** "Milo, handle this": look at the screen and offer 2-3 things to do. */
 ipcMain.handle("milo:suggest", async (_e, said: string) => {
   const theirs = await theirTestNow(String(said ?? ""));

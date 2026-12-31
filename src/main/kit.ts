@@ -58,6 +58,7 @@ export type Sketch = { title: string; say: string; graph: GraphSpec | null; svg:
 export async function makeSketch(request: string, context = ""): Promise<ApiOk<Sketch> | ApiErr> {
   const r = await callTool<Sketch>(
     {
+      what: "make",
       max_tokens: 12000,
       system: `${persona()}${classCtx}
 The student wants to SEE something. Pick the best way:
@@ -218,6 +219,8 @@ export async function makeStudySet(
   });
   const r = await callTool<StudySet>(
     {
+      what: "study",
+      ...(opts.jpeg ? {} : { effort: "medium" }), // (a photo is read as carefully as ever)
       max_tokens: 8000,
       system: `${persona()}${classCtx}
 You make study material for a college student. Be accurate: double-check every number and answer. Use realistic numbers. Graphs only when they genuinely help (normal curves for probability questions, functions for algebra/calculus, charts for data).`,
@@ -241,6 +244,7 @@ You make study material for a college student. Be accurate: double-check every n
 export async function checkStudy(item: { prompt: string; answer: string }, student: string): Promise<ApiOk<{ correct: boolean; feedback: string }> | ApiErr> {
   return callTool(
     {
+      what: "study",
       max_tokens: 600,
       model: process.env.MILO_FAST_MODEL || "claude-haiku-5-5",
       system: `${persona()}${classCtx}
@@ -278,6 +282,8 @@ const CHART_SCHEMA = {
 export async function makeTable(request: string, context = ""): Promise<ApiOk<Table> | ApiErr> {
   return callTool<Table>(
     {
+      what: "make",
+      effort: "medium",
       max_tokens: 4000,
       system: `${persona()}${classCtx}
 Turn the request into a clean table. Use the student's numbers exactly if they gave any (or the data on their screen / clipboard). Numbers as numbers. No totals row (Milo computes stats himself).
@@ -320,6 +326,8 @@ export async function makeNote(request: string, opts: { pageText?: string; jpeg?
   });
   return callTool<NoteDraft>(
     {
+      what: "study",
+      ...(opts.jpeg ? {} : { effort: "medium" }), // (a photo is read as carefully as ever)
       max_tokens: 3000,
       system: `${persona()}${classCtx}
 Write a study note. If they dictated something, keep their words. If they asked to summarize their screen, write tight study notes: short headings (lines starting with "## "), bullets (lines starting with "- "), key formulas in $...$. course = the class it belongs to (reuse an existing class name if it fits). say = under 10 words.`,
@@ -352,6 +360,8 @@ export type Plan = {
 export async function makePlan(request: string, today: string, items: { title: string; course: string; due: string }[], pageText = ""): Promise<ApiOk<Plan> | ApiErr> {
   return callTool<Plan>(
     {
+      what: "study",
+      effort: "medium",
       max_tokens: 4000,
       system: `${persona()}${classCtx}
 Build a realistic study plan. Today is ${today}. Spread studying out before each exam/deadline (short sessions, harder topics earlier, review the day before). Mark deadlines (kind due) and exams (kind exam) on their day. 7 to 14 days max. Each study task names a concrete topic (used to open practice problems). say = one short sentence, like "Exam 3 is in 7 days. Here's your plan."`,
@@ -407,7 +417,7 @@ Build a realistic study plan. Today is ${today}. Spread studying out before each
 
 /** Quick plain answer (used for short spoken replies inside kit apps). */
 export async function quickSay(prompt: string): Promise<string> {
-  const r = await callClaude({ max_tokens: 200, system: `${persona()}\nOne short sentence.`, messages: [{ role: "user", content: prompt }] });
+  const r = await callClaude({ what: "study", max_tokens: 200, system: `${persona()}\nOne short sentence.`, messages: [{ role: "user", content: prompt }] });
   return r.ok ? r.data.filter((b) => b.type === "text").map((b) => b.text).join(" ").trim() : "";
 }
 
@@ -417,6 +427,7 @@ export async function askNotes(question: string, notes: { id: string; title: str
   const pack = notes.map((n) => `[${n.id}] ${n.title} (${n.course})\n${n.body.slice(0, 3000)}`).join("\n\n---\n\n").slice(0, 40000);
   return callTool(
     {
+      what: "study",
       max_tokens: 600,
       system: `${persona()}${classCtx}
 Answer the student's question using ONLY their own notes below. One or two short spoken sentences. note_id = the note it came from (or null). If the notes don't cover it, say so plainly.`,
@@ -456,6 +467,7 @@ export async function tableOps(request: string, t: { columns: string[]; rows: (s
   const rows = t.rows.slice(0, 200).map((r) => r.join(" | ")).join("\n");
   return callTool(
     {
+      what: "make",
       max_tokens: 5000,
       system: `${persona()}${classCtx}
 You operate a small spreadsheet for a student. Turn their request into operations; Milo computes everything himself.
@@ -559,6 +571,8 @@ export async function writeClassGuide(q: import("./classGuide").Parameters0): Pr
     : "No class material was found. Write it from the standard textbook topics for this range. The student is told it is not from their class files.";
   const r = await callTool<{ title: string; sections: { topic: string; points: string[] }[] }>(
     {
+      what: "study",
+      effort: "medium",
       max_tokens: 6000,
       system: `${persona()}${classCtx}
 ${q.focus ? "Write a study guide that teaches a college student everything needed to do the homework problem below, and problems like it: how to see which method it is, the ideas and formulas behind it, the steps, one worked example with other numbers and another story, and the common mistakes. Only what this problem needs, not the whole chapter. Do not give the answer to the problem itself." : "Write an exam study guide for a college student, organized by exam topic."} ${rule} Formulas in plain text (no LaTeX). Short points a student can study from. Never write a "Sources" section, a date, or anything about the student personally.`,

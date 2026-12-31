@@ -91,6 +91,7 @@ async function rewrite(draft: string): Promise<Rewrite> {
   if (draft.length > LIMITS.draft) return { ok: false, text: "That's too long for one go. Give me about 10 pages at a time." };
   const r = await callTool<{ paragraphs: unknown }>(
     {
+      what: "paper",
       model: models.smart(),
       max_tokens: 12000,
       system: `${persona()}\nRewrite the student's own draft so it sounds like them. Same meaning, same order, same claims, about the same length.

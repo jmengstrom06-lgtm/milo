@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { callTool, persona } from "./brain";
 import type { ApiErr, ApiOk } from "./brain";
 import { runMath } from "./mathcheck";
+import { saves } from "./costPlan";
+import { models } from "./gateway";
 import { outOfAI } from "./limitWords";
 
 /** What the AI looks at, in reading order. */
@@ -79,7 +81,7 @@ const blocks = (pages: Page[]) => {
 type Raw = { questions?: Partial<{ section: string; problem: string; part: string; extra: string; asks: string; files: string[] }>[]; answers?: Partial<{ id: number; calc: string[]; work: string; answer: string; missing: string }>[] };
 export type Ask = (pages: Page[], what: string, signal?: AbortSignal) => Promise<ApiOk<Raw> | ApiErr>;
 export const askAi: Ask = (pages, what, signal) =>
-  callTool<Raw>({ max_tokens: 12_000, system: rules(), tools: [TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: [...blocks(pages), { type: "text", text: what }] }] }, TOOL.name, undefined, signal);
+  callTool<Raw>({ what: "homework", max_tokens: 12_000, system: rules(), tools: [TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: [...blocks(pages), { type: "text", text: what }] }] }, TOOL.name, undefined, signal);
 
 const line = (x: unknown, most: number) => (typeof x === "string" || typeof x === "number" ? String(x).replace(/\s+/g, " ").trim().slice(0, most) : "");
 /** The names on the card, from what is printed. An extra task comes after the last part of its problem; two questions
@@ -148,8 +150,9 @@ const PICK = {
   },
 };
 export type Pick = { ids: number[]; ask: string };
-export type AskPick = (system: string, what: string, signal?: AbortSignal) => Promise<ApiOk<Partial<{ ids: number[]; ask: string }>> | ApiErr>;
-const askPick: AskPick = (system, what, signal) => callTool({ max_tokens: 1500, system, tools: [PICK], tool_choice: { type: "auto" }, messages: [{ role: "user", content: what }] }, PICK.name, undefined, signal);
+export type AskPick = (system: string, what: string, signal?: AbortSignal, small?: boolean) => Promise<ApiOk<Partial<{ ids: number[]; ask: string }>> | ApiErr>;
+/** `small`: the small model, one try. */
+const askPick: AskPick = (system, what, signal, small) => callTool({ what: "homework", ...(small ? { model: models.fast(), effort: "medium" } : {}), max_tokens: 1500, system, tools: [PICK], tool_choice: { type: "auto" }, messages: [{ role: "user", content: what }] }, PICK.name, small ? () => false : undefined, signal);
 const PICK_RULES = `A student speaks to a homework helper. You get the list of all questions of the homework and the student's words (heard by a microphone, so a word may be misheard). Say which questions to do. Exactly those: one too many is as wrong as one too few.
 - A PROBLEM is one block of the list with all its parts. "Problem 16", "number sixteen", "16" is the whole block with every line in it. "The first problem", "the first two", "the last one", "the second" count PROBLEMS from the top, never lines.
 - A number is the printed number of a problem. Only when no problem has that printed number, and there are enough problems, does a small number count from the top (problem 2 = the second problem).
@@ -165,12 +168,21 @@ export function problemsOf(list: Question[]): Question[][] {
   for (const q of list) (out.at(-1)?.[0].problem === q.problem ? out.at(-1)! : (out.push([]), out.at(-1)!)).push(q);
   return out;
 }
+/** Some of the list, each id one of it, and no question: a choice that needs no second look. (pure) */
+const plainPick = (d: Partial<{ ids: unknown; ask: unknown }>, all: number[]) => Array.isArray(d.ids) && d.ids.length > 0 && d.ids.every((id) => all.includes(id as number)) && new Set(d.ids).size < all.length && !String(d.ask ?? "").trim();
 /** `before` = what he asked just before about the same homework, and what he got ("now do the rest"). */
 export async function pick(list: Question[], said: string, before: { said: string; labels: string[] } | null = null, ask: AskPick = askPick, signal?: AbortSignal): Promise<ApiOk<Pick> | ApiErr> {
   const all = { ids: list.map((q) => q.id), ask: "" };
   if (wantsAll(said) || !list.length) return { ok: true, data: all };
   const blocks = problemsOf(list), shown = blocks.map((b, i) => `PROBLEM ${i + 1} from the top of ${blocks.length}, ${b[0].number ? `printed number ${b[0].number}` : `no printed number ("${called(b, blocks)}")`}:\n${b.map((q) => `  id ${q.id}: ${q.label}: ${q.asks}${q.files.length ? ` [data file ${q.files.join(", ")}]` : ""}`).join("\n")}`).join("\n");
-  const r = await ask(PICK_RULES, `The list:\n${shown}\n\n${before ? `Just before, the student said "${before.said}" and got: ${before.labels.join(", ")}.\n` : ""}The student says now: "${said}"`, signal);
+  const words = `The list:\n${shown}\n\n${before ? `Just before, the student said "${before.said}" and got: ${before.labels.join(", ")}.\n` : ""}The student says now: "${said}"`;
+  // sorting a list that is read already: the small model. Anything but a plain choice from it (a wrong id, a question, nothing, or
+  // everything, though he said something more) is not taken, and the big one chooses.
+  let r = saves("SORT") ? await ask(PICK_RULES, words, signal, true) : null;
+  if (!r?.ok || !plainPick(r.data, all.ids)) {
+    if (r && signal?.aborted) return { ok: false, text: "Stopped." };
+    r = await ask(PICK_RULES, words, signal);
+  }
   if (!r.ok) return r;
   const want = new Set((Array.isArray(r.data.ids) ? r.data.ids : []).map(Number)), ids = all.ids.filter((id) => want.has(id));
   return { ok: true, data: ids.length ? { ids, ask: "" } : { ids, ask: line(r.data.ask, 200) || `I see ${names(blocks)}. Which one do you want?` } };
