@@ -353,6 +353,7 @@ Questions with two buttons are `<name>-yes` and `<name>-no`; one with words has 
 - `make-class-<choice>`
 - `make-count-<choice>`
 - `make-go`
+- `make-size`
 
 ## ui/Milo.tsx
 - `milo`

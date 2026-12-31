@@ -1,6 +1,7 @@
 // Settings, Account: who is signed in on this Mac, and signing in with an email (a guest too, and someone whose sign-in ran out).
 import { useEffect, useState } from "react";
 import { resetsAt } from "../../main/limitWords";
+import { leftLine, monthLine, type Month } from "../../main/monthWords";
 
 export type Acct = { signedIn: boolean; email: string; guest?: boolean; again?: string; restarting?: true; others?: true; /** `npm run dev:test`: not the real server */ test?: true };
 /** Asked before Sign out, and what is said after. */
@@ -176,7 +177,7 @@ export function MonthBar({ M, who }: { M: Partial<Pick<Window["milo"], "usage">>
   }, [who]);
   return m && <MonthRow m={m} />;
 }
-export function MonthRow({ m }: { m: { percent: number; resets: string; everyday?: string } }) {
+export function MonthRow({ m }: { m: Month }) {
   const day = new Date(`${m.resets}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
   return (
     <div className="hb-set">
@@ -185,9 +186,21 @@ export function MonthRow({ m }: { m: { percent: number; resets: string; everyday
         <div role="progressbar" aria-label="AI this month" aria-valuemin={0} aria-valuemax={100} aria-valuenow={m.percent} style={{ height: 4, borderRadius: 2, background: "var(--line, #26262c)", overflow: "hidden" }}>
           <div style={{ width: `${m.percent}%`, height: "100%", background: "currentColor" }} />
         </div>
+        {!!leftLine(m) && <span>{leftLine(m)}</span>}
         {m.percent >= 100 && m.everyday === "on" && <span>Quick questions still work. Photos, look-ups and big jobs start again {day}.</span>}
         {m.percent >= 100 && m.everyday === "day" && <span>Today's quick questions are used up too. They start again at {resetsAt()}.</span>}
       </div>
+    </div>
+  );
+}
+
+/** On Home: nothing until 75% of the month is used, then one quiet line with its bar. The words are the phone's too (monthWords.ts). */
+export function MonthNote({ m }: { m: Month | null }) {
+  if (!m || m.level === "ok") return null;
+  return (
+    <div className="bx-month" role="status" data-level={m.level}>
+      <i aria-hidden="true"><b style={{ width: `${m.percent}%` }} /></i>
+      <span>{monthLine(m)}</span>
     </div>
   );
 }

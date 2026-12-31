@@ -205,6 +205,17 @@ export function toldAs(list: Question[], ids: number[]): string {
   return each.every((e) => e.whole) && /^\d/.test(n[0]) ? `problem${n.length === 1 ? "" : "s"} ${all}` : all;
 }
 
+/** The server has room for the first `fits` of these questions: how many whole problems from the top that is (a problem is never cut in
+ *  the middle). 0: not even the first one. (pure) */
+export function wholeOf(list: Question[], fits: number): number {
+  let n = 0, used = 0;
+  for (const b of problemsOf(list)) if ((used += b.length) <= fits) n++;
+    else break;
+  return n;
+}
+/** The server's words, which count questions, with problems as the student counts them. (pure) */
+export const sayWhole = (text: string, n: number) => (n ? text.replace(/\bthe first (?:problem|\d+ problems)\b/, n === 1 ? "the first problem" : `the first ${n} problems`) : text.replace(/ There is (?:enough|room) for the first (?:problem|\d+ problems)[^.]*\./, ""));
+
 /** Whole problems together, about `size` questions at a time. (pure) */
 export function groups(list: Question[], size = 6): Question[][] {
   const out: Question[][] = [];

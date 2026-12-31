@@ -213,7 +213,7 @@ export async function askMonth(): Promise<void> {
   const st = account.get().state, who = userId();
   if (st !== "in" && st !== "guest") return;
   const res = await backend("usage", { body: "{}", signal: AbortSignal.timeout(8000) }).catch(() => null); // (offline: what it said last)
-  if (res?.ok) noteUsage(who, ((await res.json().catch(() => null)) as { month?: unknown } | null)?.month);
+  if (res?.ok) { const d = (await res.json().catch(() => null)) as { month?: unknown; left?: unknown } | null; noteUsage(who, d?.month, d?.left); }
   lookMonth();
 }
 export { ownerId, userId };

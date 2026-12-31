@@ -11,8 +11,8 @@ export function nextMonth(now = new Date()): string {
   const [y, m] = now.toLocaleDateString("en-CA", { timeZone: "America/Chicago" }).split("-").map(Number);
   return monthDay(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`);
 }
-/** Is this line a limit (today's or this month's)? Then asking again is no use: a long job stops there and keeps what it has. */
-export const outOfAI = (text: string): boolean => /today's limit|heavy lifting|this month's AI/i.test(text);
+/** Is this line a limit (today's, this month's, or the most one big job may cost)? Then asking again is no use: a long job stops there and keeps what it has. */
+export const outOfAI = (text: string): boolean => /today's limit|heavy lifting|this month's AI|used up your month/i.test(text);
 /** What is said under an answer that ran out of room, and the words that ask for the rest of it. */
 export const CUT_OFF = "(I ran out of room there. Say “go on” for the rest.)";
 export const asksForRest = (said: string, last: string): boolean => last.trimEnd().endsWith(CUT_OFF) && /^\W*(?:(?:ok(?:ay)?|yes|please|milo|hey|and)\W+)*(?:go on|keep going|continue|carry on|(?:give me |show me |what'?s )?the rest(?: of it)?|finish(?: it| that)?)(?: (?:please|then|milo))?\W*$/i.test(said);

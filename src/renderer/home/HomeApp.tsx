@@ -16,7 +16,8 @@ import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
-import AccountCard, { connectGoogle, DeleteAccount, MonthBar, type Acct } from "./AccountCard";
+import { useMonth } from "../useMonth";
+import AccountCard, { connectGoogle, DeleteAccount, MonthBar, MonthNote, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 import type { WorkItem } from "../../main/work";
@@ -1189,6 +1190,7 @@ export default function HomeApp() {
   const answered = (chat?.messages[chat.messages.length - 1]?.at ?? 0) >= (steps[steps.length - 1]?.at ?? 0) && chat?.messages[chat.messages.length - 1]?.role === "milo";
   /** he is on the student's screen, doing something (a lecture he hears from here) */
   const isOut = !!(paper || sweep || (job && ["planning", "running", "checking"].includes(job.status)) || filesOn.current.size > 0 || (steps.some((s) => s.state === "doing" && now - s.at < 45e3) && !answered)); // (a file can be quiet for longer than 45 seconds)
+  const month = useMonth(`${isOut} ${monthSay}`, M); // (again when he goes out, when he is back, and when it said something)
   outNow.current = isOut;
   busyNow.current = isOut || steps.length > 0 || filesOn.current.size > 0;
   // One Milo (src/renderer/oneMilo.ts): the screen says when it needs him, home says when he is drawn here
@@ -1664,6 +1666,7 @@ export default function HomeApp() {
               />
               {box}
               {inside && !deploying && <FirstTry name={cls!.name} online={online} files={!!portal && !!d2l?.ok} due={week.filter((d) => d.due_iso)} onPick={(c) => tryOne(c, cls!)} onLater={() => (newChat(), first.go("desk"))} />}
+              {!inClass && !deploying && <MonthNote m={month} />}
               {inClass ? null : !deploying && rooms}
               {!inClass && !deploying && !room && <FirstList f={first.f} name={localStorage.getItem("milo.name") || ""} classes={classes.length} chats={chats} guest={guest} onClose={() => first.mark({ closed: true })} onDo={(id) => (id === "name" ? first.go("hello") : id === "class" ? first.go("classes") : id === "desk" ? first.go("desk") : id === "account" ? toAccount() : classes[0] ? (first.go("inside"), (viewWas.current = "class"), setClassId(classes[0].id), setView("class")) : first.go("classes"))} />}
               {!inClass && !deploying && !room && !paused?.on && <NextDue items={nextUp.map((d) => ({ title: d.title, course: d.course, due: d.due, kind: d.kind, when: whenDue(d.due_iso, now, d.due) }))} onStart={(d) => (setDeployPick({ title: d.title, course: d.course, due: d.due, kind: d.kind }), setDeploy(true))} />}
@@ -2922,7 +2925,7 @@ export default function HomeApp() {
         </div>
       )}
 
-      {monthSay && (
+      {monthSay && !(base && view === "home" && !guest && month && month.level !== "ok") && ( // (new Home has the line under the box already)
         <div className="hb-toast" role="status">
           <span>{monthSay}</span>
           {guest && <button onClick={() => (setMonthSay(""), toAccount())}>{SAY.signin}</button>}

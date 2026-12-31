@@ -6,6 +6,7 @@
 import { realReset } from "./limitWords";
 import { saves, thinksLess, whatOf, type What } from "./costPlan";
 import { backend, noPassText, OFFLINE, userId } from "./account";
+import { idOf, jobNow } from "./bigJob";
 import { log as bb } from "./blackbox";
 import { noteRefused, stillRefused } from "./monthLimit";
 import { guard, record } from "./usage";
@@ -176,29 +177,31 @@ async function busyFor(res: Response): Promise<number> {
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(said: Body, signal?: AbortSignal): Promise<Response> {
-  const { what: label, ...body } = said, what = whatOf(label);
+  const { what: label, ...body } = said, what = whatOf(label), job = jobNow(what);
+  // the job it is part of cost as much as it may: the server is not asked again
+  if (job?.stop) return refusal("job_limit", job.stop);
   const asked = withCache(safeToolChoice({ model: models.smart(), ...body }));
   let full = paced(asked, what);
   let payload = JSON.stringify(full);
-  // Cost guardrails: over today's soft budget the small model takes anything without a picture;
-  // over the hard budget, no new heavy work today.
+  // Cost guardrails (usage.ts): none for a student whose month the server counts. Else over today's soft budget the small model
+  // takes anything without a picture; over the hard budget, no new heavy work today.
   const hasImage = payload.includes('"type":"image"');
   const g = guard(String(full.model), hasImage, full.tools ? "work" : "chat");
-  if (g.refuse) return new Response(JSON.stringify({ error: "limit", text: g.refuse }), { status: 429, headers: { "content-type": "application/json" } });
+  if (g.refuse) return refusal("limit", g.refuse);
   if (g.model !== full.model) {
     full = paced({ ...asked, model: g.model }, what);
     payload = JSON.stringify(full);
   }
-  // the server said this month has no room for it: it is never asked again and again
-  const noRoom = stillRefused(userId(), payload);
-  if (noRoom) return new Response(JSON.stringify({ error: "month_limit", ...noRoom }), { status: 429, headers: { "content-type": "application/json" } });
+  // the server said this month has no room for it: it is never asked again and again (a job has room of its own)
+  const noRoom = job?.at === "on" ? null : stillRefused(userId(), payload);
+  if (noRoom) return refusal("month_limit", noRoom.text, { resets: noRoom.resets });
   let stop: AbortController, limit: ReturnType<typeof setTimeout>, res: Response;
   for (const from = Date.now(); ; ) {
     const s = (stop = new AbortController());
     limit = setTimeout(() => s.abort(new NoBrainError(TOO_SLOW)), full.stream ? FIRST_WORD_MS : answerMs(full));
     limit.unref?.();
     try {
-      res = await send(payload, what, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+      res = await send(payload, what, job, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
     } catch (e) {
       clearTimeout(limit);
       throw e;
@@ -219,6 +222,7 @@ export async function anthropic(said: Body, signal?: AbortSignal): Promise<Respo
     });
     if (signal?.aborted) throw new NoBrainError("Stopped.");
   }
+  if (job && res.ok) job.calls++;
   if (full.stream) clearTimeout(limit); // (a whole answer is still being read: its clock runs on until it is there)
   // Meter what it cost. Non-streaming answers carry their token counts; a stream carries them in its
   // message_start / message_delta events, read from a copy of the stream so the caller's reading is untouched.
@@ -277,9 +281,10 @@ export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ m
   return seen ? { model, usage } : null;
 }
 
-async function send(payload: string, what: string, signal?: AbortSignal): Promise<Response> {
+const refusal = (error: string, text: string, more: object = {}) => new Response(JSON.stringify({ error, text, ...more }), { status: 429, headers: { "content-type": "application/json" } });
+async function send(payload: string, what: string, job: ReturnType<typeof jobNow>, signal?: AbortSignal): Promise<Response> {
   let trouble = "";
-  const viaBackend = await backend("claude", { body: payload, what, signal }).catch((e) => {
+  const viaBackend = await backend("claude", { body: payload, what, signal, job: idOf(job) }).catch((e) => {
     bb("gateway", "backend_network_error", { error: (e as Error).message });
     // stopped, out of time, or no connection: never "sign in" to someone who is
     const by = signal?.aborted ? (signal.reason as Error) : (e as Error);
@@ -290,7 +295,9 @@ async function send(payload: string, what: string, signal?: AbortSignal): Promis
     // Server not set up yet (no key stored there): fall back to the local key if there is one.
     if (viaBackend.status === 429) {
       const d = (await viaBackend.clone().json().catch(() => null)) as { error?: unknown; text?: unknown; resets?: unknown } | null;
-      if (d?.error === "month_limit") noteRefused(userId(), payload, d);
+      // over its ceiling, or (rare) the month got smaller meanwhile: the job can't finish, and says why in the server's words
+      if (job && (d?.error === "job_limit" || (d?.error === "month_limit" && job.at === "on"))) job.stop = typeof d.text === "string" && d.text ? d.text : JOB_LIMIT;
+      else if (d?.error === "month_limit") noteRefused(userId(), payload, d);
     }
     if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
@@ -304,6 +311,7 @@ async function send(payload: string, what: string, signal?: AbortSignal): Promis
   });
 }
 
+const JOB_LIMIT = "This got much bigger than it should have, so I stopped it before it used up your month.";
 /** Turn a refusal of our server into words Milo can say. */
 export async function limitText(res: Response): Promise<string | null> {
   if (res.status === 413 || res.status === 422) {
@@ -313,6 +321,7 @@ export async function limitText(res: Response): Promise<string | null> {
   if (res.status !== 429) return null;
   try {
     const d = (await res.clone().json()) as { error?: string; text?: string };
+    if (d.error === "job_limit") return d.text || JOB_LIMIT;
     if (d.error === "month_limit") return d.text || "You've used all of this month's AI.";
     if (d.error === "limit") return realReset(d.text || "You've hit today's limit. It resets at midnight.");
     return "I'm getting a lot of requests. Give me a second.";

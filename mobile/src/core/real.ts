@@ -22,6 +22,7 @@ import { alike, box } from "./box";
 import { openFile } from "./files";
 import { endLink, macCore, start as startMac } from "./mac";
 import { again, cantAsk, keepNow, lives, offers, pickUp, send, stop } from "./milo";
+import { jobsByLabel, sweep as endOldJobs } from "../../../src/main/bigJob";
 import { fileOf } from "./made";
 import { pageOf } from "./page";
 import { remind, reset, setRemind, start as startRemind } from "./remind";
@@ -63,6 +64,8 @@ async function begin(): Promise<void> {
   pickUp();
   startRemind();
   who.ready();
+  jobsByLabel(); // (an iPhone can't carry a job through its waits: bigJob.ts)
+  void endOldJobs(); // (the app was closed in the middle of one)
   facts.set(memories());
   remembered.on(() => facts.set(memories()));
   lookToday();

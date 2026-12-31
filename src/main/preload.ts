@@ -488,7 +488,7 @@ contextBridge.exposeInMainWorld("milo", {
   sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean; whole?: "file" | number[] | true }) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name, opts),
   sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => ipcRenderer.invoke("milo:sweep-step", to, at, area),
   sweepRead: (look: number, extra?: string, name?: string) => ipcRenderer.invoke("milo:sweep-read", look, extra, name),
-  sweepDrop: (look?: number) => ipcRenderer.send("milo:sweep-drop", look),
+  sweepDrop: (look?: number, how?: "done" | "failed") => ipcRenderer.send("milo:sweep-drop", look, how),
   tagsSet: (boxes: unknown[]) => ipcRenderer.invoke("milo:region-set", boxes),
   scrollTop: () => ipcRenderer.invoke("milo:scroll-top"),
   sweepFill: (item: unknown, opts?: { next?: boolean }) => ipcRenderer.invoke("milo:sweep-fill", item, opts),

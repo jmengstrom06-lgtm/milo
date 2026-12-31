@@ -3,6 +3,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PanelSize } from "../ResearchPanel";
 import { somethingOn } from "../onScreen";
+import { eachLine, sizeLine } from "../../main/monthWords";
+import { useMonth } from "../useMonth";
 import { stripMath } from "../MathText";
 import KitPanel, { KitLoading } from "./KitPanel";
 import NotesView, { type NotesHandle } from "./NotesView";
@@ -399,6 +401,7 @@ const KitHost = forwardRef<KitHandle, {
     show(a);
     setLib(null);
     setError(null);
+    setLess(null);
     setPlanOn(null);
     setLoading(text);
     return ++req.current;
@@ -459,17 +462,18 @@ const KitHost = forwardRef<KitHandle, {
     return deck;
   };
   /** topics: Exam Map topics (their keys) the request is about, when that is known and not only said. */
-  const loadStudy = async (request: string, forced?: StudyMode, context?: string, topics: string[] = []) => {
+  const loadStudy = async (request: string, forced?: StudyMode, context?: string, topics: string[] = [], exactly = 0) => {
     const { mode, count } = studyModeFor(request);
     const m = forced ?? mode;
     const id = begin("study", m === "worked" ? "Writing a problem" : m === "learn" ? "Planning your lesson" : m === "cards" ? "Making flashcards" : m === "test" ? "Building your practice test" : "Writing practice problems");
     const setId = `${Date.now().toString(36)}-${id}`;
     making.current = { req: id, id: setId };
     const off = stepLines(setId, (t) => id === req.current && setLoading(t));
-    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, { id: setId, ...(topics.length ? { topics } : {}) });
+    const r = await window.milo.kit.study(request, m, exactly || (forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count), context, { id: setId, ...(topics.length ? { topics } : {}) });
     off();
     if (making.current?.id === setId) making.current = null;
     if (id !== req.current) return void stopMaking(setId);
+    if (!r.ok && r.fits) setLess({ n: r.fits, go: () => void loadStudy(`${r.fits} ${m === "cards" ? "flashcards" : "practice questions"}: ${request}`, m, context, topics, r.fits) });
     if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text, r.ok ? undefined : r.text);
     setLoading(null);
     openGrowing(r.data, m, request);
@@ -489,6 +493,8 @@ const KitHost = forwardRef<KitHandle, {
         if (libId && deck.kept.waiting) keepPlace(deck);
       })
       .catch(() => {});
+  /** Not enough left this month for the whole set: what fits, one press away. */
+  const [less, setLess] = useState<{ n: number; go: () => void } | null>(null);
   /** Today's plan on the Study page. */
   const [planOn, setPlanOn] = useState<Pick<Look, "plan" | "check"> | null>(null);
   /** "Today's 10", said or typed: the plan is SHOWN, with buttons, and nothing else happens: no question made, no class
@@ -1111,7 +1117,7 @@ const KitHost = forwardRef<KitHandle, {
     ) : (
       <>
         {/* what went wrong, over the page where the student can say it another way or add a file */}
-        {error && <div className="rp-error" role="status">{error}</div>}
+        {error && <div className="rp-error" role="status">{error}{less && <button className="kit-btn kit-btn--sm" style={{ display: "block", marginTop: 8 }} onClick={less.go}>Make {less.n}</button>}</div>}
         {planOn && !error && <PlanCard {...planOn} classes={classes.classes} onStart={(id, size) => void today(id, size)} onLater={() => setPlanOn(null)} />}
         <LessonCard key={`lesson ${classes.active} ${want}`} classId={classes.active} want={want} onGo={(id, over) => goLesson(id, over)} />
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} onTeach={(t) => teach(activeClass.id, { kind: "topic", id: t.key, title: t.name })} />}
@@ -1241,7 +1247,7 @@ function Starters({ label, items, onGo }: { label: string; items: { label: strin
 }
 
 function StudyStart({ onGo, subject }: { onGo: (q: string, mode?: StudyMode) => void; subject?: Subject }) {
-  const st = startersFor(subject);
+  const st = startersFor(subject), size = eachLine(sizeLine(useMonth(), "study_set"));
   return (
     <div className="sd-start">
       <AskBox placeholder={st.studyHint} onGo={(q) => onGo(q)} />
@@ -1255,6 +1261,7 @@ function StudyStart({ onGo, subject }: { onGo: (q: string, mode?: StudyMode) => 
           onGo(weak.length ? `practice: ${weak.slice(0, 4).map((w) => w.skill).join(", ")}` : "a mix of practice problems for my classes", "practice");
         }}>My weak spots</button>
       </div>
+      {size && <small className="sd-size">{size}</small>}
     </div>
   );
 }

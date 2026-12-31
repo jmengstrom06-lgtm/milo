@@ -1,5 +1,5 @@
 // Today's 10, the part that knows this Mac: the plan from the saved maps, the answers and the calendar; the set that is
-// built ahead once a day, only inside the AI budget; and the start, which gives what is there at once and makes the rest
+// built ahead once a day, only while there is room for work ahead (usage.ts); and the start, which gives what is there at once and makes the rest
 // while the student answers. No D2L call. The words of a set stay in userData/study-today, one file per class.
 import { app, net } from "electron";
 import { createHash } from "node:crypto";
@@ -23,7 +23,7 @@ import { makeClassSet, type ClassItem, type ClassSet } from "./studyItems";
 import { dayPlan, daysTo, examEstimate, freeGaps, freeMinutes, pickBank, tooSoon, topicReady, type BankItem, type DayPlan, type Estimate, type ExamAhead, type Ready, type ToCheck } from "./studyPlan";
 import { lastAnswers, onStudyChange, topicStates } from "./studyStore";
 import { topicKey } from "./topicKey";
-import { budget } from "./usage";
+import { budget, roomAhead, workedAhead } from "./usage";
 import { within } from "./verify";
 
 export type DueItem = { title: string; kind?: string; dueAt: number };
@@ -284,7 +284,10 @@ export function prebuild(): Promise<void> {
     .finally(() => (turn = null));
   return turn;
 }
-const mayBuild = () => budget() === "ok" && !isPaused() && net.isOnline();
+/** The questions of a set they are in: they asked for all of it, so only what holds for anything they ask. */
+const mayGoOn = () => budget() === "ok" && !isPaused() && net.isOnline();
+/** Before anyone asked. */
+const mayBuild = () => roomAhead() && mayGoOn();
 async function build(): Promise<void> {
   const now = Date.now();
   const day = dayState(now);
@@ -309,6 +312,7 @@ async function build(): Promise<void> {
   const tried: Day = { ...day, tries: day.tries + 1, at: now };
   // before the call, and only if it can be kept: else every look would build again
   if (!write(dayFile(), tried)) return;
+  workedAhead();
   const run = (async () => {
     const r = await make(k, plan, count, saved).catch((): ApiErr => ({ ok: false, text: "" }));
     bb("study_today", "built", { class: k.id, ok: r.ok, saved: saved.length, made: r.ok ? r.data.length : 0, asked: count });
@@ -447,7 +451,7 @@ async function fill(o: Open, upTo: number): Promise<void> {
       add(stock(o.k, o.plan));
     }
     while (o.items.length < target() && !short && openSets.get(o.k.id) === o) {
-      if (!mayBuild()) short = true;
+      if (!mayGoOn()) short = true;
       else {
         const r = await make(o.k, o.plan, Math.min(AT_ONCE, target() - o.items.length), o.items);
         if (r.ok && add(r.data)) o.made = true;

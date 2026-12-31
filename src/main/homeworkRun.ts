@@ -11,7 +11,7 @@ const COULD_NOT = "I couldn't work this one out.";
 
 /** The answers to the whole list, several groups at a time. The card has every question from the start on. */
 export async function answerList(
-  d: { read: (group: number) => Promise<{ ok: true; answers: Answer[] } | Err>; show: (lines: SweepResult[], left: number) => void; stopped: () => boolean },
+  d: { read: (group: number) => Promise<{ ok: true; answers: Answer[]; /** not one could be worked out, and it was given back */ back?: string } | Err>; show: (lines: SweepResult[], left: number) => void; stopped: () => boolean },
   list: Listed,
   o: { atOnce?: number } = {},
 ): Promise<SweepOutcome> {
@@ -22,12 +22,12 @@ export async function answerList(
   const show = () => d.show(results(), lines.filter((l) => !got.has(l.id)).length);
   show();
   const queue = list.groups.map((_, i) => i);
-  let error = "";
+  let error = "", back = "";
   const work = async () => {
     for (let g = queue.shift(); g !== undefined && !d.stopped(); g = queue.shift()) {
       const r = await d.read(g).catch((err: Error): Err => ({ ok: false, text: err.message }));
       if (d.stopped()) return;
-      if (r.ok) for (const a of r.answers) ids.has(a.id) && got.set(a.id, a);
+      if (r.ok) (back ||= r.back ?? ""), r.answers.forEach((a) => ids.has(a.id) && got.set(a.id, a));
       else error = r.text;
       show();
     }
@@ -37,7 +37,7 @@ export async function answerList(
   if (d.stopped()) return { results: results(), missed: [], stopped: true };
   if (!got.size) return { results: [], missed: [], error: error || "I couldn't work these out. Try again in a minute." };
   const name = (yes: (a?: Answer) => boolean) => lines.filter((l) => yes(got.get(l.id))).map((l) => l.label);
-  return { results: results(), missed: [], onCard: true, whole: { ...(list.some ? { some: list.some } : {}), need: name((a) => !!a && a.answer === null && !!a.file), failed: name((a) => !a || (a.answer === null && !a.file)) } };
+  return { results: results(), missed: [], onCard: true, ...(back ? { back } : {}), whole: { ...(list.some ? { some: list.some } : {}), need: name((a) => !!a && a.answer === null && !!a.file), failed: name((a) => !a || (a.answer === null && !a.file)) } };
 }
 
 /** The pages of a homework that is no file: to the top first, then down to the end, a picture of each screen. `first` = the

@@ -48,7 +48,7 @@ declare global {
     | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
     | { ok: false; text: string; signin?: boolean };
   type MiloReadResult =
-    | { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: { q: string; choices: string[]; correct: number; why: string }[]; summary: string }
+    | { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: { q: string; choices: string[]; correct: number; why: string }[]; summary: string; /** read before: no AI was asked */ free?: true; /** pages he could not read */ missed?: string }
     | { ok: false; text: string };
   type MiloRect = { x: number; y: number; width: number; height: number };
   type MiloCheckItem = { id: string; label: string; ok: boolean | null; detail: string; fix?: { kind: string; label: string } };
@@ -456,7 +456,7 @@ declare global {
         eventParse: (request: string) => Promise<GoogleReply & { ev?: { title: string; start: string; end?: string; where?: string } }>;
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;
       };
-      usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number; /** this month, as the server counts it; not there on an older server */ month?: { percent: number; level: "ok" | "warn" | "small" | "paused"; resets: string; everyday?: "on" | "day" | "out" | "none" } }>;
+      usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number; /** this month, as the server counts it; not there on an older server */ month?: import("../main/monthWords").Month }>;
       jobStart: (goal: string, opts?: { approved?: boolean }) => Promise<MiloJob>;
       jobResume: (approve?: boolean) => Promise<MiloJob | null>;
       jobStop: () => Promise<void>;
@@ -560,7 +560,7 @@ declare global {
       /** Showing answers (readThrough.ts): move the page and keep a picture, read a kept one, let one go (no number: all). */
       sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<{ ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; home?: boolean; blank?: boolean } | Err>;
       sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean; limit?: boolean; dead?: boolean })>;
-      sweepDrop: (look?: number) => void;
+      sweepDrop: (look?: number, /** a run that is over: how it went (nothing: stopped) */ how?: "done" | "failed") => void;
       /** The answer tags follow these questions (their boxes in the picture the AI read). None: nothing is followed any more. */
       tagsSet: (boxes: MiloBox[]) => Promise<{ ok: boolean }>;
       scrollTop: () => Promise<{ ok: true } | Err>;
