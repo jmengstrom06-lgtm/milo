@@ -101,6 +101,41 @@ describe("REUSE: the same file is read once", () => {
     await again.openAssignment("https://d2l.tcu.edu", { title: "Journaling Assignment", course: "ORGB 30353" });
     expect(h.sent).toHaveLength(2);
   });
+  it("gone with every way out: signed out, deleted, run out, in as someone else, and at a start that changes students", async () => {
+    vi.resetModules();
+    const real = await vi.importActual<typeof import("../src/main/account")>("../src/main/account"), owner = await import("../src/main/owner"), { readOnce } = await import("../src/main/readOnce");
+    const at = path.join(h.dir, "read-once.json"), net = vi.spyOn(globalThis, "fetch");
+    const J = (o: object, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+    const pass = (id: string, email: string) => ({ access_token: `a-${id}`, refresh_token: `r-${id}`, expires_in: 3600, user: { id, email } });
+    const signIn = async (id: string) => { net.mockImplementation(async () => J(pass(id, `${id}@tcu.edu`))); expect((await real.verifyCode(`${id}@tcu.edu`, "123456")).ok).toBe(true); };
+    const fill = async () => { await readOnce({ q: 1 }, async () => ({ v: "x", good: true })); expect(fs.existsSync(at)).toBe(true); };
+    const again = async () => { let n = 0; await readOnce({ q: 1 }, async () => (n++, { v: "", good: false })); return n; };
+    try {
+      await fill(); await signIn("one"); // in as someone
+      expect([fs.existsSync(at), await again()]).toEqual([false, 1]);
+      await fill(); expect(real.signOut()).toBe(true);
+      expect([fs.existsSync(at), await again()]).toEqual([false, 1]);
+      await signIn("two"); await fill(); // the pass is refused
+      net.mockImplementation(async () => J({}, 400));
+      await real.passRefused("a-two");
+      expect([fs.existsSync(at), await again()]).toEqual([false, 1]);
+      await signIn("three"); await fill();
+      net.mockImplementation(async () => J({ ok: true }));
+      expect((await real.deleteAccount("DELETE", async () => {})).ok).toBe(true);
+      expect([fs.existsSync(at), await again()]).toEqual([false, 1]);
+      // read while he signed out: that answer isn't written down afterwards
+      await signIn("four");
+      await readOnce({ q: 2 }, async () => (real.signOut(), { v: "x", good: true }));
+      expect(fs.existsSync(at)).toBe(false);
+    } finally { net.mockRestore(); }
+    // left behind by a crash, and someone else is signed in at the next start
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-owner-"));
+    fs.writeFileSync(path.join(dir, "owner.json"), JSON.stringify({ id: "a", guest: false }));
+    for (const n of ["read-once.json", "read-once.json.bad", "notes.json"]) fs.writeFileSync(path.join(dir, n), "{}");
+    expect(owner.settleOwner(dir, { id: "b", guest: false })).toBe("switched");
+    expect(fs.readdirSync(path.join(dir, "students", "a"))).toEqual(["notes.json"]);
+    expect(fs.readdirSync(dir).filter((n) => n.startsWith("read-once"))).toEqual([]);
+  });
   it("one letter of it changed: read again", async () => {
     await open();
     saveSyllabus(1, { title: "Syllabus", text: "The syllabus. ".repeat(50) + "!", from: "d2l" });
@@ -190,20 +225,22 @@ describe("SORT: which problems", () => {
 const ctx = (): MakeCtx => ({ name: "", school: "", facts: "", course: "", files: [], talk: [], signal: new AbortController().signal, step: () => {} });
 const make = async (a: MakeAsk) => { h.sent = []; await makeThing(a, ctx()); return effort()[0]; };
 describe("EFFORT: making is medium, thinking is not touched", () => {
-  it("slides, a document, a sheet: medium. Code, writing to hand in and problems: as they were", async () => {
-    expect(await make({ what: "slides", kind: "slides", text: "slides on bees, no sources" })).toBe("medium");
-    expect(await make({ what: "doc", kind: "resume", text: "a resume" })).toBe("medium");
-    expect(await make({ what: "sheet", kind: "spreadsheet", text: "a monthly budget" })).toBe("medium");
-    expect(await make({ what: "code", kind: "code", text: "a word counter" })).toBe("full");
-    for (const [kind, text] of [["personal statement", "for law school"], ["reflection", "on week 3"], ["lab report", "on enzymes"], ["document", "the answers to my homework"], ["report", "on bees in MLA"]]) expect(await make({ what: "doc", kind, text }), kind).toBe("full");
-    expect(await make({ what: "sheet", kind: "spreadsheet", text: "solve problem 4 with a table" })).toBe("full");
-  });
-  it("changes: slides and plain documents medium, a paper as it was", async () => {
-    const doc = (look: string, kind: string) => ({ look, kind, title: "T", head: [], blocks: [{ t: "p", text: "One." }] });
-    for (const [app, data, want] of [["doc", doc("plain", "handout"), "medium"], ["doc", doc("MLA", "document"), "full"], ["doc", doc("plain", "essay"), "full"], ["slides", { title: "D", slides: [{ kind: "section", title: "A" }] }, "medium"]] as const) {
+  it.each<[MakeAsk["what"], string, string]>([
+    ["doc", "document", "a study sheet on mitosis"], ["doc", "document", "a schedule of my week"], ["doc", "checklist", "a checklist for moving in"], ["doc", "document", "an agenda for tonight"], ["doc", "notes", "notes for me about the call"],
+    ["sheet", "spreadsheet", "a budget for me"], ["sheet", "spreadsheet", "my monthly budget"], ["slides", "slides", "slides about my trip, no sources"], ["slides", "flyer", "a flyer for our club"],
+  ])("plainly not handed in, medium: %s, %s, %s", async (what, kind, text) => expect(await make({ what, kind, text })).toBe("medium"));
+  it.each<[MakeAsk["what"], string, string]>([
+    ...["book report", "case study", "business plan", "memo", "speech", "annotated bibliography", "thesis", "critical analysis", "case brief", "lab report", "reflection", "personal statement", "resume", "document"].map((k) => ["doc", k, `write a ${k} for me`] as ["doc", string, string]),
+    ["doc", "report", "a report on bees"], ["doc", "document", "a checklist for my case study"], ["doc", "document", "a study sheet with the answers to my homework"], ["doc", "document", "a study sheet in MLA"],
+    ["sheet", "spreadsheet", "an amortization schedule"], ["sheet", "spreadsheet", "a budget for a family of four"], ["sheet", "spreadsheet", "solve problem 4 with a table"],
+    ["slides", "slides", "slides on bees, no sources"], ["slides", "slides", "a class presentation on my trip to Rome, no sources"], ["slides", "poster", "a poster on enzymes, no sources"], ["code", "code", "a word counter"],
+  ])("all of his thinking: %s, %s, %s", async (what, kind, text) => expect(await make({ what, kind, text })).toBe("full"));
+  it("changes go by the same rule", async () => {
+    const doc = (look: string, title: string) => ({ look, kind: "document", title, head: [], blocks: [{ t: "p", text: "One." }] }), deck = (title: string) => ({ title, slides: [{ kind: "section", title: "A" }] });
+    for (const [app, data, want] of [["doc", doc("plain", "Packing list"), "medium"], ["doc", doc("plain", "Bees"), "full"], ["doc", doc("own", "Packing list"), "full"], ["slides", deck("Our trip"), "medium"], ["slides", deck("Bees"), "full"], ["sheet", { title: "My monthly budget", columns: ["a"], rows: [["1"]] }, "medium"], ["sheet", { title: "Loan", columns: ["a"], rows: [["1"]] }, "full"]] as const) {
       h.sent = [];
       await changeThing(app, data, "make it shorter", ctx());
-      expect(effort()[0]).toBe(want);
+      expect(effort()[0], data.title).toBe(want);
     }
   });
   it("study sets, tables, notes, plans, practice exams: medium. From a photo: as it was", async () => {
@@ -227,7 +264,7 @@ describe("EFFORT: making is medium, thinking is not touched", () => {
   it("switched off: nothing of it is sent", async () => {
     vi.stubEnv("MILO_SAVE_EFFORT", "0");
     await makeTable("a table");
-    expect(await make({ what: "slides", kind: "slides", text: "slides on bees, no sources" })).toBe("full");
+    expect(await make({ what: "doc", kind: "document", text: "a study sheet on mitosis" })).toBe("full");
     expect(JSON.stringify(h.sent)).not.toContain("effort");
   });
 });
@@ -295,10 +332,11 @@ describe("WATCH: when he looks again", () => {
     expect(g.look(screen(90), false, 31_000)).toBe(false);
     expect(g.look(screen(90), false, 32_000)).toBe(true);
   });
-  it("a screen that never stands still is looked at every two minutes; turned on again: at once", () => {
+  it("a screen that never stands still is looked at about once a minute; turned on again: at once", () => {
     const g = new WatchGate(), looks: number[] = [];
     for (let s = 0; s <= 300; s += 6) if (g.look(screen(s % 12 ? 10 : 90), false, s * 1000)) looks.push(s * 1000);
-    expect(looks).toEqual([0, RESTLESS_MS + 6000, 2 * RESTLESS_MS + 12_000]);
+    expect(RESTLESS_MS).toBe(60_000);
+    expect(looks).toEqual([0, 66_000, 132_000, 198_000, 264_000]);
     g.reset();
     expect(g.look(screen(10), false, 301_000)).toBe(true);
   });

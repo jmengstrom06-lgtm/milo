@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { isSomeoneElse, othersHere, ownedBy, ownerIn, putAway, settleOwner, takeOver, type Who } from "./owner";
+import { forgetReadOnce } from "./readOnce";
 import { readSafe, writeSafe } from "./safeFile";
 import { onTestServer, resolveSupabaseTarget } from "./supabaseTarget";
 import { noteMonth } from "./monthLimit";
@@ -135,6 +136,7 @@ export function onAccountChange(fn: () => void) {
   changeListeners.push(fn);
 }
 function onChange() {
+  forgetReadOnce(); // (maybe someone else now)
   for (const fn of changeListeners) {
     try {
       fn();
@@ -392,7 +394,9 @@ export async function deleteAccount(confirm: string, before: () => Promise<void>
   dropSession();
   return { ok: true, text: "Your account is deleted. I couldn't clear everything on this Mac: it may be full." };
 }
+/** Every way out goes through here: signed out, deleted, or a sign-in that ran out. */
 function dropSession() {
+  forgetReadOnce();
   session = null;
   lapsed = "";
   save();
