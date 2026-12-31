@@ -7,7 +7,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 import { cleanShape, fromMilo, type Placed } from "./roomBoard.ts";
-import { BEAT_MS, cleanBody, costMicros, everyday, EVERYDAY_HEADER, fitsOf, forSmall, GIVEN_TEXT, HOWS, JOB_HEADER, JOB_LIMIT_TEXT, jobOf, JOBS, jobText, LECTURE_CALL, lectureText, leftOf, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, WHAT_HEADER, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, type Why, emailMark } from "./spendCore.ts";
+import { BEAT_MS, cleanBody, CLOSING_TEXT, costMicros, everyday, EVERYDAY_HEADER, fitsOf, forSmall, GIVEN_TEXT, HOWS, JOB_HEADER, JOB_LIMIT_TEXT, jobOf, JOBS, jobText, LECTURE_CALL, lectureText, leftOf, MONTH_HEADER, monthHeader, monthOf, monthText, MOST, NONE, roomOf, sizeOf, SMALL, soFar, StreamMeter, tokensOf, VOICE, VOICE_MODEL, voiceSettings, WHAT_HEADER, wavSeconds, whatOf, worst, type Month, type Size, type Tokens, type Why, emailMark } from "./spendCore.ts";
 import { PICTURE, ROOM_HOWS, roomLine, roomPrompt, viewOf, type RoomHow, type RoomSeen } from "./roomMilo.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -99,6 +99,7 @@ async function reserve(req: Request, uid: string, a: Ask): Promise<{ no: Respons
     if (d?.state === "ok" && d.id && d.bucket === "every") return { id: d.id, model: SMALL, held: a.every as number, month, every: true, job: false };
     if (d?.state === "ok" && d.id) return { id: d.id, model: d.model ?? a.model, held: d.model === a.small && a.small ? (a.smallMost as number) : a.most, month, every: false, job: d.job === true };
     if (d?.state === "month_limit") return { no: noMonth(req, month, ["tts", "stt"].includes(a.feature)) };
+    if (d?.state === "closing") return { no: json(403, { error: "closing", text: CLOSING_TEXT }) };
     // (no retry-after: asking again changes nothing. The app ends the job, and it is given back)
     if (d?.state === "job_limit") return { no: withMonth(json(429, { error: "job_limit", text: JOB_LIMIT_TEXT }), month) };
     if (d?.state === "busy" && d.why === "job") return { no: busy(month, 10) }; // (a job keeps that room, perhaps for long: nobody waits for it here)
@@ -436,15 +437,15 @@ async function reportDelete(req: Request, token: string) {
 
 async function usage(uid: string) {
   const { data } = await admin.from("usage").select("kind, amount").eq("user_id", uid).eq("day", new Date().toISOString().slice(0, 10));
-  const state = (await admin.rpc("spend_state", { p_user: uid })).data as { limit?: unknown; spent?: unknown } | null, month = monthOf(state);
-  const left = Number(state?.limit) - Number(state?.spent);
-  return json(200, { usage: data ?? [], ...(month ? { month } : {}), ...(month && Number.isFinite(left) ? { left: leftOf(Math.max(0, left)) } : {}) });
+  const state = (await admin.rpc("spend_state", { p_user: uid })).data as { limit?: unknown; spent?: unknown; held?: unknown; reserved?: unknown } | null, month = monthOf(state);
+  const left = Number(state?.limit) - Number(state?.spent) - (Number(state?.held) || 0) - (Number(state?.reserved) || 0); // (what runs now keeps its room)
+  return json(200, { usage: data ?? [], ...(month ? { month } : {}), ...(month && Number.isFinite(left) ? { left: leftOf(Math.max(0, left), month.guest === true) } : {}) });
 }
 
 /** A uuid as the app makes one, or null: then the call is one like any other. */
 const jobId = (v: unknown): string | null => (typeof v === "string" && UUID.test(v) ? v.toLowerCase() : null);
 /** A big job starts (is there room for all it may cost?) or ends (a failed one is given back). The rules: spend_job_open, spend_job_end. */
-async function job(req: Request, uid: string) {
+async function job(req: Request, uid: string, guest: boolean) {
   let b: Record<string, unknown> | null = null;
   try {
     b = JSON.parse((await readCapped(req.body, 2000)) ?? "null");
@@ -453,13 +454,13 @@ async function job(req: Request, uid: string) {
   }
   const id = jobId(b?.id);
   if (b?.op === "open" && id) {
-    const j = jobOf(b.kind, b.size);
+    const j = jobOf(b.kind, b.size, b.pages);
     if (!j) return json(400, { error: "bad_kind" });
-    const { data, error } = await admin.rpc("spend_job_open", { p_user: uid, p_id: id, p_kind: j.kind, p_size: j.size, p_usual: j.usual, p_ceiling: j.ceiling });
+    const { data, error } = await admin.rpc("spend_job_open", { p_user: uid, p_id: id, p_kind: j.kind, p_size: j.size, p_usual: j.usual, p_room: roomOf(j, guest), p_stop: j.stop });
     const month = monthOf(data), d = data as { state?: string; free?: number; again?: string } | null;
     if (error || !month || !d?.state) return console.error("spend_job_open", error?.message ?? "no answer"), json(500, { error: "limit_check_failed" });
     if (d.state === "ok") return withMonth(json(200, { ok: true, id, month }), month);
-    const why = d.state as Why, fits = ["room", "busy", "guest"].includes(why) ? fitsOf(j, Number(d.free) || 0) : 0, resets = d.again ?? month.resets;
+    const why = d.state as Why, fits = ["room", "busy", "guest"].includes(why) ? fitsOf(j, Number(d.free) || 0, guest) : 0, resets = d.again ?? month.resets;
     return withMonth(json(200, { ok: false, why, text: jobText(why, month, j, fits, resets), ...(fits ? { fits, unit: JOBS[j.kind].unit } : {}), resets, month }), month);
   }
   if (b?.op === "end" && id && HOWS.includes(String(b.how))) {
@@ -553,7 +554,7 @@ Deno.serve(async (req: Request) => {
       case "stt": return await stt(req, user.id);
       case "lecture-stt": return await lectureStt(req, user.id, user.is_anonymous === true);
       case "deepgram-token": return await deepgramToken(req, user.id);
-      case "job": return await job(req, user.id);
+      case "job": return await job(req, user.id, user.is_anonymous === true);
       case "usage": return await usage(user.id);
       case "room": return await room(req, token, user.id);
       case "report": return await report(req, token);

@@ -15,13 +15,13 @@
 --
 -- To undo: first deploy the milo function from before, then (what failed jobs gave back stays given back):
 --   drop view public.spend_by_month, public.spend_by_student, public.spend_by_job, public.spend_by_fund;
---   drop function public.spend_job_open(uuid, uuid, text, integer, bigint, bigint); drop function public.spend_job_end(uuid, uuid, text);
+--   drop function public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint); drop function public.spend_job_end(uuid, uuid, text);
 --   drop function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid);
 --   drop function public.spend_give(uuid, uuid, date[]); drop function public.spend_job_gives(uuid);
 --   drop function public.spend_fund_lock(date[]); drop function public.spend_fund_left(date);
 --   drop index public.spend_calls_job;
 --   alter table public.spend_calls drop column job, drop column back_own, drop column back_fund;
---   alter table public.spend_months drop column back_own, drop column back_fund;
+--   alter table public.spend_months drop column back_own, drop column back_fund, drop column closing_until;
 --   alter table public.spend_left drop column back_own, drop column back_fund;
 --   alter table public.spend_limits drop column cover_micros, drop column fund_micros;
 --   drop table public.spend_jobs, public.spend_fund;
@@ -50,7 +50,7 @@ update public.spend_limits set cover_micros = 0, fund_micros = 0 where plan = 'g
 -- The daily counts. A kind without a row for a plan means "none, ever" (bump_usage), so each plan needs every kind.
 -- claude: calls outside the everyday lane. The money of the month is the real limit; this one only stops a loop of tiny calls that the
 --   money would let run for days. A call of a real job costs about half a cent, a very small one a tenth of a cent: a $1.50 day is 300 to
---   1,500 of them. Calls inside a job are counted and never stopped by it: a job has a ceiling of its own.
+--   1,500 of them. Calls inside a job are counted and never stopped by it: a job has a stop of its own.
 -- job: big jobs opened in a day.   deepgram_token: 10 hours of talking to him, the same for every plan.
 insert into public.plan_limits (plan, kind, daily_limit)
   select y.p, x.k, y.n from (values ('claude', 800, 1500, 2500), ('everyday', 400, 400, 400), ('job', 60, 100, 200), ('lecture', 200, 200, 200),
@@ -68,7 +68,8 @@ create table public.spend_jobs (
   kind text not null check (char_length(kind) between 1 and 40),
   size integer,
   usual_micros bigint not null check (usual_micros >= 0), -- what we thought it would cost
-  ceiling_micros bigint not null check (ceiling_micros > 0), -- what it may cost
+  room_micros bigint not null check (room_micros > 0), -- what must be free for it to start, and is kept for it: enough for nearly every one of its size
+  stop_micros bigint not null check (stop_micros >= room_micros), -- far above any normal one: what costs this much is a loop
   opened_at timestamptz not null default now(),
   last_at timestamptz not null default now(), -- its last call. 20 minutes later it keeps no room any more
   ended_at timestamptz,
@@ -82,7 +83,8 @@ create index spend_jobs_failed on public.spend_jobs (user_id, ended_at) where st
 alter table public.spend_calls add column job uuid,
   add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0);
 create index spend_calls_job on public.spend_calls (user_id, job) where job is not null;
-alter table public.spend_months add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0);
+alter table public.spend_months add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0),
+  add column closing_until timestamptz; -- (the account is being deleted: see spend_keep)
 alter table public.spend_left add column back_own bigint not null default 0 check (back_own >= 0), add column back_fund bigint not null default 0 check (back_fund >= 0);
 -- The company's part, all students together: $25 a month, or $0.25 for each one who pays, once that is more.
 create table public.spend_fund (
@@ -109,7 +111,7 @@ language sql stable security definer set search_path to '' as $$
   select coalesce((select greatest(0, greatest(f.floor_micros, f.each_micros * (select count(*) from public.profiles p where p.plan in ('go', 'pro', 'max'))) - f.spent_micros) from public.spend_fund f where f.month = p_month), 0)
 $$;
 
--- As before, and: reserved, the room that open jobs still keep (their ceiling less what their calls cost and hold; only in the month that
+-- As before, and: reserved, the room that open jobs still keep (their room less what their calls cost and hold; only in the month that
 -- runs now), and the student's cover. A job keeps it for 20 minutes after its last call, and for a day at most.
 create or replace function public.spend_look(p_user uuid, p_month date) returns jsonb
 language sql stable security definer set search_path to '' as $$
@@ -133,7 +135,7 @@ language sql stable security definer set search_path to '' as $$
     left join public.spend_overrides o on o.user_id = p_user) l
   cross join (select coalesce(sum(c.cost_micros) filter (where c.status <> 'held'), 0)::bigint as spent, coalesce(sum(c.held_micros) filter (where c.status = 'held'), 0)::bigint as held
     from public.spend_calls c where c.user_id = p_user and c.bucket = 'every' and c.at >= current_date) d
-  cross join (select coalesce(sum(greatest(0, j.ceiling_micros - (select coalesce(sum(coalesce(c.cost_micros, c.held_micros)), 0) from public.spend_calls c where c.user_id = p_user and c.job = j.id))), 0)::bigint as micros
+  cross join (select coalesce(sum(greatest(0, j.room_micros - (select coalesce(sum(coalesce(c.cost_micros, c.held_micros)), 0) from public.spend_calls c where c.user_id = p_user and c.job = j.id))), 0)::bigint as micros
     from public.spend_jobs j where j.user_id = p_user and j.status = 'open' and j.last_at > now() - interval '20 minutes' and j.opened_at > now() - interval '1 day'
       and p_month = date_trunc('month', now() at time zone 'America/Chicago')::date) r
   left join public.spend_months m on m.user_id = p_user and m.month = p_month
@@ -188,13 +190,15 @@ begin
 end $$;
 
 -- Holds the most one call can cost, and counts it for today. state: as before (20270102000000_everyday.sql), and
---   job_limit      its job cost as much as it may
+--   job_limit      its job cost so much that it can only be a loop
+--   closing        the account is being deleted
 --   busy, why job  it fits, but an open job keeps that room until it ends
 -- p_job: the call belongs to that job when it is this student's, open, and not older than a day. Else it is a call like any other.
 -- The answer says job: true when it does. Such a call
 --   is run by the model it asks for: never a smaller one, never the everyday lane, and the daily count doesn't stop it halfway
---   uses the room its job keeps. What it holds is the most it could ever cost, several times what it does, so jobs would stand in their own
---   way: a job may hold more than it keeps from what nobody else keeps, twice its ceiling at most. Once its calls HAVE cost the ceiling, that is it.
+--   uses the room its job keeps, and past that whatever nobody else keeps. A call alone always runs while its job has cost less than its
+--   stop and the month has room; several at once hold no more than the stop together. So a job costs its stop and one call more at the very
+--   most, and it only ever ends early in a loop, or when the month is really empty.
 drop function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text);
 create function public.spend_hold(p_user uuid, p_feature text, p_model text, p_held bigint, p_small_model text, p_small_held bigint, p_most_open integer, p_kind text, p_amount bigint,
   p_every_held bigint default null, p_every_first boolean default false, p_what text default null, p_job uuid default null) returns jsonb
@@ -211,6 +215,7 @@ begin
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   perform public.spend_sweep(p_user);
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
+  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return public.spend_look(p_user, mon) || jsonb_build_object('state', 'closing'); end if;
   if p_job is not null and p_feature = 'claude' then
     select * into j from public.spend_jobs where user_id = p_user and id = p_job and status = 'open' and opened_at > now() - interval '1 day';
   end if;
@@ -231,12 +236,12 @@ begin
     own := true;
     select coalesce(sum(c.cost_micros), 0), coalesce(sum(c.held_micros) filter (where c.status = 'held'), 0) into j_spent, j_held from public.spend_calls c where c.user_id = p_user and c.job = p_job;
     warm := j.last_at > now() - interval '20 minutes';
-    rest := case when warm then greatest(0, j.ceiling_micros - j_spent - j_held) else 0 end; -- (what it keeps, a part of reserved)
-    if j_spent >= j.ceiling_micros or j_spent + p_held > 2 * j.ceiling_micros then
+    rest := case when warm then greatest(0, j.room_micros - j_spent - j_held) else 0 end; -- (what it keeps, a part of reserved)
+    if j_spent >= j.stop_micros then
       answer := 'job_limit';
     elsif spent + p_held > lim or p_held > pool_left then
       answer := 'month_limit';
-    elsif j_spent + j_held + p_held > 2 * j.ceiling_micros or spent + held + p_held > lim or pool_held + p_held > pool_left or (p_held > rest and spent + held + greatest(0, reserved - rest) + p_held > lim)
+    elsif (j_held > 0 and j_spent + j_held + p_held > j.stop_micros) or spent + held + p_held > lim or pool_held + p_held > pool_left or (p_held > rest and spent + held + greatest(0, reserved - rest) + p_held > lim)
       or (select count(*) from public.spend_calls c where c.user_id = p_user and c.status = 'held' and c.bucket = 'month') >= p_most_open then
       answer := 'busy';
     end if;
@@ -245,7 +250,7 @@ begin
     end if;
     perform public.bump_usage(p_user, p_kind, p_amount);
     -- one that was quiet for long keeps its room again when that is still there
-    if warm or spent + held + reserved + greatest(p_held, j.ceiling_micros - j_spent - j_held) <= lim then
+    if warm or spent + held + reserved + greatest(p_held, j.room_micros - j_spent - j_held) <= lim then
       update public.spend_jobs set last_at = now() where user_id = p_user and id = p_job;
     end if;
   else
@@ -335,24 +340,26 @@ language sql stable security definer set search_path to '' as $$
     and exists (select 1 from public.spend_calls c where c.user_id = p_user and c.job = x.id and (c.status = 'held' or c.back_own + c.back_fund > 0))
 $$;
 
--- May this job start? Its whole ceiling must fit in what is left beside everything that runs, and is kept for it from then on: two jobs
+-- May this job start? Its whole room must fit in what is left beside everything that runs, and is kept for it from then on: two jobs
 -- can't both start on the same last room. state:
---   ok      also when this very id is open already
+--   ok      also when this very id is open already; one that was quiet too long takes its room again, or hears why not
 --   room    more than what is left of the month; guest: the same, for a guest       busy   it fits once what runs now is over
---   paused  this kind failed, and another one couldn't be given back: until again   day    too many today         used   the id has ended
+--   paused  this kind failed, and another one couldn't be given back: until again   day    too many today
+--   used    the id has ended                                                       closing  the account is being deleted
 -- free: how much would fit right now.
-create function public.spend_job_open(p_user uuid, p_id uuid, p_kind text, p_size integer, p_usual bigint, p_ceiling bigint) returns jsonb
+create function public.spend_job_open(p_user uuid, p_id uuid, p_kind text, p_size integer, p_usual bigint, p_room bigint, p_stop bigint) returns jsonb
 language plpgsql security definer set search_path to '' as $$
 declare
   mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
-  look jsonb; j public.spend_jobs; lim bigint; spent bigint; free bigint; pool_left bigint; guest boolean; answer text := 'ok'; again date;
+  look jsonb; j public.spend_jobs; lim bigint; spent bigint; free bigint; pool_left bigint; guest boolean; answer text := 'ok'; again date; need bigint := p_room;
 begin
-  if p_id is null or p_kind is null or p_usual is null or p_usual < 0 or p_ceiling is null or p_ceiling <= 0 then raise exception 'bad_job'; end if;
+  if p_id is null or p_kind is null or p_usual is null or p_usual < 0 or p_room is null or p_room <= 0 or p_stop is null or p_stop < p_room then raise exception 'bad_job'; end if;
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
   perform public.spend_sweep(p_user);
   perform 1 from public.spend_months where user_id = p_user and month = mon for update;
   look := public.spend_look(p_user, mon);
   if look is null then raise exception 'no_limit_for_user'; end if;
+  if exists (select 1 from public.spend_months where user_id = p_user and month = mon and closing_until > now()) then return look || jsonb_build_object('state', 'closing', 'free', 0); end if;
   lim := (look ->> 'limit')::bigint; spent := (look ->> 'spent')::bigint; guest := (look ->> 'guest')::boolean;
   free := greatest(0, lim - spent - (look ->> 'held')::bigint - (look ->> 'reserved')::bigint);
   if guest then
@@ -361,7 +368,15 @@ begin
     free := greatest(0, least(free, pool_left - (select coalesce(sum(c.held_micros), 0) from public.spend_calls c where c.pool and c.status = 'held' and c.month = mon)));
   end if;
   select * into j from public.spend_jobs where user_id = p_user and id = p_id;
-  if j.id is not null then return look || jsonb_build_object('state', case when j.status = 'open' and j.opened_at > now() - interval '1 day' then 'ok' else 'used' end, 'free', free); end if;
+  if j.id is not null then
+    if j.status <> 'open' or j.opened_at <= now() - interval '1 day' then answer := 'used';
+    elsif j.last_at <= now() - interval '20 minutes' then
+      need := greatest(0, j.room_micros - (select coalesce(sum(coalesce(c.cost_micros, c.held_micros)), 0) from public.spend_calls c where c.user_id = p_user and c.job = p_id));
+      if need <= free then update public.spend_jobs set last_at = now() where user_id = p_user and id = p_id;
+      else answer := case when spent + need > lim or need > pool_left then case when guest then 'guest' else 'room' end else 'busy' end; end if;
+    end if;
+    return look || jsonb_build_object('state', answer, 'free', free);
+  end if;
 
   if not guest and exists (select 1 from public.spend_jobs x where x.user_id = p_user and x.kind = p_kind and x.status = 'failed' and x.ended_at >= mon::timestamp at time zone 'America/Chicago'
       and exists (select 1 from public.spend_calls c where c.user_id = p_user and c.job = x.id and c.cost_micros > 0)) then
@@ -373,16 +388,16 @@ begin
     end if;
   end if;
   if answer = 'ok' then
-    if spent + p_ceiling > lim or p_ceiling > pool_left then
+    if spent + p_room > lim or p_room > pool_left then
       answer := case when guest then 'guest' else 'room' end;
     elsif (select count(*) from public.spend_jobs x where x.user_id = p_user and x.status = 'open' and x.last_at > now() - interval '20 minutes' and x.opened_at > now() - interval '1 day') >= 6 then
       answer := 'busy'; free := 0; -- (six at once: a smaller one doesn't start either)
-    elsif p_ceiling > free then
+    elsif p_room > free then
       answer := 'busy';
     elsif not public.bump_usage(p_user, 'job', 1) then
       answer := 'day';
     else
-      insert into public.spend_jobs (user_id, id, kind, size, usual_micros, ceiling_micros) values (p_user, p_id, p_kind, p_size, p_usual, p_ceiling);
+      insert into public.spend_jobs (user_id, id, kind, size, usual_micros, room_micros, stop_micros) values (p_user, p_id, p_kind, p_size, p_usual, p_room, p_stop);
     end if;
   end if;
   return look || jsonb_build_object('state', answer, 'free', free) || case when again is null then '{}'::jsonb else jsonb_build_object('again', to_char(again, 'YYYY-MM-DD')) end;
@@ -393,10 +408,11 @@ end $$;
 -- WHAT THE SERVER CAN'T KNOW: whether it really failed. It sees calls and what they cost, never what the student got, so the money doesn't
 -- rest on that word. What holds it is the cover: so much a month for one student, the fund for all of them together, and that kind of job
 -- pausing after it.
--- state: ended, or unknown (no such job of this student). given: all, part or none. A second time says the same and changes nothing.
+-- state: ended, or unknown (no such job of this student). given: all, part or none. Calls that still run are given back as they end: all is
+-- only said when the cover has room for the most they can cost. A second time changes nothing, and says how it stands then.
 create function public.spend_job_end(p_user uuid, p_id uuid, p_how text) returns jsonb
 language plpgsql security definer set search_path to '' as $$
-declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; mons date[]; j public.spend_jobs; cost bigint; back bigint; give boolean := false;
+declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date; mons date[]; j public.spend_jobs; cost bigint; back bigint; give boolean := false; enough boolean := true; partly boolean := false; h record;
 begin
   if p_how is null or p_how not in ('done', 'stopped', 'failed') then raise exception 'bad_end'; end if;
   insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
@@ -412,14 +428,26 @@ begin
     if give then perform public.spend_give(p_user, p_id, mons); end if;
   end if;
   select coalesce(sum(c.cost_micros), 0), coalesce(sum(c.back_own + c.back_fund), 0) into cost, back from public.spend_calls c where c.user_id = p_user and c.job = p_id;
-  return public.spend_look(p_user, mon) || jsonb_build_object('state', 'ended', 'how', j.status, 'given', case when not j.cover then 'none' when back >= cost then 'all' when back > 0 then 'part' else 'none' end);
+  if j.cover then -- (what still runs, by the month that pays for it)
+    for h in select x.micros, (x.look ->> 'cover_left')::bigint + least((x.look ->> 'fund_left')::bigint, public.spend_fund_left(x.month)) as room
+      from (select c.month, sum(c.held_micros) as micros, public.spend_look(p_user, c.month) as look from public.spend_calls c where c.user_id = p_user and c.job = p_id and c.status = 'held' group by c.month) x loop
+      enough := enough and h.room >= h.micros;
+      partly := partly or h.room > 0;
+    end loop;
+  end if;
+  return public.spend_look(p_user, mon) || jsonb_build_object('state', 'ended', 'how', j.status, 'given', case when not j.cover then 'none' when back >= cost and enough then 'all' when back > 0 or partly then 'part' else 'none' end);
 end $$;
 
--- An account that is deleted and made again with the same email has no new cover either.
+-- An account that is deleted and made again with the same email has no new cover either. And from here on nothing new is held for it: a call
+-- that starts after this was written down would be counted nowhere. For 2 minutes only: deleting comes right after this (backend/milo-account),
+-- and when that fails the account is still theirs to use.
 create or replace function public.spend_keep(p_user uuid, p_who text) returns void
 language plpgsql security definer set search_path to '' as $$
 declare mon date := date_trunc('month', now() at time zone 'America/Chicago')::date;
 begin
+  insert into public.spend_months (user_id, month) values (p_user, mon) on conflict do nothing;
+  perform 1 from public.spend_months where user_id = p_user and month = mon for update; -- (a call that is being held right now is in it, or comes after)
+  update public.spend_months set closing_until = now() + interval '2 minutes' where user_id = p_user and month = mon;
   delete from public.spend_left where month < mon;
   insert into public.spend_left (who, month, spent_micros, every_micros, back_own, back_fund)
     select p_who, mon, m.spent_micros + m.held_micros, m.every_spent + m.every_held, m.back_own, m.back_fund from public.spend_months m
@@ -441,9 +469,9 @@ end $$;
 
 -- (new functions can be run by everyone unless this is said)
 revoke all on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid), public.spend_fund_lock(date[]), public.spend_fund_left(date),
-  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
+  public.spend_give(uuid, uuid, date[]), public.spend_job_gives(uuid), public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.spend_hold(uuid, text, text, bigint, text, bigint, integer, text, bigint, bigint, boolean, text, uuid),
-  public.spend_job_open(uuid, uuid, text, integer, bigint, bigint), public.spend_job_end(uuid, uuid, text) to service_role;
+  public.spend_job_open(uuid, uuid, text, integer, bigint, bigint, bigint), public.spend_job_end(uuid, uuid, text) to service_role;
 
 -- ================= For Jake: what it costs =================
 -- Open them in the Table Editor. Our own estimates in dollars, not the bill. Calls of deleted accounts are gone from all but the fund.
@@ -468,11 +496,12 @@ create view public.spend_by_student with (security_invoker = true) as
     (select count(*) from public.spend_calls c where c.user_id = m.user_id and c.month = m.month and c.status not in ('held', 'released')) as calls, m.user_id
   from public.spend_months m left join public.profiles p on p.id = m.user_id
   order by m.month desc, m.spent_micros + m.every_spent + m.back_own + m.back_fund desc;
--- Each kind of big job: how many, how they ended, what we thought and what it was. A kind with more than 3% failed is worth a look.
+-- Each kind of big job: how many, how they ended, what we thought and what it was. Worth a look: a kind with more than 3% failed, any at the
+-- stop that wasn't a loop, and one where many cost more than their room (over_room: then the room is too small).
 create view public.spend_by_job with (security_invoker = true) as
   select to_char(j.opened_at at time zone 'America/Chicago', 'YYYY-MM') as month, j.kind, count(*) as jobs, count(*) filter (where j.status = 'done') as done, count(*) filter (where j.status = 'stopped') as stopped,
-    count(*) filter (where j.status = 'failed') as failed, count(*) filter (where j.status = 'open') as not_ended, count(*) filter (where s.cost >= j.ceiling_micros) as hit_ceiling,
-    round(avg(j.usual_micros) / 10000.0, 1) as cents_we_thought, round(avg(s.cost) / 10000.0, 1) as cents_really, round(max(s.cost) / 10000.0, 1) as cents_dearest, round(avg(j.ceiling_micros) / 10000.0, 1) as cents_ceiling,
+    count(*) filter (where j.status = 'failed') as failed, count(*) filter (where j.status = 'open') as not_ended, count(*) filter (where s.cost >= j.stop_micros) as hit_stop,
+    round(avg(j.usual_micros) / 10000.0, 1) as cents_we_thought, round(avg(s.cost) / 10000.0, 1) as cents_really, round(max(s.cost) / 10000.0, 1) as cents_dearest, round(avg(j.room_micros) / 10000.0, 1) as cents_room, count(*) filter (where s.cost > j.room_micros) as over_room,
     round(sum(s.back) / 1000000.0, 2) as dollars_given_back
   from public.spend_jobs j cross join lateral (select coalesce(sum(c.cost_micros), 0) as cost, coalesce(sum(c.back_own + c.back_fund), 0) as back from public.spend_calls c where c.user_id = j.user_id and c.job = j.id) s
   group by 1, 2 order by 1 desc, sum(s.cost) desc;

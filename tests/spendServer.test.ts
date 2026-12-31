@@ -539,21 +539,39 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect(await open(1)).toMatchObject({ ok: false, why: "used" });
     });
     it("not enough room: how much of it fits, that much starts, and never a dollar in any answer", async () => {
-      await spend(8_760_000);
+      await spend(8_500_000);
       const no = await open(1);
-      expect(no).toMatchObject({ status: 200, ok: false, why: "room", fits: 5, unit: "problems", text: expect.stringMatching(/the first 5 problems/), resets: expect.stringMatching(/-01$/) });
+      expect(no).toMatchObject({ status: 200, ok: false, why: "room", fits: 12, unit: "problems", text: expect.stringMatching(/the first 12 problems/), resets: expect.stringMatching(/-01$/) });
       expect(await open(2, { size: no.fits })).toMatchObject({ ok: true });
       const busy = await open(3, { size: 1 });
       expect(busy).toMatchObject({ ok: false, why: "busy" });
       expect(busy.fits).toBeUndefined();
       const u = await (await post({}, { route: "usage" })).json();
-      expect(u).toMatchObject({ left: { homework: 0, paper: 0 }, month: { percent: 97 } });
-      expect(JSON.stringify([no, busy, u, await end(2)])).not.toMatch(/micros|spent|"limit"|held|reserved|cover|fund|usual|ceiling|free|\$/);
+      expect(u).toMatchObject({ left: { homework: 0, paper: 0 }, month: { percent: 94 } });
+      expect(JSON.stringify([no, busy, u, await end(2)])).not.toMatch(/micros|spent|"limit"|held|reserved|cover|fund|usual|room_|stop|free|\$/);
       await spend(0);
-      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 124, paper: 18 });
+      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 74, paper: 17 });
+      // a job that runs keeps its room: that much less is left
+      await open(4);
+      expect((await (await post({}, { route: "usage" })).json()).left.homework).toBeLessThan(74 - 4);
+    });
+    it("pages go along: one problem of a homework on 36 screens has room for reading them all, and its first call runs", async () => {
+      await spend(8_300_000);
+      expect(await open(1, { size: 1, pages: 36 })).toMatchObject({ ok: false, why: "room" });
+      expect(await open(2, { size: 1 })).toMatchObject({ ok: true }); // (nobody said how many: then it runs as long as the month has room)
+      count = () => new Response(JSON.stringify({ input_tokens: 104_400 }));
+      const pic = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" }, cache_control: { type: "ephemeral" } };
+      expect((await post(ask({ max_tokens: 12_000, messages: [{ role: "user", content: [pic] }] }), { job: `${J}2` })).status).toBe(200);
+    });
+    it("an account that is being deleted starts nothing, and hears why", async () => {
+      await pg.asUser("a", `select public.spend_keep('${id("a")}', '${"d".repeat(64)}')`, "service_role");
+      const no = await post(ask());
+      expect([no.status, await no.json()]).toEqual([403, { error: "closing", text: expect.stringMatching(/being deleted/) }]);
+      expect(await open(1)).toMatchObject({ ok: false, why: "closing", text: expect.stringMatching(/being deleted/) });
+      expect(sent).toEqual([]);
     });
     it("while a job keeps the last room another big call waits, without holding the line; a question is answered at once", async () => {
-      await spend(8_500_000);
+      await spend(8_225_000);
       expect((await open(1)).ok).toBe(true);
       const from = Date.now(), no = await post(ask({ max_tokens: 12_000 }));
       expect([no.status, no.headers.get("retry-after"), (await no.json()).error]).toEqual([200, null, undefined]); // (the small one, past 90%, still fits)
@@ -590,13 +608,16 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       ai = answer({ input_tokens: 10_000, output_tokens: 8000 }); // 10 cents
       let last: Response | null = null, n = 0;
       for (; n < 50; n++) if ((last = await post(ask({ max_tokens: 12_000 }), { job: `${J}1` })).status !== 200) break; else await Promise.all(after);
-      expect(n).toBe(5); // (a homework of 20 problems may cost 42 cents)
+      expect(n).toBe(21); // (a homework of 20 problems is a loop at $2.10)
       expect([last!.status, last!.headers.get("retry-after"), await last!.json()]).toEqual([429, null, { error: "job_limit", text: expect.stringMatching(/bigger than it should have/) }]);
       expect(await end(1)).toMatchObject({ given: "all", month: { percent: 0 } });
       expect((await post(ask({ max_tokens: 1000 }))).status).toBe(200);
     });
     it("a guest is told how; a job that can't be asked for or isn't theirs changes nothing", async () => {
       await pg.guest("c");
+      guests = "c";
+      expect((await (await post({}, { route: "usage", who: "c" })).json()).left).toMatchObject({ homework: 3, paper: 0 });
+      expect(await open(9, { size: 15 }, "c")).toMatchObject({ ok: true }); // (a whole homework can be tried)
       expect(await open(1, { kind: "paper" }, "c")).toMatchObject({ ok: false, why: "guest", text: expect.stringMatching(/Sign in with your email/) });
       for (const b of [{}, { op: "open" }, { op: "open", id: "x", kind: "homework" }, { op: "open", id: `${J}1`, kind: "nonsense" }, { op: "end", id: `${J}1` }, { op: "end", id: `${J}1`, how: "refund" }, { op: "pay", id: `${J}1` }]) expect((await job(b)).status, JSON.stringify(b)).toBe(400);
       expect((await post("{", { route: "job" })).status).toBe(400);
@@ -604,7 +625,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect((await post({ op: "open" }, { route: "job", who: "x" })).status).toBe(401);
       await open(2);
       expect(await end(2, "failed", "b")).toMatchObject({ status: 200, ok: false, why: "unknown" });
-      expect(await pg.sql("select status from public.spend_jobs")).toBe("open");
+      expect(await pg.sql(`select status from public.spend_jobs where user_id = '${id("a")}'`)).toBe("open");
     });
     it("an app from before, and a database from before: no word of jobs is said to either", async () => {
       await post(ask());
