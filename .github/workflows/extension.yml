@@ -1,7 +1,7 @@
 # The extension test: Milo's Chrome extension in a real Chromium, connected to the real built app (tests-e2e/extensionReal.ts).
 # The Mac, with the packaged Milo.app, is the one that counts; Linux runs the same steps with the unpackaged build.
 # No accounts, keys, AI or cost: the app runs in smoke mode against a local stand-in server.
-# Each step prints one line, e.g. "EXTENSION OK 3 the app quits: ..."; the last line counts OK, FAIL and SKIP.
+# Each step prints one line, e.g. "EXTENSION OK 3 the app quits: ..."; the last line counts OK, FAIL, SKIP and NOTE.
 name: extension
 on:
   workflow_dispatch:
@@ -53,7 +53,10 @@ jobs:
         env:
           MILO_SMOKE_APP: node_modules/electron/dist/electron
           MILO_SMOKE_APP_ARGS: .
-        run: xvfb-run -a npm run smoke:extension
+        # (Ubuntu lets only programs it knows make the user namespaces that Chromium's sandbox needs; Electron isn't one)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a npm run smoke:extension
       - name: The app's log
         if: always()
         uses: actions/upload-artifact@v4

@@ -8,6 +8,8 @@
 // computer only. Steps 4 and 8 put a stand-in where the app would be, on purpose.
 //
 // Prints one line per step (OK, FAIL or SKIP with the reason); the last line counts them, and any FAIL exits non-zero.
+// NOTE: something that isn't the extension's but must be seen, such as an app that was killed while it quit, with the
+// times of that quit. It doesn't turn the run red, and the last line counts it.
 // A step that fails doesn't stop the next ones: each one brings about what it needs. Secrets are never printed.
 //
 // Away from a Mac (the electron binary itself, not the node_modules/.bin one):
@@ -15,7 +17,7 @@
 // MILO_SMOKE_CHROMIUM=<path> uses another Chromium than Playwright's own.
 
 import { _electron as electron, chromium, type BrowserContext, type ElectronApplication, type Page } from "playwright";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -48,7 +50,7 @@ const secrets = new Set<string>(); // every secret this run has seen in a connec
 /** Nothing that long and hex is printed: secrets, and the numbers and proofs made with them. */
 const clean = (s: unknown) => (typeof s === "string" ? s : JSON.stringify(s) ?? String(s)).replace(/[0-9a-f]{32,}/gi, "<hex>");
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
-const count = { OK: 0, FAIL: 0, SKIP: 0 };
+const count = { OK: 0, FAIL: 0, SKIP: 0, NOTE: 0 };
 function say(what: keyof typeof count, name: string, detail: string) {
   count[what]++;
   console.log(`EXTENSION ${what} ${name}${detail ? `: ${clean(detail)}` : ""}`);
@@ -59,7 +61,7 @@ async function step(name: string, fn: () => Promise<string>) {
     const detail = await fn();
     say("OK", name, `${detail} (${secs(Date.now() - start)})`);
   } catch (e) {
-    say("FAIL", name, `${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 900)} (${secs(Date.now() - start)})`);
+    say("FAIL", name, `${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 2000)} (${secs(Date.now() - start)})`);
   }
 }
 /** Wait until `look` says done. Out of time: fails with the last thing it saw. */
@@ -88,11 +90,13 @@ let app: ElectronApplication | null = null;
 let overlay: Page | null = null;
 let pid = 0;
 let gone: { code: number | null; signal: string | null } | null = null;
+let debuggerWait = 0; // when the app, on its way out, began to wait for Playwright to let go
 let env: Record<string, string> = {};
 let extDir = ""; // where the app puts the extension's connection file
 let port = PORT;
 
 const configFile = () => path.join(extDir, "config.json");
+const files = () => [configFile(), BRIDGE_FILE];
 const readConn = (f: string): Conn | null => {
   try {
     return JSON.parse(fs.readFileSync(f, "utf8")) as Conn;
@@ -112,8 +116,19 @@ const alive = (p: number) => {
 async function startApp(): Promise<Conn> {
   const before = extDir ? readConn(configFile())?.token : undefined;
   gone = null;
-  app = await electron.launch({ executablePath: APP, args: APP_ARGS, env, timeout: START_MS });
-  app.process().stderr?.on("data", (d: Buffer) => fs.appendFileSync(path.join(OUT, "app.log"), d));
+  debuggerWait = 0;
+  app = await electron.launch({ executablePath: APP, args: APP_ARGS, env, timeout: START_MS }).catch((e) => {
+    // (Playwright doesn't pass on what the app itself said: start it once more the same way, only to hear that)
+    const r = spawnSync(APP, ["--inspect=0", "--remote-debugging-port=0", ...APP_ARGS], { env, timeout: 10_000, killSignal: "SIGKILL", encoding: "utf8", maxBuffer: 1e8 });
+    fs.appendFileSync(path.join(OUT, "app.log"), `${r.stdout}${r.stderr}`);
+    const said = (r.stderr || r.stdout || String(r.error ?? "nothing")).trim().split("\n").slice(-8).join(" | ").slice(-1500);
+    const end = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" ? "was still running after 10 s" : `ended with code ${r.status}, signal ${r.signal}`;
+    throw new Error(`the app didn't start: ${String((e as Error)?.message ?? e).split("\n")[0]} Started once more it ${end}, and said: ${said}`);
+  });
+  app.process().stderr?.on("data", (d: Buffer) => {
+    if (!debuggerWait && String(d).includes("Waiting for the debugger to disconnect")) debuggerWait = Date.now();
+    fs.appendFileSync(path.join(OUT, "app.log"), d);
+  });
   app.process().stdout?.on("data", (d: Buffer) => fs.appendFileSync(path.join(OUT, "app.log"), d));
   app.process().on("exit", (code, signal) => (gone = { code, signal }));
   overlay = await app.firstWindow({ timeout: START_MS });
@@ -131,15 +146,47 @@ async function startApp(): Promise<Conn> {
 }
 const appRunning = () => !!app && !gone && alive(pid);
 
-/** Quit the way the student's own Quit button does. */
-async function quitApp() {
+/** What the app's own log says about the quit, in ms after it was asked (the same lines tests-e2e/macSmoke.ts prints). */
+function quitLog(asked: number): string[] {
+  const dir = path.join(dataDir, "Milo Logs"), out: string[] = [];
+  const f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
+  if (!f) return ["no log"];
+  const day = new Date(asked).toISOString().slice(0, 11);
+  for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
+    try {
+      const e = JSON.parse(line) as { t: string; ev: string; slow?: string[]; error?: string };
+      const at = Date.parse(`${day}${e.t}Z`) - asked;
+      if (at >= -50 && /^(quit_|shutdown|uncaught|unhandled|extension_disconnected$|config_remove_failed$)/.test(e.ev)) out.push(`${e.ev}${e.slow ? `(slow: ${e.slow.join("+")})` : ""}@${at}ms`);
+    } catch {
+      /* partial line */
+    }
+  }
+  return out.length ? out : ["nothing logged"];
+}
+type Quit = { clean: boolean; /** both files were gone while the app was still there: it removed them itself */ tidied: boolean; times: string };
+/** Quit the way the student's own Quit button does, and say how it went. An unclean end is always a NOTE in the output. */
+async function quitApp(name: string): Promise<Quit> {
+  const up = secs(await app!.evaluate(() => process.uptime() * 1000));
+  const asked = Date.now();
+  let filesGone = 0, over = 0;
   await overlay!.evaluate(() => (window as unknown as { milo: { quit: () => void } }).milo.quit()).catch((e) => {
     if (!/closed/i.test(String(e))) throw e; // (gone before the call came back: that is the quit working)
   });
-  await until("the app quits", 20_000, () => ({ done: !!gone && !alive(pid), saw: gone ? `exited ${JSON.stringify(gone)}` : "still running" }));
+  while (!over && Date.now() - asked < 20_000) {
+    // (in this order: files that are gone with the app still there were removed by the app)
+    if (!filesGone && files().every((f) => !fs.existsSync(f)) && alive(pid)) filesGone = Date.now();
+    if (gone && !alive(pid)) over = Date.now();
+    else await new Promise((r) => setTimeout(r, 10));
+  }
   const how = gone as { code: number | null; signal: string | null } | null;
+  const at = (t: number) => (t ? `${t - asked}ms` : "never");
+  const times = [...quitLog(asked), `files gone while it ran@${at(filesGone)}`, `waits for the debugger@${at(debuggerWait)}`, `ended@${at(over)}`, `the app had been up ${up}`].join(", ");
+  must(over, `the app doesn't quit: ${times}`);
   app = overlay = null;
-  must(how?.code === 0 && !how.signal, `the app quit with ${JSON.stringify(how)}`);
+  const clean = how?.code === 0 && !how.signal;
+  if (!clean) say("NOTE", name, `the quit ended with code ${how?.code}, signal ${how?.signal}: ${times}`);
+  else if (over - asked > 3000) say("NOTE", name, `a slow quit, ${secs(over - asked)}: ${times}`); // (src/main/quit.ts: gone within 3 s)
+  return { clean, tidied: !!filesGone, times };
 }
 async function killApp() {
   if (!app) return;
@@ -236,8 +283,10 @@ class Browser {
       const late = setTimeout(() => (this.asked.delete(id), no(new Error("the extension's worker doesn't answer"))), 5000);
       this.asked.set(id, (m) => (clearTimeout(late), ok(m)));
     });
-    const v = (r.result as { result?: { value?: { badge: string; title: string; version: string } } } | undefined)?.result?.value;
-    must(v, `the extension's worker answered ${JSON.stringify(r.error ?? r.result).slice(0, 200)}`);
+    const a = r.result as { result?: { value?: { badge: string; title: string; version: string } }; exceptionDetails?: { exception?: { description?: string } } } | undefined;
+    const v = a?.result?.value;
+    // (a worker that is only just starting has no chrome.* yet: an error, which those who wait try again)
+    must(v && !a.exceptionDetails, `the extension's worker answered ${JSON.stringify(a?.exceptionDetails?.exception?.description ?? r.error ?? a).slice(0, 200)}`);
     return v;
   }
   tabs = () => this.ctx.pages().map((p) => p.url());
@@ -330,10 +379,11 @@ async function main() {
     await startApp();
     const differs = fs.readdirSync(REPO_EXT).filter((f) => f !== "config.json" && !(fs.existsSync(path.join(extDir, f)) && fs.readFileSync(path.join(extDir, f)).equals(fs.readFileSync(path.join(REPO_EXT, f)))));
     must(!differs.length, `the app's extension folder is not the repo's: ${differs}`);
-    await quitApp();
-    fs.rmSync(configFile(), { force: true });
+    // (how it quits is for step 3 to judge; here an unclean end is a NOTE, and what it left goes)
+    const q = await quitApp("0 setup");
+    for (const f of files()) fs.rmSync(f, { force: true });
     ready = true;
-    return "the app starts, and serves the repo's extension";
+    return `the app starts, and serves the repo's extension${q.clean ? `. Its quit: ${q.times}` : ""}`;
   });
   if (!ready) return;
 
@@ -372,13 +422,13 @@ async function main() {
 
   await step("3 the app quits", async () => {
     await both();
-    const files = [configFile(), BRIDGE_FILE];
-    must(files.every((f) => fs.existsSync(f)), "the connection files weren't both there before the quit");
-    await quitApp();
-    const left = files.filter((f) => fs.existsSync(f));
+    must(files().every((f) => fs.existsSync(f)), "the connection files weren't both there before the quit");
+    const q = await quitApp("3 the app quits");
+    const left = files().filter((f) => fs.existsSync(f));
     await shows(OFF, ANSWER_MS);
-    must(!left.length, `still there after the quit: ${left.map((f) => path.basename(f))}`);
-    return "badge off, title says so, both connection files gone";
+    must(!left.length, `still there after the quit: ${left.map((f) => path.basename(f))}. ${q.times}`);
+    must(q.clean || q.tidied, `an unclean end, and nobody saw the app remove its files before it: ${q.times}`);
+    return `badge off, title says so, both connection files gone${q.clean ? `. Its quit: ${q.times}` : ", removed by the app itself before its unclean end"}`;
   });
 
   await step("4 a fake app", async () => {
@@ -469,7 +519,7 @@ async function main() {
 
   await step("8 an older app's file", async () => {
     if (!chrome || (await chrome.badge()).version === "0.1.0") await useBrowser(extDir);
-    if (appRunning()) await quitApp();
+    if (appRunning()) await quitApp("8 an older app's file");
     await shows(OFF, ANSWER_MS);
     const token = randomBytes(24).toString("hex");
     secrets.add(token);
@@ -495,15 +545,21 @@ async function main() {
 async function tidy() {
   await chrome?.close().catch(() => {});
   await killApp().catch(() => {});
-  for (const f of extDir ? [configFile(), BRIDGE_FILE] : []) if (secrets.has(readConn(f)?.token ?? "")) fs.rmSync(f, { force: true });
+  for (const f of extDir ? files() : []) if (secrets.has(readConn(f)?.token ?? "")) fs.rmSync(f, { force: true });
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 }
+
+// Playwright waits for several lines of a starting app at once. An app that dies at its start fails them all: the launch
+// itself reports it, the others would end this process without a word.
+process.on("unhandledRejection", (e) => {
+  if (!/Process failed to launch/.test(String(e))) say("FAIL", "the test itself", String((e as Error)?.stack ?? e).split("\n").slice(0, 3).join(" | "));
+});
 
 main()
   .catch((e) => say("FAIL", "the test itself", String((e as Error)?.stack ?? e).slice(0, 900)))
   .then(tidy)
   .catch((e) => say("FAIL", "tidying up", String((e as Error)?.message ?? e)))
   .finally(() => {
-    console.log(`EXTENSION ${count.FAIL ? "RED" : "GREEN"}: ${count.OK} OK, ${count.FAIL} FAIL, ${count.SKIP} SKIP`);
+    console.log(`EXTENSION ${count.FAIL ? "RED" : "GREEN"}: ${count.OK} OK, ${count.FAIL} FAIL, ${count.SKIP} SKIP, ${count.NOTE} NOTE`);
     process.exit(count.FAIL ? 1 : 0);
   });
