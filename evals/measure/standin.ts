@@ -20,6 +20,8 @@ function input(name: string, schema: Schema): unknown {
   if (name === "review") return turn % 2 ? { found_mistake: false, confidence: 0.2, hint: "" } : { found_mistake: true, confidence: 0.9, box: { x: 300, y: 200, width: 900, height: 100 }, hint: "Look at that line again." };
   if (name === "compute") return { code: "return [1];", parts: [], units: [""], checkable: true };
   const v = shaped(schema) as Record<string, unknown>;
+  // (a post with a spot in it, and replies that are not the post again, or the app says it didn't come out right)
+  if (name === "discussion_draft") return { ...v, body: `${WORDS.repeat(10)}[YOUR EXAMPLE: one thing of your own]`, replies: [0, 1].map((post) => ({ post, body: `That is a fair point, number ${post + 1}. What would change your mind about it?` })) };
   if (name === "spreadsheet") return { ...v, columns: ["Name", "Cost"], formats: ["text", "money"], rows: [["Rent", 0], ["Food", 0], ["Total", "=SUM(B2:B3)"]], chart: null, answer: "" };
   if (v.steps && "answer" in v) return { ...v, answer: "15", problem_text: "15. Find the length of x if it is 5 times 3.", others: [], parts: [] };
   if (name === "change") return /"slide"/.test(JSON.stringify(schema)) ? { ops: [{ op: "add", after: 2, slide: { kind: "points", title: "One more", items: [{ text: "a" }, { text: "b" }, { text: "c" }], notes: WORDS } }], say: "Added." } : { ops: [{ op: "set", n: 1, text: `${WORDS}there was` }], say: "Changed." };

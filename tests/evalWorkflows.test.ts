@@ -147,11 +147,11 @@ describe("PR bench workflows", () => {
     expect(checks.indexOf("run: npm run typecheck")).toBeLessThan(checks.indexOf("Real-AI budget"));
     expect(checks).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);
     const pre = wf("preflight-eval.yml");
-    // all three of its paid jobs: checked before, written down after. Over the budget, rooms still runs, without Milo's paid answers.
+    // all four of its paid jobs: checked before, written down after. Over the budget, rooms still runs, without Milo's paid answers.
     expect(pre).toMatch(/\n\s+run: node tools\/daily-spend\.cjs check full '\["\$\{\{ inputs\.bench \}\}"\]'\n/);
     expect(pre).toContain(`node tools/daily-spend.cjs check full '["rooms"]' || echo "ROOMS_AI=0" >> "$GITHUB_ENV"`);
-    expect(pre.match(/node tools\/daily-spend\.cjs name cost\.jsonl/g)?.length).toBe(3);
-    expect(pre.match(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/g)?.length).toBe(3);
+    expect(pre.match(/node tools\/daily-spend\.cjs name cost\.jsonl/g)?.length).toBe(4);
+    expect(pre.match(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/g)?.length).toBe(4);
     // aevos is counted at more than its hard stop, which is the same everywhere it is named
     const stops = [...pre.matchAll(/inputs\.bench == 'aevos' && '([\d.]+)'/g)].map((m) => Number(m[1]));
     expect(stops).toEqual([0.4, 0.4]);
@@ -161,7 +161,7 @@ describe("PR bench workflows", () => {
     expect(spend.jobCost("preflight-eval", "preflight")).toBe(spend.expectedCost("full", ["aevos"]));
     expect(spend.jobCost("preflight-eval", "rooms")).toBeCloseTo(0.15, 6);
     // measure: by its name only, never over $15, counted at more than its hard stop, and the budget is asked before the paid step
-    const job = pre.slice(pre.indexOf("\n  measure:\n"), pre.indexOf("\n  preflight:\n")), stop = Number(/MILO_EVAL_MAX_USD: "(\d+)"/.exec(job)![1]);
+    const job = pre.slice(pre.indexOf("\n  measure:\n"), pre.indexOf("\n  small:\n")), stop = Number(/MILO_EVAL_MAX_USD: "(\d+)"/.exec(job)![1]);
     expect(job).toContain("if: inputs.bench == 'measure'\n");
     expect(stop).toBeLessThanOrEqual(14);
     expect(job).not.toMatch(/MILO_SUPABASE|SUPABASE_TEST/); // (with a server the calls go through it as a guest's, uncounted)
@@ -171,6 +171,15 @@ describe("PR bench workflows", () => {
     expect(job.indexOf(`daily-spend.cjs check full '["measure"]'`)).toBeLessThan(job.indexOf("secrets.ANTHROPIC_API_KEY"));
     expect(job.match(/ANTHROPIC_API_KEY/g)).toHaveLength(2); // (the paid step alone has the key: name and secret)
     expect(job).toContain('run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"');
+    // small: the same, with a hard stop of $1 that is also what the guards count it at
+    const little = pre.slice(pre.indexOf("\n  small:\n"), pre.indexOf("\n  preflight:\n"));
+    expect(little).toContain("if: inputs.bench == 'small'\n");
+    expect(little.match(/MILO_EVAL_MAX_USD: "([^"]+)"/g)).toEqual(['MILO_EVAL_MAX_USD: "1"']);
+    expect(little).not.toMatch(/MILO_SUPABASE|SUPABASE_TEST/);
+    expect([spend.expectedCost("full", ["small"]), spend.jobCost("preflight-eval", "small")]).toEqual([1, 1]);
+    const steps = ["run eval:small > dry.log", `daily-spend.cjs check full '["small"]'`, "secrets.ANTHROPIC_API_KEY", 'run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"', "daily-spend.cjs name cost.jsonl"].map((x) => little.indexOf(x));
+    expect(steps.every((x, i) => x > (steps[i - 1] ?? 0))).toBe(true); // (walked for free, then the budget, then the key, then the cap and the record)
+    expect(little.match(/ANTHROPIC_API_KEY/g)).toHaveLength(2);
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
     expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);

@@ -2,17 +2,18 @@
 # 20 synthetic assignments through the real AI. Fails if false warnings are 5%+ or it misses too much.
 # "bench" runs one of the other by-hand checks instead: aevos (does Milo know his own app?) or rooms (Friends, start to finish, on the
 # Supabase TEST copy, with a few real answers from Milo on that project's own key). "measure": what every kind of job costs, up to $12 of
-# real AI (evals/run-measure.ts). Its tables are on the run's own page and at the end of its log.
+# real AI (evals/run-measure.ts). Its tables are on the run's own page and at the end of its log. "small": two short checks with real AI,
+# up to $1 a run (evals/run-small.ts): discussion drafts that must not make up the student, and Watch Me Work on messy handwriting.
 name: preflight-eval
 on:
   workflow_dispatch:
     inputs:
       bench:
         type: choice
-        options: [preflight, aevos, rooms, limits, sync, phone, measure]
+        options: [preflight, aevos, rooms, limits, sync, phone, measure, small]
         default: preflight
       only:
-        description: "aevos: only the questions matching this. measure: only the jobs matching this, like watch (empty = all)"
+        description: "aevos: only the questions matching this. measure: only the jobs matching this, like watch (empty = all). small: discussion, watch, or discussion|watch (empty = discussion)"
         default: ""
 
 jobs:
@@ -185,6 +186,69 @@ jobs:
         with:
           name: measure-results-${{ github.run_attempt }}
           path: evals/results/measure.json
+          if-no-files-found: ignore
+  # Two short checks with real AI: only by its name, one part at a time unless asked for both, $1 at most.
+  small:
+    if: inputs.bench == 'small'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35 # (it starts nothing new after 20 of its own)
+    permissions:
+      contents: read
+      actions: read # today's and this month's real-AI spend (tools/daily-spend.cjs)
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      MILO_EVAL_MAX_USD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # every step once with a stand-in AI first ($0): no dollar goes to a broken script
+      - name: Dry run
+        env:
+          MEASURE_DRY: "1"
+          MEASURE_ONLY: ${{ inputs.only }}
+        run: GITHUB_STEP_SUMMARY= npm run eval:small > dry.log 2>&1 || { tail -60 dry.log; exit 1; }
+      - name: Real-AI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "15"
+          MILO_MONTH_MAX_USD: "250"
+        run: node tools/daily-spend.cjs check full '["small"]'
+      - name: The small check (real AI)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MEASURE_ONLY: ${{ inputs.only }}
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
+          # No server of ours in this job: with one the app signs in as a guest, and every call goes through it and its $0.50 a month
+          # instead of straight to the AI, where the run counts it (evals/measure/meter.ts stops a run that tries).
+        run: npm run eval:small
+      - name: AI cost vs the cap
+        if: always()
+        run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' small) || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40 # the monthly guard adds these up
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: small-results-${{ github.run_attempt }}
+          path: evals/results/small.json
           if-no-files-found: ignore
   preflight:
     if: inputs.bench == 'preflight' || inputs.bench == 'aevos' # (by name: a new bench must never start a paid one)

@@ -36,8 +36,9 @@ const EXPECTED = {
 };
 /** Checks run by hand (preflight-eval.yml, "bench"). aevos counts at more than its own hard stop ($0.40: calls already
  *  on their way when it is reached are still paid), so it can't take a cap past its line; rooms at
- *  what it writes down (three answers at $0.05); measure at its hard stop of $12 and a call on its way. Apart from the table above: that one is also the nightly's list. */
-const BY_HAND = { aevos: 0.5, rooms: 0.15, measure: 12.5 };
+ *  what it writes down (three answers at $0.05); measure at its hard stop of $12 and a call on its way; small at its hard stop of $1, which no call may pass
+ *  (evals/measure/small.ts asks before each one). Apart from the table above: that one is also the nightly's list. */
+const BY_HAND = { aevos: 0.5, rooms: 0.15, measure: 12.5, small: 1 };
 /** A nightly sample: 20% of each category with at least one per category, so about a third of the cost. */
 const SAMPLE_SHARE = 0.35;
 function expectedCost(mode, suites) {
@@ -227,6 +228,7 @@ function jobCost(workflow, name) {
   if (workflow === "preflight-eval" && n === "preflight") return BY_HAND.aevos; // (its name doesn't say which bench: the dearer one)
   if (workflow === "preflight-eval" && n === "rooms") return BY_HAND.rooms;
   if (workflow === "preflight-eval" && n === "measure") return BY_HAND.measure;
+  if (workflow === "preflight-eval" && n === "small") return BY_HAND.small;
   return UNKNOWN_JOB;
 }
 

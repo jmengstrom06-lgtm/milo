@@ -8,7 +8,7 @@ export type Pair = { id: string; kind: string; /** easy to look past */ subtle?:
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Where the mistake is on the page with it: the wrong words or the right ones. */
 const spot = (bad: boolean, wrong: string, right: string) => `<span data-at>${esc(bad ? wrong : right)}</span>`;
-const mac = (app: string, title: string, inside: string, bg = "#e9eaee") => `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;background:#4b5b78;font:15px/1.5 "Helvetica Neue",Arial,sans-serif;color:#1b1b1f}
+export const mac = (app: string, title: string, inside: string, bg = "#e9eaee") => `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;background:#4b5b78;font:15px/1.5 "Helvetica Neue",Arial,sans-serif;color:#1b1b1f}
 .menu{height:26px;background:#f4f4f6;font-size:13px;line-height:26px;padding:0 14px;display:flex;gap:18px}.win{position:absolute;left:34px;top:44px;width:1372px;height:826px;background:${bg};border-radius:10px;overflow:hidden;box-shadow:0 8px 30px #0006}
 .bar{height:38px;background:#dfe0e5;line-height:38px;text-align:center;font-size:13px;color:#444;position:relative}.bar i{position:absolute;top:13px;width:12px;height:12px;border-radius:6px}</style></head><body>
 <div class="menu"><b>${app}</b><span>File</span><span>Edit</span><span>View</span><span>Insert</span><span>Format</span><span>Window</span><span>Help</span><span style="margin-left:auto">Thu 4:12 PM</span></div>
