@@ -34,6 +34,14 @@ it("the writer and the check get the student's own words, post and replies; what
   expect([write.what, check.what]).toEqual(["paper", "paper"]);
   expect(r).toMatchObject({ body: previous.body, spots: 1 });
 });
+it("a draft the check never cleared is checked again, even when the change took every \"I\" and \"my\" out of it, and its line has lost its brackets", async () => {
+  const quiet = "Working at a coffee shop last summer showed how people conform to each other.";
+  vi.mocked(callTool).mockImplementation((async (_q: any, name: string) => (name === "discussion_draft" ? { ok: true, data: { subject: "s", body: quiet, replies: [], checklist: [] } } : { ok: false, text: "down" })) as never);
+  const last = { ...previous, body: `CHECK: Milo couldn\u2019t double-check this. Keep it only if it's true.\n\n${STORY}` };
+  const r = (await draftDiscussion({ course: "Psych", topic: { forumId: 1, topicId: 2, forum: "", name: "Week 6", prompt: "What is conformity?", due: null, end: null, locked: false }, posts: [], me: 9, voice: [], ask: "", previous: last, change: "No first person", plan: { mode: "post", replies: 0, target: null, named: null, posted: false, repliedTo: [] } })) as Draft;
+  expect(r.body).toMatch(/^\[CHECK: Milo couldn't double-check this\./);
+  expect(r.body).toContain(quiet);
+});
 it("a spot whose last bracket is gone is still open", () => expect(openSpots({ body: "Fine. [YOUR EXAMPLE: a time you", replies: [] })).toBe(1));
 it("the symbol for sodium is an answer", () => expect([noAnswer("Na"), noAnswer("na"), noAnswer("NA")]).toEqual([false, true, true]));
 it("replies alone can be posted from the card, and it says the spots", () => {

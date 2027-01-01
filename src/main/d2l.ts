@@ -1032,6 +1032,19 @@ export async function assignmentsOrFail(portal: string, c: Course): Promise<DAss
       attachments: (f.Attachments ?? []).map((a) => ({ fileId: a.FileId, name: a.FileName, size: a.Size ?? 0 })),
     }));
 }
+/** Is the sign-in still good, after a class refused? Chrome's, else Milo's page if there is one: it opens no window and
+ *  changes no state. No answer within `ms` is a no. */
+export async function stillSignedIn(portal: string, ms: number): Promise<boolean> {
+  const path = `/d2l/api/lp/${LP}/users/whoami`;
+  const look = async () => {
+    chromeOutUntil = 0; // (the refusal itself set it)
+    if ((await chromeFetchOnce(portal, path))?.s === 200) return true;
+    const w = opening ? await opening : page;
+    if (!w || w.isDestroyed() || !/\/d2l\//.test(w.webContents.getURL())) return false;
+    return (await pooled(FG, () => w.webContents.executeJavaScript(pageGetJs(path, `async (r) => r.status === 200 && /"Identifier"/.test(await r.text())`), true) as Promise<boolean>, ms)) === true;
+  };
+  return Promise.race([look().catch(() => false), sleep(Math.max(0, ms)).then(() => false)]);
+}
 /** The link to an assignment attachment (the prompt PDF / Word file). */
 export const assignmentFileUrl = (portal: string, ou: number, folderId: number, fileId: number) => `${originOf(portal)}/d2l/api/le/${LE}/${ou}/dropbox/folders/${folderId}/attachments/${fileId}`;
 

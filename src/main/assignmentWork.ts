@@ -260,7 +260,7 @@ export function markMadeUp(body: string, sentences: string[]): { body: string; m
 }
 /** What the check reads: the kind of work its cost belongs to, who it is told it is, what counts as made up, and what the two
  *  parts of its request are called. */
-export type PersonalCheck = { what: What; log: string; system: string; find: string; asked: string; written: string };
+export type PersonalCheck = { what: What; log: string; system: string; find: string; asked: string; written: string; /** run it even where nothing speaks as the student */ always?: boolean };
 const WORKSHEET: PersonalCheck = {
   what: "homework",
   log: "assignment",
@@ -306,24 +306,29 @@ async function madeUpAboutStudent(questions: string, body: string, k: PersonalCh
   const all = await Promise.all(pieces.map(one));
   return all.some((x) => x === null) ? null : all.flat() as string[];
 }
+// how the two lines start that stand over work the check could not clear
+const UNCHECKED = "Milo couldn't double-check this", UNPLACED = "Milo may have written something about you";
+/** Does it still carry one of those lines (its brackets may be gone)? Then nothing in it was ever cleared. (pure) */
+export const notCleared = (t: string) => [UNCHECKED, UNPLACED].some((l) => t.replace(/\u2019/g, "'").includes(l));
 /** The after-writing check on a finished work, in one piece or several that are read in one call (a post and its replies):
  *  what it finds about the student's own life goes into a [CHECK: ...] where it stands. Nothing is handed over unmarked
  *  when something found has no place, or when the check could not run (tried twice). */
 export async function checkPersonal(asked: string, pieces: string[], k: PersonalCheck = WORKSHEET): Promise<string[]> {
   const all = pieces.join("\n\nREPLY:\n");
-  if (!needsPersonalCheck(asked, all)) return pieces;
+  const needed = (t: string) => !!k.always || needsPersonalCheck(asked, t);
+  if (!needed(all)) return pieces;
   const found = (await madeUpAboutStudent(asked, all, k)) ?? (await madeUpAboutStudent(asked, all, k));
   if (!found) {
     // the check couldn't run: never hand over first-person answers unmarked
     bb(k.log, "personal_check_down", {});
-    return pieces.map((p) => (p && needsPersonalCheck(asked, p) ? `[CHECK: Milo couldn't double-check this. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true.]\n\n${p}` : p));
+    return pieces.map((p) => (p && needed(p) ? `[CHECK: ${UNCHECKED}. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true.]\n\n${p}` : p));
   }
   const marks = pieces.map((p) => markMadeUp(p, found)), marked = marks.reduce((n, m) => n + m.marked, 0);
   const missed = marks[0].missed.filter((q) => marks.every((m) => m.missed.includes(q))); // (in none of the pieces)
   if (marked || missed.length) bb(k.log, "personal_flagged", { sentences: marked, unplaced: missed.length });
   const out = marks.map((m) => m.body), at = Math.max(0, out.findIndex(Boolean));
   // found but not placed (quoted differently): never unmarked
-  if (missed.length) out[at] = `[CHECK: Milo may have written something about you that isn't from you (${missed.length === 1 ? "one sentence" : `${missed.length} sentences`}, starting "${missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${out[at]}`;
+  if (missed.length) out[at] = `[CHECK: ${UNPLACED} that isn't from you (${missed.length === 1 ? "one sentence" : `${missed.length} sentences`}, starting "${missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${out[at]}`;
   return out;
 }
 const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).

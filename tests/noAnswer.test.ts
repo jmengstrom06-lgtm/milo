@@ -39,10 +39,14 @@ describe("answerThem", () => {
     const { got, asked } = await one([a(1, "x", "Divide both sides by the derivative of u")], [a(1, "x", "Divide both sides by the derivative of u")]);
     expect([got, asked.length]).toEqual(["x", 2]);
   });
+  it("n/a again, with real work behind it, is the answer", async () => {
+    const { got, asked } = await one([a(1, "n/a", "a long line of work")], [a(1, "n/a", "a long line of work")], [a(1, "12")]);
+    expect([got, asked.length]).toEqual(["n/a", 2]);
+  });
   it.each(["", "x", "w", "...", "n/a", "answer here"])("x again with work %j is still no answer", async (work) => {
     expect((await one([a(1, "x", work)], [a(1, "x", work)])).got).toBeNull();
   });
-  it.each(["?", "...", "n/a", "tbd", "answer", "xx", "placeholder"])("%j twice is no answer, whatever the work says; never a third ask", async (t) => {
+  it.each(["?", "...", "tbd", "answer", "xx", "placeholder"])("%j twice is no answer, whatever the work says; never a third ask", async (t) => {
     const { got, asked } = await one([a(1, t, "a long line of work")], [a(1, t, "a long line of work")], [a(1, "12")]);
     expect([got, asked.length]).toEqual([null, 2]);
   });

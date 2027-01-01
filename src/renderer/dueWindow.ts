@@ -10,11 +10,11 @@ const NEGATED = new RegExp(`${NOT} (?:today|tonight|tomorrow)\\b`, "g");
 const NOT_NEXT_WEEK = new RegExp(`${NOT} next week\\b`, "g");
 
 /** "In the next week" is the coming 7 days; "next week" on its own runs to the end of it, 14 days. */
-const COMING_WEEK = /\b(?:in|within|over) the next week\b/g;
+const COMING_WEEK = /\b(?:for|during|over|in|within) the next week\b/g;
 
 /** 14 = next week, 7 = a week, 0 = today, 1 = tomorrow, null = no window this rule decides. */
 export function askedDays(text: string): 0 | 1 | 7 | 14 | null {
-  const t = text.toLowerCase().replace(COMING_WEEK, "this week").replace(NOT_NEXT_WEEK, " ");
+  const t = text.toLowerCase().replace(/\s+/g, " ").replace(COMING_WEEK, "this week").replace(NOT_NEXT_WEEK, " ");
   if (/\bnext week\b/.test(t)) return 14;
   if (WEEK.test(t)) return 7;
   const left = t.replace(NOT_BOTH, " ").replace(NEGATED, " ");

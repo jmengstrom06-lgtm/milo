@@ -12,11 +12,16 @@ export function noAnswer(text: string): boolean {
 }
 // it asks for a mark, or names x on its own ("solve for x in terms of y"), not x inside a formula ("x + 3", "f(x)")
 const ASKS_FOR_X = /\b(?:mark|tick|check(?: ?mark)?)\b(?!-)|(?<![\w^(]|[\d+\-*/=<>]\s*)x(?!\w|\s*[+\-*/=^<>)])/i;
-/** Is it an answer, with what stands beside it? A bare "x" is one only with real work behind it, or when the question
- *  asks for it. (pure) */
+// these look like a stand-in and can be right: a slope that is undefined, a null, an empty set, a minus sign
+const CAN_BE_RIGHT = /^(?:x|undefined|null|n\/?a|n\.a|pending)$/i;
+const SIGNS = /^(?:\{\}|\[\]|[-\u2212])$/;
+const isSign = (text: string) => SIGNS.test(text.replace(/[\s"'`\u2018\u2019\u201c\u201d$\\]|\.$/g, ""));
+/** Is it an answer, with what stands beside it? One that looks like a stand-in is one only with real work behind it; a bare
+ *  "x" also when the question asks for it. (pure) */
 export function isAnswer(text: string, work = "", asks = ""): boolean {
   if (!noAnswer(text)) return true;
-  return /^x$/i.test(core(text)) && ((work.trim().length > 3 && !noAnswer(work)) || ASKS_FOR_X.test(asks));
+  const s = core(text), real = work.trim().length > 3 && !noAnswer(work);
+  return real ? CAN_BE_RIGHT.test(s) || isSign(text) : /^x$/i.test(s) && ASKS_FOR_X.test(asks);
 }
 /** What stands on the card where there is no answer. */
 export const COULD_NOT = "I couldn't work this one out.";

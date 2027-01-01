@@ -6,7 +6,7 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
 import { words as saidWords } from "./classResolve";
-import { checkPersonal, type PersonalCheck } from "./assignmentWork";
+import { checkPersonal, notCleared, type PersonalCheck } from "./assignmentWork";
 import { OPEN_SPOT, openSpots } from "./paperFormat";
 export { openSpots };
 
@@ -101,7 +101,7 @@ const DRAFT_TOOL = {
 export type Draft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[]; /** how many spots are left for the student (openSpots) */ spots: number };
 
 /** Why it isn't posted yet. (pure) */
-export const spotsText = (n: number) => `There ${n === 1 ? "is still 1 spot" : `are still ${n} spots`} in [brackets] for you. Fill ${n === 1 ? "it in or delete it" : "them in or delete them"}, then post.`;
+export const spotsText = (n: number) => `There ${n === 1 ? "is still 1 spot" : `are still ${n} spots`} in [brackets] for you. Fill ${n === 1 ? "it in and take the brackets off, or delete it" : "them in and take the brackets off, or delete them"}, then post.`;
 
 const plain = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 /** (Nearly) the same text: nine of ten words are in both. */
@@ -206,9 +206,11 @@ Never invent quotes, page numbers or statistics. Only cite readings the prompt o
   if (!isThere(d, want)) return { error: "It didn't come out right twice." };
   const wantsReplies = onlyReplies || req.replies > 0 || /\b(reply|respond|comment on)\b/i.test(o.topic.prompt);
   const to = wantsReplies ? usable(d.replies, others.length).slice(0, Math.max(req.replies, 0) || 3) : [];
-  // what the student gave is theirs. (What is still in a spot of the last draft is not: a rewrite may have taken the brackets off.)
-  const gave = [o.name && `Their name: ${o.name}`, `They are in ${o.course}.`, o.ask && `They said: "${o.ask}"`, o.change && `The change they asked for: "${o.change}"`, o.previous && `Their last draft:\n${draftText(o.previous).replace(OPEN_SPOT, " ").slice(0, 7000)}`, own && `Their own post in this discussion:\n${own.text.slice(0, 1500)}`].filter(Boolean).join("\n");
-  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], DISCUSSION);
+  // what the student gave is theirs. (What is still in a spot of the last draft is not: a rewrite may have taken the brackets off.
+  // And nothing of a last draft the check never cleared, in the post or any reply: they may not have read it yet.)
+  const last = o.previous && draftText(o.previous), open = !!last && notCleared(last);
+  const gave = [o.name && `Their name: ${o.name}`, `They are in ${o.course}.`, o.ask && `They said: "${o.ask}"`, o.change && `The change they asked for: "${o.change}"`, last && !open && `Their last draft:\n${last.replace(OPEN_SPOT, " ").slice(0, 7000)}`, own && `Their own post in this discussion:\n${own.text.slice(0, 1500)}`].filter(Boolean).join("\n");
+  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], { ...DISCUSSION, always: open });
   const replies = to.map((x, i) => ({ parentId: others[x.post].id, to: others[x.post].who, excerpt: others[x.post].text.slice(0, 160), body: said[i] }));
   return { subject: d.subject, body, replies, checklist: d.checklist, spots: openSpots({ body, replies }) };
 }

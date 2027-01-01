@@ -9,7 +9,7 @@ import path from "node:path";
 import { callClaude, callTool } from "./brain";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
-import { assignmentFileUrl, assignmentsOrFail, ClassRefused, courses, fileBase64, type Course, type DAssignment } from "./d2l";
+import { assignmentFileUrl, assignmentsOrFail, ClassRefused, courses, fileBase64, stillSignedIn, type Course, type DAssignment } from "./d2l";
 import { textOf } from "./reading";
 import { syllabusOf } from "./classData";
 import { syllabusLookup } from "./lms/compute";
@@ -153,15 +153,18 @@ export async function findAssignment(portal: string, paper: { key: string; title
       const got = await Promise.allSettled(cs.map((c) => assignmentsOrFail(portal, c)));
       const lists = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []));
       // one class refusing while others load just has no list for him; all refusing is signed out
+      const refused = got.some((g) => g.status === "rejected" && g.reason instanceof ClassRefused);
       const failed = got.some((g) => g.status === "rejected" && !(lists.length && g.reason instanceof ClassRefused));
-      const none = failed ? "d2l" : null; // (no match, but the one it is for may be in a class that didn't load)
+      // no match, but the one it is for may be in a class that didn't load. (Refused: closed to him, or the sign-in ran out
+      // midway? Asked only here, and it ends before the time for all of this does)
+      const none = async () => (failed || (refused && !(await stillSignedIn(portal, Math.min(4000, t0 + 19000 - Date.now())))) ? "d2l" : null);
       const all = lists.flat();
       const now = Date.now();
       const open = all
         .filter((a) => !a.due || (Date.parse(a.due) > now - 10 * 86400e3 && Date.parse(a.due) < now + 75 * 86400e3))
         .sort((a, b) => (Date.parse(a.due ?? "") || 9e15) - (Date.parse(b.due ?? "") || 9e15))
         .slice(0, 40);
-      if (!open.length) return none;
+      if (!open.length) return none();
       const list = open.map((a, i) => `[${i}] ${a.course.short} · ${a.name}${a.due ? ` · due ${new Date(a.due).toDateString()}` : ""} · ${a.instructions.slice(0, 160).replace(/\s+/g, " ")}`).join("\n");
       const r = await callTool<{ pick: number; why: string }>(
         {
@@ -177,7 +180,7 @@ export async function findAssignment(portal: string, paper: { key: string; title
       );
       if (!r.ok) return "pick";
       const a = r.data.pick >= 0 ? open[r.data.pick] : undefined;
-      if (!a) return none;
+      if (!a) return none();
       const [file, syl] = await Promise.all([attachmentText(portal, a).catch(() => ""), syllabusForBrief(portal, a.course, a.name)]);
       return { label: `${a.name} · ${a.course.short}`, brief: assignmentBrief(a, file, syl), course: a.course.short, name: a.name, due: a.due, syllabus: syl.status };
     })().catch(() => "pick" as const),

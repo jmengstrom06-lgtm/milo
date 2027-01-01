@@ -44,13 +44,16 @@ function distinctId() {
 // ---- no email leaves with any of it ----------------------------------------------------
 // (64 before the @ is the most an address can have: a very long text stays quick to go through. %40: the @ inside a web address)
 const EMAIL = /[\p{L}\p{N}._%+'-]{1,64}(?:@|%40)(?:[\p{L}\p{N}-]{1,63}\.)+\p{L}{2,}/gu;
-/** The same with "[email]" in place of every email address in a string, however deep. What was given is not changed. (pure) */
-export function withoutEmails<T>(v: T): T {
+/** The same with "[email]" in place of every email address in a string, however deep. What was given is not changed.
+ *  Something that holds itself is "[circular]" there (`above`: what it stands in), so it can always be sent. (pure) */
+export function withoutEmails<T>(v: T, above: unknown[] = []): T {
   if (typeof v === "string") return v.replace(EMAIL, "[email]") as T;
-  if (Array.isArray(v)) return v.map(withoutEmails) as T;
   if (!v || typeof v !== "object") return v;
-  if ("toJSON" in v && typeof v.toJSON === "function") return withoutEmails(v.toJSON()); // (a date, a web address: as it would be sent)
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutEmails(x)])) as T;
+  if (above.includes(v)) return "[circular]" as T;
+  const inside = [...above, v];
+  if (Array.isArray(v)) return v.map((x) => withoutEmails(x, inside)) as T;
+  if ("toJSON" in v && typeof v.toJSON === "function") return withoutEmails(v.toJSON(), inside); // (a date, a web address: as it would be sent)
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutEmails(x, inside)])) as T;
 }
 
 // ---- PostHog ---------------------------------------------------------------------------
