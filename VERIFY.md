@@ -305,7 +305,7 @@ gets the right result. For each area below: run its check, and only call it done
   built app: both sides say connected, a command opens a page and reads it, quit, a fake app, a second start, a hard kill, the
   0.1.0 extension, and an older app's connection file. Runs on pushes that touch `extension/` or `src/main/bridge.ts`, on a Mac
   and on Linux (`.github/workflows/extension.yml`), and by hand.
-- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP. A NOTE (an app killed while it quit, with that quit's times) is read, not ignored.
+- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP (on GitHub a SKIP is a FAIL). A NOTE (an app killed while it quit, with that quit's times) is read, not ignored.
 - **Not in it:** the Chrome Web Store way of finding Milo (native messaging), and a worker Chrome has put to sleep (a debugger keeps it awake).
 
 ## Reading a real run

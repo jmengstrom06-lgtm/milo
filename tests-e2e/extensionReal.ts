@@ -14,6 +14,7 @@
 //
 // Away from a Mac (the electron binary itself, not the node_modules/.bin one):
 //   MILO_SMOKE_APP=node_modules/electron/dist/electron MILO_SMOKE_APP_ARGS=. xvfb-run -a npm run smoke:extension
+// On your own computer it won't start while Milo or Chrome is open: the test app uses the same connection file they do.
 // MILO_SMOKE_CHROMIUM=<path> uses another Chromium than Playwright's own.
 
 import { _electron as electron, chromium, type BrowserContext, type ElectronApplication, type Page } from "playwright";
@@ -33,6 +34,7 @@ const APP_ARGS = (process.env.MILO_SMOKE_APP_ARGS || "").split(" ").filter(Boole
 const OUT = path.resolve("test-results/extension");
 const REPO_EXT = path.resolve("extension");
 const BRIDGE_FILE = path.join(os.homedir(), "Library", "Application Support", "Milo", "bridge.json"); // (src/main/bridge.ts)
+const CI = process.env.CI === "true";
 const PORT = 47321; // where the app listens first
 /** The last commit whose extension is version 0.1.0. */
 const OLD_COMMIT = "9ba4980ccc8151e0edbeaa39948a1bcb8a436f80";
@@ -52,15 +54,35 @@ const clean = (s: unknown) => (typeof s === "string" ? s : JSON.stringify(s) ?? 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const count = { OK: 0, FAIL: 0, SKIP: 0, NOTE: 0 };
 function say(what: keyof typeof count, name: string, detail: string) {
+  if (ending && what !== "FAIL") return; // (the test is being stopped: what still runs has nothing to report)
   count[what]++;
   console.log(`EXTENSION ${what} ${name}${detail ? `: ${clean(detail)}` : ""}`);
 }
+let ending = false;
+/** The one way out: tidy up, the last line, the exit code. Also after an error nobody was waiting for. */
+async function finish(problem?: { where: string; e: unknown }) {
+  if (problem) say("FAIL", problem.where, String((problem.e as Error)?.stack ?? problem.e).split("\n").slice(0, 3).join(" | "));
+  if (ending) return;
+  ending = true;
+  let late: NodeJS.Timeout | undefined;
+  await Promise.race([(async () => tidy())(), new Promise((_, no) => (late = setTimeout(() => no(new Error("took over 30 s")), 30_000)))]).catch((e) => say("FAIL", "tidying up", String((e as Error)?.message ?? e)));
+  clearTimeout(late);
+  console.log(`EXTENSION ${count.FAIL ? "RED" : "GREEN"}: ${count.OK} OK, ${count.FAIL} FAIL, ${count.SKIP} SKIP, ${count.NOTE} NOTE`);
+  process.exit(count.FAIL ? 1 : 0);
+}
+process.on("uncaughtException", (e) => void finish({ where: "the test itself", e }));
+process.on("unhandledRejection", (e) => {
+  // Playwright waits for several lines of a starting app at once. An app that dies at its start fails them all: the launch
+  // itself reports it (startApp), the others come here.
+  if (!/Process failed to launch/.test(String(e))) void finish({ where: "the test itself", e });
+});
 async function step(name: string, fn: () => Promise<string>) {
   const start = Date.now();
   try {
     const detail = await fn();
     say("OK", name, `${detail} (${secs(Date.now() - start)})`);
   } catch (e) {
+    if (ending) return; // (it failed because the browser and the app are being put away)
     say("FAIL", name, `${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 2000)} (${secs(Date.now() - start)})`);
   }
 }
@@ -112,8 +134,31 @@ const alive = (p: number) => {
   }
 };
 
+const answers = (p: number) =>
+  new Promise<boolean>((r) => {
+    const s = net.connect(p, "127.0.0.1", () => (s.destroy(), r(true)));
+    s.on("error", () => r(false));
+  });
+/** The app removes and writes the real connection file, and a browser of yours could join it through that. So on somebody's own
+ *  computer the app only starts when nothing that uses the file is open. Looks, and touches nothing. */
+async function safeHere() {
+  if (CI) return;
+  const open = new Set(execFileSync("ps", ["-axo", "comm="], { encoding: "utf8" }).split("\n").map((l) => path.basename(l.trim())));
+  const quit = ["Milo", "Google Chrome", "Google Chrome Beta", "Brave Browser", "Microsoft Edge"].filter((n) => open.has(n) || open.has(n.slice(0, 15))); // (Linux keeps 15 letters)
+  must(!quit.length, `${quit.join(" and ")} ${quit.length > 1 ? "are" : "is"} open. Quit ${quit.join(" and ")} first, then run this again`);
+  if (!fs.existsSync(BRIDGE_FILE)) return;
+  const c = readConn(BRIDGE_FILE);
+  must(Number.isInteger(c?.port), `there is a connection file this test can't read, so it leaves it alone: ${BRIDGE_FILE}`);
+  must(!(await answers(c!.port)), `a Milo is running (its connection file names port ${c!.port}, and that answers). Quit Milo first, then run this again`);
+}
+/** Remove the connection files, but only this run's own. */
+const dropOurs = () => {
+  for (const f of extDir ? files() : []) if (secrets.has(readConn(f)?.token ?? "")) fs.rmSync(f, { force: true });
+};
+
 /** Start the app, as tests-e2e/macSmoke.ts does, and wait for this run's connection file. */
 async function startApp(): Promise<Conn> {
+  await safeHere();
   const before = extDir ? readConn(configFile())?.token : undefined;
   gone = null;
   debuggerWait = 0;
@@ -216,6 +261,9 @@ class Browser {
   sent: string[] = []; // every address, header and message that left the worker, as Chromium's own network log has it
   frames = 0; // of those, socket messages
   configReads = 0;
+  lost = ""; // why our line to it is gone, if it is
+  whole = true; // opened with no app to call, so nothing it sent is missing from the record
+  private closing = false;
   private worker = "";
   private id = 0;
   private asked = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
@@ -237,8 +285,11 @@ class Browser {
       })).trim().split("\n");
       const cdp = new WebSocket(`ws://127.0.0.1:${p}${at}`);
       const b = new Browser(ctx, cdp);
+      b.whole = !appRunning();
       cdp.on("message", (raw) => b.heard(JSON.parse(String(raw))));
       await new Promise((ok, no) => (cdp.once("open", ok), cdp.once("error", no)));
+      cdp.on("error", (e) => (b.lost ||= e.message));
+      cdp.on("close", () => void (b.closing || (b.lost ||= "closed")));
       // (held at its start until we listen, so a worker that Chromium starts again is heard from its first word)
       b.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
       await until("the extension's worker", START_MS, async () => ({ done: !!(await b.badge()), saw: "no worker" }));
@@ -276,6 +327,7 @@ class Browser {
   }
   /** The extension's own badge and title, and its version. */
   async badge(): Promise<{ badge: string; title: string; version: string }> {
+    must(!this.lost, `the line to the browser is gone (${this.lost})`);
     must(this.worker, "the extension's worker isn't running");
     const expression = "(async () => ({ badge: await chrome.action.getBadgeText({}), title: await chrome.action.getTitle({}), version: chrome.runtime.getManifest().version }))()";
     const r = await new Promise<{ result?: unknown; error?: { message: string } }>((ok, no) => {
@@ -291,6 +343,7 @@ class Browser {
   }
   tabs = () => this.ctx.pages().map((p) => p.url());
   async close() {
+    this.closing = true;
     this.cdp.close();
     await this.ctx.close();
   }
@@ -304,9 +357,12 @@ async function useBrowser(dir: string) {
 
 /** Any of this run's secrets in a text, as it is or in base64. */
 const hasSecret = (text: string) => [...secrets].some((t) => [t, Buffer.from(t).toString("base64"), Buffer.from(t, "hex").toString("base64")].some((x) => text.toLowerCase().includes(x.toLowerCase())));
-function nothingSaidIt() {
+/** Nothing on record has it. Says so when the record may lack the browser's first call. */
+function nothingSaidIt(): string {
+  must(!chrome!.lost, `the line to the browser is gone (${chrome!.lost}), so the record of what it sent has a hole`);
   const bad = chrome!.sent.filter(hasSecret);
   must(!bad.length, `the extension sent the secret, ${bad.length} times, first in its ${bad[0]?.split(" ")[0]}`);
+  return chrome!.whole ? "" : ". NOT on record: what this browser sent in its first moment, it was opened with the app already running";
 }
 
 const ON = { badge: "", title: "Milo: connected" };
@@ -323,11 +379,15 @@ const connected = async () => {
   });
   return shows(ON, ANSWER_MS);
 };
+/** A browser with today's extension: the one that is open, if it still answers. */
+const haveBrowser = async () => (chrome && !chrome.lost ? chrome : useBrowser(extDir));
+let met: Browser | null = null; // the browser that has been connected to the app
 /** The app and today's extension, running and connected, whatever the step before left. */
 async function both() {
-  if (!chrome) await useBrowser(extDir);
+  await haveBrowser();
   if (!appRunning()) await startApp();
   await connected();
+  met = chrome;
 }
 
 // ---- what stands where the app would be (steps 4 and 8) ----
@@ -353,11 +413,12 @@ async function standIn(onHello: (c: Caller, n: string, i: number) => void) {
 
 async function main() {
   if (!fs.existsSync(APP)) return say("FAIL", "0 setup", `no built app at ${APP}`);
-  const busy = await new Promise<boolean>((r) => {
-    const s = net.connect(PORT, "127.0.0.1", () => (s.destroy(), r(true)));
-    s.on("error", () => r(false));
-  });
-  if (busy) return say("FAIL", "0 setup", `something already listens on ${PORT}. Is Milo open? Quit him first`);
+  try {
+    await safeHere();
+  } catch (e) {
+    return say("FAIL", "0 setup", (e as Error).message);
+  }
+  if (await answers(PORT)) return say("FAIL", "0 setup", `something already listens on ${PORT}. Is Milo open? Quit him first`);
 
   const stub = await startStub();
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/(_API_KEY|_TOKEN|SECRET)$/i.test(k)) env[k] = v;
@@ -381,7 +442,7 @@ async function main() {
     must(!differs.length, `the app's extension folder is not the repo's: ${differs}`);
     // (how it quits is for step 3 to judge; here an unclean end is a NOTE, and what it left goes)
     const q = await quitApp("0 setup");
-    for (const f of files()) fs.rmSync(f, { force: true });
+    dropOurs();
     ready = true;
     return `the app starts, and serves the repo's extension${q.clean ? `. Its quit: ${q.times}` : ""}`;
   });
@@ -393,18 +454,19 @@ async function main() {
     const alone = await shows(OFF, ANSWER_MS);
     first = await startApp();
     await connected();
+    met = chrome;
     const other = readConn(BRIDGE_FILE);
     must(first.v === 2 && other?.token === first.token && other.port === first.port, "the two connection files don't say the same");
     return `extension ${alone.version}, off without the app, connected on both sides with it`;
   });
-  if (chrome && !(chrome as Browser).frames) say("SKIP", "1b the secret stays home", "Chromium's network log shows no socket messages of an extension's worker here (step 4 still reads all it sends at the other end)");
+  if (chrome && !(chrome as Browser).frames) say(CI ? "FAIL" : "SKIP", "1b the secret stays home", "Chromium's network log shows no socket messages of an extension's worker here (step 4 still reads all it sends at the other end)");
   else
     await step("1b the secret stays home", async () => {
       await both();
       const said = chrome!.sent.filter((s) => s.startsWith("message"));
       must(said.some((s) => s.includes('"hello":2')) && said.some((s) => s.includes('"proof"')), `the log lacks the hello or the proof: ${said.length} messages`);
-      nothingSaidIt();
-      return `${chrome!.sent.length} addresses, headers and messages on record, the secret in none`;
+      const gap = nothingSaidIt();
+      return `${chrome!.sent.length} addresses, headers and messages on record, the secret in none${gap}`;
     });
 
   await step("2 a real command", async () => {
@@ -416,8 +478,7 @@ async function main() {
     must((await page.locator("p").innerText()) === `The word is ${word}.`, "the tab is open but the page isn't in it");
     const snap = await ask<{ title: string; text: string; elements: { label: string }[] }>("snapshot", { tabId: r.tabId });
     must(snap.text?.includes(word) && snap.title === "Extension test page" && snap.elements.some((e) => e.label === "Press me"), `read through the extension: ${JSON.stringify(snap).slice(0, 300)}`);
-    nothingSaidIt();
-    return "the app's own call opened the tab and read its text and button";
+    return `the app's own call opened the tab and read its text and button${nothingSaidIt()}`;
   });
 
   await step("3 the app quits", async () => {
@@ -433,7 +494,7 @@ async function main() {
 
   await step("4 a fake app", async () => {
     await killApp();
-    if (!chrome) await useBrowser(extDir);
+    await haveBrowser();
     const token = randomBytes(24).toString("hex");
     secrets.add(token);
     const order = (i: number) => JSON.stringify({ id: i + 1, cmd: "new_tab", args: { url: url(`/fake${i}`) } });
@@ -462,8 +523,7 @@ async function main() {
       if (b.badge !== "off") problems.push(`it shows "${b.title}"`);
       if (hasSecret([...fake.asked, ...fake.callers.flatMap((c) => c.said)].join("\n"))) problems.push("the secret reached the fake");
       must(!problems.length, problems.join("; "));
-      nothingSaidIt();
-      return `hung up on a wrong proof and on no proof, opened nothing, said only hello`;
+      return `hung up on a wrong proof and on no proof, opened nothing, said only hello${nothingSaidIt()}`;
     } finally {
       await fake.close();
     }
@@ -471,13 +531,13 @@ async function main() {
 
   await step("5 the app starts again", async () => {
     await killApp();
-    if (!chrome) await useBrowser(extDir);
+    // (only the browser that was connected before can connect again; a fresh one would prove nothing here)
+    must(chrome && chrome === met && !chrome.lost, "the browser that was connected before is gone, so nothing can reconnect by itself");
     must(first, "no first secret to compare with (step 1)");
     const c = await startApp(); // (over the fake's file, like one an earlier run left)
     await connected();
     must(c.token !== first.token, "the same secret as the first time");
-    nothingSaidIt();
-    return "reconnected by itself, with a new secret";
+    return `reconnected by itself, with a new secret${nothingSaidIt()}`;
   });
 
   await step("6 killed and started again", async () => {
@@ -489,8 +549,7 @@ async function main() {
     const c = await startApp();
     await connected();
     must(c.token !== old, "the same secret as before the kill");
-    nothingSaidIt();
-    return "off when killed, reconnected by itself, with a new secret";
+    return `off when killed, reconnected by itself, with a new secret${nothingSaidIt()}`;
   });
 
   await step("7 the old extension", async () => {
@@ -514,12 +573,13 @@ async function main() {
     await connected();
     const good = await checkup();
     must(good.ok === true && good.detail !== EXTENSION_OLD, `with the new one again the checkup says ${JSON.stringify(good)}`);
-    return `0.1.0 refused, the checkup says "${bad.detail}", and with the new one "${good.detail}"`;
+    return `0.1.0 refused, the checkup says "${bad.detail}", and with the new one "${good.detail}"${nothingSaidIt()}`;
   });
 
   await step("8 an older app's file", async () => {
-    if (!chrome || (await chrome.badge()).version === "0.1.0") await useBrowser(extDir);
     if (appRunning()) await quitApp("8 an older app's file");
+    // (opened now, with no app to call, so all it sends is on record)
+    if (!chrome || chrome.lost || !chrome.whole || (await chrome.badge()).version === "0.1.0") await useBrowser(extDir);
     await shows(OFF, ANSWER_MS);
     const token = randomBytes(24).toString("hex");
     secrets.add(token);
@@ -533,8 +593,7 @@ async function main() {
       await until("it looks at the file again", LINK_MS, () => ({ done: chrome!.configReads > seen, saw: `${chrome!.configReads - reads} looks` }));
       await shows({ badge: "off", title: "Milo: update the Milo app" }, ANSWER_MS);
       must(!there.callers.length, `it called the older app ${there.callers.length} times`);
-      nothingSaidIt();
-      return "badge off, title says to update the app, and it isn't called";
+      return `badge off, title says to update the app, and it isn't called${nothingSaidIt()}`;
     } finally {
       await there.close();
     }
@@ -545,21 +604,8 @@ async function main() {
 async function tidy() {
   await chrome?.close().catch(() => {});
   await killApp().catch(() => {});
-  for (const f of extDir ? files() : []) if (secrets.has(readConn(f)?.token ?? "")) fs.rmSync(f, { force: true });
+  dropOurs();
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
 }
 
-// Playwright waits for several lines of a starting app at once. An app that dies at its start fails them all: the launch
-// itself reports it, the others would end this process without a word.
-process.on("unhandledRejection", (e) => {
-  if (!/Process failed to launch/.test(String(e))) say("FAIL", "the test itself", String((e as Error)?.stack ?? e).split("\n").slice(0, 3).join(" | "));
-});
-
-main()
-  .catch((e) => say("FAIL", "the test itself", String((e as Error)?.stack ?? e).slice(0, 900)))
-  .then(tidy)
-  .catch((e) => say("FAIL", "tidying up", String((e as Error)?.message ?? e)))
-  .finally(() => {
-    console.log(`EXTENSION ${count.FAIL ? "RED" : "GREEN"}: ${count.OK} OK, ${count.FAIL} FAIL, ${count.SKIP} SKIP, ${count.NOTE} NOTE`);
-    process.exit(count.FAIL ? 1 : 0);
-  });
+main().then(() => finish(), (e) => finish({ where: "the test itself", e }));
