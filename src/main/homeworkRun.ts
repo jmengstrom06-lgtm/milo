@@ -1,13 +1,13 @@
 // Showing the answers of a whole homework (Dec 24): the list first, then the answers, and what he says at the end is
 // counted, not hoped. Pure: the pages, the AI and the card come in (App.tsx; tests/homeworkRun.test.ts).
 
+import { COULD_NOT } from "./noAnswer";
 import { labelNum, type SweepItemCore, type SweepOutcome, type SweepRange, type SweepResult } from "./sweepCore";
 
 export type Listed = { ok: true; /** many pages, and none of them in the AI's memory: the first group goes alone, and the others read what it left there */ cold?: true; lines: { id: number; label: string }[]; groups: number[][]; /** he wanted only some: how many are left out, and what these are called ("problem 16") */ some?: { left: number; told: string } };
 type Err = { ok: false; text: string };
 export type Answer = { id: number; answer: string | null; work: string; file?: string };
 export const WAITING = "Working on it";
-const COULD_NOT = "I couldn't work this one out.";
 
 /** The whole homework is listed, and there is no room for it this month. The answers on the first screen are read already and paid for: they are
  *  shown, and then he says so. `offer`: more than these would fit, so it is worth offering. null: there are none he asked for. (pure) */
@@ -15,7 +15,7 @@ export function firstOnly<T extends SweepItemCore>(items: T[], range: SweepRange
   const here = items.filter((it) => it.answer && !it.later && (!range || Number.isNaN(labelNum(it.label)) || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to)));
   if (!no.rest || !here.length) return null;
   const offer = (no.fits ?? 0) > here.length;
-  return { here, offer, out: { results: here.map((it) => ({ label: it.label, answer: it.answer, filled: false })), missed: [], onCard: true, short: offer ? no.text : no.rest } };
+  return { here, offer, out: { results: here.map((it) => ({ label: it.label, answer: it.answer, filled: false })), missed: here.filter((it) => it.answer === COULD_NOT).map((it) => it.label), onCard: true, short: offer ? no.text : no.rest } };
 }
 /** The answers to the whole list, several groups at a time. The card has every question from the start on. */
 export async function answerList(

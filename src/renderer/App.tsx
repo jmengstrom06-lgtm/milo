@@ -51,6 +51,7 @@ import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { draftLine } from "./draftLine";
+import { COULD_NOT } from "../main/noAnswer";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
 import { answerList, firstOnly, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
@@ -334,6 +335,7 @@ export default function App() {
   paperRef.current = paper;
   const [paperOff, setPaperOff] = useState<Set<number>>(new Set());
   const [sources, setSources] = useState<Extract<MiloCiteResult, { ok: true }> | null>(null);
+  const onDraftCard = useRef<MiloDraft | null>(null); // the draft as it stands on the card, with what the student typed
   const [discussion, setDiscussion] = useState<Extract<MiloDraftResult, { ok: true }> | null>(null);
   const [classes, setClasses] = useState<Extract<MiloClassesResult, { ok: true }> | null>(null);
   const [asking, setAsking] = useState<{ name: string; spec: MiloSpec; run: number } | null>(null);
@@ -2996,7 +2998,7 @@ export default function App() {
     // another class. Posting is never a change: the student presses Post.
     if (!change && discussion && followsUpDraft(text)) {
       change = text;
-      previous = discussion.draft;
+      previous = onDraftCard.current ?? discussion.draft;
     }
     if (!change && (await heldBack("write", text))) return;
     if (!portal) return void say("Connect your school's D2L first. Open Aevos, Settings, and add it.").then(() => setBubble(null));
@@ -3021,6 +3023,7 @@ export default function App() {
     }
     setBubble(null);
     setMood("happy");
+    onDraftCard.current = r.draft;
     setDiscussion({ ...r });
     if (change) return;
     await say(draftLine(r));
@@ -4673,8 +4676,8 @@ export default function App() {
     bb("sweep_done", { fill: sweepFill.current, n: out.results.length, missed: out.missed });
     {
       // what Milo did is part of the conversation: "did you fill it in?" gets a true answer (RC1)
-      const typed = out.results.filter((x) => x.filled).length;
-      window.milo.convo.note({ type: "did", what: `Answered ${out.results.length} question${out.results.length === 1 ? "" : "s"} on the worksheet${sweepFill.current && !out.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${out.missed.length ? ` (missed ${out.missed.join(", ")})` : ""}` });
+      const typed = out.results.filter((x) => x.filled).length, got = out.results.filter((x) => x.answer !== COULD_NOT).length;
+      window.milo.convo.note({ type: "did", what: `Answered ${got} question${got === 1 ? "" : "s"} on the worksheet${sweepFill.current && !out.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${out.missed.length ? ` (missed ${out.missed.join(", ")})` : ""}` });
       window.milo.convo.note({ type: "doc", kind: "worksheet", title: "the worksheet on screen" });
     }
     await say(andSay(sweepSummary(out, sweepFill.current && !out.readOnly, ask), out.back ?? ""));
@@ -10121,6 +10124,7 @@ export default function App() {
           style={panelStyle}
           hover={hover}
           busy={writingBusy}
+          onEdit={(d) => void (onDraftCard.current = d)}
           onChange={(how, cur) => void startDiscussion(lastAsk.current, how, cur)}
           onPost={(d) => void postDiscussion(d)}
           onClose={closeWriting}

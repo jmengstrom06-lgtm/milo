@@ -18,3 +18,7 @@ export function isAnswer(text: string, work = "", asks = ""): boolean {
   if (!noAnswer(text)) return true;
   return /^x$/i.test(core(text)) && ((work.trim().length > 3 && !noAnswer(work)) || ASKS_FOR_X.test(asks));
 }
+/** What stands on the card where there is no answer. */
+export const COULD_NOT = "I couldn't work this one out.";
+/** A question as it was read, with a stand-in told as what it is. (A choice is the page's own words: "N/A" can be one.) (pure) */
+export const honest = <T extends { kind: string; answer: string; work?: string }>(it: T): T => (it.kind === "choose" || it.kind === "select" || isAnswer(it.answer, it.work) ? it : { ...it, answer: COULD_NOT });

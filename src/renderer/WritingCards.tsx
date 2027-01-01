@@ -126,6 +126,7 @@ export function DiscussionCard({
   style,
   hover,
   busy,
+  onEdit,
   onChange,
   onPost,
   onClose,
@@ -134,11 +135,14 @@ export function DiscussionCard({
   style: React.CSSProperties;
   hover: Hover;
   busy: boolean;
+  /** the student typed on the card: a spoken change starts from this */
+  onEdit?: (d: MiloDraft) => void;
   onChange: (how: string, current: MiloDraft) => void;
   onPost: (d: MiloDraft) => void;
   onClose: () => void;
 }) {
-  const [d, setD] = useState<MiloDraft>(r.draft);
+  const [d, keep] = useState<MiloDraft>(r.draft);
+  const setD = (next: MiloDraft) => (keep(next), onEdit?.(next));
   const [sure, setSure] = useState(false);
   const n = wordsWritten(d.body); // (what stands in a spot is not written yet)
   const spots = openSpots(d);

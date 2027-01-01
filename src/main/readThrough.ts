@@ -7,6 +7,7 @@
 // Every screen is read once. The card (`show`) grows from the first answer on, in page order. Pure: the page, the AI and
 // the card come in through `RTDeps` (App.tsx; tests/readThrough.test.ts drives it with fakes).
 
+import { COULD_NOT, honest } from "./noAnswer";
 import type { SweepItemCore, SweepOutcome, SweepRange, SweepResult } from "./sweepCore";
 import { labelNum } from "./sweepCore";
 import type { Box } from "./samePlace";
@@ -43,7 +44,7 @@ type Screen<T> = { look: number; state: "reading" | "read" | "nothing" | "unread
 export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look: number; read: RTRead<T> }, o: RTOptions = {}): Promise<RTOutcome<T>> {
   if (!first.read.ok) return { results: [], missed: [], here: [], error: first.read.text };
   const range = o.range ?? null, most = o.maxLooks ?? 30, wanted = range?.from ?? 1, { area } = first.read;
-  const here: Screen<T> = { look: first.look, state: "read", items: first.read.items, next: first.read.next, travelled: 0 };
+  const here: Screen<T> = { look: first.look, state: "read", items: first.read.items.map(honest), next: first.read.next, travelled: 0 };
   const ups: Screen<T>[] = []; // the nearest first
   const downs: Screen<T>[] = [];
   let phase: "reading" | "checking" = "reading";
@@ -64,7 +65,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
   const read = (s: Screen<T>) =>
     void d.read(s.look).catch((err: Error): RTRead<T> => ({ ok: false, text: err.message })).then((r) => {
       if (d.stopped() || s.state !== "reading") return wake();
-      if (r.ok) (s.state = "read"), (s.items = r.items), (s.next = r.next);
+      if (r.ok) (s.state = "read"), (s.items = r.items.map(honest)), (s.next = r.next);
       else s.state = "unread";
       if (!r.ok && (r.limit || r.dead)) error = r.text;
       letGo();
@@ -237,7 +238,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
   d.log?.("sweep_read_through", { looks: taken(), read: count().read, unread: unread.length, lines: all.length, up: ups.length, down: downs.length, pages: 1 + turned, ...(error ? { error: true } : {}) });
   return {
     results: results(true),
-    missed: [],
+    missed: all.filter((l) => l.answer === COULD_NOT).map((l) => l.label),
     unseen,
     here: (now?.items ?? []).flatMap((it) => ((l) => (l ? [{ ...it, label: l.label, answer: l.answer }] : []))(byKey.get(keyOf(it)))),
     ...(above && !error ? { from: above.label } : {}),

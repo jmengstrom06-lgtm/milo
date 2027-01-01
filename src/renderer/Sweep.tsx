@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { COULD_NOT } from "../main/noAnswer";
 import MathText from "./MathText";
 import { startScreenFeed } from "./screenFeed";
 import { tagSpot } from "./tagPlace";
@@ -144,7 +145,7 @@ export function AnswerTags({ items, show, win, avoid = [], onUp, onView }: { ite
   return (
     <>
       {items.map((it, i) => {
-        const r = show(it), box = boxes[i];
+        const r = it.answer === COULD_NOT ? null : show(it), box = boxes[i];
         return r && box ? <Tag key={`${it.label}-${i}`} item={it} filled={r.filled} box={box} win={frame} others={[...avoid, ...boxes.filter((b, k): b is MiloBox => !!b && k !== i)]} onUp={setUp.current} /> : null;
       })}
     </>
@@ -154,6 +155,7 @@ export function AnswerTags({ items, show, win, avoid = [], onUp, onView }: { ite
 /** The card with the answers: while he works (it grows, and can be copied), and at the end what got done. */
 export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: { s: SweepState; /** where it is on the screen */ onPlace?: (at: MiloBox | null) => void; style: React.CSSProperties; onClose: () => void; hover: (on: boolean) => void; /** labels whose tag is up beside the question now */ tags?: string[] }) {
   const filled = s.results.filter((r) => r.filled).length, rest = s.results.length - filled, working = busy(s);
+  const got = s.results.filter((r) => r.answer !== COULD_NOT).length; // (counted as an answer only when it is one)
   const copyAll = () => window.milo.copy(s.results.map((r) => `${r.label}. ${r.answer}`).join("\n"));
   const ref = useRef<HTMLDivElement>(null), place = useRef(onPlace);
   place.current = onPlace;
@@ -171,10 +173,10 @@ export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: {
             <div className="rp-kicker">{working ? s.line ?? "Reading the page" : s.status === "done" ? "Worksheet complete" : "Stopped"}</div>
             <div className="rp-q">
               {working
-                ? s.left === undefined ? `Working on it · ${answers(s.results.length)} so far` : `${s.results.length - s.left} of ${s.results.length} answered`
+                ? s.left === undefined ? `Working on it · ${answers(got)} so far` : `${s.results.length - s.left} of ${s.results.length} answered`
                 : filled
                   ? `${s.results.length} questions · ${filled} filled in${rest > 0 ? ` · ${rest} on this card` : ""}`
-                  : `${answers(s.results.length)}, ready to copy`}
+                  : `${answers(got)}, ready to copy`}
             </div>
           </div>
           <div className="rp-tools">

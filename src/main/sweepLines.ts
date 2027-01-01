@@ -4,6 +4,7 @@
 // Names: a part carries its problem's number when that number was seen ("38a", never a bare "a" beside it). Never a
 // wrong number: when it is not sure, the letter stays. Two questions never share a name.
 
+import { COULD_NOT } from "./noAnswer";
 import type { SweepItemCore } from "./sweepCore";
 import type { Box } from "./samePlace";
 
@@ -77,7 +78,7 @@ export function sweepLines<T extends LineItem>(screens: ReadScreen<T>[]): Line<T
   const lines = gather(screens).map((l) => {
     const seen = [...l.seen].sort((p, q) => p.look - q.look), known = seen.map((s) => s.it);
     let { answer } = known[0];
-    for (const it of known.slice(1)) if (it.fuller || known[0].later) answer = it.answer; // it was cut off when he first read it
+    for (const it of known.slice(1)) if (it.fuller || known[0].later || answer === COULD_NOT) answer = it.answer; // it was cut off when he first read it, or not worked out
     const said = known.map((it) => it.printed).filter((p) => p !== undefined);
     return { key: l.key, items: known, answer, printed: said.at(-1), label: ownName(known.filter((it) => it.printed !== false || known.length === 1).map((it) => it.label).concat(known[0].label)) };
   });
