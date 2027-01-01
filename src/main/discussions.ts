@@ -6,8 +6,8 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
 import { words as saidWords } from "./classResolve";
-import { checkPersonal, notCleared, type PersonalCheck } from "./assignmentWork";
-import { OPEN_SPOT, openSpots } from "./paperFormat";
+import { checkPersonal, type PersonalCheck } from "./assignmentWork";
+import { notCleared, OPEN_SPOT, openSpots } from "./paperFormat";
 export { openSpots };
 
 /** Which topic they mean: the one they named, else open and not done yet, due soonest. (pure) */

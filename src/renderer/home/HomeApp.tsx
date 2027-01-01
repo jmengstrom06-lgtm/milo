@@ -2916,8 +2916,13 @@ export default function HomeApp() {
           <span>{toast.title}</span>
           <button
             onClick={() => {
-              const id = toast.id; // (only part of it came back: said too)
-              void M.activity.undo(id).then(async (r) => r && (!r.ok || (await M.activity.list()).find((a) => a.id === id)?.undoNote) && setNotice(r.text)).catch(() => setNotice("I couldn't undo that. Try again."));
+              const id = toast.id;
+              const said = async (r: Awaited<ReturnType<typeof M.activity.undo>>) => {
+                if (!r) return;
+                !r.ok && setNotice(r.text);
+                if (r.ok && (await M.activity.list()).find((a) => a.id === id)?.undoNote) setNotice(r.text); // (only part of it came back: said too)
+              };
+              void M.activity.undo(id).then(said).catch(() => setNotice("I couldn't undo that. Try again."));
               setToast(null);
             }}
           >

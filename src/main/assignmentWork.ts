@@ -14,7 +14,7 @@ import { docsBatch, docsCreate } from "./google";
 import type { What } from "./costPlan";
 import { noJob, type AsBig } from "./monthWords";
 import { pdfPages } from "./officeText";
-import { MARKER } from "./paperFormat";
+import { MARKER, UNCHECKED, UNPLACED } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
@@ -306,10 +306,6 @@ async function madeUpAboutStudent(questions: string, body: string, k: PersonalCh
   const all = await Promise.all(pieces.map(one));
   return all.some((x) => x === null) ? null : all.flat() as string[];
 }
-// how the two lines start that stand over work the check could not clear
-const UNCHECKED = "Milo couldn't double-check this", UNPLACED = "Milo may have written something about you";
-/** Does it still carry one of those lines (its brackets may be gone)? Then nothing in it was ever cleared. (pure) */
-export const notCleared = (t: string) => [UNCHECKED, UNPLACED].some((l) => t.replace(/\u2019/g, "'").includes(l));
 /** The after-writing check on a finished work, in one piece or several that are read in one call (a post and its replies):
  *  what it finds about the student's own life goes into a [CHECK: ...] where it stands. Nothing is handed over unmarked
  *  when something found has no place, or when the check could not run (tried twice). */

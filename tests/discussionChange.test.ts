@@ -43,6 +43,19 @@ it("a draft the check never cleared is checked again, even when the change took 
   expect(r.body).toContain(quiet);
 });
 it("a spot whose last bracket is gone is still open", () => expect(openSpots({ body: "Fine. [YOUR EXAMPLE: a time you", replies: [] })).toBe(1));
+it.each([
+  ["couldn't double-check", "Milo couldn't double-check this. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true."],
+  ["may have written", "Milo may have written something about you that isn't from you (one sentence, starting \"Last Friday my friends\"). Keep it only if it's true."],
+])("the \"%s\" line is one open spot, with its brackets or without, in the post or a reply", (_name, line) => {
+  for (const l of [line, line.replace(/'/g, "\u2019")])
+    for (const t of [`[CHECK: ${l}]`, `[CHECK: ${l}`, `CHECK: ${l}]`, `CHECK: ${l}`, `[${l}]`, l]) {
+      const body = `${t}\n\n${STORY}`;
+      expect([t, openSpots({ body, replies: [] })]).toEqual([t, 1]);
+      expect([t, openSpots({ body: "Fine.", replies: [{ body: "Good point." }, { body }] })]).toEqual([t, 1]);
+      expect([t, openSpots({ body: `${t} [YOUR EXAMPLE: a time]`, replies: [{ body }] })]).toEqual([t, t.startsWith("[") && !t.endsWith("]") ? 2 : 3]); // (an open bracket runs on to the next "]")
+    }
+  expect(openSpots({ body: STORY, replies: [] })).toBe(0);
+});
 it("the symbol for sodium is an answer", () => expect([noAnswer("Na"), noAnswer("na"), noAnswer("NA")]).toEqual([false, true, true]));
 it("replies alone can be posted from the card, and it says the spots", () => {
   const card = (body: string) => renderToStaticMarkup(createElement(DiscussionCard, { r: { ok: true, course: "Psych", topic: "Week 6", prompt: "", due: null, req: { minWords: 0, replies: 1 }, already: true, repliesOnly: true, url: "", voice: false, draft: { ...previous, body: "", replies: [{ ...previous.replies[0], body }] } } as never, style: {}, hover: () => {}, busy: false, onChange: () => {}, onPost: () => {}, onClose: () => {} })).replace(/<!-- -->/g, "");
