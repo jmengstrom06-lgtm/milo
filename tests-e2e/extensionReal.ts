@@ -10,6 +10,7 @@
 // Prints one line per step (OK, FAIL or SKIP with the reason); the last line counts them, and any FAIL exits non-zero.
 // NOTE: something that isn't the extension's but must be seen, such as an app that was killed while it quit, with the
 // times of that quit. It doesn't turn the run red, and the last line counts it.
+// SEEN: how each browser came up; when one comes up without the extension's worker, all that Chromium knows about it.
 // A step that fails doesn't stop the next ones: each one brings about what it needs. Secrets are never printed.
 //
 // Away from a Mac (the electron binary itself, not the node_modules/.bin one):
@@ -19,7 +20,7 @@
 
 import { _electron as electron, chromium, type BrowserContext, type ElectronApplication, type Page } from "playwright";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -58,6 +59,8 @@ function say(what: keyof typeof count, name: string, detail: string) {
   count[what]++;
   console.log(`EXTENSION ${what} ${name}${detail ? `: ${clean(detail)}` : ""}`);
 }
+/** What was seen, for whoever reads a failure. Not a verdict, so not counted. */
+const seen = (text: string) => console.log(`EXTENSION SEEN ${clean(text)}`);
 let ending = false;
 /** The one way out: tidy up, the last line, the exit code. Also after an error nobody was waiting for. */
 async function finish(problem?: { where: string; e: unknown }) {
@@ -84,6 +87,7 @@ async function step(name: string, fn: () => Promise<string>) {
   } catch (e) {
     if (ending) return; // (it failed because the browser and the app are being put away)
     say("FAIL", name, `${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 2000)} (${secs(Date.now() - start)})`);
+    if (chrome && /extension's worker/.test(String(e))) await chrome.explain().catch((x) => seen(`no more to see: ${String(x).split("\n")[0]}`));
   }
 }
 /** Wait until `look` says done. Out of time: fails with the last thing it saw. */
@@ -264,37 +268,61 @@ class Browser {
   lost = ""; // why our line to it is gone, if it is
   whole = true; // opened with no app to call, so nothing it sent is missing from the record
   private closing = false;
-  private worker = "";
+  private worker = ""; // the session of its worker: the newest that is still attached
+  private sessions: string[] = []; // all of them, oldest first
+  private listed = new Map<string, number>(); // its workers in Chromium's own list of targets, and since when
+  private trail: string[] = []; // what happened, in ms from the launch
   private id = 0;
   private asked = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
-  private constructor(readonly ctx: BrowserContext, private cdp: WebSocket) {}
+  private constructor(readonly ctx: BrowserContext, private cdp: WebSocket, private dir: string, private profile: string, private born: number) {}
+  /** The id Chromium gives an extension loaded from this folder: made from its path (the real one: on a Mac /var is /private/var). */
+  private get ids() {
+    return [...new Set([fs.realpathSync(this.dir), this.dir])].map((d) => [...createHash("sha256").update(d).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(""));
+  }
+  /** Is this target our extension's worker? By its id: Chromium's own extensions can have a background.js too. */
+  private ours = (t: { type: string; url: string }) => t.type === "service_worker" && this.ids.some((id) => t.url === `chrome-extension://${id}/background.js`);
+  private note(text: string) {
+    this.trail.push(`${Date.now() - this.born}ms ${text}`);
+  }
 
   static async open(dir: string): Promise<Browser> {
-    const profile = fs.mkdtempSync(path.join(tmp, "profile-"));
+    const profile = fs.mkdtempSync(path.join(tmp, "profile-")), born = Date.now();
     const ctx = await chromium.launchPersistentContext(profile, {
       headless: false,
       executablePath: process.env.MILO_SMOKE_CHROMIUM || undefined,
       timeout: START_MS,
       // (a debugging port beside Playwright's own line: Playwright 1.49 shows no network events of a worker)
-      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`, "--remote-debugging-port=0", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"],
+      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`, "--remote-debugging-port=0", "--enable-logging", `--log-file=${path.join(profile, "chromium.log")}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"],
     });
+    let b: Browser | undefined;
+    const launched = Date.now() - born;
     try {
       const [p, at] = (await until("Chromium's debugging port", START_MS, () => {
         const f = path.join(profile, "DevToolsActivePort"), text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
         return { done: text.includes("/devtools/"), saw: text };
       })).trim().split("\n");
       const cdp = new WebSocket(`ws://127.0.0.1:${p}${at}`);
-      const b = new Browser(ctx, cdp);
+      b = new Browser(ctx, cdp, dir, profile, born);
+      const it = b;
+      b.trail.push(`${launched}ms Playwright has the browser`);
       b.whole = !appRunning();
-      cdp.on("message", (raw) => b.heard(JSON.parse(String(raw))));
+      cdp.on("message", (raw) => it.heard(JSON.parse(String(raw))));
       await new Promise((ok, no) => (cdp.once("open", ok), cdp.once("error", no)));
-      cdp.on("error", (e) => (b.lost ||= e.message));
-      cdp.on("close", () => void (b.closing || (b.lost ||= "closed")));
+      cdp.on("error", (e) => (it.lost ||= e.message));
+      cdp.on("close", () => void (it.closing || (it.lost ||= "closed")));
+      b.note(`our line is open${b.whole ? "" : ", with the app running"}`);
       // (held at its start until we listen, so a worker that Chromium starts again is heard from its first word)
       b.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-      await until("the extension's worker", START_MS, async () => ({ done: !!(await b.badge()), saw: "no worker" }));
+      b.send("Target.setDiscoverTargets", { discover: true });
+      await until("the extension's worker", START_MS, async () => {
+        it.attachMissed();
+        return { done: !!(await it.badge()), saw: "no worker" };
+      });
+      b.note("its worker answers");
+      seen(`browser ${path.basename(profile)}: ${b.trail.join(", ")}`);
       return b;
     } catch (e) {
+      await b?.explain().catch((x) => seen(`no more to see: ${String(x).split("\n")[0]}`));
       await ctx.close().catch(() => {});
       throw e;
     }
@@ -305,18 +333,88 @@ class Browser {
     this.cdp.send(JSON.stringify({ id, method, params, sessionId }));
     return id;
   }
+  /** Chromium lists the worker as a target, but attaching by itself it left it out: attach to it, and say so. */
+  private attachMissed() {
+    if (this.sessions.length) return;
+    for (const [targetId, since] of this.listed) {
+      if (Date.now() - since < 2000) continue;
+      this.listed.delete(targetId);
+      this.whole = false; // (it ran unheard until now)
+      this.note("attaching to the worker by hand");
+      say("NOTE", "the browser", "Chromium runs the extension's worker and lists it, but didn't attach us to it by itself: attached by hand");
+      this.send("Target.attachToTarget", { targetId, flatten: true });
+    }
+  }
+  /** Everything Chromium knows about the extension and its worker, for a browser where the worker can't be found. Waits for nothing long. */
+  async explain() {
+    const soon = <T>(what: string, p: Promise<T>) => {
+      let t: NodeJS.Timeout | undefined;
+      return Promise.race([p, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error("no answer in 8 s")), 8000)))]).catch((e) => `${what}: ${String((e as Error)?.message ?? e).split("\n")[0]}`).finally(() => clearTimeout(t));
+    };
+    seen(`browser ${path.basename(this.profile)}: ${this.trail.join(", ")}`);
+    seen(`folder ${this.dir} (real path ${fs.realpathSync(this.dir)}), files ${fs.readdirSync(this.dir).sort()}, id expected ${this.ids.join(" or ")}`);
+    const targets = await soon("targets", new Promise<unknown>((ok) => this.asked.set(this.send("Target.getTargets", {}), (m) => ok(((m.result as { targetInfos?: { type: string; url: string; attached: boolean }[] })?.targetInfos ?? []).map((t) => `${t.type} ${t.url} attached=${t.attached}`)))));
+    seen(`Chromium's targets: ${JSON.stringify(targets)}`);
+    seen(`workers Playwright has: ${JSON.stringify(this.ctx.serviceWorkers().map((w) => w.url()))}`);
+    // its state before anything is touched: on the page that is open anyway (a new tab would wake a sleeping worker)
+    const told: string[] = [];
+    const versions = async () => (told.length = 0, await new Promise((ok) => setTimeout(ok, 1500)), JSON.stringify(told));
+    await soon("ServiceWorker domain", (async () => {
+      const c = await this.ctx.newCDPSession(this.ctx.pages()[0]);
+      c.on("ServiceWorker.workerRegistrationUpdated", (e) => told.push(...e.registrations.map((x) => `registered ${x.scopeURL}${x.isDeleted ? " deleted" : ""}`)));
+      c.on("ServiceWorker.workerVersionUpdated", (e) => told.push(...e.versions.map((x) => `${x.scriptURL} ${x.status}, ${x.runningStatus}`)));
+      c.on("ServiceWorker.workerErrorReported", (e) => told.push(`ERROR ${e.errorMessage.errorMessage} at ${e.errorMessage.sourceURL}:${e.errorMessage.lineNumber}`));
+      const first = versions();
+      await c.send("ServiceWorker.enable");
+      seen(`workers as Chromium has them: ${await first}`);
+    })()).then((x) => typeof x === "string" && seen(x));
+    const tab = await soon("a new tab", this.ctx.newPage());
+    if (typeof tab === "string") seen(tab);
+    else {
+      const all = await soon("chrome://extensions", (async () => {
+        await tab.goto("chrome://extensions");
+        return tab.evaluate(async () => {
+          type Ext = { id: string; name: string; version: string; state: string; path?: string; disableReasons: Record<string, boolean>; manifestErrors: { message: string }[]; runtimeErrors: { message: string }[]; views: { type: string; url: string }[] };
+          const list = (await (globalThis as unknown as { chrome: { developerPrivate: { getExtensionsInfo: (o: object) => Promise<Ext[]> } } }).chrome.developerPrivate.getExtensionsInfo({ includeDisabled: true, includeTerminated: true }));
+          return list.map((e) => ({ id: e.id, name: e.name, version: e.version, state: e.state, path: e.path, off: Object.keys(e.disableReasons).filter((k) => e.disableReasons[k]), errors: [...e.manifestErrors, ...e.runtimeErrors].map((x) => x.message), views: e.views.map((v) => `${v.type} ${v.url}`) }));
+        });
+      })());
+      seen(`extensions as Chromium has them: ${JSON.stringify(all)}`);
+      seen(`workers once a tab was opened (that wakes a sleeping one): ${await versions()}`);
+    }
+    seen(`since then: ${this.trail.slice(-6).join(", ")}`);
+    const log = path.join(this.profile, "chromium.log"), lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+    fs.writeFileSync(path.join(OUT, `${path.basename(this.profile)}.log`), clean(lines.join("\n")));
+    const matter = [...new Set(lines.filter((l) => /extension|worker|ERROR|FATAL/i.test(l) && !/dbus/i.test(l)).map((l) => l.replace(/^\[[\d:/.]+:/, "[")))]; // (without pid and time, each once; Linux without a dbus says so endlessly)
+    seen(`Chromium's log, ${lines.length} lines, of ${matter.length} that matter the last 15: ${matter.slice(-15).map((l) => l.slice(0, 250)).join(" | ") || "none"}`);
+    const ps = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,etime=,args="], { encoding: "utf8", maxBuffer: 1e8 }).split("\n").filter((l) => l.includes("--user-data-dir=") && !l.includes("--type="));
+    seen(`browsers running: ${ps.map((l) => `${l.trim().split(/\s+/).slice(0, 3).join(" ")} ${path.basename(/--user-data-dir=(.*?)(?= --|$)/.exec(l)?.[1] ?? "")}`).join(" | ") || "none"}`);
+  }
   private heard(m: { id?: number; sessionId?: string; method?: string; params?: any; result?: unknown; error?: { message: string } }) {
-    if (m.id) return void (this.asked.get(m.id)?.(m), this.asked.delete(m.id));
+    if (m.id) {
+      if (m.error) this.note(`Chromium refused a command: ${m.error.message}`);
+      return void (this.asked.get(m.id)?.(m), this.asked.delete(m.id));
+    }
     const p = m.params;
+    if (/^Target\.target(Created|InfoChanged)$/.test(m.method ?? "") && this.ours(p.targetInfo) && !this.listed.has(p.targetInfo.targetId)) {
+      this.listed.set(p.targetInfo.targetId, Date.now());
+      this.note("its worker is listed");
+    }
+    if (m.method === "Target.targetDestroyed" && this.listed.delete(p.targetId)) this.note("its worker is no longer listed");
     if (m.method === "Target.attachedToTarget") {
-      if (p.targetInfo.type === "service_worker" && /^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(p.targetInfo.url)) {
-        this.worker = p.sessionId;
+      if (this.ours(p.targetInfo)) {
+        this.sessions.push((this.worker = p.sessionId));
         this.send("Network.enable", {}, p.sessionId);
-      }
+        this.note(`attached to its worker, ${p.waitingForDebugger ? "held at its start" : "already running"}`);
+      } else if (p.targetInfo.type === "service_worker") this.note(`another worker: ${p.targetInfo.url}`);
       this.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId);
     }
-    if (m.method === "Target.detachedFromTarget" && p.sessionId === this.worker) this.worker = "";
-    if (!m.sessionId || m.sessionId !== this.worker) return;
+    if (m.method === "Target.detachedFromTarget" && this.sessions.includes(p.sessionId)) {
+      this.sessions = this.sessions.filter((x) => x !== p.sessionId);
+      this.worker = this.sessions.at(-1) ?? "";
+      this.note(`detached from its worker, ${this.sessions.length} left`);
+    }
+    if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
     if (m.method === "Network.webSocketCreated") this.sent.push(`address ${p.url}`);
     if (m.method === "Network.webSocketWillSendHandshakeRequest") this.sent.push(`headers ${JSON.stringify(p.request.headers)}`);
     if (m.method === "Network.webSocketFrameSent") (this.frames++, this.sent.push(`message ${p.response.payloadData}`));
