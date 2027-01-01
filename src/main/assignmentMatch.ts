@@ -9,7 +9,7 @@ import path from "node:path";
 import { callClaude, callTool } from "./brain";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
-import { assignmentFileUrl, assignmentsFor, courses, fileBase64, type Course, type DAssignment } from "./d2l";
+import { assignmentFileUrl, assignmentsOrFail, ClassRefused, courses, fileBase64, type Course, type DAssignment } from "./d2l";
 import { textOf } from "./reading";
 import { syllabusOf } from "./classData";
 import { syllabusLookup } from "./lms/compute";
@@ -129,25 +129,39 @@ export function fresh(hit: { at: number; v: AssignmentBrief | null }, now: numbe
   return now - hit.at < (hit.v?.syllabus === "missing" ? 2 : 30) * 60e3;
 }
 
-/** The assignment this paper is for, as a brief the doc agent works from (null if none matches, or if the lookup
- *  failed). Only a finished lookup is kept, so after a failed one the next ask looks again. */
+/** The lookup didn't finish, so nobody knows if an assignment matches. "d2l": D2L's class list or a class's
+ *  assignments didn't load. "pick": the AI that picks failed, or time ran out. */
+export class CouldntLook extends Error {
+  constructor(readonly why: "d2l" | "pick") {
+    super(`couldn't look: ${why}`);
+  }
+}
+
+/** The assignment this paper is for, as a brief the doc agent works from (null if none matches). Throws CouldntLook
+ *  when the lookup failed. Only a finished lookup is kept, so after a failed one the next ask looks again. */
 export async function findAssignment(portal: string, paper: { key: string; title: string; text: string }, ask: string): Promise<AssignmentBrief | null> {
   if (!portal) return null;
   const hit = cache.get(paper.key);
   if (hit && fresh(hit, Date.now())) return hit.v;
   const t0 = Date.now();
-  // null = looked, nothing matches; undefined = couldn't look (D2L or the AI failed, or time ran out)
-  const v = await withTimeout<AssignmentBrief | null | undefined>(
+  // null = looked, nothing matches; "d2l" or "pick" = couldn't look
+  const v = await withTimeout<AssignmentBrief | null | CouldntLook["why"]>(
     (async () => {
-      const cs = await courses(portal);
+      const cs = await courses(portal).catch(() => null);
+      if (!cs) return "d2l";
       if (!cs.length) return null;
-      const all = (await Promise.all(cs.map((c) => assignmentsFor(portal, c).catch(() => [] as DAssignment[])))).flat();
+      const got = await Promise.allSettled(cs.map((c) => assignmentsOrFail(portal, c)));
+      const lists = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []));
+      // one class refusing while others load just has no list for him; all refusing is signed out
+      const failed = got.some((g) => g.status === "rejected" && !(lists.length && g.reason instanceof ClassRefused));
+      const none = failed ? "d2l" : null; // (no match, but the one it is for may be in a class that didn't load)
+      const all = lists.flat();
       const now = Date.now();
       const open = all
         .filter((a) => !a.due || (Date.parse(a.due) > now - 10 * 86400e3 && Date.parse(a.due) < now + 75 * 86400e3))
         .sort((a, b) => (Date.parse(a.due ?? "") || 9e15) - (Date.parse(b.due ?? "") || 9e15))
         .slice(0, 40);
-      if (!open.length) return null;
+      if (!open.length) return none;
       const list = open.map((a, i) => `[${i}] ${a.course.short} · ${a.name}${a.due ? ` · due ${new Date(a.due).toDateString()}` : ""} · ${a.instructions.slice(0, 160).replace(/\s+/g, " ")}`).join("\n");
       const r = await callTool<{ pick: number; why: string }>(
         {
@@ -161,21 +175,22 @@ export async function findAssignment(portal: string, paper: { key: string; title
         },
         PICK.name
       );
-      if (!r.ok) return undefined;
+      if (!r.ok) return "pick";
       const a = r.data.pick >= 0 ? open[r.data.pick] : undefined;
-      if (!a) return null;
+      if (!a) return none;
       const [file, syl] = await Promise.all([attachmentText(portal, a).catch(() => ""), syllabusForBrief(portal, a.course, a.name)]);
       return { label: `${a.name} · ${a.course.short}`, brief: assignmentBrief(a, file, syl), course: a.course.short, name: a.name, due: a.due, syllabus: syl.status };
-    })().catch(() => undefined),
+    })().catch(() => "pick" as const),
     20000, // the pick (up to ~9s) and then the prompt file and the syllabus, read side by side (at most 10s)
-    undefined
+    "pick"
   );
-  bb("paper", "assignment", { found: !!v, name: v?.name ?? null, syllabus: v?.syllabus ?? null, ms: Date.now() - t0 });
-  if (v === undefined) return null;
+  const couldnt = typeof v === "string" ? v : null, found = typeof v === "string" ? null : v;
+  bb("paper", "assignment", { found: !!found, name: found?.name ?? null, syllabus: found?.syllabus ?? null, ...(couldnt ? { couldnt } : {}), ms: Date.now() - t0 });
+  if (couldnt) throw new CouldntLook(couldnt);
   const at = Date.now();
   for (const [k, old] of cache) if (!fresh(old, at)) cache.delete(k); // every new paper is a new key: drop the expired ones
-  cache.set(paper.key, { at, v });
-  return v;
+  cache.set(paper.key, { at, v: found });
+  return found;
 }
 
 /** The brief the doc agent checks the paper against: instructions, rubric and prompt first (they win when they

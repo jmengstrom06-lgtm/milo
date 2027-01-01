@@ -93,6 +93,7 @@ export function PaperPanel({ p, rejected, style, hover, onToggle, onAccept, onEx
             {v.cant ? `Can't do here: ${v.cant}` : ""}
           </p>
         )}
+        {p.phase === "review" && v?.unmatched && <p className="wc__sum wc__warn">{v.unmatched}</p>}
         {p.phase === "review" && v && v.assignment && v.requirements.length > 0 && (
           <div className="pp__req">
             <button className="pp__reqhead" onClick={() => setReqOpen((o) => !o)} aria-expanded={reqOpen}>

@@ -119,7 +119,7 @@ const SAID = "I couldn't load your assignments from D2L, so I did this without t
 // These are what App.tsx and PaperPanel show today. If the line goes in a new field, add it here AND show it there.
 function shownToStudent(r: any): string[] {
   const v = r.view;
-  const all: unknown[] = v ? [v.summary, v.answer, v.cant, v.missing, v.unchecked, ...(v.notes ?? [])] : [r.answer || r.summary, r.cant];
+  const all: unknown[] = v ? [v.summary, v.answer, v.cant, v.missing, v.unchecked, v.unmatched, ...(v.notes ?? [])] : [r.answer || r.summary, r.cant, r.unmatched];
   return all.filter((x): x is string => typeof x === "string").map((x) => x.replace(/’/g, "'"));
 }
 // ---------- end of the adaptable part ----------

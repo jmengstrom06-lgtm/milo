@@ -32,7 +32,6 @@ describe("askedDays: a week, or 7 days", () => {
     "what's due this week",
     "whats due this week",
     "what is due this week?",
-    "what's due next week",
     "week",
     "the week",
     "full week",
@@ -42,7 +41,6 @@ describe("askedDays: a week, or 7 days", () => {
     "anything due this week??",
     "what do i have due this week",
     "show me everything for the week pls",
-    "ok so what's due next week tho",
     "what's due in the next 7 days",
     "next 7 days",
     "next seven days",
@@ -62,6 +60,9 @@ describe("askedDays: a week, or 7 days", () => {
     "What's Due This Week",
     "Seven Days, what's due",
   ])("%s -> 7", async (said) => expect(await asked(said)).toBe(7));
+
+  // (changed on purpose: next week is 14 days on every road, tests/nextWeek.test.ts)
+  it.each(["what's due next week", "ok so what's due next week tho"])("%s -> 14", async (said) => expect(await asked(said)).toBe(14));
 
   it.each([
     "what's due today and the rest of the week",

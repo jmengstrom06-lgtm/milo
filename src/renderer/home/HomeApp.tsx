@@ -2916,7 +2916,8 @@ export default function HomeApp() {
           <span>{toast.title}</span>
           <button
             onClick={() => {
-              void M.activity.undo(toast.id).then((r) => r && !r.ok && setNotice(r.text), () => setNotice("I couldn't undo that. Try again."));
+              const id = toast.id; // (only part of it came back: said too)
+              void M.activity.undo(id).then(async (r) => r && (!r.ok || (await M.activity.list()).find((a) => a.id === id)?.undoNote) && setNotice(r.text)).catch(() => setNotice("I couldn't undo that. Try again."));
               setToast(null);
             }}
           >
@@ -3322,7 +3323,7 @@ function DidPage({
                   {a.detail && <em>{a.detail}</em>}
                 </button>
                 <span className={`hb-didstatus ${a.undone ? "" : (a.proof?.level ?? "ok")}`} title={a.proof?.how}>
-                  {a.undone ? "UNDONE" : PROOF_LABEL[a.proof?.level ?? "confirmed"]}
+                  {a.undone ? (a.undoNote ? "PART UNDONE" : "UNDONE") : PROOF_LABEL[a.proof?.level ?? "confirmed"]}
                 </span>
                 {a.canUndo ? (
                   <button className="hb-mini" onClick={() => (setSel(a.id), void M.activity.undo(a.id).catch(() => {}))}>
@@ -3381,7 +3382,7 @@ function DidPage({
             <span className="hb-kicker hb-purple">WHAT UNDO DOES</span>
             <p>
               {pick.undone
-                ? "Already undone."
+                ? pick.undoNote ?? "Already undone."
                 : pick.canUndo
                   ? `Reverses this in ${KIND_LABEL[pick.kind]}. Nothing else changes.`
                   : pick.noUndo || "This one can't be taken back, which is why I ask before doing things like it."}
@@ -3421,7 +3422,7 @@ function ActList({ acts, title, onAll }: { acts: MiloActivity[]; title: string; 
             <b>{a.title}</b>
             <em>
               {new Date(a.at).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}
-              {a.undone ? " · undone" : ""}
+              {a.undone ? ` · ${a.undoNote ?? "undone"}` : ""}
             </em>
           </div>
           {a.link && !a.undone && (

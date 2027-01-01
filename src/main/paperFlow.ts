@@ -29,6 +29,8 @@ export type PaperView = {
   missing: string;
   /** The last check couldn't run or decide: the student is told to look the changes over (RC4). */
   unchecked?: string;
+  /** His assignment couldn't be looked up, so this was done without it: a whole line for the student. */
+  unmatched?: string;
   notes: string[];
   rows: Row[];
   groups: { id: number; why: string; kind: string }[];
@@ -51,8 +53,8 @@ export async function propose(
   read: () => Promise<{ title: string; content: DocEl[] }>,
   ask: string,
   source: Source,
-  opts: { rubric?: string; assignment?: { label: string; brief: string } | null; status?: (t: string) => void; rows?: (rows: Row[], changes: number) => void } = {}
-): Promise<{ ok: true; view: PaperView | null; answer: string; summary: string; cant: string; requirements: Req[]; assignment: string } | { ok: false; text: string }> {
+  opts: { rubric?: string; assignment?: { label: string; brief: string } | null; /** why there is none, when it couldn't be looked up */ unmatched?: string; status?: (t: string) => void; rows?: (rows: Row[], changes: number) => void } = {}
+): Promise<{ ok: true; view: PaperView | null; answer: string; summary: string; cant: string; unmatched?: string; requirements: Req[]; assignment: string } | { ok: false; text: string }> {
   const real = await read();
   const copy = SimDoc.fromContent(real.content);
   const before = copy.full();
@@ -72,7 +74,7 @@ export async function propose(
   });
   if (!r.ok) return r;
   bb("paper", "proposed", { ms: Date.now() - t0, changes: r.applied.length, answer: !!r.answer, missing: !!r.missing, source: source.type });
-  if (!r.applied.length) return { ok: true, view: null, answer: r.answer, summary: r.summary, cant: r.cant, requirements: r.requirements, assignment: r.assignment };
+  if (!r.applied.length) return { ok: true, view: null, answer: r.answer, summary: r.summary, cant: r.cant, unmatched: opts.unmatched, requirements: r.requirements, assignment: r.assignment };
   const id = `p${Date.now().toString(36)}`;
   proposals.set(id, { id, title: real.title, ask, source, orig: real.content, changes: r.applied, at: Date.now() });
   for (const [k, p] of proposals) if (Date.now() - p.at > 6 * 3600e3) proposals.delete(k);
@@ -93,6 +95,7 @@ export async function propose(
       cant: r.cant,
       missing: r.missing,
       unchecked: r.unchecked || undefined,
+      unmatched: opts.unmatched,
       notes: r.notes,
       rows: paperRows(before, copy.full(), r.applied),
       groups,

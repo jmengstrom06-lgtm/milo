@@ -37,6 +37,8 @@ export const COULDNT = {
   selfCheck: "Milo couldn't run his last check against the instructions: read it over before you turn it in",
   selfCheckParts: (parts: string[]) => `Not checked against the instructions: ${parts.join(", ")} (read ${parts.length > 1 ? "them" : "it"} over)`,
   docCheck: "I couldn't double-check the changes against what you asked, so look them over",
+  noAssignments: "I couldn't load your assignments from D2L, so I did this without the instructions and rubric. Ask me again in a minute if you want it checked against them.",
+  noPick: "I couldn't check which assignment this is for, so I did this without the instructions and rubric. Ask me again in a minute if you want it checked against them.",
   jobCheck: "I did every step, but I couldn't check the finished result. Take a look before you count on it.",
   readBack: "I couldn't read the page back to check them, so look them over before you submit.",
   rules: "I couldn't check your class rules for this just now, so I held off. Try again in a moment.",
