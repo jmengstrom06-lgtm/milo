@@ -8,7 +8,7 @@ import { citeLine, inText, styleOf, type Source } from "./citations";
 import { log as bb } from "./blackbox";
 import { CHECK_MS, COULDNT, within } from "./verify";
 import { models } from "./gateway";
-import { docWords, listing, opApplier, paragraphs, type Change, type DocIO, type Op, type Plan } from "./docAgent";
+import { docWords, listing, opApplier, paragraphs, type Change, type DocIO, type Op, type Paper, type Plan } from "./docAgent";
 import { completedItems, streamTool } from "./toolStream";
 
 const PLAN_TOOL = {
@@ -211,6 +211,7 @@ export async function docWork(
   let requirements: { req: string; met: boolean; note?: string }[] = [];
   // the last check of the doc against the request couldn't run or couldn't decide: said, never a silent pass (RC4)
   let unchecked = "";
+  const paper: Paper = { list: [], was: "", next: 0 }; // who's who among the paragraphs, across the rounds
   for (let round = 0; round < 3; round++) {
     const doc = round === 0 ? first : await io.read();
     const ps = paragraphs(doc.content);
@@ -219,7 +220,7 @@ export async function docWork(
       : `The student said: "${ask}"\n\nYou already made changes, but this is still missing: ${missing}\nDo ONLY what's missing, and don't touch any paragraph the request doesn't involve. If nothing concrete is missing, return no actions. Paragraph numbers below are the doc as it is now.\n\nDocument title: ${doc.title}\n\n${listing(ps)}${sourceBlock}`;
     opts.status?.(round === 0 ? `Reading “${doc.title}”…` : "Finishing the rest…");
     // stream the plan: each action is applied to the doc (Milo's copy) the moment it's written
-    const applier = opApplier(io, opts.live, { groupBase: round * 1000 });
+    const applier = opApplier(io, opts.live, { groupBase: round * 1000, paper });
     const body = { what: "paper", model: models.smart(), max_tokens: 12000, system: system(opts.rubric ?? "", opts.assignment), tools: [PLAN_TOOL], messages: [{ role: "user", content: msg }] };
     let sent = 0;
     let chain = Promise.resolve();
