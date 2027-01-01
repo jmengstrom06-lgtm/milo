@@ -501,7 +501,7 @@ describe("pasted text and Word files come back out right for any choice", () => 
       to: "word",
       get: async (id, off) => {
         expect((await exportText(id, off, "word", { create: none, io: () => new SimDoc([""]).io() })).ok).toBe(true);
-        return [...fake.html.matchAll(/<p[^>]*>(.*?)<\/p>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").replace("&nbsp;", ""));
+        return [...fake.html.matchAll(/<p[^>]*>(.*?)<\/p>/g)].map((m) => m[1].split(/<[^>]+>/).join("").replace("&nbsp;", ""));
       },
     },
   ];
