@@ -10,7 +10,7 @@ const OB = { id: 77, name: "Organizational Behavior and Strategy", short: "OB&S"
 
 vi.mock("../src/main/d2l", () => ({
   courses: async () => [OB],
-  assignmentsFor: async () => [
+  assignmentsOrFail: async () => [
     { id: 5, course: OB, name: "Journaling/Research Assignment", due: new Date(Date.now() + 3 * 86400e3).toISOString(), instructions: "Submit your paper here. Follow the syllabus.", rubric: "", attachments: [] },
   ],
   fileBase64: async () => null,

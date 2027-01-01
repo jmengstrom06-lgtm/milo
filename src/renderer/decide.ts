@@ -170,8 +170,7 @@ export function parseRadar(
     /^(show|open)( me)? (my )?(deadlines|deadline radar|radar|due dates|upcoming (assignments|homework))$/.test(t) ||
     /^(when'?s|when is) (everything|my stuff) due$/.test(t);
   if (!list) return null;
-  const days = /\bnext week\b/.test(t) ? 14 : askedDays(t) ?? Infinity;
-  return { do: "list", days };
+  return { do: "list", days: askedDays(t) ?? Infinity };
 }
 
 // ---------- grade forecaster + exam-proof mode ----------

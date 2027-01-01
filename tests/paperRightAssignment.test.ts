@@ -72,6 +72,8 @@ vi.mock("../src/main/d2l", async (orig) => {
   const ENGL = { id: 1, name: "Composition 2", short: "ENGL", code: "", subject: "" };
   const ECON = { id: 2, name: "Microeconomics", short: "ECON", code: "", subject: "" };
   const work = (id: number, course: typeof ENGL, name: string, instructions: string) => ({ id, course, name, due: null, instructions, rubric: "", attachments: [] });
+  const assignmentsFor = async (_portal: string, c: { id: number }) =>
+    c.id === 1 ? [work(1, ENGL, "Essay 3", "Argue a position on college sports.")] : [work(2, ECON, "Econ memo", "Explain who pays for a trade policy.")];
   return {
     ...(await orig<typeof import("../src/main/d2l")>()),
     courses: async () => {
@@ -80,8 +82,8 @@ vi.mock("../src/main/d2l", async (orig) => {
       if (h.courses === "hangs") return new Promise(() => {});
       return [ENGL, ECON];
     },
-    assignmentsFor: async (_portal: string, c: { id: number }) =>
-      c.id === 1 ? [work(1, ENGL, "Essay 3", "Argue a position on college sports.")] : [work(2, ECON, "Econ memo", "Explain who pays for a trade policy.")],
+    assignmentsFor,
+    assignmentsOrFail: assignmentsFor,
   };
 });
 vi.mock("../src/main/google", async (orig) => ({

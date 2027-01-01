@@ -23,8 +23,10 @@ export default function ActivityPanel({ style, hover, onClose, onSay, onFeedback
   const undo = async (id: string) => {
     setBusy(id);
     const r = await window.milo.activity.undo(id);
+    // only part of it came back: he says which, never a plain "Undone."
+    const part = r.ok && (await window.milo.activity.list()).find((e) => e.id === id)?.undoNote;
     setBusy(null);
-    onSay(r.ok ? "Undone." : r.text);
+    onSay(r.ok && !part ? "Undone." : r.text);
     void load();
   };
   return (
@@ -46,7 +48,7 @@ export default function ActivityPanel({ style, hover, onClose, onSay, onFeedback
               </div>
               <div className="act-meta">
                 {when(e.at)}
-                {e.undone ? " · undone" : ""}
+                {e.undone ? ` · ${e.undoNote ?? "undone"}` : ""}
                 {e.link && !e.undone && (
                   <>
                     {" · "}

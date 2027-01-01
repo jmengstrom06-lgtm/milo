@@ -25,6 +25,8 @@ let origin: string | null = null;
 let page: BrowserWindow | null = null;
 let pageAt = 0;
 export class SignInNeeded extends Error {}
+/** D2L itself answered 401 or 403 for one class's list: signed out, or only that class is closed to the student. */
+export class ClassRefused extends SignInNeeded {}
 
 // ---------- load on D2L: a hard ceiling on data requests in flight, from every part of Milo together ----------
 // Two pools: the foreground (what a student is waiting on: the class list, the calendar, whoami, a grade) and the
@@ -279,6 +281,7 @@ async function chromeFetchOnce(portal: string, path: string, binary = false, max
   const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
   try {
     const r = await limited(() => ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000), binary ? 32000 : 14000);
+    if (r.s === 401 || r.s === 403) refused.add(path);
     const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || sentToSignIn(r.url, url);
     if (signedOut) {
       chromeOutUntil = Date.now() + 15e3;
@@ -381,12 +384,19 @@ export function recheckOnConnect() {
   void chromeFetchOnce(statePortal, `/d2l/api/lp/${LP}/users/whoami`).then((c) => c?.s === 200 && (using("chrome"), setD2lState("ok"))).catch(() => {});
 }
 
+/** The addresses D2L answered 401 or 403 for, until they are asked again. */
+const refused = new Set<string>();
+let answers = 0; // how many times D2L gave data
 /** Every D2L read: Chrome's sign-in first, then Milo's own. If Milo's says "sign in" but Chrome's extension
- *  connected meanwhile (it often wakes up a second late at startup), ask Chrome once more before saying so. */
-async function api<T>(portal: string, path: string): Promise<T> {
+ *  connected meanwhile (it often wakes up a second late at startup), ask Chrome once more before saying so.
+ *  `oneClass`: a refusal while D2L answered something else is about that class, not the sign-in. */
+async function api<T>(portal: string, path: string, oneClass = false): Promise<T> {
   statePortal = portal || statePortal;
+  const before = answers;
+  refused.delete(path);
   try {
     const r = await apiInner<T>(portal, path);
+    answers++;
     setD2lState("ok");
     return r;
   } catch (e) {
@@ -398,11 +408,12 @@ async function api<T>(portal: string, path: string): Promise<T> {
       if (c?.s === 200 && c.b) {
         using("chrome");
         bb("d2l", "chrome_late_ok", { path: path.split("?")[0].slice(0, 60) });
+        answers++;
         setD2lState("ok");
         return JSON.parse(c.b) as T;
       }
     }
-    if (e instanceof SignInNeeded) setD2lState("signin");
+    if (e instanceof SignInNeeded && !(oneClass && refused.has(path) && answers > before)) setD2lState("signin");
     throw e;
   }
 }
@@ -515,7 +526,7 @@ async function miloGet<T>(portal: string, path: string, mark = true): Promise<T>
   const judge = (r: R): Verdict => {
     if (r.s === 200 && r.t.includes("json")) return "data";
     if (r.s === 404) return "missing"; // that thing isn't there (e.g. no final grade yet): an answer, not a sign-in problem
-    if (r.s === 401 || r.s === 403) return "signin";
+    if (r.s === 401 || r.s === 403) return refused.add(path), "signin";
     // D2L's own error (even a 5xx web page with a password form on it), or no answer: not a sign-out
     if (r.s >= 500 || (r.s === 0 && r.at === "timeout")) return "error";
     if (looksLikeLogin(r)) return "signin";
@@ -999,9 +1010,16 @@ export function rubricText(rs: DRubric[] = []): string {
   }
   return out.join("\n").slice(0, 5000);
 }
-/** The assignments (dropbox folders) in a class, with instructions and rubric. */
-export async function assignmentsFor(portal: string, c: Course): Promise<DAssignment[]> {
-  const fs = await api<DFolder[]>(portal, `/d2l/api/le/${LE}/${c.id}/dropbox/folders/`).catch(() => [] as DFolder[]);
+/** The assignments (dropbox folders) in a class, with instructions and rubric; an empty list if they can't be read. */
+export const assignmentsFor = (portal: string, c: Course): Promise<DAssignment[]> => assignmentsOrFail(portal, c).catch(() => []);
+/** The same, but a list that can't be read throws (ClassRefused when D2L said 401 or 403 for it). A 404 is a class
+ *  with no dropbox: an empty list. */
+export async function assignmentsOrFail(portal: string, c: Course): Promise<DAssignment[]> {
+  const path = `/d2l/api/le/${LE}/${c.id}/dropbox/folders/`;
+  const fs = await api<DFolder[]>(portal, path, true).catch((e: Error) => {
+    if (e.message.startsWith("D2L said 404 ")) return [] as DFolder[];
+    throw e instanceof SignInNeeded && refused.has(path) ? new ClassRefused(e.message) : e;
+  });
   return (fs ?? [])
     .filter((f) => !f.IsHidden)
     .map((f) => ({

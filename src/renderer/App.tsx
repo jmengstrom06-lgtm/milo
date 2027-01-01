@@ -2895,7 +2895,7 @@ export default function App() {
       setMood("idle");
       const miss = r.requirements.filter((x) => !x.met);
       const checklist = r.assignment && r.requirements.length && !/\brequire|meet|rubric|assignment\b/i.test(r.answer) ? ` For ${r.assignment.split(" · ")[0]}: ${r.requirements.length - miss.length} of ${r.requirements.length} met${miss.length ? `; still missing ${miss.slice(0, 3).map((x) => x.req).join(", ")}` : ""}.` : "";
-      await say([r.answer || r.summary, checklist, r.cant ? `I can't do this part here: ${r.cant}` : ""].filter(Boolean).join(" "));
+      await say([r.answer || r.summary, checklist, r.cant ? `I can't do this part here: ${r.cant}` : "", r.unmatched].filter(Boolean).join(" "));
       return setBubble(null);
     }
     const v = r.view;
@@ -2905,7 +2905,7 @@ export default function App() {
     setMood("happy");
     sfx.success();
     const gist = (v.summary || "Done.").split(/(?<=[.!?])\s+/)[0];
-    const left = (v.missing ? ` I couldn't finish everything: ${v.missing}.` : v.cant ? ` One part I can't do here: ${v.cant}.` : "") + (v.unchecked ? ` ${v.unchecked}.` : "");
+    const left = (v.missing ? ` I couldn't finish everything: ${v.missing}.` : v.cant ? ` One part I can't do here: ${v.cant}.` : "") + (v.unchecked ? ` ${v.unchecked}.` : "") + (v.unmatched ? ` ${v.unmatched}` : "");
     const next = v.source === "gdoc" ? "Say accept, or tap any change to keep your original." : "Tap any change to keep your original, then save it as a Google Doc or a Word file.";
     const met = v.requirements.filter((x) => x.met).length;
     const asg = v.assignment && v.requirements.length ? ` I checked it against ${v.assignment.split(" · ")[0]}: ${met} of ${v.requirements.length} requirements met.` : "";

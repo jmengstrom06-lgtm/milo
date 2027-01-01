@@ -18,14 +18,23 @@ export type ActEntry = {
   undo?: UndoSpec; // present = can be undone
   noUndo?: string; // why it can't be undone, in plain words
   undone?: number; // when it was undone
+  undoNote?: string; // only part of it could be taken back: what he said about it
   undoError?: string;
   proof?: Proof; // set it when you know better; otherwise proofOf() works it out from the kind
   source?: { label: string; url?: string }; // where a fact came from ("Syllabus, p.2")
 };
-export type UndoHandler = (data: Record<string, unknown>) => Promise<void>;
+/** Returns nothing when all of it was taken back, or his own words when only part was. */
+export type UndoHandler = (data: Record<string, unknown>) => Promise<void | { text: string }>;
 export type ActStore = { load: () => ActEntry[]; save: (all: ActEntry[]) => void };
 
 const KEEP = 300;
+
+/** What he says after undoing his edits in a paper. `missed`: the student changed the text around them since. (pure) */
+export function undoneText(undone: number, missed: number): string {
+  if (!missed) return "Your paper is back how it was.";
+  const left = missed === 1 ? "The other one is still in your paper, because the text around it changed." : `The other ${missed} are still in your paper, because the text around them changed.`;
+  return `I put back ${undone} of ${undone + missed} changes. ${left}`;
+}
 
 export function makeActivity(store: ActStore, opts: { now?: () => number; onChange?: (all: ActEntry[]) => void } = {}) {
   const now = opts.now ?? Date.now;
@@ -75,12 +84,13 @@ export function makeActivity(store: ActStore, opts: { now?: () => number; onChan
       const h = handlers.get(e.undo.type);
       if (!h) return { ok: false, text: "That one can't be undone." };
       try {
-        await h(e.undo.data);
-        e.undone = now();
+        const part = await h(e.undo.data);
+        e.undone = now(); // (also after a part: a second run could add text twice)
+        if (part) e.undoNote = part.text;
         delete e.undoError;
         changed();
-        const backText: Record<string, string> = { doc_edits: "Your paper is back how it was.", doc_cite: "I took the sources back out of your paper.", discussion_delete: "I deleted that post." };
-        return { ok: true, text: backText[e.undo.type] ?? `Undone: ${e.title}` };
+        const backText: Record<string, string> = { doc_edits: undoneText(1, 0), doc_cite: "I took the sources back out of your paper.", discussion_delete: "I deleted that post." };
+        return { ok: true, text: part?.text ?? backText[e.undo.type] ?? `Undone: ${e.title}` };
       } catch (err) {
         e.undoError = (err as Error).message.slice(0, 160);
         changed();

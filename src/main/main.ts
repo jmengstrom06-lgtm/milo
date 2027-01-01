@@ -41,7 +41,7 @@ import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost,
 import { findDoc } from "./findDoc";
 import { firstLook, propose, preview, applyToDoc, exportText, type Source as PaperSource } from "./paperFlow";
 import { SimDoc } from "./docSim";
-import { findAssignment } from "./assignmentMatch";
+import { CouldntLook, findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
 import { addNote, allNotes, registerKit } from "./kitipc";
@@ -86,7 +86,7 @@ import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
-import { postProof } from "./activity";
+import { postProof, undoneText } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
@@ -1579,10 +1579,16 @@ async function paperPropose(ask: string, read: () => Promise<{ title: string; co
     toOverlay("milo:writing-live", { stage: "reading", text: "Finding your assignment in D2L…" });
     // its match is remembered by the doc, the file's full path, or a digest of the pasted text: titles repeat
     const key = source.type === "gdoc" ? source.docId : source.file ?? createHash("sha256").update(text).digest("hex");
-    const assignment = await findAssignment(portal || lastPortal, { key, title: first.title, text }, String(ask ?? "")).catch(() => null);
+    let unmatched: string | undefined;
+    const assignment = await findAssignment(portal || lastPortal, { key, title: first.title, text }, String(ask ?? "")).catch((e) => {
+      // no word when they copied the rubric: the work is checked against that
+      if (!rubric) unmatched = e instanceof CouldntLook && e.why === "d2l" ? COULDNT.noAssignments : COULDNT.noPick;
+      return null;
+    });
     if (assignment) toOverlay("milo:writing-live", { stage: "reading", text: `Checking it against “${assignment.name}”…` });
     const r = await propose(async () => first, String(ask ?? ""), source, {
       assignment,
+      unmatched,
       rubric,
       status: (t) => toOverlay("milo:writing-live", { stage: "reading", text: t }),
       rows: (rows, n) => toOverlay("milo:paper-rows", { rows, n }),
@@ -1667,6 +1673,7 @@ ipcMain.handle("milo:paper-undo", async (_e, docId: string, edits: { find: strin
 activity.onUndo("doc_edits", async (d) => {
   const r = await undoChanges(docIO(String(d.docId)), (d.edits as Change[]) ?? []);
   if (!r.undone && r.missed) throw new Error("the text changed since, so I couldn't find my edits");
+  if (r.missed) return { text: undoneText(r.undone, r.missed) };
 });
 activity.onUndo("doc_cite", async (d) => {
   await undoEdits(String(d.docId), (d.edits as { find: string; replace: string; why: string }[]) ?? []);
