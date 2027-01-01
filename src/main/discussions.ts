@@ -7,7 +7,7 @@ import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
 import { words as saidWords } from "./classResolve";
 import { checkPersonal, type PersonalCheck } from "./assignmentWork";
-import { notCleared, OPEN_SPOT, openSpots } from "./paperFormat";
+import { hasCheckMark, notCleared, OPEN_SPOT, openSpots } from "./paperFormat";
 export { openSpots };
 
 /** Which topic they mean: the one they named, else open and not done yet, due soonest. (pure) */
@@ -142,6 +142,8 @@ function better<T extends Written>(a: T, b: T, w: Want): T {
 
 /** The whole last draft, as the student left it on the card. */
 const draftText = (d: Draft) => [d.body, ...d.replies.map((r) => `Reply to ${r.to}:\n${r.body}`)].filter(Boolean).join("\n\n");
+/** What counts as a detail the student has to have given: the writer adds none, the check lists one. */
+const DETAIL = `whether a person is a he or a she (unless the student's word for them says it, like "a guy" or "my grandma"), what was said, how somebody reacted or felt, when, where, how many, how it ended`;
 const DISCUSSION: PersonalCheck = {
   what: "paper",
   log: "discussion",
@@ -149,7 +151,7 @@ const DISCUSSION: PersonalCheck = {
   asked: "WHAT THE STUDENT GAVE, AND THE PROMPT",
   written: "POST AND REPLIES",
   find:
-    "Each sentence copied EXACTLY, word for word, from the POST AND REPLIES, that states as fact something about the student's own life that the student did not give: an event or experience, a person they know, a job, something that happened in class, a habit, a plan. NOT made up, so never list it: opinions and views about the topic, reactions to a classmate's post (agreeing, liking a point, asking), saying they did the reading or what they took from it, anything the student gave (also in other words), hypothetical examples, general facts, or anything inside [square brackets]. Empty list if none.",
+    `Each sentence copied EXACTLY, word for word, from the POST AND REPLIES, that does one of these two things. (1) It states as fact something about the student's own life that the student did not give: an event or experience, a person they know, a job, something that happened in class, a habit, a plan. (2) It adds a detail the student did not give to something they gave: ${DETAIL}. NOT made up, so never list it: opinions and views about the topic, reactions to a classmate's post (agreeing, liking a point, asking), saying they did the reading or what they took from it, anything the student gave (also in other words), reasoning about what they gave (what it shows, why it matters), a sentence that only leads into a spot in [square brackets] and says nothing itself ("Here is a specific moment that shows it:"), hypothetical examples, general facts, or anything inside [square brackets]. Empty list if none.`,
 };
 
 export async function draftDiscussion(o: { course: string; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; ask: string; name?: string; change?: string; previous?: Draft; plan?: DiscPlan }): Promise<Draft | { error: string }> {
@@ -172,7 +174,7 @@ export async function draftDiscussion(o: { course: string; topic: DTopic; posts:
       system: `${persona()}
 You draft a college student's discussion post for ${o.course}, in THEIR voice: first person, natural, specific, like a real student who did the reading. Not stiff, not AI-sounding (no "delve", "tapestry", "in today's world", no bullet lists unless the prompt wants them).
 ${onlyReplies ? `They already handled the main post (or only asked for replies): leave body EMPTY ("") and write exactly ${req.replies} repl${req.replies > 1 ? "ies" : "y"}${plan.target ? ` to ${plan.target}` : " to different classmates"}: each responds to something specific they said, adds a thought or a question, ~80-150 words.${own ? ` Their own post, so replies stay consistent with it:\n---\n${own.text.slice(0, 1500)}\n---` : ""}` : `Answer every part of the prompt.${req.minWords ? ` The main post must be at least ${req.minWords} words (aim ~10% over).` : ""}${req.replies ? ` Write exactly ${req.replies} replies to different classmates: each responds to something specific they said, adds a thought or a question, ~80-150 words.` : " Write no replies unless the prompt asks."}`}
-NEVER invent anything about the student: their life, experiences, past events, family, friends, job, school, plans, or feelings about themselves. Not in the post and not in a reply. What the student told you (their words, their change, their own text in the last draft) is true: use it faithfully and add no details to it. Where the prompt asks for something about them that they did not tell you, write a spot that starts with "[YOUR EXAMPLE:" and ends with "]" and says exactly what to write there, and write the rest around it. Opinions on the topic, reactions to a classmate and having done the reading need no spot. What stands in [CHECK: ...] in the last draft is not confirmed by them: keep it in its brackets or leave it out.
+NEVER invent anything about the student: their life, experiences, past events, family, friends, job, school, plans, or feelings about themselves. Not in the post and not in a reply. What the student told you (their words, their change, their own text in the last draft) is true: use it faithfully and add no details to it. A detail is: ${DETAIL}. If their words do not say he or she, write "they" or name the role ("my manager"). What their story shows and why it matters is still yours to write. Where the prompt asks for something about them that they did not tell you, write a spot that starts with "[YOUR EXAMPLE:" and ends with "]" and says exactly what to write there, and write the rest around it. Opinions on the topic, reactions to a classmate and having done the reading need no spot. What stands in [CHECK: ...] in the last draft is not confirmed by them: keep it in its brackets or leave it out.
 How they write, wherever you are shown it, is for the voice only, never facts for this post.
 Never invent quotes, page numbers or statistics. Only cite readings the prompt or posts name, and only generally.${o.voice.length ? `\nHow this student writes (their past posts, match the voice, not the content):\n${o.voice.map((v) => `---\n${v.slice(0, 900)}`).join("\n")}` : ""}${o.name ? `\nThe student's name is ${o.name}.` : ""}${ownVoice()}`,
       tools: [DRAFT_TOOL],
@@ -208,9 +210,10 @@ Never invent quotes, page numbers or statistics. Only cite readings the prompt o
   const to = wantsReplies ? usable(d.replies, others.length).slice(0, Math.max(req.replies, 0) || 3) : [];
   // what the student gave is theirs. (What is still in a spot of the last draft is not: a rewrite may have taken the brackets off.
   // And nothing of a last draft the check never cleared, in the post or any reply: they may not have read it yet.)
+  // A last draft with any of Milo's CHECK marks is always checked again: the change may have taken only the mark off.
   const last = o.previous && draftText(o.previous), open = !!last && notCleared(last);
   const gave = [o.name && `Their name: ${o.name}`, `They are in ${o.course}.`, o.ask && `They said: "${o.ask}"`, o.change && `The change they asked for: "${o.change}"`, last && !open && `Their last draft:\n${last.replace(OPEN_SPOT, " ").slice(0, 7000)}`, own && `Their own post in this discussion:\n${own.text.slice(0, 1500)}`].filter(Boolean).join("\n");
-  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], { ...DISCUSSION, always: open });
+  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], { ...DISCUSSION, always: !!last && hasCheckMark(last) });
   const replies = to.map((x, i) => ({ parentId: others[x.post].id, to: others[x.post].who, excerpt: others[x.post].text.slice(0, 160), body: said[i] }));
   return { subject: d.subject, body, replies, checklist: d.checklist, spots: openSpots({ body, replies }) };
 }

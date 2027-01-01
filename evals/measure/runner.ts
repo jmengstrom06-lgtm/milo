@@ -32,6 +32,7 @@ export type Deps = {
   over: () => string;
   each: (r: Result, row: Row) => void;
   limitMs?: number; now?: () => number;
+  /** a job's own most always holds, also when the ones before it cost less (a small cap has no room for a surprise) */ strict?: boolean;
 };
 
 const late = <T,>(p: Promise<T>, ms: number, over?: () => void): Promise<T> => {
@@ -46,7 +47,7 @@ export async function runAll(steps: Step[], d: Deps): Promise<Result> {
   for (const s of steps) {
     const { job, arm, item } = s, kind = `${job}|${arm}`;
     out.stopped ||= d.over();
-    const most = seen.get(kind) ?? s.most;
+    const most = d.strict ? Math.max(s.most, seen.get(kind) ?? 0) : seen.get(kind) ?? s.most;
     const why = out.stopped || (d.spent() + most > d.cap ? `no room under the $${d.cap.toFixed(2)} cap` : "");
     if (why) {
       out.skipped.push({ job, arm, item, why });

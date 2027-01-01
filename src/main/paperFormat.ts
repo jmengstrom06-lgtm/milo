@@ -47,16 +47,24 @@ export const mlaDate = (d = new Date()) => `${d.getDate()} ${d.toLocaleString("e
 /** Docs batchUpdate requests that insert `paras` at `start` and style them. Returns the requests and the next index. (pure) */
 /** A spot in the work the student must deal with themselves. (exported for tests) */
 export const MARKER = /\[(?:YOUR EXAMPLE|CHECK|ADD|MILO DIDN'T WRITE)[^\]]*\]/g;
-// how a spot starts: "YOUR ..." in capitals, or "your ...:", "check:", "add:" in any. (Not "[ADD] button" or "[check out this link]")
-const SPOT_START = "\\s*(?:YOUR\\b|[Yy][Oo][Uu][Rr]\\b[^\\]}:\\n]*:|[Cc][Hh][Ee][Cc][Kk]\\s*:|[Aa][Dd][Dd]\\s*:)";
 /** How the two lines start that stand over work the after-writing check could not clear (assignmentWork.ts checkPersonal). */
 export const UNCHECKED = "Milo couldn't double-check this", UNPLACED = "Milo may have written something about you";
-const NOT_CLEARED = `(?:${UNCHECKED}|${UNPLACED})`.replace("'", "['\u2019]");
-/** Does it still carry one of those lines (its brackets may be gone)? Then nothing in it was ever cleared. (pure) */
+/** How the mark around one sentence starts (assignmentWork.ts MADE_UP_CHECK). */
+export const UNKNOWN = "Milo can't know this about you";
+const anyQuote = (t: string) => t.replace(/'/g, "['\u2019]");
+const NOT_CLEARED = anyQuote(`(?:${UNCHECKED}|${UNPLACED})`), NOT_KNOWN = anyQuote(UNKNOWN);
+/** Does it still carry one of those two lines (its brackets may be gone)? Then nothing in it was ever cleared. (pure) */
 export const notCleared = (t: string) => new RegExp(NOT_CLEARED).test(t);
+/** Does it carry any of Milo's CHECK marks, a line or one around a sentence (the brackets may be gone)? (pure) */
+export const hasCheckMark = (t: string) => new RegExp(`${NOT_CLEARED}|${NOT_KNOWN}`).test(t);
+// how a spot starts: "YOUR ..." in capitals, or "your ...:", "check:", "add:" in any, or Milo's own words. (Not "[ADD] button" or "[check out this link]")
+const SPOT_START = `\\s*(?:YOUR\\b|[Yy][Oo][Uu][Rr]\\b[^\\]}:\\n]*:|[Cc][Hh][Ee][Cc][Kk]\\s*:|[Aa][Dd][Dd]\\s*:|${NOT_KNOWN})`;
+// the same with the brackets taken off: only what Milo writes himself. It runs to the end of its line, a bracket, or the next one
+const BARE_SPOT = `(?:CHECK:\\s*)?${NOT_KNOWN}|\\bYOUR EXAMPLE\\s*:`;
+const UNTIL_NEXT = (stop: string) => `(?:(?!${NOT_CLEARED}|${BARE_SPOT})[^\\n[{${stop}])*`;
 /** A spot in a discussion draft that is still open, in [] or {}. (Its last bracket may be gone: the student deleted only that.)
- *  One of the two lines with its brackets taken off is one too: it must never go up with the post. */
-export const OPEN_SPOT = new RegExp(`\\[${SPOT_START}[^\\]]*\\]?|\\{${SPOT_START}[^}]*\\}?|${NOT_CLEARED}[^\\n[{]*`, "g");
+ *  Milo's own warning words with the brackets taken off are one too: they must never go up with the post. */
+export const OPEN_SPOT = new RegExp(`\\[${SPOT_START}[^\\]]*\\]?|\\{${SPOT_START}[^}]*\\}?|${NOT_CLEARED}${UNTIL_NEXT("")}|(?:${BARE_SPOT})${UNTIL_NEXT("\\]")}\\]?`, "g");
 /** How many spots only the student can fill are still open, in the post and the replies. (pure) */
 export const openSpots = (d: { body: string; replies: { body: string }[] }): number => [d.body, ...d.replies.map((r) => r.body)].reduce((n, t) => n + (t.match(OPEN_SPOT) ?? []).length, 0);
 /** The words that are written: what stands in an open spot is not. (pure) */

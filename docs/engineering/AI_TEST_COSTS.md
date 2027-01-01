@@ -115,6 +115,14 @@ about an hour. The switches of round 2 (docs/cost-plan.md), on and off, are in i
 its log. `MEASURE_DRY=1 npm run eval:measure` walks through it for $0 with a stand-in AI. Cost log lines count web searches ($0.01
 each) from Dec 31 on, so suites that search look dearer than before.
 
+## 3d. The small check (`npm run eval:small`, by hand)
+
+Actions, preflight-eval, bench `small`. `only` picks the part: `discussion` (or empty) drafts posts whose prompts tempt Milo to make up
+the student's life, about $0.20; `watch` holds Watch Me Work's cheap first look against the full one on messy handwriting, about $0.30.
+Both are estimates until the first run. Hard stop $1: a job whose most doesn't fit isn't started, and no single call goes out that could
+pass it. Every draft is in the log under READ, because code can't tell a made-up memory from a given one.
+`MEASURE_DRY=1 npm run eval:small` walks through it for $0.
+
 ## 4. Harness models (the fake student and its judge; never Milo)
 
 - `HARNESS_MODEL` sets the fake student and the judge; `HARNESS_JUDGE_MODEL` the judge alone. Unset = exactly as

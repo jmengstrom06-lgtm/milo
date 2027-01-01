@@ -41,8 +41,8 @@ export type Pics = { screen: (id: string, bad: boolean) => { b64: string; size: 
 /** What the math check was worth: a right answer has to be confirmed and a wrong one contradicted. Seeing no math in it is neither. (pure) */
 export const checked = (status: string, really: boolean): "right" | "wrong" | "not checked" => (status === "unchecked" ? "not checked" : status === (really ? "match" : "mismatch") ? "right" : "wrong");
 /** Checks by code: how many of them hold. */
-const checks = (o: Record<string, boolean>): Pick<Done, "right" | "of" | "wrong"> => ({ right: Object.values(o).filter(Boolean).length, of: Object.keys(o).length, wrong: Object.keys(o).filter((k) => !o[k]) });
-const no = (why: string): Done => ({ ok: false, why: why.slice(0, 200) });
+export const checks = (o: Record<string, boolean>): Pick<Done, "right" | "of" | "wrong"> => ({ right: Object.values(o).filter(Boolean).length, of: Object.keys(o).length, wrong: Object.keys(o).filter((k) => !o[k]) });
+export const no = (why: string): Done => ({ ok: false, why: why.slice(0, 200) });
 const times = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
 const HOMEWORK: [id: string, name: string, questions: number, runs: number][] = [["whole-file", "Word file, 21 questions", 21, 3], ["whole-plants", "3 screens, 10 questions", 10, 2], ["whole-groups", "2 data sets, 10 questions", 10, 2]];
