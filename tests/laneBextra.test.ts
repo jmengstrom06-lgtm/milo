@@ -5,7 +5,7 @@
 //   the panel's Undo button says what was left in the paper
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   pick: "ok" as "ok" | "fails" | "throws" | "hangs" | "none",
@@ -99,6 +99,13 @@ const PICK = "I couldn't check which assignment this is for, so I did this witho
 let n = 0;
 const paper = () => ({ key: `p${++n}`, title: "Paper", text: "Words about a topic." });
 
+// main.ts starts its own timers on load: they never fire here. It is loaded before the first D2L read, never after: that
+// read opens Milo's D2L page in the background, and a wait the page starts on the fake clock is lost (it hangs 30 seconds).
+beforeAll(async () => {
+  vi.useFakeTimers();
+  await import("../src/main/main");
+  vi.useRealTimers();
+}, 60000);
 beforeEach(() => void Object.assign(h, { pick: "ok", folder: {}, buttons: [] }));
 afterEach(() => void (vi.useRealTimers(), vi.unstubAllGlobals()));
 
@@ -123,9 +130,6 @@ describe("the AI that picks the assignment", () => {
   }, 30000);
 
   it("the student reads its own sentence, without a word about D2L", async () => {
-    vi.useFakeTimers(); // main.ts starts its own timers on load: they never fire here
-    await import("../src/main/main");
-    vi.useRealTimers();
     h.pick = "fails";
     const r = await h.handlers.get("milo:paper-edit-text")({}, "edit my paper", "This sentence is about college in some detail. ".repeat(10), "Your paper", PORTAL);
     expect(r).toMatchObject({ ok: true, view: null, unmatched: PICK });
