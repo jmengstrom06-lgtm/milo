@@ -1,7 +1,8 @@
 # Jobs and budgets: what the app and the server say to each other
 
 For whoever builds the app side. The rules are in `supabase/migrations/20270103000000_plans_jobs.sql`, the numbers of each kind of
-job in one table, `JOBS` in `backend/milo/spendCore.ts` (estimates until the paid test day). The app never sees dollars.
+job in one table, `JOBS` in `backend/milo/spendCore.ts` (the usual cost of homework, `paper`,
+`study_set`, `practice_exam`, `study_guide`, `deck` and `research` was measured with real AI on Jan 1 2027, all the rest are estimates). The app never sees dollars.
 
 ## Plans, a month
 | | Go | Pro, test accounts (`beta`) | Max |
@@ -95,7 +96,8 @@ An older server has no `left`: show the percent only.
   that kind starts again only while the cover still has a usual one's cost in it; else it pauses until the 1st. Only for that student.
 - **The server can't know if a job really failed.** So the word only opens the cover, never more, and only for a job of this student's own that it saw
   opened, within 24 hours, once, 5 a day (then that kind waits until tomorrow). Guests get none, and
-  start with less free: twice the usual cost (they have $0.50 in all).
+  start with less free: twice the usual cost as it was thought to be before Jan 1 2027 (they have $0.50 in all). Twice the measured cost would be
+  too little for some: a job could start and its first call be refused.
 - **Two numbers for each job, `room` and `stop`.** `room` is what a dear but normal one of this size costs, and one more large call: it must be free to start,
   and is kept for the job, less what it cost so far. Past it the job goes on with what nobody else keeps. `stop` is three times the room, never more than
   $2.50 above it (all that can be given back in a month): only a loop gets there. One call alone may always run while the job is under its stop and

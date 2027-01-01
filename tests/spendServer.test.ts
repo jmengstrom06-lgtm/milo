@@ -551,10 +551,10 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
       expect(u).toMatchObject({ left: { homework: 0, paper: 0 }, month: { percent: 96 } });
       expect(JSON.stringify([no, busy, u, await end(2)])).not.toMatch(/micros|spent|"limit"|held|reserved|cover|fund|usual|room_|stop|free|\$/);
       await spend(0);
-      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 76, paper: 17 });
+      expect((await (await post({}, { route: "usage" })).json()).left).toMatchObject({ homework: 102, paper: 25 });
       // a job that runs keeps its room: that much less is left
       await open(4);
-      expect((await (await post({}, { route: "usage" })).json()).left.homework).toBeLessThan(76 - 2);
+      expect((await (await post({}, { route: "usage" })).json()).left.homework).toBeLessThan(102 - 2);
     });
     it("pages go along: one problem of a homework on 36 screens has room for reading them all, and its first call runs", async () => {
       await spend(8_450_000);
@@ -632,7 +632,7 @@ describe.runIf(!!pgBin())("the monthly limit, the server's own code", () => {
     it("a guest is told how; a job that can't be asked for or isn't theirs changes nothing", async () => {
       await pg.guest("c");
       guests = "c";
-      expect((await (await post({}, { route: "usage", who: "c" })).json()).left).toMatchObject({ homework: 3, paper: 0 });
+      expect((await (await post({}, { route: "usage", who: "c" })).json()).left).toMatchObject({ homework: 4, paper: 0 });
       expect(await open(9, { size: 15 }, "c")).toMatchObject({ ok: true }); // (a whole homework can be tried)
       expect(await open(1, { kind: "paper" }, "c")).toMatchObject({ ok: false, why: "guest", text: expect.stringMatching(/Sign in with your email/) });
       for (const b of [{}, { op: "open" }, { op: "open", id: "x", kind: "homework" }, { op: "open", id: `${J}1`, kind: "nonsense" }, { op: "end", id: `${J}1` }, { op: "end", id: `${J}1`, how: "refund" }, { op: "pay", id: `${J}1` }]) expect((await job(b)).status, JSON.stringify(b)).toBe(400);

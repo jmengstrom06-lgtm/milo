@@ -1,8 +1,8 @@
 # Cheap to run, nothing lost
 
 How Milo is kept cheap. The idea is the one every large AI product uses: the right size of model for each job, never pay twice for
-the same thing, do on the student's own Mac what it can do, and let the server hold the money. All dollar numbers are estimates until
-the paid test day.
+the same thing, do on the student's own Mac what it can do, and let the server hold the money. All dollar numbers here are estimates until
+the paid test day. (What a usual big job costs is measured since Jan 1 2027 for most kinds: `docs/jobs-and-budgets.md`.)
 
 ## The bar
 1. No ability gets worse. A saving that makes an answer worse is switched off (`src/main/costPlan.ts`, one switch for each,

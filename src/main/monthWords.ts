@@ -61,7 +61,7 @@ export function monthLine(m: Month): string {
 /** The usual size of each kind, as the server counts it when nobody says one (docs/jobs-and-budgets.md). */
 const USUAL: Partial<Record<JobKind, number>> = { homework: 15, paper: 5, long_paper: 20, study_set: 12, practice_exam: 20, reading: 40, book: 300, deck: 10 };
 /** How many times the usual one the server keeps free for the last of each kind (its `room` by its `usual`; tests/monthWords.test.ts holds them together). */
-export const LAST: Partial<Record<JobKind, number>> = { homework: 3.1, paper: 2, long_paper: 1.4, study_set: 2.9, practice_exam: 2.7, study_guide: 3.1, reading: 2.4, book: 2.1, deck: 3.9, research: 1.9, mac_job: 3.3 };
+export const LAST: Partial<Record<JobKind, number>> = { homework: 4.2, paper: 2.9, long_paper: 1.4, study_set: 9, practice_exam: 9, study_guide: 5.6, reading: 2.4, book: 2.1, deck: 2.1, research: 3.4, mac_job: 3.3 };
 /** What a big job of the usual size takes, said before it starts. The server tells how many still fit, never what one costs, so this is
  *  worked out: what is left, shared by how many fit, with what is kept free for the last one (LAST). With few left that is a rough
  *  guess: then how many there is room for is said instead. "" when nothing honest can be

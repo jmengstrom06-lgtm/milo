@@ -343,7 +343,7 @@ describe("big jobs: the table, what fits, what is left", () => {
       if (n) expect(free - (n - 1) * j.usual).toBeGreaterThanOrEqual(j.room);
       expect(free - n * j.usual).toBeLessThan(j.room);
     }
-    expect(leftOf(9_000_000)).toMatchObject({ homework: 76, long_paper: 5 });
+    expect(leftOf(9_000_000)).toMatchObject({ homework: 102, long_paper: 5 });
   });
   it("in words: what fits, when it starts again, never a dollar or a dash", () => {
     const j = jobOf("homework", 20)!, deck = jobOf("deck")!, whys = ["room", "busy", "paused", "guest", "day", "used", "closing"] as const;

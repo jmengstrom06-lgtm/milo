@@ -35,7 +35,7 @@ describe("what is left, in work", () => {
 describe("how big it is, before it starts", () => {
   it("from what is left, and never more than can be known", () => {
     expect(sizeLine(m(0, "ok", { paper: 18 }), "paper", 5)).toBe("Big job: about 5% of your month.");
-    expect(sizeLine(m(0, "ok", { study_set: 60 }), "study_set")).toBe("About 2% of your month.");
+    expect(sizeLine(m(0, "ok", { study_set: 60 }), "study_set")).toBe("About 1% of your month.");
     expect(sizeLine(m(0, "ok", { homework: 124 }), "homework")).toBe("About 1% of your month.");
     expect(sizeLine(m(50, "ok", { homework: 180 }), "homework")).toBe("Less than 1% of your month.");
     expect(sizeLine(m(80, "warn", { paper: 2 }), "paper")).toBe("Room for about 2 more this month.");
