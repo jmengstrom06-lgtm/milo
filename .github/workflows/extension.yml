@@ -9,6 +9,8 @@ on:
     paths:
       - "extension/**"
       - "src/main/bridge.ts"
+      - "tests-e2e/extensionReal.ts"
+      - ".github/workflows/extension.yml"
 
 permissions:
   contents: read
