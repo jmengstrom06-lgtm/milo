@@ -11,6 +11,7 @@ import { callClaude, callTool, persona } from "./brain";
 import { fileBase64 } from "./d2l";
 import { models } from "./gateway";
 import { docsBatch, docsCreate } from "./google";
+import type { What } from "./costPlan";
 import { noJob, type AsBig } from "./monthWords";
 import { pdfPages } from "./officeText";
 import { MARKER } from "./paperFormat";
@@ -257,25 +258,27 @@ export function markMadeUp(body: string, sentences: string[]): { body: string; m
   }
   return { body: out, marked, missed };
 }
-const MADE_UP_TOOL = {
-  name: "made_up_about_student",
-  description: "Sentences in the answers that state things about the student as fact.",
-  input_schema: {
-    type: "object",
-    properties: {
-      sentences: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Each sentence copied EXACTLY, word for word, from the ANSWERS, that states something about the student who will hand this in, as fact: their own experiences or past events, family, job, school, major, classes, plans, goals, feelings or views about themselves. NOT: textbook or hypothetical examples ('a manager might', 'suppose you'), general facts, worked math, or anything inside [square brackets]. Empty list if none.",
-      },
-    },
-    required: ["sentences"],
-  },
+/** What the check reads: the kind of work its cost belongs to, who it is told it is, what counts as made up, and what the two
+ *  parts of its request are called. */
+export type PersonalCheck = { what: What; log: string; system: string; find: string; asked: string; written: string };
+const WORKSHEET: PersonalCheck = {
+  what: "homework",
+  log: "assignment",
+  system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
+  asked: "QUESTIONS",
+  written: "ANSWERS",
+  find:
+    "Each sentence copied EXACTLY, word for word, from the ANSWERS, that states something about the student who will hand this in, as fact: their own experiences or past events, family, job, school, major, classes, plans, goals, feelings or views about themselves. NOT: textbook or hypothetical examples ('a manager might', 'suppose you'), general facts, worked math, or anything inside [square brackets]. Empty list if none.",
 };
+const madeUpTool = (k: PersonalCheck) => ({
+  name: "made_up_about_student",
+  description: `Sentences in the ${k.written.toLowerCase()} that state things about the student as fact.`,
+  input_schema: { type: "object", properties: { sentences: { type: "array", items: { type: "string" }, description: k.find } }, required: ["sentences"] },
+});
 /** The sentences an AI finds stating the student's own life as fact, or null if the check couldn't run. Long work is
  *  checked in pieces (at line breaks) so nothing at the end is skipped. */
-async function madeUpAboutStudent(questions: string, body: string): Promise<string[] | null> {
+async function madeUpAboutStudent(questions: string, body: string, k: PersonalCheck): Promise<string[] | null> {
+  const tool = madeUpTool(k), { what } = k;
   const pieces: string[] = [];
   let rest = body;
   while (rest.length > 12000) {
@@ -287,21 +290,41 @@ async function madeUpAboutStudent(questions: string, body: string): Promise<stri
   const one = async (piece: string): Promise<string[] | null> => {
     const r = await callTool<{ sentences?: unknown }>(
       {
-        what: "homework",
+        what,
         model: models.fast(),
         max_tokens: 1500,
-        system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
-        tools: [MADE_UP_TOOL],
-        tool_choice: { type: "tool", name: MADE_UP_TOOL.name },
-        messages: [{ role: "user", content: `QUESTIONS:\n${questions.slice(0, 12000)}\n\nANSWERS${pieces.length > 1 ? " (one part)" : ""}:\n${piece}` }],
+        system: k.system,
+        tools: [tool],
+        tool_choice: { type: "tool", name: tool.name },
+        messages: [{ role: "user", content: `${k.asked}:\n${questions.slice(0, 12000)}\n\n${k.written}${pieces.length > 1 ? " (one part)" : ""}:\n${piece}` }],
       },
-      MADE_UP_TOOL.name
+      tool.name
     ).catch(() => null);
     const list = r?.ok ? (r.data as { sentences?: unknown }).sentences : undefined;
     return Array.isArray(list) ? list.map(String) : null; // (no list = the check didn't really answer)
   };
   const all = await Promise.all(pieces.map(one));
   return all.some((x) => x === null) ? null : all.flat() as string[];
+}
+/** The after-writing check on a finished work, in one piece or several that are read in one call (a post and its replies):
+ *  what it finds about the student's own life goes into a [CHECK: ...] where it stands. Nothing is handed over unmarked
+ *  when something found has no place, or when the check could not run (tried twice). */
+export async function checkPersonal(asked: string, pieces: string[], k: PersonalCheck = WORKSHEET): Promise<string[]> {
+  const all = pieces.join("\n\nREPLY:\n");
+  if (!needsPersonalCheck(asked, all)) return pieces;
+  const found = (await madeUpAboutStudent(asked, all, k)) ?? (await madeUpAboutStudent(asked, all, k));
+  if (!found) {
+    // the check couldn't run: never hand over first-person answers unmarked
+    bb(k.log, "personal_check_down", {});
+    return pieces.map((p) => (p && needsPersonalCheck(asked, p) ? `[CHECK: Milo couldn't double-check this. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true.]\n\n${p}` : p));
+  }
+  const marks = pieces.map((p) => markMadeUp(p, found)), marked = marks.reduce((n, m) => n + m.marked, 0);
+  const missed = marks[0].missed.filter((q) => marks.every((m) => m.missed.includes(q))); // (in none of the pieces)
+  if (marked || missed.length) bb(k.log, "personal_flagged", { sentences: marked, unplaced: missed.length });
+  const out = marks.map((m) => m.body), at = Math.max(0, out.findIndex(Boolean));
+  // found but not placed (quoted differently): never unmarked
+  if (missed.length) out[at] = `[CHECK: Milo may have written something about you that isn't from you (${missed.length === 1 ? "one sentence" : `${missed.length} sentences`}, starting "${missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${out[at]}`;
+  return out;
 }
 const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).
 If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), never make it up: write "[ADD: ...]" saying exactly what's needed, and answer as much as you can around it.
@@ -317,21 +340,8 @@ export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown
     messages: [{ role: "user", content: [...docs, { type: "text", text: `${text}\n\nComplete it.` }] }],
   });
   if (!r.ok) return { ok: false, text: r.text };
-  let body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim().replace(/\r\n?/g, "\n");
-  if (!body) return { ok: false, text: "I couldn't work that one out." };
-  if (needsPersonalCheck(text, body)) {
-    const found = (await madeUpAboutStudent(text, body)) ?? (await madeUpAboutStudent(text, body));
-    if (found) {
-      const m = markMadeUp(body, found);
-      body = m.body;
-      if (m.marked || m.missed.length) bb("assignment", "personal_flagged", { sentences: m.marked, unplaced: m.missed.length });
-      // found but not placed (quoted differently): never unmarked
-      if (m.missed.length) body = `[CHECK: Milo may have written something about you that isn't from you (${m.missed.length === 1 ? "one sentence" : `${m.missed.length} sentences`}, starting "${m.missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${body}`;
-    } else {
-      // the check couldn't run: never hand over first-person answers unmarked
-      bb("assignment", "personal_check_down", {});
-      body = `[CHECK: Milo couldn't double-check this. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true.]\n\n${body}`;
-    }
-  }
+  const written = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim().replace(/\r\n?/g, "\n");
+  if (!written) return { ok: false, text: "I couldn't work that one out." };
+  const [body] = await checkPersonal(text, [written]);
   return { ok: true, body, spots: spotCount(body) };
 }

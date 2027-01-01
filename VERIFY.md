@@ -35,6 +35,13 @@ gets the right result. For each area below: run its check, and only call it done
 ### Homework help (Teach me / Help me / Do it for me, worksheets)
 - **Bench:** `eval:writing` (sources, discussion, reading), `eval:sweep`, `eval:preflight`, `eval` (router).
 - **Done means:** the right mode, correct answers on the bench problems, nothing submitted for the student.
+- **Discussion posts:** nothing about the student's life is made up, in the post or a reply: it is a `[YOUR EXAMPLE: ...]`
+  spot, or marked `[CHECK: ...]` by the check after writing, and nothing with an open spot can be posted. The post is
+  really there, or he says he couldn't write it. Tests: `tests/discussionHonest.test.ts`, `tests/discussionWhole.test.ts`,
+  `tests/discussionChange.test.ts`, `tests/draftLine.test.ts`. **Real check:** `"discussion","personal_flagged"`; a few real
+  prompts read by eye, since too many `[CHECK]` marks on a good post is a failure too.
+- **"Answered" means answered:** a stand-in ("x", "?", "n/a") is asked for once more, never counted and never typed into
+  a box; on the card it says he couldn't work it out. Tests: `tests/noAnswer.test.ts`, `tests/shownAnswers.test.ts`.
 - **Several problems in a picked area:** `eval:area` (real AI on real screenshots: a 13-question test with #2
   marked wrong, part of a page, lettered parts, one named problem) and `tests/problemQueue.test.ts`. Done means
   he starts at the first problem in the area, lists every one in it (none outside), asks "all nonstop or one at

@@ -15,11 +15,14 @@
 // Only showing answers (asked to, or nowhere to type): a question is known by its PLACE on the page (samePlace.ts),
 // never by its label, so scrolling can't count it twice and another question can't take its line on the card.
 
+import { COULD_NOT, honest } from "./noAnswer";
 import { COULDNT } from "./verify";
 
 export type SweepItemCore = {
   label: string;
   answer: string;
+  /** how he got it */
+  work?: string;
   kind: "type" | "choose" | "select" | "none";
   later?: boolean;
   /** which spot of the page it is (samePlace.ts); absent = known by its label only */
@@ -96,7 +99,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   const inRange = (it: T) => !range || isNaN(labelNum(it.label)) || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to);
   let placed = false; // questions carry their place
   const plan0: typeof dIn.plan = async (skip) => {
-    const p = await dIn.plan(skip);
+    const read = await dIn.plan(skip), p = read.ok ? { ...read, items: read.items.map(honest) } : read;
     if (p.ok && p.items.some((it) => it.place !== undefined)) placed = true;
     return p;
   };
@@ -110,6 +113,12 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     return { ...p, items: p.items.filter(inRange) };
   };
   d.plan = async (skip) => ranged(await plan0(skip));
+  /** Nothing to type: what he could not work out never goes into a box. */
+  const never = (it: T) => opt.fill && it.answer === COULD_NOT;
+  d.fill = async (it, items) => !never(it) && dIn.fill(it, items);
+  const addOpen = () => {
+    for (const r of results) if (r.answer === COULD_NOT && !r.filled && !missed.includes(r.label)) missed.push(r.label);
+  };
   /** Where the set starts: the student's place, moved up only as far as the first question they want (never
    *  the top of a long doc, whose notes may have their own "1."s). Without a way up, the top.
    *  Returns the reading when nothing was tried after it: page 0 is not read twice. (After any scroll it is read again:
@@ -157,9 +166,9 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   const results: SweepResult[] = [];
   const seen = new Set<string>();
   const record = (it: T, filled: boolean) => {
-    const i = results.findIndex((r) => r.label === it.label);
-    if (i >= 0) results[i] = { label: it.label, answer: it.answer, filled: filled || results[i].filled };
-    else results.push({ label: it.label, answer: it.answer, filled });
+    const i = results.findIndex((r) => r.label === it.label), answer = it.answer === COULD_NOT ? results[i]?.answer ?? COULD_NOT : it.answer;
+    if (i >= 0) results[i] = { label: it.label, answer, filled: filled || results[i].filled };
+    else results.push({ label: it.label, answer, filled });
   };
   /** showing answers, and questions are known by their place */
   const byPlace = () => !opt.fill && placed;
@@ -226,7 +235,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       if (it.later) continue; // half hidden at the bottom: after the scroll
       if (d.stopped()) return { results, missed: [], stopped: true };
       const ok = await d.fill(it, plan.items);
-      if (opt.fill && it.kind !== "none") (tried++, ok && took++);
+      if (opt.fill && it.kind !== "none" && !never(it)) (tried++, ok && took++);
       if (known) Object.assign(known, { answer: it.answer, filled: ok || known.filled }); // it was cut off when he first read it
       else if (byPlace()) recordPlace(it, ok);
       else record(it, ok);
@@ -250,6 +259,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       const check = opt.fill && tried ? await d.plan([]) : null;
       if (d.stopped()) return { results, missed: [], stopped: true };
       if (check?.ok) for (const it of check.items) if (!it.later && it.kind !== "none" && seen.has(it.label)) (results.find((r) => r.label === it.label) ?? { filled: false }).filled = false, missed.push(it.label);
+      addOpen();
       return { results, missed, readOnly, short: plan.short, ...(check && !check.ok ? { unchecked: true } : {}) };
     }
     if (range && (pastRange || [...seen].some((l) => labelNum(l) >= range.to))) break; // got to the last one they asked for
@@ -335,6 +345,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     const have = new Set([...seen].map(labelNum).filter((n) => !isNaN(n)));
     for (let k = range.from; k <= range.to; k++) if (!have.has(k) && !unseen.includes(String(k))) unseen.push(String(k));
   }
+  addOpen();
   return { results, missed, unseen, readOnly, ...(unchecked && opt.fill ? { unchecked: true } : {}) };
 }
 
@@ -384,14 +395,19 @@ export function sweepSummary(o: SweepOutcome, fill: boolean, said = ""): string 
     if (!open) return `Done. ${n === 1 ? "The one question is" : `All ${n} questions are`} answered on the card.${rest}${more}`;
     return `${some ? "You asked for" : "I found"} ${n} question${n === 1 ? "" : "s"}, and ${n - open} ${n - open === 1 ? "is" : "are"} answered on the card.${need.length ? ` ${these(need)} need${need.length === 1 ? "s" : ""} a file I couldn't get.` : ""}${failed.length ? ` I couldn't work out ${these(failed)}.` : ""}${rest}${more}`;
   }
+  // what he could not work out is no answer, on the card or not
+  const none = o.results.filter((r) => r.answer === COULD_NOT && !r.filled).map((r) => r.label), got = n - none.length;
+  const shown = !fill || !!o.readOnly, notOut = shown && none.length ? ` I couldn't work out ${nums(none)}.` : "";
   const above = !fill && o.from ? ` I started at ${o.from}. There may be more above it.` : "";
   const only = !fill && o.stuck ? " I could only read what is on the screen. The page didn't move when I scrolled, so there may be more." : "";
-  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${only}${above}${notFound}${notRead}`;
-  if (!fill) return `${only ? "" : "Done. "}${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${only}${above}${notFound}${notRead}`;
+  if (shown && !got) return `${notOut.trim()}${only}${above}${notFound}${notRead}`;
+  if (o.readOnly) return `This page can't be typed into, so ${notOut ? (got === 1 ? "the 1 answer I have is" : `the ${got} answers I have are`) : n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${notOut}${only}${above}${notFound}${notRead}`;
+  if (!fill) return `${only ? "" : "Done. "}${got} answer${got === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${notOut}${only}${above}${notFound}${notRead}`;
   // (only what he named himself was "left"; any other gap may be a real miss, and he says so)
   const leave = toldToLeave(said), left = (o.unseen ?? []).filter((l) => leave?.(labelNum(l))), gone = (o.unseen ?? []).filter((l) => !left.includes(l));
   const unseen = `${left.length ? (left.length > 4 ? " I left the others empty." : ` I left ${nums(left)} empty.`) : ""}${gone.length ? ` I never saw ${nums(gone)}, so check ${gone.length === 1 ? "it's" : "they're"} answered.` : ""}`;
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
   if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
-  return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}? The answers are on the card.${unseen}${check}`;
+  const have = o.missed.filter((l) => !none.includes(l)).length; // (what he has no answer for is not "on the card")
+  return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}?${have ? ` The answers${have < o.missed.length ? " I have" : ""} are on the card.` : ""}${unseen}${check}`;
 }

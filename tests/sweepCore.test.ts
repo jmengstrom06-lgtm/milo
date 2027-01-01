@@ -23,7 +23,7 @@ function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }
         ok: true as const,
         items: visible()
           .filter((q) => !filled.has(q.label) && !skip.includes(q.label) && !(opt.blindTo ?? []).includes(q.label))
-          .map((q) => ({ label: q.label, answer: "x", kind: q.kind ?? ("type" as const), later: q.y > top + view - 70 })),
+          .map((q) => ({ label: q.label, answer: "7", kind: q.kind ?? ("type" as const), later: q.y > top + view - 70 })),
         more: top + view < end,
       }),
       fill: async (it: SweepItemCore) => {
@@ -132,7 +132,7 @@ describe("never claims all done when it skipped a number", () => {
     let done = false;
     const o = await sweepCore(
       {
-        plan: async () => ({ ok: true as const, items: done ? [] : qs.map((l) => ({ label: l, answer: "x", kind: "type" as const })), more: false }),
+        plan: async () => ({ ok: true as const, items: done ? [] : qs.map((l) => ({ label: l, answer: "7", kind: "type" as const })), more: false }),
         fill: async () => ((done = true), true),
         scroll: async () => false,
         top: async () => {},
@@ -152,7 +152,7 @@ describe("split answers count as seen", () => {
     const qs = ["1", "2 top", "2 bottom", "3"];
     const o = await sweepCore(
       {
-        plan: async () => ({ ok: true as const, items: done ? [] : qs.map((l) => ({ label: l, answer: "x", kind: "type" as const })), more: false }),
+        plan: async () => ({ ok: true as const, items: done ? [] : qs.map((l) => ({ label: l, answer: "7", kind: "type" as const })), more: false }),
         fill: async () => ((done = true), true),
         scroll: async () => false,
         top: async () => {},
@@ -348,5 +348,24 @@ describe("no room this month to go on (docs/jobs-and-budgets.md)", () => {
   it("one that didn't take, or a check that didn't run, is never called filled in", async () => {
     expect((await go({}, { ok: true, items: [it1("6")], more: true, short })).said).toMatch(/^Filled 1 of 2\. I couldn't fill number 6\..* It starts again January 1\.$/);
     expect((await go({}, { ok: false, text: "x" })).o.unchecked).toBe(true);
+  });
+});
+
+describe("a stand-in is no answer (noAnswer.ts)", () => {
+  const screen = (items: SweepItemCore[], short?: string) => {
+    const typed: string[] = [];
+    return { typed, deps: { plan: async () => ({ ok: true as const, items: items.filter((i) => !typed.includes(i.label)), more: false, ...(short ? { short } : {}) }), fill: async (it: SweepItemCore) => (typed.push(it.label), true), scroll: async () => false, top: async () => {}, stopped: () => false } };
+  };
+  it("x with real work is typed; a choice called N/A is the page's own word", async () => {
+    const p = screen([{ label: "1", answer: "x", work: "the derivative of x^2/2", kind: "type" }, { label: "2", answer: "x", work: "x", kind: "type" }, { label: "3", answer: "N/A", kind: "choose" }, { label: "4", answer: "None given", kind: "select" }]);
+    const o = await sweepCore(p.deps, { fill: true });
+    expect(p.typed).toEqual(["1", "3", "4"]);
+    expect(o.missed).toEqual(["2"]);
+    expect(sweepSummary(o, true)).not.toMatch(/on the card/); // (there is no answer to find there)
+  });
+  it("no room to go on: what had no answer is still said", async () => {
+    const o = await sweepCore(screen([{ label: "1", answer: "7", kind: "type" }, { label: "2", answer: "?", kind: "type" }], "That's it for this month.").deps, { fill: true });
+    expect(o.missed).toEqual(["2"]);
+    expect(sweepSummary(o, true)).toMatch(/Filled 1 of 2\. I couldn't fill number 2.*That's it for this month\./);
   });
 });

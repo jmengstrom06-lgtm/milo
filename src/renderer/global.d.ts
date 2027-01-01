@@ -43,7 +43,7 @@ declare global {
   type StudyMapReply = { ok: true; map: import("../main/examMap").ExamMap | null; on: boolean; first: boolean; line: string; site: string; mine: { key: string; title: string }[]; skipped: string[]; offline?: true } | { ok: false; text: string };
   type StudyLessonReply = { ok: true; item: import("./kit/types").LibItem; step?: "stay" | "again" | "next" | "finished"; missed?: boolean; /** its questions follow on onStudyMore */ growing?: true; /** there was one already */ resumed?: true } | { ok: false; text: string };
   type StudyTodayReply = ({ ok: true } & import("../main/studyToday").Look) | { ok: false; text: string };
-  type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
+  type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[]; /** left for the student to fill in */ spots: number };
   type MiloDraftResult =
     | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
     | { ok: false; text: string; signin?: boolean };
