@@ -77,7 +77,7 @@
     "phonemize": "2.0.1",
     "pptxgenjs": "4.0.1",
     "quickjs-emscripten-core": "0.32.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/katex": "^0.16.8",
