@@ -225,10 +225,12 @@ export async function serve(o = {}) {
     if (going.get(k.split("/").slice(0, 2).join("/")) !== "open" || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/(?:original|kept\.json)$/.test(k)) return e(403, "row-level security");
     return files.set(k, { body: raw, type }), { status: 200, data: { Key: k } };
   }
-  const monthOf = (u) => months.get(u.id) ?? { percent: 3, level: "ok", resets: "2027-01-01" };
+  // the 1st of next month in Chicago, as the real server says it: a fixed date here stopped being in the future on Jan 1 2027
+  const resets = (() => { const [y, m] = new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }).split("-").map(Number); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`; })();
+  const monthOf = (u) => months.get(u.id) ?? { percent: 3, level: "ok", resets };
   const head = (u) => { const m = monthOf(u); return { "x-milo-month": `percent=${m.percent}; level=${m.level}; resets=${m.resets}`, ...(m.everyday ? { "x-milo-everyday": m.everyday } : {}) }; };
   // everyday: "on" | "day" | "out" | "none", as the real server says it (nothing: a server from before it)
-  S.month = (email, percent, level = "ok", everyday = undefined) => months.set(userOf(email).id, { percent, level, resets: "2027-01-01", ...(everyday ? { everyday } : {}) });
+  S.month = (email, percent, level = "ok", everyday = undefined) => months.set(userOf(email).id, { percent, level, resets, ...(everyday ? { everyday } : {}) });
   // about what the real one takes when the month is used up (backend/milo/spendCore.ts, everyday): a chat without a picture or a file
   const quick = (b, label) => (!label || label === "chat") && b.stream && (b.max_tokens ?? 0) <= 6000 && !/"type":"(?:image|document)"/.test(JSON.stringify(b.messages));
 
