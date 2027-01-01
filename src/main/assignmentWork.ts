@@ -14,7 +14,7 @@ import { docsBatch, docsCreate } from "./google";
 import type { What } from "./costPlan";
 import { noJob, type AsBig } from "./monthWords";
 import { pdfPages } from "./officeText";
-import { MARKER, UNCHECKED, UNPLACED } from "./paperFormat";
+import { MARKER, UNCHECKED, UNKNOWN, UNPLACED } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
@@ -207,7 +207,7 @@ export const speaksAsStudent = (body: string) => FIRST_PERSON.test(outsideSpots(
 /** Run the after-writing check? When the answers speak as the student, or the questions talk to the student (a made-up
  *  answer can be written with no "I": "As a finance major at TCU, ..."). (pure) */
 export const needsPersonalCheck = (questions: string, body: string) => speaksAsStudent(body) || TO_STUDENT.test(questions.replace(HOW_TO_ANSWER, ""));
-export const MADE_UP_CHECK = "[CHECK: Milo can't know this about you. Keep it only if it's true, or replace it with your own: ";
+export const MADE_UP_CHECK = `[CHECK: ${UNKNOWN}. Keep it only if it's true, or replace it with your own: `;
 // What a quote and the answers are compared on: curly quotes straight, every run of spaces or line breaks one space,
 // no leading "2." or "**2.**", no trailing "..." (a model quoting text rarely copies those exactly: Dec 11 review).
 const SPACE = /[\s\u00a0]/;

@@ -7,7 +7,7 @@ import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
 import { words as saidWords } from "./classResolve";
 import { checkPersonal, type PersonalCheck } from "./assignmentWork";
-import { notCleared, OPEN_SPOT, openSpots } from "./paperFormat";
+import { hasCheckMark, notCleared, OPEN_SPOT, openSpots } from "./paperFormat";
 export { openSpots };
 
 /** Which topic they mean: the one they named, else open and not done yet, due soonest. (pure) */
@@ -208,9 +208,10 @@ Never invent quotes, page numbers or statistics. Only cite readings the prompt o
   const to = wantsReplies ? usable(d.replies, others.length).slice(0, Math.max(req.replies, 0) || 3) : [];
   // what the student gave is theirs. (What is still in a spot of the last draft is not: a rewrite may have taken the brackets off.
   // And nothing of a last draft the check never cleared, in the post or any reply: they may not have read it yet.)
+  // A last draft with any of Milo's CHECK marks is always checked again: the change may have taken only the mark off.
   const last = o.previous && draftText(o.previous), open = !!last && notCleared(last);
   const gave = [o.name && `Their name: ${o.name}`, `They are in ${o.course}.`, o.ask && `They said: "${o.ask}"`, o.change && `The change they asked for: "${o.change}"`, last && !open && `Their last draft:\n${last.replace(OPEN_SPOT, " ").slice(0, 7000)}`, own && `Their own post in this discussion:\n${own.text.slice(0, 1500)}`].filter(Boolean).join("\n");
-  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], { ...DISCUSSION, always: open });
+  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], { ...DISCUSSION, always: !!last && hasCheckMark(last) });
   const replies = to.map((x, i) => ({ parentId: others[x.post].id, to: others[x.post].who, excerpt: others[x.post].text.slice(0, 160), body: said[i] }));
   return { subject: d.subject, body, replies, checklist: d.checklist, spots: openSpots({ body, replies }) };
 }
