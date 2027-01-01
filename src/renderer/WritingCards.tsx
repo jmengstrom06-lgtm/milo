@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { paperJobOf, sizeLine } from "../main/monthWords";
+import { openSpots, wordsWritten } from "../main/paperFormat";
 import { ON_SCREEN } from "./onScreen";
 import { useMonth } from "./useMonth";
 
@@ -7,7 +8,6 @@ import { useMonth } from "./useMonth";
 // and a discussion post they can edit before anything is posted. Same look as the chat panel.
 
 type Hover = (on: boolean) => void;
-const words = (s: string) => (s.match(/\b[\w'’-]+\b/g) ?? []).length;
 
 /** "Edit my paper": what changed, why, and undo for each (or all). */
 export function EditsCard({ r, style, hover, onClose, onUndone }: { r: Extract<MiloEditResult, { ok: true }>; style: React.CSSProperties; hover: Hover; onClose: () => void; onUndone: (n: number) => void }) {
@@ -140,7 +140,8 @@ export function DiscussionCard({
 }) {
   const [d, setD] = useState<MiloDraft>(r.draft);
   const [sure, setSure] = useState(false);
-  const n = words(d.body);
+  const n = wordsWritten(d.body); // (what stands in a spot is not written yet)
+  const spots = openSpots(d);
   const wordsOk = !r.req.minWords || n >= r.req.minWords;
   const repliesOk = !r.req.replies || d.replies.filter((x) => x.body.trim()).length >= r.req.replies;
   const copy = () => void navigator.clipboard?.writeText([d.body, ...d.replies.map((x) => `\n\nReply to ${x.to}:\n${x.body}`)].join("")).catch(() => {});
@@ -170,6 +171,11 @@ export function DiscussionCard({
         {r.req.replies > 0 && (
           <span className={repliesOk ? "ok" : "no"}>
             {repliesOk ? "✓" : "!"} {d.replies.length} of {r.req.replies} replies
+          </span>
+        )}
+        {spots > 0 && (
+          <span className="no">
+            ! {spots} spot{spots > 1 ? "s" : ""} to fill in
           </span>
         )}
         {d.checklist.slice(0, 3).map((c, i) => (
@@ -207,7 +213,7 @@ export function DiscussionCard({
         </a>
         <button
           className="wc__go"
-          disabled={busy || !d.body.trim()}
+          disabled={busy || !(r.repliesOnly ? d.replies.some((x) => x.body.trim()) : d.body.trim())}
           onClick={() => {
             if (!sure) return setSure(true);
             onPost(d);

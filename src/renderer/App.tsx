@@ -50,6 +50,7 @@ import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSid
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
+import { draftLine } from "./draftLine";
 import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
 import { answerList, firstOnly, WAITING, walkPages, type Answer, type Listed } from "../main/homeworkRun";
@@ -3022,10 +3023,7 @@ export default function App() {
     setMood("happy");
     setDiscussion({ ...r });
     if (change) return;
-    const w = (r.draft.body.match(/\b[\w'’-]+\b/g) ?? []).length;
-    const n = r.draft.replies.length;
-    if (r.repliesOnly) await say(`Here ${n === 1 ? `is your reply to ${r.draft.replies[0]?.to.split(" ")[0] ?? "your classmate"}` : `are ${n} replies`} for ${r.topic}${r.voice ? ", in your own voice" : ""}. Change anything, then post.`);
-    else await say(`Here's your post for ${r.topic}: ${w} words${r.req.replies ? ` and ${n} replies to classmates` : ""}${r.voice ? ", in your own voice" : ""}. Change anything, then post it.`);
+    await say(draftLine(r));
     if (r.classNote) await say(r.classNote); // he guessed the class from the page or the last one talked about
     setBubble(null);
   };
@@ -10118,7 +10116,7 @@ export default function App() {
       )}
       {discussion && (
         <DiscussionCard
-          key={discussion.draft.body.slice(0, 40)}
+          key={JSON.stringify(discussion.draft)} // (a rewrite can start with the same words, and a reply alone has no post)
           r={discussion}
           style={panelStyle}
           hover={hover}

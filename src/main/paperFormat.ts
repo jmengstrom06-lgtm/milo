@@ -47,6 +47,12 @@ export const mlaDate = (d = new Date()) => `${d.getDate()} ${d.toLocaleString("e
 /** Docs batchUpdate requests that insert `paras` at `start` and style them. Returns the requests and the next index. (pure) */
 /** A spot in the work the student must deal with themselves. (exported for tests) */
 export const MARKER = /\[(?:YOUR EXAMPLE|CHECK|ADD|MILO DIDN'T WRITE)[^\]]*\]/g;
+/** A spot in a discussion draft that is still open. (Its last bracket may be gone: the student deleted only that.) */
+export const OPEN_SPOT = /\[(?:YOUR|CHECK|ADD)\b[^\]]*\]?/g;
+/** How many spots only the student can fill are still open, in the post and the replies. (pure) */
+export const openSpots = (d: { body: string; replies: { body: string }[] }): number => [d.body, ...d.replies.map((r) => r.body)].reduce((n, t) => n + (t.match(OPEN_SPOT) ?? []).length, 0);
+/** The words that are written: what stands in an open spot is not. (pure) */
+export const wordsWritten = (t: string) => (t.replace(OPEN_SPOT, " ").match(/\b[\w'’-]+\b/g) ?? []).length;
 export function docRequests(paras: Para[], start: number, style: Style): { requests: unknown[]; next: number } {
   const requests: unknown[] = [];
   let i = start;

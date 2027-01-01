@@ -103,7 +103,7 @@ import { areThere, around, wordsOf, type Words } from "./tagCheck";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, contentTopics, D2L_LE, d2lOptional, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
-import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
+import { chooseTopic, discussionPlan, draftDiscussion, openSpots, requirementsOf, spotsText, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
@@ -1794,7 +1794,10 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
     const d = drafts.get()!;
     toOverlay("milo:writing-live", { stage: "writing", text: !fresh ? "Rewriting it…" : "Writing your post…" });
     const r = await draftDiscussion({ course: d.course.name, topic: d.topic, posts: d.posts, me: d.me, voice: d.voice, ask: String(q.ask ?? ""), name: q.name, change: fresh ? undefined : q.change, previous: fresh ? undefined : q.previous, plan: d.plan });
-    if ("error" in r) return { ok: false, text: "I couldn't write that one. Try again." };
+    if ("error" in r) {
+      if (fresh) drafts.clear(); // (nothing is on the card: the next ask starts over, and isn't asked about a draft that never was)
+      return { ok: false, text: "I couldn't write that one. Try again." };
+    }
     const req = { ...requirementsOf(d.topic.prompt), replies: d.plan.replies, ...(d.plan.mode === "replies" ? { minWords: 0 } : {}) };
     const already = d.plan.posted;
     track("discussion_draft", { replies: r.replies.length, words: r.body.split(/\s+/).length, minWords: req.minWords, voice: d.voice.length, change: !fresh });
@@ -1811,6 +1814,8 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
   const body = String(q.body ?? "").trim();
   const replies = (q.replies ?? []).filter((x) => String(x.body ?? "").trim()).slice(0, 5);
   if (!body && !replies.length) return { ok: false, text: "There's nothing written to post yet." };
+  const open = openSpots({ body, replies });
+  if (open) return { ok: false, text: spotsText(open) };
   const handOff = (text: string) => {
     // couldn't post from here: open the topic in Chrome with the text ready to paste
     clipboard.writeText(text);

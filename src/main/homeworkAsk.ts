@@ -9,6 +9,8 @@ import { runMath } from "./mathcheck";
 import { saves } from "./costPlan";
 import { models } from "./gateway";
 import { outOfAI } from "./limitWords";
+import { isAnswer, noAnswer } from "./noAnswer";
+export { noAnswer };
 
 /** What the AI looks at, in reading order. */
 export type Page = { text: string } | { b64: string; type: "image/png" | "image/jpeg" | "image/gif" } | { pdf: string };
@@ -341,8 +343,10 @@ export async function answerThem(pages: Page[], some: Question[], data: string, 
       const off = text && !i ? misquoted(String(a.answer), sums[k]) : null; // (asked once more; the second time it may be meant)
       if (off) return void wrong.push(`id ${id} (you wrote ${off} yourself, and it is not what your calc gives)`);
       if (/^\W*(?:skipped|not asked|left out)\b/i.test(text ?? "")) return void wrong.push(`id ${id} (it is asked for: answer it)`);
+      const work = fillIn(line(a.work, 400), sums[k]) ?? "";
       if (file) done.set(id, { id, answer: null, work: "", file });
-      else if (text) done.set(id, { id, answer: text, work: fillIn(line(a.work, 400), sums[k]) ?? "" });
+      else if (text && (!noAnswer(text) || (i > 0 && isAnswer(text, work, some.find((q) => q.id === id)?.asks)))) done.set(id, { id, answer: text, work });
+      else if (text) wrong.push(`id ${id} (you wrote "${text.slice(0, 20)}", and that is no answer: work it out)`);
       else wrong.push(`id ${id}${sums[k].some((x) => !Number.isFinite(x)) ? ` (calc ${sums[k].flatMap((x, n) => (Number.isFinite(x) ? [] : [n + 1])).join(", ")} did not run)` : ""}`);
     });
     why = wrong.length ? `\n\nThe last try did not work for ${wrong.join("; ")}. Write each calc as one plain expression.` : "";

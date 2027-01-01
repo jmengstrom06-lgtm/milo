@@ -6,6 +6,9 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
 import { words as saidWords } from "./classResolve";
+import { checkPersonal, type PersonalCheck } from "./assignmentWork";
+import { OPEN_SPOT, openSpots } from "./paperFormat";
+export { openSpots };
 
 /** Which topic they mean: the one they named, else open and not done yet, due soonest. (pure) */
 export function pickTopic(topics: DTopic[], mine: Set<number>, said = "", now = Date.now()): DTopic | null {
@@ -95,7 +98,59 @@ const DRAFT_TOOL = {
   },
 };
 
-export type Draft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
+export type Draft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[]; /** how many spots are left for the student (openSpots) */ spots: number };
+
+/** Why it isn't posted yet. (pure) */
+export const spotsText = (n: number) => `There ${n === 1 ? "is still 1 spot" : `are still ${n} spots`} in [brackets] for you. Fill ${n === 1 ? "it in or delete it" : "them in or delete them"}, then post.`;
+
+const plain = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** (Nearly) the same text: nine of ten words are in both. */
+function sameText(a: string, b: string): boolean {
+  const x = plain(a), y = plain(b), left = new Map<string, number>();
+  for (const w of x) left.set(w, (left.get(w) ?? 0) + 1);
+  let both = 0;
+  for (const w of y) if (left.get(w)) left.set(w, left.get(w)! - 1), both++;
+  return both > 0 && (2 * both) / (x.length + y.length) >= 0.9;
+}
+type Written = { body: string; replies: { post: number; body: string }[] };
+type Want = { mode: "post" | "replies"; minWords: number; replies: number; others: number; /** a change the student asked for: as short as they like */ anyLength?: boolean };
+/** The replies that can go up: to a classmate who is there, not empty, one for each. (pure) */
+function usable(replies: Written["replies"], others: number) {
+  const seen = new Set<number>();
+  return replies.filter((r) => Number.isInteger(r.post) && r.post >= 0 && r.post < others && r.body.trim() && !seen.has(r.post) && !!seen.add(r.post));
+}
+const isReply = (d: Written) => d.replies.some((r) => sameText(d.body, r.body));
+/** `part` of the length asked for, or `few` words when none was. */
+const tooShort = (d: Written, w: Want, part: number, few: number) => !w.anyLength && plain(d.body).length < (w.minWords ? part * w.minWords : few);
+/** What is wrong with a draft, for the second ask; null = it is all there. (pure) */
+export function draftProblem(d: Written, want: Want): string | null {
+  const need = Math.min(want.replies, want.others), got = usable(d.replies, want.others).length;
+  if (want.mode === "post") {
+    if (!d.body.trim()) return "The main post is missing: body was empty.";
+    if (isReply(d)) return "body held a reply to a classmate, not the main post. body is the student's own answer to the prompt.";
+    if (tooShort(d, want, 0.6, 25)) return `The main post is far too short (${plain(d.body).length} words${want.minWords ? `, it needs ${want.minWords}` : ""}).`;
+  }
+  return got < need ? `${need} repl${need === 1 ? "y is" : "ies are"} needed in replies, each to a different classmate by index, and only ${got} could be used.` : null;
+}
+/** Is there something to give the student at all? (A post that is there, or for replies only: one reply.) */
+const isThere = (d: Written, w: Want) => (w.mode === "replies" ? usable(d.replies, w.others).length > 0 : !!d.body.trim() && !isReply(d) && !tooShort(d, w, 0.3, 10));
+/** The better of two drafts: one that is there, then a post of full length, then more replies. */
+function better<T extends Written>(a: T, b: T, w: Want): T {
+  const worth = (d: T) => (isThere(d, w) ? 100 : 0) + (w.mode === "post" && !tooShort(d, w, 0.6, 25) ? 50 : 0) + Math.min(w.replies, usable(d.replies, w.others).length);
+  return worth(a) > worth(b) ? a : b;
+}
+
+/** The whole last draft, as the student left it on the card. */
+const draftText = (d: Draft) => [d.body, ...d.replies.map((r) => `Reply to ${r.to}:\n${r.body}`)].filter(Boolean).join("\n\n");
+const DISCUSSION: PersonalCheck = {
+  what: "paper",
+  log: "discussion",
+  system: "You check a college discussion post, and replies to classmates, that an AI wrote for a student. About the student the AI knows only what the student gave. Any other event or fact it states about the student's own life is made up.",
+  asked: "WHAT THE STUDENT GAVE, AND THE PROMPT",
+  written: "POST AND REPLIES",
+  find:
+    "Each sentence copied EXACTLY, word for word, from the POST AND REPLIES, that states as fact something about the student's own life that the student did not give: an event or experience, a person they know, a job, something that happened in class, a habit, a plan. NOT made up, so never list it: opinions and views about the topic, reactions to a classmate's post (agreeing, liking a point, asking), saying they did the reading or what they took from it, anything the student gave (also in other words), hypothetical examples, general facts, or anything inside [square brackets]. Empty list if none.",
+};
 
 export async function draftDiscussion(o: { course: string; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; ask: string; name?: string; change?: string; previous?: Draft; plan?: DiscPlan }): Promise<Draft | { error: string }> {
   const plan = o.plan ?? discussionPlan(o.ask, o.topic.prompt, o.posts, o.me);
@@ -107,7 +162,9 @@ export async function draftDiscussion(o: { course: string; topic: DTopic; posts:
     .filter((p) => (plan.target ? p.who === plan.target : !plan.repliedTo.includes(p.id)))
     .slice(0, 12);
   const own = o.me ? o.posts.find((p) => p.userId === o.me && !p.parentId) : null;
-  const r = await callTool<{ subject: string; body: string; replies: { post: number; body: string }[]; checklist: string[] }>(
+  const want: Want = { mode: onlyReplies ? "replies" : "post", minWords: req.minWords, replies: req.replies, others: others.length, anyLength: !!o.change };
+  type Raw = { subject: string; body: string; replies: { post: number; body: string }[]; checklist: string[] };
+  const write = (wrong = "") => callTool<Raw>(
     {
       what: "paper",
       model: models.smart(),
@@ -115,30 +172,45 @@ export async function draftDiscussion(o: { course: string; topic: DTopic; posts:
       system: `${persona()}
 You draft a college student's discussion post for ${o.course}, in THEIR voice: first person, natural, specific, like a real student who did the reading. Not stiff, not AI-sounding (no "delve", "tapestry", "in today's world", no bullet lists unless the prompt wants them).
 ${onlyReplies ? `They already handled the main post (or only asked for replies): leave body EMPTY ("") and write exactly ${req.replies} repl${req.replies > 1 ? "ies" : "y"}${plan.target ? ` to ${plan.target}` : " to different classmates"}: each responds to something specific they said, adds a thought or a question, ~80-150 words.${own ? ` Their own post, so replies stay consistent with it:\n---\n${own.text.slice(0, 1500)}\n---` : ""}` : `Answer every part of the prompt.${req.minWords ? ` The main post must be at least ${req.minWords} words (aim ~10% over).` : ""}${req.replies ? ` Write exactly ${req.replies} replies to different classmates: each responds to something specific they said, adds a thought or a question, ~80-150 words.` : " Write no replies unless the prompt asks."}`}
+NEVER invent anything about the student: their life, experiences, past events, family, friends, job, school, plans, or feelings about themselves. Not in the post and not in a reply. What the student told you (their words, their change, their own text in the last draft) is true: use it faithfully and add no details to it. Where the prompt asks for something about them that they did not tell you, write a spot that starts with "[YOUR EXAMPLE:" and ends with "]" and says exactly what to write there, and write the rest around it. Opinions on the topic, reactions to a classmate and having done the reading need no spot. What stands in [CHECK: ...] in the last draft is not confirmed by them: keep it in its brackets or leave it out.
+How they write, wherever you are shown it, is for the voice only, never facts for this post.
 Never invent quotes, page numbers or statistics. Only cite readings the prompt or posts name, and only generally.${o.voice.length ? `\nHow this student writes (their past posts, match the voice, not the content):\n${o.voice.map((v) => `---\n${v.slice(0, 900)}`).join("\n")}` : ""}${o.name ? `\nThe student's name is ${o.name}.` : ""}${ownVoice()}`,
       tools: [DRAFT_TOOL],
       tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
-          content: `Topic: ${o.topic.name}\nPrompt:\n${o.topic.prompt.slice(0, 6000) || "(no prompt text: answer the topic title thoughtfully)"}\n\nClassmates' posts:\n${others.map((p, i) => `[${i}] ${p.who}: ${p.text.slice(0, 1200)}`).join("\n\n") || "(none yet)"}${o.previous ? `\n\nYour last draft:\n${o.previous.body}\n\nChange it: ${o.change}` : o.ask ? `\n\nThe student said: "${o.ask}"` : ""}`,
+          content: `Topic: ${o.topic.name}\nPrompt:\n${o.topic.prompt.slice(0, 6000) || "(no prompt text: answer the topic title thoughtfully)"}\n\nClassmates' posts:\n${others.map((p, i) => `[${i}] ${p.who}: ${p.text.slice(0, 1200)}`).join("\n\n") || "(none yet)"}${o.previous ? `\n\nYour last draft:\n${draftText(o.previous)}\n\nChange it: ${o.change}` : o.ask ? `\n\nThe student said: "${o.ask}"` : ""}${wrong && `\n\nYour last try was not right. ${wrong} Give all of it again: the main post in body${onlyReplies ? ' (empty here: "")' : ""}, and each reply in replies.`}`,
         },
       ],
     },
     DRAFT_TOOL.name
   );
-  if (!r.ok) return { error: r.text };
-  const seen = new Set<number>();
   // lists sometimes come back as JSON text: accept both
   const asList = <T,>(x: unknown): T[] => (Array.isArray(x) ? x : typeof x === "string" ? (() => { try { const v = JSON.parse(x); return Array.isArray(v) ? v : []; } catch { return []; } })() : []);
-  r.data.replies = asList(r.data.replies);
-  r.data.checklist = asList(r.data.checklist);
-  const replies = (r.data.replies ?? [])
-    .filter((x) => others[x.post] && !seen.has(x.post) && (seen.add(x.post), true))
-    .slice(0, Math.max(req.replies, 0) || 3)
-    .map((x) => ({ parentId: others[x.post].id, to: others[x.post].who, excerpt: others[x.post].text.slice(0, 160), body: x.body.trim() }));
+  const tidy = (d: Raw): Raw => ({
+    subject: String(d.subject || o.topic.name).slice(0, 150),
+    body: onlyReplies ? "" : String(d.body ?? "").trim(),
+    replies: asList<Raw["replies"][number]>(d.replies).filter(Boolean).map((x) => ({ post: Number(x.post), body: String(x.body ?? "").trim() })),
+    checklist: asList<string>(d.checklist).slice(0, 6),
+  });
+  const r = await write();
+  if (!r.ok) return { error: r.text };
+  let d = tidy(r.data);
+  const wrong = draftProblem(d, want);
+  if (wrong) {
+    // asked once more, with the reason; the better of the two is used
+    const again = await write(wrong);
+    if (again.ok) d = better(d, tidy(again.data), want);
+  }
+  if (!isThere(d, want)) return { error: "It didn't come out right twice." };
   const wantsReplies = onlyReplies || req.replies > 0 || /\b(reply|respond|comment on)\b/i.test(o.topic.prompt);
-  return { subject: (r.data.subject || o.topic.name).slice(0, 150), body: onlyReplies ? "" : (r.data.body ?? "").trim(), replies: wantsReplies ? replies : [], checklist: (r.data.checklist ?? []).slice(0, 6) };
+  const to = wantsReplies ? usable(d.replies, others.length).slice(0, Math.max(req.replies, 0) || 3) : [];
+  // what the student gave is theirs. (What is still in a spot of the last draft is not: a rewrite may have taken the brackets off.)
+  const gave = [o.name && `Their name: ${o.name}`, `They are in ${o.course}.`, o.ask && `They said: "${o.ask}"`, o.change && `The change they asked for: "${o.change}"`, o.previous && `Their last draft:\n${draftText(o.previous).replace(OPEN_SPOT, " ").slice(0, 7000)}`, own && `Their own post in this discussion:\n${own.text.slice(0, 1500)}`].filter(Boolean).join("\n");
+  const [body, ...said] = await checkPersonal(`${gave}\n\nPROMPT:\n${o.topic.prompt.slice(0, 3000)}`, [d.body, ...to.map((x) => x.body)], DISCUSSION);
+  const replies = to.map((x, i) => ({ parentId: others[x.post].id, to: others[x.post].who, excerpt: others[x.post].text.slice(0, 160), body: said[i] }));
+  return { subject: d.subject, body, replies, checklist: d.checklist, spots: openSpots({ body, replies }) };
 }
 
 /** Plain text -> the simple HTML D2L shows (paragraphs, escaped). (pure) */

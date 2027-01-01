@@ -1,0 +1,44 @@
+// A change to a discussion draft: what the student wrote stays theirs, and a made-up story never turns into theirs because
+// it stood in the last draft. The AI is a fake.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
+vi.mock("../src/main/gateway", () => ({ models: { fast: () => "fast", smart: () => "smart" } }));
+vi.mock("../src/main/brain", () => ({ callClaude: vi.fn(), callTool: vi.fn(), persona: () => "You are Milo." }));
+vi.mock("../src/main/ownVoice", () => ({ ownVoice: () => "" }));
+vi.mock("../src/main/google", () => ({ docsCreate: vi.fn(), docsBatch: vi.fn() }));
+vi.mock("../src/main/d2l", () => ({ fileBase64: vi.fn() }));
+import { MADE_UP_CHECK } from "../src/main/assignmentWork";
+import { callTool } from "../src/main/brain";
+import { draftDiscussion, openSpots, type Draft } from "../src/main/discussions";
+import { noAnswer } from "../src/main/noAnswer";
+import { DiscussionCard } from "../src/renderer/WritingCards";
+
+const STORY = "Last Friday my friends all picked pizza.";
+const previous: Draft = { subject: "s", body: `I coach a soccer team. ${MADE_UP_CHECK}${STORY}]`, replies: [{ parentId: 11, to: "Sarah Lee", excerpt: "", body: "My sister said the same, Sarah." }], checklist: [], spots: 1 };
+
+it("the writer and the check get the student's own words, post and replies; what stood in a spot is not theirs", async () => {
+  const asked: { name: string; text: string; what: string }[] = [];
+  vi.mocked(callTool).mockImplementation((async (q: any, name: string) => {
+    asked.push({ name, text: q.messages[0].content, what: q.what });
+    return { ok: true, data: name === "discussion_draft" ? { subject: "s", body: `I coach a soccer team. ${STORY}`, replies: [], checklist: [] } : { sentences: [STORY] } };
+  }) as never);
+  const r = await draftDiscussion({ course: "Psych", topic: { forumId: 1, topicId: 2, forum: "", name: "Week 6", prompt: "What is conformity?", due: null, end: null, locked: false }, posts: [], me: 9, voice: [], ask: "", previous, change: "Shorter" });
+  const [write, check] = asked;
+  for (const q of [write, check]) expect(q.text).toContain("My sister said the same, Sarah.");
+  expect(write.text).toContain(STORY);
+  const gave = check.text.slice(0, check.text.indexOf("\n\nPROMPT:\n"));
+  expect(gave).toContain("I coach a soccer team.");
+  expect(gave).not.toContain(STORY);
+  expect([write.what, check.what]).toEqual(["paper", "paper"]);
+  expect(r).toMatchObject({ body: previous.body, spots: 1 });
+});
+it("a spot whose last bracket is gone is still open", () => expect(openSpots({ body: "Fine. [YOUR EXAMPLE: a time you", replies: [] })).toBe(1));
+it("the symbol for sodium is an answer", () => expect([noAnswer("Na"), noAnswer("na"), noAnswer("NA")]).toEqual([false, true, true]));
+it("replies alone can be posted from the card, and it says the spots", () => {
+  const card = (body: string) => renderToStaticMarkup(createElement(DiscussionCard, { r: { ok: true, course: "Psych", topic: "Week 6", prompt: "", due: null, req: { minWords: 0, replies: 1 }, already: true, repliesOnly: true, url: "", voice: false, draft: { ...previous, body: "", replies: [{ ...previous.replies[0], body }] } } as never, style: {}, hover: () => {}, busy: false, onChange: () => {}, onPost: () => {}, onClose: () => {} })).replace(/<!-- -->/g, "");
+  expect(card("Good point.")).not.toMatch(/disabled/);
+  expect(card("  ")).toMatch(/disabled/);
+  expect(card("[CHECK: this] and [ADD: that]")).toContain("! 2 spots to fill in");
+});
