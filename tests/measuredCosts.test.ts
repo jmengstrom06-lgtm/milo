@@ -61,11 +61,11 @@ const TABLE: [string, number, number, number, number, number, number][] = [
 ];
 /** A deck's dear one went up: size, room, stop. */
 const DECK: [number, number, number][] = [
-  [1, 299000, 897000],
-  [5, 375000, 1125000],
-  [8, 432000, 1296000],
-  [10, 470000, 1410000],
-  [30, 850000, 2550000],
+  [1, 264000, 792000],
+  [5, 320000, 960000],
+  [8, 362000, 1086000],
+  [10, 390000, 1170000],
+  [30, 670000, 2010000],
 ];
 const job = (k: string, n: number, p: number) => jobOf(k, n, p)!;
 const named = ([k, n, p]: [string, number, number, ...number[]]) => `${k} ${n} (${p} pages)`;
@@ -97,7 +97,7 @@ describe("the table after the measurements", () => {
     expect(j!.usual / 3).toBeLessThanOrEqual(measured);
   });
   it("the app's copy of room by usual, one decimal", () => {
-    expect(LAST).toEqual({ homework: 4.2, paper: 2.9, long_paper: 1.4, study_set: 9, practice_exam: 9, study_guide: 5.6, reading: 2.4, book: 2.1, deck: 2.5, research: 3.4, mac_job: 3.3 });
+    expect(LAST).toEqual({ homework: 4.2, paper: 2.9, long_paper: 1.4, study_set: 9, practice_exam: 9, study_guide: 5.6, reading: 2.4, book: 2.1, deck: 2.1, research: 3.4, mac_job: 3.3 });
   });
 });
 

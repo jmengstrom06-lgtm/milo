@@ -348,26 +348,27 @@ export const looseText = (m: Month, now = new Date()): string => `That was a lot
 export const lectureText = (m: Month): string => `I've heard all the class time that this month's AI has room for. It starts again ${dayWords(m.resets)}.`;
 
 // ---- big jobs ----
-/** The one table of what a kind of big job costs (docs/jobs-and-budgets.md), in micro-dollars. ESTIMATES until the paid test day: from
- *  aevos-system-costs-dec31 and the cost brief, and from what each job really asks for in the app (how many calls, how long an answer may be;
- *  tests/jobRuns.test.ts plays them). View spend_by_job shows what they really cost.
+/** The one table of what a kind of big job costs (docs/jobs-and-budgets.md), in micro-dollars. MEASURED with real AI on Jan 1 2027: `usual` of
+ *  homework, paper, study_set, practice_exam, study_guide, deck and research. Still ESTIMATES: every other row (fill, long_paper, reading, book,
+ *  mac_job, other), and every high and last. Those come from aevos-system-costs-dec31 and the cost brief, and from what each job really asks for
+ *  in the app (how many calls, how long an answer may be; tests/jobRuns.test.ts plays them). View spend_by_job shows what they really cost.
  *  usual: a middling one. high: a dear but normal one. last: the most that ONE more call of it can hold at the end. page: pages, screens or
  *  pictures that go along whole, on top.
  *  Two numbers come out of it. room = high + last: must be free to start, and is kept for it. stop = 3 times that, but never more than $2.50
  *  above it (all that can be given back in a month): only a loop gets there. */
 type Kind = { unit: string | null; std: number; usual: [number, number]; high: [number, number]; last: number; page?: { std: number; usual: number; high: number }; /** never offered in part */ whole?: true; /** fewer of it have fewer pages too */ along?: true };
 export const JOBS: Record<string, Kind> = {
-  homework: { unit: "problems", std: 15, usual: [10_000, 5000], high: [0, 0], last: 0, page: { std: 5, usual: 6000, high: 0 } }, // (room: homeworkRoom)
+  homework: { unit: "problems", std: 15, usual: [8000, 3500], high: [0, 0], last: 0, page: { std: 5, usual: 5000, high: 0 } }, // (room: homeworkRoom)
   fill: { unit: "problems", std: 15, usual: [0, 8000], high: [0, 12_000], last: 75_000, page: { std: 5, usual: 16_000, high: 18_000 }, along: true }, // filling in on screen: one call a screen, no screen is read twice
-  paper: { unit: "pages", std: 5, usual: [260_000, 45_000], high: [490_000, 62_000], last: 150_000 }, // sources are looked for even for one page
+  paper: { unit: "pages", std: 5, usual: [180_000, 30_000], high: [490_000, 62_000], last: 150_000 }, // sources are looked for even for one page
   long_paper: { unit: "pages", std: 20, usual: [310_000, 62_000], high: [500_000, 75_000], last: 230_000 }, // measured once: about $1.55
-  study_set: { unit: "items", std: 12, usual: [40_000, 12_500], high: [60_000, 29_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
-  practice_exam: { unit: "questions", std: 20, usual: [40_000, 13_000], high: [60_000, 30_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
-  study_guide: { unit: null, std: 1, usual: [180_000, 0], high: [400_000, 0], last: 160_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  study_set: { unit: "items", std: 12, usual: [20_000, 3500], high: [60_000, 29_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  practice_exam: { unit: "questions", std: 20, usual: [20_000, 3500], high: [60_000, 30_000], last: 150_000, page: { std: 0, usual: 7000, high: 10_000 } },
+  study_guide: { unit: null, std: 1, usual: [100_000, 0], high: [400_000, 0], last: 160_000, page: { std: 0, usual: 7000, high: 10_000 } },
   reading: { unit: "pages", std: 40, usual: [40_000, 5200], high: [80_000, 10_900], last: 80_000 }, // 90 pages a call; a dense page is 5,000 tokens
   book: { unit: "pages", std: 300, usual: [40_000, 5200], high: [80_000, 10_900], last: 80_000 }, // about $1.60
-  deck: { unit: "slides", std: 10, usual: [30_000, 7000], high: [60_000, 14_000], last: 190_000 },
-  research: { unit: null, std: 1, usual: [400_000, 0], high: [650_000, 0], last: 130_000 },
+  deck: { unit: "slides", std: 10, usual: [60_000, 13_000], high: [60_000, 14_000], last: 190_000 },
+  research: { unit: null, std: 1, usual: [230_000, 0], high: [650_000, 0], last: 130_000 },
   mac_job: { unit: "actions", std: 30, usual: [20_000, 7000], high: [30_000, 23_000], last: 40_000, whole: true },
   other: { unit: null, std: 1, usual: [100_000, 0], high: [250_000, 0], last: 150_000 },
 };
@@ -389,9 +390,18 @@ export function jobOf(kind: unknown, size?: unknown, pages?: unknown): Job | nul
   const room = kind === "homework" ? homeworkRoom(n, p) : k.high[0] + k.high[1] * n + p * (k.page?.high ?? 0) + k.last;
   return { kind, size: n, pages: p, usual: k.usual[0] + k.usual[1] * n + p * (k.page?.usual ?? 0), room, stop: Math.min(3 * room, room + BACK_MOST) };
 }
-/** What must be free for it to start. A guest has $0.50 in all and is promised nothing back: twice the usual cost is enough there, or they
- *  could never try a whole homework. */
-export const roomOf = (j: Job, guest = false): number => (guest ? Math.min(j.room, 2 * j.usual) : j.room);
+/** What the measured kinds were thought to cost before Jan 1 2027: to start, each unit, each page. Only for a guest's room: the first call of a job
+ *  holds the most it can cost, not what it will, so twice the measured cost would let a job start and then refuse that call. */
+const BEFORE: Record<string, [number, number, number]> = {
+  homework: [10_000, 5000, 6000], paper: [260_000, 45_000, 0], study_set: [40_000, 12_500, 7000], practice_exam: [40_000, 13_000, 7000],
+  study_guide: [180_000, 0, 7000], deck: [30_000, 7000, 0], research: [400_000, 0, 0],
+};
+/** What must be free for it to start. A guest has $0.50 in all and is promised nothing back: twice the usual cost (of the kinds in BEFORE: as it
+ *  was then) is enough there, or they could never try a whole homework. */
+export function roomOf(j: Job, guest = false): number {
+  const b = BEFORE[j.kind];
+  return guest ? Math.min(j.room, 2 * (b ? b[0] + b[1] * j.size + b[2] * j.pages : j.usual)) : j.room;
+}
 /** How much of this job would fit in `free`: a number of its units, never more than was asked. 0: none, or it has no parts. The pages stay as they
  *  are (one problem of a homework reads all of it), but filling in on screen has fewer screens for fewer problems. */
 export function fitsOf(j: Job, free: number, guest = false): number {

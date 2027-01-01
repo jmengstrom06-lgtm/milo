@@ -4224,7 +4224,7 @@ onAccountChange(() => {
   forgetClassContext(); // maybe someone else on this Mac now
   drafts.clear();
   const id = userId();
-  if (id) identify(id, account().email);
+  if (id) identify(id);
   toOverlay("milo:account-changed", undefined);
   void syncMemories().catch(() => {});
 });
@@ -4404,7 +4404,7 @@ app.whenReady().then(() => {
   void ensureAccount().then(() => endOldJobs());
   // Pick up where we left off: account, memories.
   const uid = userId();
-  if (uid) identify(uid, account().email);
+  if (uid) identify(uid);
   void syncMemories();
 
   // Open Milo's chat from anywhere.

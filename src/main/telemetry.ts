@@ -41,6 +41,18 @@ function distinctId() {
   return installId;
 }
 
+// ---- no email leaves with any of it ----------------------------------------------------
+// (64 before the @ is the most an address can have: a very long text stays quick to go through. %40: the @ inside a web address)
+const EMAIL = /[\p{L}\p{N}._%+'-]{1,64}(?:@|%40)(?:[\p{L}\p{N}-]{1,63}\.)+\p{L}{2,}/gu;
+/** The same with "[email]" in place of every email address in a string, however deep. What was given is not changed. (pure) */
+export function withoutEmails<T>(v: T): T {
+  if (typeof v === "string") return v.replace(EMAIL, "[email]") as T;
+  if (Array.isArray(v)) return v.map(withoutEmails) as T;
+  if (!v || typeof v !== "object") return v;
+  if ("toJSON" in v && typeof v.toJSON === "function") return withoutEmails(v.toJSON()); // (a date, a web address: as it would be sent)
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutEmails(x)])) as T;
+}
+
 // ---- PostHog ---------------------------------------------------------------------------
 type Ev = { event: string; distinct_id: string; properties: Record<string, unknown>; timestamp: string };
 let queue: Ev[] = [];
@@ -52,7 +64,7 @@ export function track(event: string, props: Record<string, unknown> = {}) {
     event,
     distinct_id: distinctId(),
     timestamp: new Date().toISOString(),
-    properties: { ...props, $lib: "milo-desktop", app_version: app.getVersion(), environment: env(), os: `${os.platform()} ${os.release()}` },
+    properties: { ...withoutEmails(props), $lib: "milo-desktop", app_version: app.getVersion(), environment: env(), os: `${os.platform()} ${os.release()}` },
   });
   if (queue.length >= 20) void flush();
   else if (!flushTimer) flushTimer = setTimeout(() => void flush(), 10_000);
@@ -75,12 +87,12 @@ export async function flush() {
   }
 }
 
-/** Link the anonymous install to the signed-in student. */
-export function identify(id: string, email?: string) {
+/** Link the anonymous install to the signed-in student: by the account's id, never their email. */
+export function identify(id: string) {
   if (off() || !id || userId === id) return;
   const anon = distinctId();
   userId = id;
-  track("$identify", { $anon_distinct_id: anon, $set: email ? { email } : {} });
+  track("$identify", { $anon_distinct_id: anon });
 }
 
 // ---- Sentry ----------------------------------------------------------------------------
@@ -111,7 +123,7 @@ export function captureError(err: unknown, where: string, extra: Record<string, 
   if (!t) return;
   const e = err instanceof Error ? err : new Error(String(err));
   const id = crypto.randomUUID().replace(/-/g, "");
-  const event = {
+  const event = withoutEmails({
     event_id: id,
     timestamp: Date.now() / 1000,
     platform: "node",
@@ -121,9 +133,9 @@ export function captureError(err: unknown, where: string, extra: Record<string, 
     tags: { where, process: extra.process ?? "main" },
     user: { id: distinctId() },
     contexts: { os: { name: os.platform(), version: os.release() }, runtime: { name: "electron", version: process.versions.electron } },
-    exception: { values: [{ type: e.name || "Error", value: (e.message || "").slice(0, 500), stacktrace: { frames: frames(e.stack || "") } }] },
+    exception: { values: [{ type: e.name || "Error", value: withoutEmails(String(e.message || "")).slice(0, 500), stacktrace: { frames: frames(e.stack || "") } }] },
     extra,
-  };
+  });
   const body = [JSON.stringify({ event_id: id, sent_at: new Date().toISOString() }), JSON.stringify({ type: "event" }), JSON.stringify(event)].join("\n") + "\n";
   fetch(`https://${t.host}/api/${t.project}/envelope/`, {
     method: "POST",
