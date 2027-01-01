@@ -270,7 +270,7 @@ declare global {
       quietLog: (ms: number) => void;
       clipsInfo: () => Promise<{ count: number; logs: number }>;
       clipsDelete: () => Promise<number>;
-      bridgeStatus: () => Promise<boolean>;
+      bridgeStatus: () => Promise<boolean | "old">;
       screenAsk: (q: string) => Promise<{ ok: boolean; text: string }>;
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
       assignmentOpen: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; kind: "assignment" | "quiz" | "discussion"; name: string; course: string; due: string | null; url: string; text: string; missing?: string[] } | { ok: false; text: string; signin?: boolean }>;

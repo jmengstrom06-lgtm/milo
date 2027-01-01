@@ -52,7 +52,9 @@ export const EXTENSION_IDS: string[] = [];
 export function registerNativeHost(_helperPath: string | null) {}
 export const onExtensionConnected = (_fn: () => void) => {};
 export const bridgeConnected = () => !!at && pages().length > 0;
-export function startBridge(_extensionDir: string, _port = 47321, _tries = 0) {}
+export function startBridge(_extensionDir: string, _port = 47321) {}
+export function stopBridge() {}
+export const extensionTooOld = () => false;
 
 export async function call<T = any>(cmd: string, args: Record<string, unknown> = {}, _timeoutMs = 10000): Promise<T> {
   if (!at) throw new Error("Chrome not connected");

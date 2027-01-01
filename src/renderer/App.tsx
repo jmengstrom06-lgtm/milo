@@ -48,7 +48,7 @@ import { FromPhone } from "./home/base/PhoneCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeCard, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
-import { checkupLine, type CheckItem } from "../main/checkup";
+import { checkupLine, EXTENSION_OLD, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { draftLine } from "./draftLine";
 import { COULD_NOT } from "../main/noAnswer";
@@ -620,7 +620,7 @@ export default function App() {
   const lastWakeAt = useRef(0);
   const [live, setLive] = useState<string | null>(null); // your words as you say them (smart ears)
   const [liveFinal, setLiveFinal] = useState(false); // ...and once Flux has the whole line: solid, not faded
-  const [chromeOn, setChromeOn] = useState(false); // Milo's Chrome extension is connected
+  const [chromeOn, setChromeOn] = useState<boolean | "old">(false); // Milo's Chrome extension is connected ("old": it is too old to)
   const workingRef = useRef(false);
   workingRef.current = working;
   const [researchQ, setResearchQ] = useState<{ q: string; id: number } | null>(null);
@@ -10183,9 +10183,9 @@ export default function App() {
               <div className="mc__row mc__row--static">
                 <span>
                   <b>Chrome helper</b>
-                  <small>{chromeOn ? "Connected. Web tasks are fast." : "Not connected. Open Chrome and it connects."}</small>
+                  <small>{chromeOn === "old" ? EXTENSION_OLD : chromeOn ? "Connected. Web tasks are fast." : "Not connected. Open Chrome and it connects."}</small>
                 </span>
-                <i className={`mc__dot ${chromeOn ? "ok" : ""}`} aria-hidden="true" />
+                <i className={`mc__dot ${chromeOn === true ? "ok" : ""}`} aria-hidden="true" />
               </div>
               <button className="mc__row" onClick={() => setCharacter((c) => (c === "frog" ? "monkey" : "frog"))}>
                 <span>

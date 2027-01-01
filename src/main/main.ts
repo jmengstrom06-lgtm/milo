@@ -37,7 +37,7 @@ import { localEars, onQuickFail, onQuickProven } from "./onDevice";
 import { quickProof, quickProofOk, quickState } from "./whisper";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
-import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
+import { bridgeConnected, call as ext, extensionTooOld, onExtensionConnected, registerNativeHost, startBridge, stopBridge } from "./bridge";
 import { findDoc } from "./findDoc";
 import { firstLook, propose, preview, applyToDoc, exportText, type Source as PaperSource } from "./paperFlow";
 import { SimDoc } from "./docSim";
@@ -150,7 +150,7 @@ import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, typ
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
 import { setClassMemo, setStudentContext, type StudentContext } from "./studentContext";
-import { checklist, problems, type FixKind, type Probe } from "./checkup";
+import { checklist, EXTENSION_OLD, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow, windowsOnScreen } from "./focus";
@@ -3770,7 +3770,7 @@ ipcMain.handle("milo:clips-delete", () => {
   bb("ears", "clips_deleted", { count: n, logs });
   return n + logs;
 });
-ipcMain.handle("milo:bridge-status", () => bridgeConnected());
+ipcMain.handle("milo:bridge-status", () => bridgeConnected() || (extensionTooOld() ? "old" : false));
 
 registerLibrary();
 registerDue();
@@ -4140,7 +4140,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
     portal,
     d2l,
     google,
-    chrome: { running: !!chromeRunning, extension: bridgeConnected(), windows: chromeWindows },
+    chrome: { running: !!chromeRunning, extension: bridgeConnected(), windows: chromeWindows, tooOld: extensionTooOld() },
     paused: pauseState().on,
     perms: mac
       ? { screen: systemPreferences.getMediaAccessStatus("screen") === "granted", hands: systemPreferences.isTrustedAccessibilityClient(false), mic: systemPreferences.getMediaAccessStatus("microphone") === "granted" }
@@ -4165,7 +4165,7 @@ ipcMain.handle("milo:checkup-fix", async (_e, kind: FixKind) => {
   if (kind === "chrome") {
     await openApp("Google Chrome").catch(() => {});
     if (!bridgeConnected()) await shell.openPath(extensionDirs()[0]).catch(() => "");
-    return { ok: true, text: bridgeConnected() ? "Chrome's connected." : "Opened Chrome. If the helper still isn't connected, turn on Milo's extension in Chrome (chrome://extensions)." };
+    return { ok: true, text: bridgeConnected() ? "Chrome's connected." : extensionTooOld() ? EXTENSION_OLD : "Opened Chrome. If the helper still isn't connected, turn on Milo's extension in Chrome (chrome://extensions)." };
   }
   return { ok: false, text: "" };
 });
@@ -4355,6 +4355,7 @@ app.on("session-created", (ses) => denyAll(ses));
 
 app.whenReady().then(() => {
   sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
+  if (!app.hasSingleInstanceLock()) return; // a second copy on its way out: the port, the connection files and the windows are the first one's
   if (!settled) {
     // One student's things could not be put away (or another's brought back). Nobody works here until they are: what was made
     // now would be filed as someone else's. Only a click starts him again.
@@ -4509,6 +4510,7 @@ const quitter = new Quitter({
   log: (ev, d) => bb("main", ev, d),
   watchdog: (ms) => startQuitWatchdog(process.pid, ms),
 });
+// (stopBridge: the files with the port and the secret go at once, on every quit, a restart and an update too)
 app.on("before-quit", (e) => {
   const hold = quitter.request([
     ["voice", () => closeLocalVoice()],
@@ -4517,6 +4519,7 @@ app.on("before-quit", (e) => {
     ["stream", () => closeFlux(true)],
     ["focus", () => stopFocus()],
     ["screens", () => (quitJobs(), saveScreens())],
+    ["bridge", stopBridge],
   ]);
   if (hold) e.preventDefault();
 });

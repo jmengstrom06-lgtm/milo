@@ -2,6 +2,9 @@
 // Each item says what's wrong in plain words and offers a one-tap fix, so a task never fails halfway
 // because a connection was quietly broken. The decisions here are pure (tested); main.ts does the probing.
 
+/** What the student reads instead of "not connected" when the extension in their Chrome is an older version. */
+export const EXTENSION_OLD = "Milo's Chrome extension is out of date. Update it in Chrome, then try again.";
+
 export type CheckId = "paused" | "ai" | "account" | "d2l" | "google" | "chrome" | "screen" | "hands" | "mic";
 export type FixKind = "unpause" | "sign-in" | "d2l" | "google" | "chrome" | "screen" | "hands" | "mic" | "retry";
 export type CheckItem = {
@@ -20,7 +23,7 @@ export type Probe = {
   portal: string;
   d2l: { ok: boolean; signin: boolean } | null; // null = not checked (no portal)
   google: { ready: boolean; connected: boolean; works: boolean | null; reconnect: boolean };
-  chrome: { running: boolean; extension: boolean; windows?: number };
+  chrome: { running: boolean; extension: boolean; windows?: number; tooOld?: boolean };
   paused?: boolean;
   perms: { screen: boolean; hands: boolean; mic: boolean };
 };
@@ -49,6 +52,8 @@ export function checklist(p: Probe): CheckItem[] {
   out.push(
     p.chrome.extension
       ? { id: "chrome", label: "Chrome helper", ok: true, detail: "Connected. Milo can work in Chrome." }
+      : p.chrome.tooOld
+        ? { id: "chrome", label: "Chrome helper", ok: false, detail: EXTENSION_OLD, fix: { kind: "chrome", label: "Open Chrome" } }
       : p.chrome.running && (p.chrome.windows ?? 1) > 0
         ? { id: "chrome", label: "Chrome helper", ok: false, detail: "Chrome is open but Milo's helper isn't connected, so he can't work on websites.", fix: { kind: "chrome", label: "Fix it" } }
         : { id: "chrome", label: "Chrome helper", ok: null, detail: "Chrome isn't open. Milo connects when it is.", fix: { kind: "chrome", label: "Open Chrome" } }

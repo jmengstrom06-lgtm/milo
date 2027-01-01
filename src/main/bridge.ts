@@ -1,5 +1,6 @@
-// Bridge to Milo's Chrome extension: a WebSocket on 127.0.0.1 that only the extension can join
-// (it needs the secret Milo writes into the extension folder at every launch).
+// Bridge to Milo's Chrome extension: a WebSocket on 127.0.0.1 that only the extension can join. Milo writes a secret
+// for the extension at every launch, and both sides prove they know it before anything flows. The secret itself is
+// never sent: each side answers the other's fresh number (version 2 of the handshake, the same in extension/background.js).
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -7,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { log as bb } from "./blackbox";
+import { EXTENSION_OLD } from "./checkup";
 
 let client: WebSocket | null = null;
 let seq = 0;
@@ -16,6 +18,18 @@ export class ChromeTimeout extends Error {
   name = "ChromeTimeout";
 }
 const token = crypto.randomBytes(24).toString("hex");
+
+const VERSION = 2; // of the handshake; also in the connection files, so the extension knows what this Milo speaks
+const PROVE_MS = 5000; // a socket gets this long to prove itself
+const MAX_WAITING = 8; // sockets that haven't yet, at once
+const MAX_UNPROVEN = 4096; // bytes one may send before it has
+const HEX64 = /^[0-9a-f]{64}$/;
+const proofOf = (who: "app" | "ext", port: number, extN: string, appN: string) => crypto.createHmac("sha256", token).update(`milo-bridge-2|${who}|${port}|${extN}|${appN}`).digest("hex");
+/** Equal, in the same time whatever differs. */
+const same = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
 
 const BRIDGE_FILE = path.join(os.homedir(), "Library", "Application Support", "Milo", "bridge.json");
 
@@ -55,65 +69,159 @@ const connectListeners: (() => void)[] = [];
 export const onExtensionConnected = (fn: () => void) => void connectListeners.push(fn);
 export const bridgeConnected = () => !!client && client.readyState === WebSocket.OPEN;
 
-export function startBridge(extensionDir: string, port = 47321, tries = 0) {
+let tooOld = false;
+/** An older version of the extension knocked (it can't prove itself the way this Milo asks), and no good one has come since. */
+export const extensionTooOld = () => tooOld;
+
+let server: WebSocketServer | null = null;
+let files: string[] = []; // where this run's port and secret are
+const waiting = new Set<WebSocket>(); // not proven yet, oldest first
+
+/** Only for the copy of Milo that holds the single-instance lock: what an earlier run left in the files goes first, unread. */
+export function startBridge(extensionDir: string, port = 47321) {
+  files = [path.join(extensionDir, "config.json"), BRIDGE_FILE];
+  for (const f of files) remove(f);
+  listen(port);
+}
+
+/** Milo is quitting: no more connections, and the files with this run's port and secret go (another copy's stay). */
+export function stopBridge() {
+  const wss = server;
+  server = null;
+  for (const f of files) if (isOurs(f)) remove(f);
+  files = [];
+  for (const c of wss?.clients ?? []) c.terminate();
+  wss?.close();
+}
+
+function remove(file: string) {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch (e) {
+    bb("bridge", "config_remove_failed", { error: (e as Error).message });
+  }
+}
+function isOurs(file: string) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"))?.token === token;
+  } catch {
+    return false; // not there, or not a file of ours
+  }
+}
+
+function listen(port: number, tries = 0) {
   const wss = new WebSocketServer({
     host: "127.0.0.1",
     port,
     verifyClient: ({ origin, req }, done) => {
-      const u = new URL(req.url ?? "/", "http://127.0.0.1");
-      const ok = (origin ?? "").startsWith("chrome-extension://") && u.searchParams.get("token") === token;
-      if (!ok) bb("bridge", "rejected_connection", { origin });
-      done(ok, 401);
+      const ext = (origin ?? "").startsWith("chrome-extension://");
+      // version 1 of the extension says the secret in the address: it is turned away, and the student hears why
+      const said = /[?&]token=([0-9a-f]+)/.exec(req.url ?? "")?.[1];
+      const old = ext && !!said && same(said, token);
+      if (old && !tooOld) bb("bridge", "extension_too_old");
+      if (old) tooOld = true;
+      else if (!ext) bb("bridge", "rejected_connection", { origin });
+      done(ext && !said, 401);
     },
   });
+  server = wss;
   wss.on("listening", () => {
+    if (server !== wss) return; // stopped meanwhile
     try {
-      fs.writeFileSync(path.join(extensionDir, "config.json"), JSON.stringify({ port, token }), { mode: 0o600 });
-      // For the Chrome Web Store version: Chrome asks Milo's native host, which reads this (only Milo's extension can ask).
+      const body = JSON.stringify({ v: VERSION, port, token });
+      // For the Chrome Web Store version: Chrome asks Milo's native host, which reads BRIDGE_FILE (only Milo's extension can ask).
       fs.mkdirSync(path.dirname(BRIDGE_FILE), { recursive: true });
-      fs.writeFileSync(BRIDGE_FILE, JSON.stringify({ port, token }), { mode: 0o600 });
+      for (const f of files) fs.writeFileSync(f, body, { mode: 0o600 });
       bb("bridge", "listening", { port });
     } catch (e) {
       bb("bridge", "config_write_failed", { error: (e as Error).message });
     }
   });
   wss.on("error", (err: NodeJS.ErrnoException) => {
-    if (err.code === "EADDRINUSE" && tries < 5) startBridge(extensionDir, port + 1, tries + 1);
+    if (server !== wss) return;
+    if (err.code === "EADDRINUSE" && tries < 5) listen(port + 1, tries + 1);
     else bb("bridge", "server_error", { error: err.message });
   });
-  wss.on("connection", (sock) => {
-    client?.close();
-    client = sock;
-    bb("bridge", "extension_connected");
-    for (const f of connectListeners) setTimeout(() => f(), 300);
-    const ping = setInterval(() => call("ping", {}, 5000).catch(() => {}), 20000); // keeps Chrome's worker awake
-    sock.on("message", (raw) => {
-      let m: { id: number; ok: boolean; data?: unknown; error?: string };
+  wss.on("connection", (sock, req) => {
+    sock.on("error", () => {}); // (a broken frame: ws closes the socket itself)
+    waiting.add(sock);
+    if (waiting.size > MAX_WAITING) drop([...waiting][0], "crowded"); // the oldest: a real one needs only a moment
+    const late = setTimeout(() => drop(sock, "late"), PROVE_MS);
+    let bytes = 0;
+    const count = (d: Buffer) => void ((bytes += d.length) > MAX_UNPROVEN && drop(sock, "too_big"));
+    req.socket.on("data", count); // what comes in, whole message or not
+    const settled = () => {
+      waiting.delete(sock);
+      clearTimeout(late);
+      req.socket.off("data", count);
+    };
+    sock.on("close", settled);
+    let extN = "";
+    const appN = crypto.randomBytes(32).toString("hex");
+    const prove = (raw: Buffer) => {
+      if (!waiting.has(sock)) return; // already dropped
+      if (raw.length > MAX_UNPROVEN) return drop(sock, "too_big");
+      let m: { hello?: unknown; n?: unknown; proof?: unknown } | null = null;
       try {
         m = JSON.parse(raw.toString());
       } catch {
-        return;
+        /* not ours: dropped below */
       }
-      const p = pending.get(m.id);
-      if (!p) return;
-      pending.delete(m.id);
-      clearTimeout(p.timer);
-      if (m.ok) p.resolve(m.data);
-      else p.reject(new Error(m.error || "Extension error"));
-    });
-    sock.on("close", () => {
-      clearInterval(ping);
-      // what was asked of it can't be answered any more: say so now, not when its time is up
-      for (const [id, p] of pending) if (p.sock === sock) (pending.delete(id), clearTimeout(p.timer), p.reject(new Error("Chrome extension disconnected")));
-      if (client === sock) client = null;
-      bb("bridge", "extension_disconnected");
-    });
+      if (!extN) {
+        if (m?.hello !== VERSION || typeof m.n !== "string" || !HEX64.test(m.n)) return drop(sock, "no_hello");
+        extN = m.n;
+        return sock.send(JSON.stringify({ hello: VERSION, n: appN, proof: proofOf("app", port, extN, appN) }));
+      }
+      if (typeof m?.proof !== "string" || !same(m.proof, proofOf("ext", port, extN, appN))) return drop(sock, "bad_proof");
+      settled();
+      sock.off("message", prove);
+      accept(sock);
+    };
+    sock.on("message", prove);
+  });
+}
+
+/** A socket that hasn't proven itself goes, without a word. */
+function drop(sock: WebSocket, why: string) {
+  if (!waiting.delete(sock)) return;
+  bb("bridge", "unproven_closed", { why });
+  sock.terminate();
+}
+
+/** It proved itself: this is the extension from now on. */
+function accept(sock: WebSocket) {
+  client?.close();
+  client = sock;
+  tooOld = false;
+  bb("bridge", "extension_connected");
+  for (const f of connectListeners) setTimeout(() => f(), 300);
+  const ping = setInterval(() => call("ping", {}, 5000).catch(() => {}), 20000); // keeps Chrome's worker awake
+  sock.on("message", (raw) => {
+    let m: { id: number; ok: boolean; data?: unknown; error?: string } | null;
+    try {
+      m = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    const p = m && pending.get(m.id);
+    if (!m || !p) return;
+    pending.delete(m.id);
+    clearTimeout(p.timer);
+    if (m.ok) p.resolve(m.data);
+    else p.reject(new Error(m.error || "Extension error"));
+  });
+  sock.on("close", () => {
+    clearInterval(ping);
+    // what was asked of it can't be answered any more: say so now, not when its time is up
+    for (const [id, p] of pending) if (p.sock === sock) (pending.delete(id), clearTimeout(p.timer), p.reject(new Error("Chrome extension disconnected")));
+    if (client === sock) client = null;
+    bb("bridge", "extension_disconnected");
   });
 }
 
 /** Ask the extension to do something. Rejects if it isn't connected or doesn't answer in time. */
 export function call<T = any>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 10000): Promise<T> {
-  if (!bridgeConnected()) return Promise.reject(new Error("Chrome extension not connected"));
+  if (!bridgeConnected()) return Promise.reject(new Error(tooOld ? EXTENSION_OLD : "Chrome extension not connected"));
   const id = ++seq;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {

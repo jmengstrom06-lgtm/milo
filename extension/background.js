@@ -1,9 +1,23 @@
-// Milo's Chrome extension. Connects to the Milo app on this Mac (127.0.0.1 only, with a secret
-// that changes every launch) and lets Milo read pages and click / type by element instead of
-// guessing from screenshots.
+// Milo's Chrome extension. Connects to the Milo app on this Mac (127.0.0.1 only) and lets Milo read
+// pages and click / type by element instead of guessing from screenshots. The app and the extension
+// first prove to each other that they know the secret of this launch (version 2 of the handshake, the
+// same in the app's src/main/bridge.ts). The secret itself is never sent.
 
-let ws = null;
+let ws = null; // the app, proven
+let trying = null; // a socket that hasn't proven itself yet
 let connecting = false;
+
+const PROVE_MS = 5000; // the app gets this long to prove itself
+const HEX64 = /^[0-9a-f]{64}$/;
+const utf8 = (s) => new TextEncoder().encode(s);
+const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (s) => Uint8Array.from(s.match(/../g), (x) => parseInt(x, 16));
+
+function showOff(title) {
+  chrome.action.setBadgeText({ text: "off" });
+  chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
+  chrome.action.setTitle({ title });
+}
 
 function askMilo() {
   return new Promise((resolve, reject) => {
@@ -19,52 +33,95 @@ function askMilo() {
 }
 
 async function connect() {
-  if (connecting || (ws && ws.readyState <= 1)) return;
+  if (connecting || trying || (ws && ws.readyState <= 1)) return;
   connecting = true;
   try {
     // Where's Milo? Ask the Milo app through Chrome's native messaging (the Chrome Web Store version),
     // or read the file Milo writes into this folder (the copy you load by hand while building).
     const cfg = await askMilo().catch(() => fetch(chrome.runtime.getURL("config.json"), { cache: "no-store" }).then((r) => r.json()));
     if (!cfg?.port || !cfg?.token) throw new Error("no config yet");
-    const sock = new WebSocket(`ws://127.0.0.1:${cfg.port}/?token=${encodeURIComponent(cfg.token)}`);
-    sock.onopen = () => {
-      if (ws && ws !== sock && ws.readyState === 1) ws.close(); // keep one connection, the newest
-      ws = sock;
-      // Talking every 20 s keeps Chrome from putting this worker to sleep (which drops the connection).
-      clearInterval(self.miloBeat);
-      self.miloBeat = setInterval(() => sock.readyState === 1 && sock.send(JSON.stringify({ beat: Date.now() })), 20000);
-      chrome.action.setBadgeText({ text: "" });
-      chrome.action.setTitle({ title: "Milo: connected" });
-    };
-    sock.onmessage = async (msg) => {
-      let req;
-      try {
-        req = JSON.parse(msg.data);
-      } catch {
-        return;
-      }
-      if (req.cmd === "ping") return sock.send(JSON.stringify({ id: req.id, ok: true, data: "pong" }));
-      try {
-        const data = await run(req.cmd, req.args || {});
-        sock.send(JSON.stringify({ id: req.id, ok: true, data }));
-      } catch (e) {
-        sock.send(JSON.stringify({ id: req.id, ok: false, error: String(e?.message || e) }));
-      }
-    };
-    sock.onclose = () => {
-      // an extra connection Milo closed (two opened at once) isn't "off": only the live one counts
-      if (ws && ws !== sock && ws.readyState === 1) return;
-      if (ws === sock) ws = null;
-      chrome.action.setBadgeText({ text: "off" });
-      chrome.action.setBadgeBackgroundColor({ color: "#6b7280" });
-      chrome.action.setTitle({ title: "Milo: not running" });
-      setTimeout(connect, 1500);
-    };
+    // An app from before the handshake writes no version: it can't prove itself, so it isn't called at all.
+    if (!(cfg.v >= 2)) {
+      showOff("Milo: update the Milo app");
+      setTimeout(connect, 5000);
+      return;
+    }
+    callMilo(cfg);
   } catch {
+    showOff("Milo: not running");
     setTimeout(connect, 2000);
   } finally {
     connecting = false;
   }
+}
+
+/** Call the app. Until its proof checks out nothing it says is obeyed, and nothing but our hello goes out. */
+function callMilo({ port, token }) {
+  const sock = new WebSocket(`ws://127.0.0.1:${port}/`);
+  trying = sock;
+  const mine = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  let proven = false;
+  let asked = false; // its first message is the one that counts
+  let over = false;
+  const end = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(late);
+    if (trying === sock) trying = null;
+    if (ws === sock) {
+      ws = null;
+      clearInterval(self.miloBeat);
+    }
+    sock.close();
+    showOff("Milo: not running");
+    setTimeout(connect, 1500);
+  };
+  const late = setTimeout(end, PROVE_MS);
+
+  const prove = async (text) => {
+    const m = JSON.parse(text);
+    if (m?.hello !== 2 || !HEX64.test(m.n) || !HEX64.test(m.proof)) throw new Error("not Milo");
+    const key = await crypto.subtle.importKey("raw", utf8(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+    const line = (who) => utf8(`milo-bridge-2|${who}|${port}|${mine}|${m.n}`);
+    if (!(await crypto.subtle.verify("HMAC", key, fromHex(m.proof), line("app")))) throw new Error("not Milo");
+    const proof = toHex(await crypto.subtle.sign("HMAC", key, line("ext")));
+    if (over) return; // closed, or out of time, meanwhile
+    clearTimeout(late);
+    proven = true;
+    trying = null;
+    ws = sock;
+    sock.send(JSON.stringify({ proof }));
+    // Talking every 20 s keeps Chrome from putting this worker to sleep (which drops the connection).
+    clearInterval(self.miloBeat);
+    self.miloBeat = setInterval(() => sock.readyState === 1 && sock.send(JSON.stringify({ beat: Date.now() })), 20000);
+    chrome.action.setBadgeText({ text: "" });
+    chrome.action.setTitle({ title: "Milo: connected" });
+  };
+
+  sock.onopen = () => !over && sock.send(JSON.stringify({ hello: 2, n: mine }));
+  sock.onmessage = async (msg) => {
+    if (over) return;
+    if (!proven) {
+      if (asked) return; // said before the proof was checked: not obeyed, then or later
+      asked = true;
+      return prove(msg.data).catch(end);
+    }
+    let req;
+    try {
+      req = JSON.parse(msg.data);
+    } catch {
+      return;
+    }
+    if (!req) return;
+    if (req.cmd === "ping") return sock.send(JSON.stringify({ id: req.id, ok: true, data: "pong" }));
+    try {
+      const data = await run(req.cmd, req.args || {});
+      sock.send(JSON.stringify({ id: req.id, ok: true, data }));
+    } catch (e) {
+      sock.send(JSON.stringify({ id: req.id, ok: false, error: String(e?.message || e) }));
+    }
+  };
+  sock.onclose = end;
 }
 
 chrome.runtime.onStartup.addListener(connect);

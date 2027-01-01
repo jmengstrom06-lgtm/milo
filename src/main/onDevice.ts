@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { stopBridge } from "./bridge";
 import { isPaused } from "./pause";
 import { smokeOn } from "./smoke";
 import { prefs } from "./prefs";
@@ -50,10 +51,11 @@ export async function closeLocalVoice(): Promise<void> {
   if (k && !(await k.close())) bb("voice", "kokoro_close_busy", {});
 }
 
-/** app.exit() skips before-quit: every exit path goes through this so the voice session is freed first (6s cap:
+/** app.exit() skips before-quit: every exit path goes through this so Chrome's connection files go and the voice session is freed first (6s cap:
  *  a line being made gets up to 5s to stop at its next piece). capMs: how long to wait at most (the quit deadline
  *  passes 0: the voice already had its chance, Milo must be gone now). */
 export async function exitSafely(code = 0, capMs = 6000): Promise<void> {
+  stopBridge();
   await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, capMs))]);
   app.exit(code);
 }
