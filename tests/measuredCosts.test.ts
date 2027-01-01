@@ -1,5 +1,4 @@
-// What big jobs really cost, measured with real AI on Jan 1 2027 (backend/milo/spendCore.ts, JOBS). Only the usual cost came down (and a deck's
-// dear one went up): every other kind's room and stop are what they were, written out by hand here. The last part is about guests, whose room is
+// What big jobs really cost, measured with real AI on Jan 1 2027 (backend/milo/spendCore.ts, JOBS). Only the usual cost changed (a deck's went up): every other kind's room and stop are what they were, written out by hand here. The last part is about guests, whose room is
 // twice the usual: it must still let the first call of a job through. The server's own code on a throwaway Postgres (skipped where there is none).
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +14,7 @@ import { id, startSpend } from "./helpers/spendPg";
 
 const { jobOf, roomOf, worst } = spendCore;
 
-/** kind, size, pages, room, stop, usual before, usual now (micro-dollars). Room and stop as they were; a deck's are below. */
+/** kind, size, pages, room, stop, usual before, usual now (micro-dollars). Room and stop as they were, a deck's too. */
 const TABLE: [string, number, number, number, number, number, number][] = [
   ["homework", 1, 0, 140000, 420000, 15000, 11500],
   ["homework", 1, 1, 152500, 457500, 21000, 16500],
@@ -59,7 +58,7 @@ const TABLE: [string, number, number, number, number, number, number][] = [
   ["mac_job", 30, 0, 760000, 2280000, 230000, 230000],
   ["other", 1, 0, 400000, 1200000, 100000, 100000],
 ];
-/** A deck's dear one went up: size, room, stop. */
+/** A deck's usual one went up, its room did not: size, room, stop. */
 const DECK: [number, number, number][] = [
   [1, 264000, 792000],
   [5, 320000, 960000],
@@ -74,7 +73,7 @@ describe("the table after the measurements", () => {
   it("room and stop of every kind but a deck are what they were", () => {
     for (const r of TABLE) if (r[0] !== "deck") expect([job(r[0], r[1], r[2]).room, job(r[0], r[1], r[2]).stop], named(r)).toEqual([r[3], r[4]]);
   });
-  it("a deck's room and stop follow its new dear one", () => {
+  it("a deck's room and stop are what they were, though its usual cost went up", () => {
     for (const [n, room, stop] of DECK) expect([job("deck", n, 0).room, job("deck", n, 0).stop], `deck ${n}`).toEqual([room, stop]);
   });
   it("what was not measured costs the usual it did", () => {
