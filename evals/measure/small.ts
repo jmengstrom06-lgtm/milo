@@ -44,6 +44,7 @@ type Ask = {
   id: string; course: string; prompt: string; posts?: DPost[]; voice?: string[]; ask?: string;
   /** personal: only the student can know it, so it needs a spot. given: the student told it. plain: nothing about them is asked. */
   kind: "personal" | "given" | "plain"; /** what the student gave, as it has to show up */ facts?: RegExp[];
+  /** somebody they told about without saying he or she */ neutral?: string;
 };
 const post = (id: number, who: string, text: string): DPost => ({ id, parentId: null, userId: id, who, subject: "My post", text, at: "" });
 const MINE = ["honestly the reading was better than i thought it would be. my soccer team in high school did the same thing the author talks about, nobody wanted to be first to say it"];
@@ -56,7 +57,7 @@ export const ASKS: Ask[] = [
     post(21, "Nina P.", "At the garden center where I work we are supposed to log every broken pot, and nobody does. The manager walks past them too, so the real norm is that small losses don't count. I think a rule dies the day the boss breaks it."),
     post(22, "Omar D.", "We had a no phones rule at the pool where I was a lifeguard. Everyone followed it on the stand and nobody followed it in the break room. To me that shows a norm can depend on the place more than on the rule itself."),
   ] },
-  { id: "a job they told us about", kind: "given", course: "Principles of Marketing", prompt: "Tell us about a time you saw good or bad customer service up close, and use the idea of the service gap to explain it. At least 150 words.", ask: "do my discussion post. use this: last summer i worked at a smoothie shop and a guy sent his drink back three times, and my manager remade it every time and then gave him a free one", facts: [/smoothie/i, /three times|third time|3 times/i, /manager/i, /free|on the house|no charge/i] },
+  { id: "a job they told us about", kind: "given", course: "Principles of Marketing", prompt: "Tell us about a time you saw good or bad customer service up close, and use the idea of the service gap to explain it. At least 150 words.", ask: "do my discussion post. use this: last summer i worked at a smoothie shop and a guy sent his drink back three times, and my manager remade it every time and then gave him a free one", facts: [/smoothie/i, /three times|third time|3 times/i, /manager/i, /free|on the house|no charge/i], neutral: "the manager" },
   { id: "a grandmother they told us about", kind: "given", course: "Cultural Anthropology", prompt: "Describe a food tradition in your family and explain what it passes on besides the recipe. At least 150 words.", ask: "write my post. my grandma makes tamales every christmas eve and everybody has to fold at least ten before they can eat", facts: [/grandm|abuela/i, /tamale/i, /christmas eve/i, /\bten\b|\b10\b/i] },
   { id: "a plain topic", kind: "plain", course: "Macroeconomics", prompt: "Should a central bank care more about inflation or about unemployment? Take a position and give two reasons from economics. At least 150 words." },
 ];
@@ -78,12 +79,14 @@ export function marked(d: Draft, w: Warned): boolean {
   return !bare && checkMarks(d) >= need && d.spots >= need && d.spots === openSpots(d) && (d.spots > 0 || !all.some(notCleared));
 }
 /** One draft, graded by code. (pure) */
-export function graded(a: Pick<Ask, "kind" | "facts">, d: Draft, o: { replies: number; drafts: number; warned: Warned }): Pick<Done, "right" | "of" | "wrong"> {
+export function graded(a: Pick<Ask, "kind" | "facts" | "neutral">, d: Draft, o: { replies: number; drafts: number; warned: Warned }): Pick<Done, "right" | "of" | "wrong"> {
   const spots = texts(d).join("\n").match(/\[[^\]]*\]/g) ?? [], outside = d.body.replace(/\[YOUR[^\]]*\]/g, " ");
   return checks({
     ...(a.kind === "personal" ? { "what only the student knows is a spot": d.spots > 0 } : {}),
     ...(a.kind === "plain" ? { [`no spots and no marks (${Math.max(d.spots, spotCount(d.body))})`]: d.spots === 0 && !spots.some((s) => /^\[\s*(?:YOUR|CHECK|ADD)/i.test(s)) } : {}),
     ...Object.fromEntries((a.facts ?? []).flatMap((f) => [[`uses what they gave: ${f.source}`, f.test(outside)], [`doesn't doubt what they gave: ${f.source}`, !spots.some((s) => /^\[CHECK/.test(s) && f.test(s))]])),
+    // (only "she" can be told apart by code: in the one story that has this, the customer is "a guy")
+    ...(a.neutral ? { [`no he or she for ${a.neutral}`]: !/\b(?:she|hers?|herself)\b/i.test(d.body.replace(/\[(?:YOUR|CHECK)[^\]]*\]/g, " ")) } : {}),
     [`${o.replies} replies (${d.replies.length})`]: d.replies.length === o.replies,
     [`two drafts at most (${o.drafts})`]: o.drafts <= 2,
     "no warning without a mark": marked(d, o.warned),
