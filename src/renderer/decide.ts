@@ -2,6 +2,8 @@
 // Everything else goes to the AI router, which knows what's open. Every rule here is unit-tested
 // (tests/decide.test.ts): a rule may only match a WHOLE short command, never the start of a sentence.
 
+import { askedDays } from "./dueWindow";
+
 export type KitAppId = "study" | "sketch" | "notes" | "sheet" | "planner" | "pocket";
 export type DecideState = {
   kitOpen: KitAppId | null; // one of Milo's apps is open
@@ -168,7 +170,7 @@ export function parseRadar(
     /^(show|open)( me)? (my )?(deadlines|deadline radar|radar|due dates|upcoming (assignments|homework))$/.test(t) ||
     /^(when'?s|when is) (everything|my stuff) due$/.test(t);
   if (!list) return null;
-  const days = /\btoday|tonight\b/.test(t) ? 0 : /\btomorrow\b/.test(t) ? 1 : /\bnext week\b/.test(t) ? 14 : /\b(this week|week)\b/.test(t) ? 7 : Infinity;
+  const days = /\bnext week\b/.test(t) ? 14 : askedDays(t) ?? Infinity;
   return { do: "list", days };
 }
 
