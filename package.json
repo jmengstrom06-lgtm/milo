@@ -16,6 +16,7 @@
     "test:milo": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 electron .\"",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.json --noEmit && tsc -p tests-e2e/tsconfig.json",
     "smoke:mac": "tsx tests-e2e/macSmoke.ts",
+    "smoke:extension": "tsx tests-e2e/extensionReal.ts",
     "test": "vitest run",
     "eval": "vite-node --config vitest.config.ts evals/run-router.ts",
     "eval:preflight": "vite-node --config vitest.config.ts evals/run-preflight.ts",

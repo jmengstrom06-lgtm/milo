@@ -1,0 +1,61 @@
+# The extension test: Milo's Chrome extension in a real Chromium, connected to the real built app (tests-e2e/extensionReal.ts).
+# The Mac, with the packaged Milo.app, is the one that counts; Linux runs the same steps with the unpackaged build.
+# No accounts, keys, AI or cost: the app runs in smoke mode against a local stand-in server.
+# Each step prints one line, e.g. "EXTENSION OK 3 the app quits: ..."; the last line counts OK, FAIL and SKIP.
+name: extension
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "extension/**"
+      - "src/main/bridge.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    name: extension (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The commit with the old extension (step 7)
+        run: git fetch --depth=1 origin 9ba4980ccc8151e0edbeaa39948a1bcb8a436f80
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - name: Package Milo.app
+        if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --mac dir --arm64 --publish never
+          # signed the same way as a release without the signing key (ad-hoc)
+          codesign --force --deep --sign - release/mac-arm64/Milo.app
+      - name: The extension and the app (Mac)
+        if: runner.os == 'macOS'
+        run: npm run smoke:extension
+      - name: The extension and the app (Linux)
+        if: runner.os == 'Linux'
+        env:
+          MILO_SMOKE_APP: node_modules/electron/dist/electron
+          MILO_SMOKE_APP_ARGS: .
+        run: xvfb-run -a npm run smoke:extension
+      - name: The app's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-${{ runner.os }}
+          path: test-results/extension/
+          if-no-files-found: ignore
