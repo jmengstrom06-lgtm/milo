@@ -57,6 +57,6 @@ class HiddenD2lPage {
   }
 }
 
-export const { app, ipcMain, shell, net, Notification, safeStorage, session, nativeImage, Tray, Menu, screen, globalShortcut, powerSaveBlocker, clipboard, desktopCapturer, systemPreferences, dialog, protocol, webContents, nativeTheme, powerMonitor, contextBridge, ipcRenderer, autoUpdater, crashReporter } = stub;
+export const { app, ipcMain, shell, net, Notification, safeStorage, session, nativeImage, Tray, Menu, screen, globalShortcut, powerSaveBlocker, clipboard, ClipboardItem, desktopCapturer, systemPreferences, dialog, protocol, webContents, nativeTheme, powerMonitor, contextBridge, ipcRenderer, autoUpdater, crashReporter } = stub;
 export const BrowserWindow = HiddenD2lPage;
 export default stub.default;

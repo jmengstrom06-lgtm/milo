@@ -11,5 +11,5 @@ export const theWindow = new BrowserWindow();
 export const app = { getPath: () => "/data", isPackaged: true, getAppPath: () => "/app", on: () => {}, getVersion: () => process.env.EXPO_PUBLIC_AEVOS_VERSION || "1.0.0", getName: () => "Aevos", whenReady: async () => {} };
 export const ipcMain = { handle: () => {}, on: () => {}, removeHandler: () => {} };
 const none = (): never => { throw new Error("not on a phone"); };
-export const dialog = { showOpenDialog: none, showSaveDialog: none }, shell = { openPath: none, openExternal: none, showItemInFolder: none }, nativeImage = { createFromBuffer: none, createFromDataURL: none }, clipboard = { writeText: none }, net = {}, session = {}, screen = {}, systemPreferences = {};
+export const dialog = { showOpenDialog: none, showSaveDialog: none }, shell = { openPath: none, openExternal: none, showItemInFolder: none }, nativeImage = { createFromBuffer: none, createFromDataURL: none }, clipboard = { writeText: none }, ClipboardItem = none, net = {}, session = {}, screen = {}, systemPreferences = {};
 export const safeStorage = { isEncryptionAvailable: () => false, encryptString: none, decryptString: none };

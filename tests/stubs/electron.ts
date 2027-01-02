@@ -7,6 +7,6 @@ const noop: any = new Proxy(function () {}, {
 });
 export const app = noop, ipcMain = noop, BrowserWindow = noop, shell = noop, net = noop, Notification = noop, safeStorage = noop,
   session = noop, nativeImage = noop, Tray = noop, Menu = noop, screen = noop, globalShortcut = noop, powerSaveBlocker = noop,
-  clipboard = noop, desktopCapturer = noop, systemPreferences = noop, dialog = noop, protocol = noop, webContents = noop,
+  clipboard = noop, ClipboardItem = noop, desktopCapturer = noop, systemPreferences = noop, dialog = noop, protocol = noop, webContents = noop,
   nativeTheme = noop, powerMonitor = noop, contextBridge = noop, ipcRenderer = noop, autoUpdater = noop, crashReporter = noop;
 export default noop;
