@@ -4383,7 +4383,7 @@ app.whenReady().then(() => {
   if (!smokeOn()) registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
   if (process.platform === "darwin") app.dock?.hide();
   if (!smokeOn() && !devTest()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
-  // Let Milo's window use the microphone.
+  // Let Milo's windows use the microphone, and the live picture of the screen for a lesson's box.
   onlyMilo(session.defaultSession, () => [overlay?.webContents, homeWin()?.webContents]);
   denyAll(session.fromPartition("persist:milo-research")); // (the research panel and D2L)
   createOverlay();

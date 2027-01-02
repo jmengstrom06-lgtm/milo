@@ -1,5 +1,5 @@
 // Keeping Milo's two windows alive and where they belong: a page that crashed is loaded again, the see-through window
-// follows the screen, and only Milo's own pages get the microphone.
+// follows the screen, and only Milo's own pages get the microphone and the screen.
 import type { BrowserWindow, Session, WebContents } from "electron";
 import { log as bb } from "./blackbox";
 
@@ -44,9 +44,10 @@ export function denyAll(ses: Pick<Session, "setPermissionRequestHandler" | "setP
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
 }
-/** Milo's own pages get the microphone, and nothing else gets anything. */
+/** Milo's own pages get the microphone and the live picture of the screen that a lesson's box follows (since Electron 45 that one is
+ *  asked for as "display-capture"; before, it was "media" too). Nothing else gets anything. macOS still asks the student for both. */
 export function onlyMilo(ses: Pick<Session, "setPermissionRequestHandler" | "setPermissionCheckHandler">, own: () => (WebContents | null | undefined)[]): void {
-  const isOwn = (wc: WebContents | null) => !!wc && own().includes(wc);
-  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(permission === "media" && isOwn(wc) && d?.isMainFrame !== false));
-  ses.setPermissionCheckHandler((wc, permission, _origin, d) => permission === "media" && isOwn(wc) && d?.isMainFrame !== false);
+  const may = (wc: WebContents | null, permission: string, d?: { isMainFrame?: boolean }) => (permission === "media" || permission === "display-capture") && !!wc && own().includes(wc) && d?.isMainFrame !== false;
+  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(may(wc, permission, d)));
+  ses.setPermissionCheckHandler((wc, permission, _origin, d) => may(wc, permission, d));
 }
