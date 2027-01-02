@@ -14,7 +14,7 @@ import { docsBatch, docsCreate } from "./google";
 import type { What } from "./costPlan";
 import { noJob, type AsBig } from "./monthWords";
 import { pdfPages } from "./officeText";
-import { MARKER, UNCHECKED, UNKNOWN, UNPLACED, WHOLE_SPOT } from "./paperFormat";
+import { UNCHECKED, UNKNOWN, UNPLACED, WHOLE_SPOT } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
@@ -185,14 +185,14 @@ export async function solveToDoc(portal: string, a: OpenedAssignment, big: AsBig
 }
 /** Yellow, bold highlights for every spot the student must look at, for text inserted at `start`. (pure) */
 export function markerRequests(text: string, start: number): unknown[] {
-  return [...text.matchAll(MARKER)].map((m) => ({
+  return [...text.matchAll(WHOLE_SPOT)].map((m) => ({
     updateTextStyle: { range: { startIndex: start + (m.index ?? 0), endIndex: start + (m.index ?? 0) + m[0].length }, textStyle: { bold: true, backgroundColor: { color: { rgbColor: { red: 1, green: 0.9, blue: 0.2 } } } }, fields: "bold,backgroundColor" },
   }));
 }
 /** How many numbered answers the work has. (pure) */
 export const answeredCount = (body: string) => (body.match(/^\s*(?:\*\*)?\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
 /** How many spots the student has to fill or check. (pure) */
-export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
+export const spotCount = (body: string) => (body.match(WHOLE_SPOT) ?? []).length;
 
 // Never a made-up personal answer (CLAUDE.md: never invent anything personal). Word lists failed two reviews (Dec 11),
 // so after writing, an AI reads the answers and copies out, word for word, any sentence that states something about
@@ -228,31 +228,11 @@ function normalized(t: string): { s: string; at: number[] } {
   return { s, at };
 }
 const quoteText = (q: string) => normalized(q.replace(/^\s*(?:\*\*)?\s*(?:Q\s?)?\(?\d{1,2}[.):]\)?\s*(?:\*\*)?\s*/i, "").replace(/(?:\.\.\.|\u2026)\s*$/, "")).s.trim();
-// A sentence that holds a spot: do the words around the spot only lead into it ("For me it was [YOUR EXAMPLE: ...]")? Word lists
-// can't find every made-up fact, so they only ever say what may stay unmarked, and anything in doubt is marked.
-const LINKS = /^(?:was|is|were|are|am|be|been|at|with|in|on|of|from|by|about|to|for)$/i;
-const A_LIFE = /\b(?:dad|father|mom|mum|mother|parents?|brothers?|sisters?|siblings?|grand(?:ma|pa|mother|father|parents?)|aunt|uncle|cousins?|sons?|daughters?|kids?|child|children|baby|wife|husband|boyfriend|girlfriend|family|friends?|roommates?|neighbors?|coach|boss|teacher|professor|dog|cat|team|club|job|work(?:ed|ing)?|internship|played|volunteered|joined|hired|fired|quit|moved|died|death|funeral|born|married|wedding|divorced?|pregnant|graduated|won|lost|accident|crash(?:ed)?|injur(?:y|ed)|sick|cancer|surgery|hospital|arrested|bullied)\b/i;
-// "I kept bees", "we once worked nights": something they did. (Not what they felt, noticed or learned: that only leads in)
-const I_DID = /\b(?:I|[Ww]e)\s+(?:(?:once|also|always|never|just|then|often|[a-z]+ly)\s+)?(?!(?:noticed|realized|learned|wanted|needed|liked|loved|believed|agreed|changed|remembered|experienced|observed|witnessed|used|mentioned|described)\b)(?:[a-z]+ed|kept|went|took|made|ran|gave|built|sold|bought|drove|taught|wrote|left|spent|swam|fought|broke|stole|grew|began|met|sang|rode|flew|ate|drank|slept|caught|threw|hit|held|paid|led|stood)\b/;
-const NUMBER = /\p{N}|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|hundreds?|thousands?|dozens?)\b/iu;
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*/gu;
-/** `parts` is what stands before the first spot, between two, and after the last. (pure) */
-function onlyLeadsIn(parts: string[]): boolean {
-  return parts.every((p, i) => {
-    const words = [...p.matchAll(WORD)], last = words.at(-1);
-    if (!last) return true;
-    if (A_LIFE.test(p) || I_DID.test(p) || NUMBER.test(p)) return false;
-    // a capital inside the sentence is a name. (The sentence's own first letter is not)
-    if (words.some(([w], k) => !/^I(?:['\u2019](?:m|ve|d|ll))?$/.test(w) && /\p{Lu}/u.test(i || k ? w : w.slice(1)))) return false;
-    if (words.length > (i ? 4 : 8)) return false;
-    if (i === parts.length - 1) return true;
-    const end = p.slice((last.index ?? 0) + last[0].length);
-    return !/[,;\u2014]/.test(p) && (words.length <= 4 || end.includes(":") || (LINKS.test(last[0]) && !/[.!?]/.test(end)));
-  });
-}
+const HAS_WORD = /[\p{L}\p{N}]/u;
 /** Wrap every place each copied sentence appears in the answers (outside an existing spot) in a yellow CHECK. A spot inside
- *  the sentence stays as it is: only the words around it are wrapped, and not when they only lead into it. Returns how many
- *  were placed and which quotes could not be found. (pure) */
+ *  the sentence stays as it is, and every part beside it that holds a word is wrapped, even one that only seems to lead into it
+ *  (word lists can't tell, and a made-up fact must never go unmarked). Returns how many were placed and which quotes could not
+ *  be found. (pure) */
 export function markMadeUp(body: string, sentences: string[]): { body: string; marked: number; missed: string[] } {
   let out = body;
   let marked = 0;
@@ -267,17 +247,11 @@ export function markMadeUp(body: string, sentences: string[]): { body: string; m
     for (let k = n.s.indexOf(q); k >= 0; k = n.s.indexOf(q, k + q.length)) {
       found = true;
       const from = n.at[k], to = n.at[k + q.length - 1] + 1;
-      const inside = spots.filter(([a, b]) => a < to && b > from);
-      if (!inside.length) {
-        wrap.push([from, to]);
-        continue;
-      }
-      const edges = [from, ...inside.flatMap(([a, b]) => [Math.max(a, from), Math.min(b, to)]), to];
-      const parts = edges.flatMap((e, i) => (i % 2 ? [] : [[e, edges[i + 1]] as [number, number]]));
-      if (onlyLeadsIn(parts.map(([a, b]) => out.slice(a, b)))) continue;
-      for (const [a, b] of parts) {
-        const t = out.slice(a, b), skip = a === from ? 0 : (t.match(/^[\s,.;:!?)]+/)?.[0].length ?? 0);
-        if (t.search(WORD) >= 0) wrap.push([a + skip, a + t.trimEnd().length]);
+      // where the sentence and the spots in it start and end: each pair is a part outside the spots
+      const edges = [from, ...spots.filter(([a, b]) => a < to && b > from).flatMap(([a, b]) => [Math.max(a, from), Math.min(b, to)]), to];
+      for (let i = 0; i < edges.length; i += 2) {
+        const a = edges[i], t = out.slice(a, edges[i + 1]), skip = i ? (t.match(/^[\s,.;:!?)]+/)?.[0].length ?? 0) : 0;
+        if (edges.length === 2 || HAS_WORD.test(t)) wrap.push([a + skip, a + t.trimEnd().length]);
       }
     }
     if (!found) missed.push(raw); // (found inside a spot: fine)

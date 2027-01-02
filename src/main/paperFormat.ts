@@ -55,8 +55,10 @@ export const UNKNOWN = "Milo can't know this about you";
 const typed = (t: string) => t.replace(/[a-z]|['"]| |[().]/gi, (c) => (c === " " ? "\\s+" : c === "'" ? "['\u2019]" : c === '"' ? '["\u201c\u201d]' : /[().]/.test(c) ? `\\${c}` : `[${c.toUpperCase()}${c.toLowerCase()}]`));
 const NOT_KNOWN = typed(UNKNOWN), WHOLE_LINE = `(?:${typed(UNCHECKED)}|${typed(UNPLACED)})`;
 // What is left when the beginning is cut off, as far in as no student would write it. (Not "Keep it only if it's true." alone)
-const IF_TRUE = typed("keep it only if it's true"), COUNT = `(?:${typed("one")}|\\d+)\\s+${typed("sentence")}[Ss]?,\\s*${typed("starting")}`;
-const CUT_MARK = `(?:(?:${typed("keep it")}\\s+)?${typed("only")}\\s+)?${typed("if it's true, or replace it with your own")}\\s*:`;
+const IF_TRUE = typed("keep it only if it's true"), COUNT = `(?:${typed("one")}|\\d+)\\s+${typed("sentence")}[Ss]?,\\s*${typed('starting "')}`;
+const OWN = `${typed("replace it with your own")}\\s*:`;
+// (cut as far as "replace it with your own:", only the mark's own last bracket tells it from a student's sentence)
+const CUT_MARK = `(?:(?:(?:${typed("keep it")}\\s+)?${typed("only")}\\s+)?${typed("if it's true, or")}\\s+${OWN}|(?:${typed("or")}\\s+)?${OWN}(?=[^[\\]]*\\]))`;
 const CUT_LINE = `(?:${typed("not from you")}\\s*:\\s*${IF_TRUE}|${typed("from you (")}${COUNT}|${typed('").')}\\s*${IF_TRUE})`;
 const NOT_CLEARED = `(?:${WHOLE_LINE}|${CUT_LINE})`;
 /** Does it still carry one of those two lines (its brackets or its beginning may be gone)? Then nothing in it was ever cleared. (pure) */
