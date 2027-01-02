@@ -1,0 +1,130 @@
+// Only for finding out why a quit soon after the very first start hangs on a Mac. See .github/workflows/quit-early.yml.
+import { _electron } from "playwright";
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { startStub } from "./stubServer";
+
+const APPS = { new: path.resolve("release/mac-arm64/Milo.app"), old: path.resolve("release-old/mac-arm64/Milo.app") };
+const OUT = path.resolve("test-results/quit-early");
+fs.mkdirSync(OUT, { recursive: true });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// (never spawnSync while the app quits: Playwright lives in this process, and the app waits for it to let go)
+const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(cmd, args, (_e, out, err) => r(out + err)));
+const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
+
+type How = "playwright" | "direct" | "open";
+type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new" };
+let n = 0;
+
+/** A copy no Mac has seen: other path, other signature, no keychain item, nothing of it in the disk cache. */
+function freshCopy(i: number, from: string) {
+  const dir = path.join(os.tmpdir(), `fresh-${i}`), to = path.join(dir, "Milo.app");
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync("ditto", [from, to]);
+  fs.writeFileSync(path.join(to, "Contents/Resources/fresh.txt"), `${i} ${Date.now()}`);
+  spawnSync("codesign", ["--force", "--deep", "--sign", "-", to]);
+  sh(`security delete-generic-password -s "Milo Safe Storage"; sync; sudo purge`);
+  return to;
+}
+const logOf = (data: string) => {
+  const d = path.join(data, "Milo Logs");
+  const f = fs.existsSync(d) ? fs.readdirSync(d).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
+  return f ? fs.readFileSync(path.join(d, f), "utf8").split("\n").flatMap((l) => { try { return [JSON.parse(l) as { t: string; src: string; ev: string }]; } catch { return []; } }) : [];
+};
+
+async function one(c: Case, url: string) {
+  const i = ++n, tag = `#${i} ${c.app.toUpperCase()} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
+  const appDir = c.fresh ? freshCopy(i, APPS[c.app]) : APPS[c.app], exe = path.join(appDir, "Contents/MacOS/Milo");
+  sh(`rm -rf "$(getconf DARWIN_USER_CACHE_DIR)"app.milo.desktop* "$(getconf DARWIN_USER_CACHE_DIR)"com.apple.metal*`); // (no shaders kept from the run before)
+  const reports = () => Number(sh(`ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -ci milo`)) || 0;
+  const crashesBefore = reports();
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "milo-early-"));
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/(_API_KEY|_TOKEN|SECRET)$/i.test(k)) env[k] = v;
+  const own = { MILO_SMOKE: "1", MILO_SMOKE_DATA: data, MILO_SUPABASE_URL: url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" };
+  Object.assign(env, own);
+  const t0 = Date.now();
+  let pid = 0, gone = 0, end = "", said = "", quit: () => unknown;
+  const watch = (p: ChildProcess) => {
+    p.stderr?.on("data", (d) => (said += `[${Date.now() - t0}] ${d}`));
+    p.on("exit", (code, signal) => ((gone = Date.now()), (end = `code ${code} signal ${signal}`)));
+  };
+  if (c.how === "playwright") {
+    const app = await _electron.launch({ executablePath: exe, env, timeout: 90_000 });
+    watch(app.process());
+    const w = await app.firstWindow({ timeout: 60_000 });
+    await w.locator("#root > *").first().waitFor({ state: "attached", timeout: 60_000 });
+    pid = await app.evaluate(() => process.pid);
+    quit = () => w.evaluate(() => (window as unknown as { milo: { quit: () => void } }).milo.quit()).catch(() => {});
+  } else if (c.how === "direct") {
+    const p = spawn(exe, [], { env, stdio: ["ignore", "pipe", "pipe"] });
+    watch(p);
+    pid = p.pid!;
+    quit = () => process.kill(pid, "SIGTERM"); // (Electron turns it into app.quit(): before-quit and all)
+  } else {
+    spawnSync("open", ["-n", ...Object.entries(own).flatMap(([k, v]) => ["--env", `${k}=${v}`]), appDir]);
+    for (let k = 0; k < 600 && !pid; k++) (pid = Number(sh(`pgrep -f '${path.basename(path.dirname(appDir))}/Milo.app/Contents/MacOS/Milo$' | head -1`)) || 0), await sleep(50);
+    quit = () => process.kill(pid, "SIGTERM");
+  }
+  if (!(pid > 1)) throw new Error("no pid"); // (kill(0) would end the whole runner)
+  const shown = Date.now() - t0;
+  // (counted from when his own code runs, not from the click: a cold start takes seconds by itself)
+  while (!logOf(data).length && Date.now() - t0 < 60_000) await sleep(20);
+  const code = Date.now() - t0;
+  await sleep(c.wait * 1000);
+  const asked = Date.now();
+  void quit();
+  let hung = 0, stopped = 0, dogGone = false;
+  const has = (ev: string) => logOf(data).some((e) => e.ev === ev);
+  const samples: string[] = [];
+  const day = new Date(asked).toISOString().slice(0, 11);
+  while (alive(pid) && Date.now() - asked < 150_000) {
+    if (!c.dog && !dogGone && has("quit_start")) (dogGone = true), await sleep(150), await bg("pkill", ["-9", "-f", "milo-quit-watchdog"]);
+    const will = logOf(data).find((e) => e.ev === "quit_will_quit");
+    const since = will ? Date.now() - Date.parse(`${day}${will.t}Z`) : 0;
+    if (since > 500) hung ||= Date.now() - asked;
+    // (stopped while it is looked at: a stack is what it was doing at that moment, however slow the looking is)
+    if (since > 400 && !c.dog && c.look !== false && samples.length < 4) {
+      const at = Date.now() - asked, k = samples.length;
+      const kids = (await bg("/bin/sh", ["-c", `ps -axo pid,ppid,command | awk '$2==${pid}'`])).split("\n").filter((l) => /--type=|milo-hands|say|osascript/.test(l));
+      const all = [String(pid), ...kids.map((l) => l.trim().split(/\s+/)[0])];
+      for (const q of all) try { process.kill(Number(q), "SIGSTOP"); } catch { /* gone */ }
+      console.log(`  ${tag}: still there ${since} ms after will-quit (${at} ms after the ask). Children: ${kids.map((l) => l.trim().split(/\s+/)[0] + " " + (/utility-sub-type=(\S+)/.exec(l)?.[1] ?? /--type=(\S+)/.exec(l)?.[1] ?? l.slice(0, 120))).join(", ")}`);
+      for (const q of all) {
+        const l = kids.find((x) => x.trim().startsWith(q)) ?? "", kind = /utility-sub-type=(\w+)/.exec(l)?.[1] ?? /--type=([\w-]+)/.exec(l)?.[1] ?? (l ? "child" : "main");
+        const o = await bg("sample", [q, "1", "100", "-file", path.join(OUT, `${i}-${k}-${kind}-sample.txt`)]);
+        if (!/Sample analysis/.test(o)) console.log("  no sample:", kind, o.slice(-200));
+      }
+      samples.push("x");
+      for (const q of all) try { process.kill(Number(q), "SIGCONT"); } catch { /* gone */ }
+      stopped += Date.now() - asked - at;
+      await sleep(600);
+    }
+    await sleep(20);
+  }
+  await sleep(100);
+  const over = (gone || Date.now()) - asked;
+  if (stopped) console.log(`  (stopped for ${stopped} ms of that)`);
+  if (alive(pid)) process.kill(pid, "SIGKILL");
+  const w = logOf(data).find((e) => e.ev === "quit_will_quit");
+  const will = w ? Date.parse(`${day}${w.t}Z`) - asked : NaN;
+  await sleep(1500);
+  const left = sh(`sleep 0; pgrep -fl '${path.basename(path.dirname(appDir))}/Milo.app/Contents' | cut -c1-200`);
+  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left || "nothing"} | new crash reports: ${reports() - crashesBefore}`);
+  const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
+  console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
+  console.log(`  box: ${line}`);
+  console.log(`  stderr: ${said.replace(/\n/g, " / ").slice(0, 900)}`);
+  fs.rmSync(data, { recursive: true, force: true });
+  if (c.fresh) fs.rmSync(path.dirname(appDir), { recursive: true, force: true });
+}
+
+void (async () => {
+  const stub = await startStub();
+  const plan: Case[] = JSON.parse(fs.readFileSync("tests-e2e/quitEarly.json", "utf8"));
+  for (const c of plan) await one(c, stub.url).catch((e) => console.log(`EARLY error ${JSON.stringify(c)}: ${String(e).slice(0, 500)}`));
+  process.exit(0);
+})();
