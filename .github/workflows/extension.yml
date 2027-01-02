@@ -1,4 +1,5 @@
-# The extension test: Milo's Chrome extension in a real Chromium, connected to the real built app (tests-e2e/extensionReal.ts).
+# The extension test: Milo's Chrome extension in a real Chromium, and then in the runner's own Google Chrome, connected to the
+# real built app (tests-e2e/extensionReal.ts).
 # The Mac, with the packaged Milo.app, is the one that counts; Linux runs the same steps with the unpackaged build.
 # No accounts, keys, AI or cost: the app runs in smoke mode against a local stand-in server.
 # Each step prints one line, e.g. "EXTENSION OK 3 the app quits: ..."; the last line counts OK, FAIL, SKIP and NOTE.
@@ -43,7 +44,9 @@ jobs:
         run: npx install-electron --no
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+        id: build
       - name: Package Milo.app
+        id: package
         if: runner.os == 'macOS'
         run: |
           npx electron-builder --mac dir --arm64 --publish never
@@ -52,12 +55,27 @@ jobs:
       - name: The extension and the app (Mac)
         if: runner.os == 'macOS'
         run: npm run smoke:extension
+      # (also when Chromium's run is red: two browsers, two answers)
+      - name: The same in the installed Google Chrome (Mac)
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.package.outcome == 'success' }}
+        env:
+          MILO_SMOKE_BROWSER: chrome
+        run: npm run smoke:extension
       - name: The extension and the app (Linux)
         if: runner.os == 'Linux'
         env:
           MILO_SMOKE_APP: node_modules/electron/dist/electron
           MILO_SMOKE_APP_ARGS: .
         # (Ubuntu lets only programs it knows make the user namespaces that Chromium's sandbox needs; Electron isn't one)
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a npm run smoke:extension
+      - name: The same in the installed Google Chrome (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
+        env:
+          MILO_SMOKE_BROWSER: chrome
+          MILO_SMOKE_APP: node_modules/electron/dist/electron
+          MILO_SMOKE_APP_ARGS: .
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           xvfb-run -a npm run smoke:extension

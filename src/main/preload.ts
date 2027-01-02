@@ -507,7 +507,7 @@ contextBridge.exposeInMainWorld("milo", {
   watchReset: () => ipcRenderer.send("milo:watch-reset"),
   quiz: (focus: string) => ipcRenderer.invoke("milo:quiz", focus),
   brief: (dataUrl: string, pageText?: string) => ipcRenderer.invoke("milo:brief", dataUrl, pageText),
-  copy: (text: string) => ipcRenderer.send("milo:copy", text),
+  copy: (text: string) => ipcRenderer.invoke("milo:copy", text),
   onSummon: (cb: () => void) => on("milo:summon", cb),
   onTeachScreen: (cb: () => void) => on("milo:teach-screen", cb),
   onTalk: (cb: () => void) => on("milo:talk", cb),

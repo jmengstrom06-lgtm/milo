@@ -2,6 +2,7 @@ import { useState } from "react";
 import { paperJobOf, sizeLine } from "../main/monthWords";
 import { openSpots, wordsWritten } from "../main/paperFormat";
 import { ON_SCREEN } from "./onScreen";
+import { useCopy } from "./useCopy";
 import { useMonth } from "./useMonth";
 
 // What Milo shows after working on the student's real writing: every edit (with undo), the sources he added,
@@ -148,7 +149,8 @@ export function DiscussionCard({
   const spots = openSpots(d);
   const wordsOk = !r.req.minWords || n >= r.req.minWords;
   const repliesOk = !r.req.replies || d.replies.filter((x) => x.body.trim()).length >= r.req.replies;
-  const copy = () => void navigator.clipboard?.writeText([d.body, ...d.replies.map((x) => `\n\nReply to ${x.to}:\n${x.body}`)].join("")).catch(() => {});
+  const [said, copying] = useCopy();
+  const copy = () => void copying(() => navigator.clipboard.writeText([d.body, ...d.replies.map((x) => `\n\nReply to ${x.to}:\n${x.body}`)].join("")));
   return (
     <div className={`${ON_SCREEN.writing} wc--tall`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your discussion post">
       <div className="wc__head">
@@ -209,7 +211,7 @@ export function DiscussionCard({
             {t}
           </button>
         ))}
-        <button onClick={copy}>Copy</button>
+        <button onClick={copy} aria-live="polite">{said || "Copy"}</button>
       </div>
       <div className="wc__foot">
         <a className="wc__fine" href={r.url} onClick={(e) => (e.preventDefault(), window.milo.openUrl(r.url))}>

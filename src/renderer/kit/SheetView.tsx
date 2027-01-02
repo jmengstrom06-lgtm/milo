@@ -4,6 +4,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import Graph, { compile, quantile, svgToPng } from "./Graph";
+import { NOT_COPIED } from "../useCopy";
 import { KitLoading } from "./KitPanel";
 import type { ChartKind, ChartPick, GraphSpec, Table, TableOp } from "./types";
 
@@ -457,8 +458,8 @@ const SheetView = forwardRef<SheetHandle, {
                 <button
                   className="kit-btn kit-btn--primary"
                   onClick={async () => {
-                    const d = await png();
-                    if (d && (await window.milo.kit.copyImage(d))) flash("Chart copied. Paste it into Docs, Word or Slides.");
+                    const d = await png().catch(() => null), ok = !!d && (await window.milo.kit.copyImage(d).catch(() => false));
+                    flash(ok ? "Chart copied. Paste it into Docs, Word or Slides." : NOT_COPIED);
                   }}
                 >
                   Copy chart
@@ -556,10 +557,7 @@ const SheetView = forwardRef<SheetHandle, {
         {!blank(rows) && <button className="kit-btn" onClick={() => ask("What stands out in this data? One insight.")}>What does it say?</button>}
         <button
           className="kit-btn"
-          onClick={() => {
-            window.milo.kit.copy(tsv());
-            flash("Copied. Paste into Excel or Google Sheets.");
-          }}
+          onClick={() => void window.milo.kit.copy(tsv()).catch(() => false).then((ok) => flash(ok ? "Copied. Paste into Excel or Google Sheets." : NOT_COPIED))}
         >
           Copy table
         </button>

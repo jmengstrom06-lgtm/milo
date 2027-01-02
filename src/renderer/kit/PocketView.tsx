@@ -1,6 +1,7 @@
 // Pocket: things you asked Milo to hold. Copy one back, or tell him where to drop it.
 
 import { useEffect, useState } from "react";
+import { COPIED, NOT_COPIED } from "../useCopy";
 import type { PocketItem } from "./types";
 
 export default function PocketView({ version, onDrop }: { version: number; onDrop: (item: PocketItem) => void }) {
@@ -31,8 +32,8 @@ export default function PocketView({ version, onDrop }: { version: number; onDro
               <button
                 className="kit-btn kit-btn--sm"
                 onClick={async () => {
-                  await window.milo.kit.pocketCopy(it.id);
-                  setToast("Copied");
+                  const ok = await window.milo.kit.pocketCopy(it.id).catch(() => false);
+                  setToast(ok ? COPIED : NOT_COPIED);
                   setTimeout(() => setToast(""), 1400);
                 }}
               >

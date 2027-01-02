@@ -7,19 +7,26 @@
 // (src/main/smoke.ts): its own data folder, no keys, its server is tests-e2e/stubServer.ts. Chromium can reach this
 // computer only. Steps 4 and 8 put a stand-in where the app would be, on purpose.
 //
+// MILO_SMOKE_BROWSER=chrome runs the same steps in the Google Chrome installed here. That one takes no --load-extension
+// (since version 137), so the extension is loaded the way Chrome offers tests: Extensions.loadUnpacked over the browser's own
+// pipe. Always with a new, empty profile.
+// Steps 1 to 8 keep a debugger line to the extension's worker, and a worker with a debugger is never put to sleep. Steps 9 to
+// 12 have a browser without one: nobody is attached to the worker, its coming and going is read from the browser's list.
+//
 // Prints one line per step (OK, FAIL or SKIP with the reason); the last line counts them, and any FAIL exits non-zero.
 // NOTE: something that isn't the extension's but must be seen, such as an app that was killed while it quit, with the
-// times of that quit. It doesn't turn the run red, and the last line counts it.
+// times of that quit. It doesn't turn the run red, and the last line counts it. In step 3, where the extension is connected, an
+// unclean quit is a FAIL.
 // SEEN: how each browser came up; when one comes up without the extension's worker, all that Chromium knows about it.
 // A step that fails doesn't stop the next ones: each one brings about what it needs. Secrets are never printed.
 //
 // Away from a Mac (the electron binary itself, not the node_modules/.bin one; `npx install-electron --no` fetches it):
 //   MILO_SMOKE_APP=node_modules/electron/dist/electron MILO_SMOKE_APP_ARGS=. xvfb-run -a npm run smoke:extension
 // On your own computer it won't start while Milo or Chrome is open: the test app uses the same connection file they do.
-// MILO_SMOKE_CHROMIUM=<path> uses another Chromium than Playwright's own.
+// MILO_SMOKE_CHROMIUM=<path> uses another Chromium than Playwright's own (or than the installed Chrome).
 
 import { _electron as electron, chromium, type BrowserContext, type ElectronApplication, type Page } from "playwright";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -32,7 +39,9 @@ import { startStub } from "./stubServer";
 
 const APP = path.resolve(process.env.MILO_SMOKE_APP || "release/mac-arm64/Milo.app/Contents/MacOS/Milo");
 const APP_ARGS = (process.env.MILO_SMOKE_APP_ARGS || "").split(" ").filter(Boolean);
-const OUT = path.resolve("test-results/extension");
+const CHROME = process.env.MILO_SMOKE_BROWSER === "chrome"; // the installed Google Chrome, not Playwright's Chromium
+const BROWSER_APP = process.env.MILO_SMOKE_CHROMIUM || (!CHROME ? chromium.executablePath() : process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/opt/google/chrome/chrome");
+const OUT = path.resolve("test-results/extension", CHROME ? "chrome" : "chromium");
 const REPO_EXT = path.resolve("extension");
 const BRIDGE_FILE = path.join(os.homedir(), "Library", "Application Support", "Milo", "bridge.json"); // (src/main/bridge.ts)
 const CI = process.env.CI === "true";
@@ -40,8 +49,11 @@ const PORT = 47321; // where the app listens first
 /** The last commit whose extension is version 0.1.0. */
 const OLD_COMMIT = "9ba4980ccc8151e0edbeaa39948a1bcb8a436f80";
 const START_MS = 45_000; // for the app or the browser to come up
-const LINK_MS = 30_000; // for the two to find each other (the extension tries every 2 s or so)
+const LINK_MS = 30_000; // for the two to find each other: an awake extension looks every 2 s or so, and gives a try that hangs up after 5 s, then waits 1.5 s
 const ANSWER_MS = 15_000;
+const IDLE_MS = 30_000; // Chrome stops an extension's worker that did nothing for this long
+const ALARM_MS = 30_000; // the extension's own alarm, counted from its worker's start
+const WAKE_MS = ALARM_MS + 10_000; // for a sleeping worker to be back and connected with nobody touching Chrome
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "milo-ext-"));
 const dataDir = path.join(tmp, "data");
@@ -88,6 +100,7 @@ async function step(name: string, fn: () => Promise<string>) {
     if (ending) return; // (it failed because the browser and the app are being put away)
     say("FAIL", name, `${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 2000)} (${secs(Date.now() - start)})`);
     if (chrome && /extension's worker/.test(String(e))) await chrome.explain().catch((x) => seen(`no more to see: ${String(x).split("\n")[0]}`));
+    if (bare) seen(`browser ${path.basename(bare.profile)}: ${bare.trail.join(", ")}`);
   }
 }
 /** Wait until `look` says done. Out of time: fails with the last thing it saw. */
@@ -212,9 +225,25 @@ function quitLog(asked: number): string[] {
   }
   return out.length ? out : ["nothing logged"];
 }
-type Quit = { clean: boolean; /** both files were gone while the app was still there: it removed them itself */ tidied: boolean; times: string };
-/** Quit the way the student's own Quit button does, and say how it went. An unclean end is always a NOTE in the output. */
-async function quitApp(name: string): Promise<Quit> {
+/** How the two found each other, for a meeting that took long: each step the extension took, and what the app's log says about it, in ms after `from`. */
+function meeting(from: number, b: Browser): string {
+  const all = b.calls.filter((c) => c.t >= from - 5000).map((c) => ({ t: c.t, what: `ext ${c.what}` }));
+  const dir = path.join(dataDir, "Milo Logs");
+  const f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
+  for (const line of f ? fs.readFileSync(path.join(dir, f), "utf8").split("\n") : []) {
+    try {
+      const e = JSON.parse(line) as { t: string; src?: string; ev: string; why?: string };
+      if (/^(listening|unproven_closed|rejected_connection|extension_|config_|server_error|native_host)/.test(e.ev)) all.push({ t: Date.parse(`${new Date(from).toISOString().slice(0, 11)}${e.t}Z`), what: `APP ${e.ev}${e.why ? ` (${e.why})` : ""}` });
+    } catch {
+      /* partial line */
+    }
+  }
+  return all.sort((x, y) => x.t - y.t).map((x) => `${x.t - from} ${x.what}`).join(", ");
+}
+type Quit = { clean: boolean; times: string };
+/** Quit the way the student's own Quit button does, and say how it went. An unclean end is a NOTE in the output, unless the step
+ *  itself fails on it (`judged`). */
+async function quitApp(name: string, judged = false): Promise<Quit> {
   const up = secs(await app!.evaluate(() => process.uptime() * 1000));
   const asked = Date.now();
   let filesGone = 0, over = 0;
@@ -233,9 +262,11 @@ async function quitApp(name: string): Promise<Quit> {
   must(over, `the app doesn't quit: ${times}`);
   app = overlay = null;
   const clean = how?.code === 0 && !how.signal;
-  if (!clean) say("NOTE", name, `the quit ended with code ${how?.code}, signal ${how?.signal}: ${times}`);
+  const end = `the quit ended with code ${how?.code}, signal ${how?.signal}: ${times}`;
+  if (!clean && judged) return { clean, times: end };
+  if (!clean) say("NOTE", name, end);
   else if (over - asked > 3000) say("NOTE", name, `a slow quit, ${secs(over - asked)}: ${times}`); // (src/main/quit.ts: gone within 3 s)
-  return { clean, tidied: !!filesGone, times };
+  return { clean, times };
 }
 async function killApp() {
   if (!app) return;
@@ -260,10 +291,137 @@ const ask = <T>(cmd: string, args: Record<string, unknown>) =>
   }, { cmd, args, ms: ANSWER_MS }) as Promise<T>;
 
 // ---- the browser ----
+/** What every browser here gets: its own log, and nothing but this computer to talk to. */
+const shared = (profile: string) => ["--enable-logging", `--log-file=${path.join(profile, "chromium.log")}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"];
+/** The ids Chromium gives an extension loaded from this folder: made from its path (the real one: on a Mac /var is /private/var). */
+const idsOf = (dir: string) => [...new Set([fs.realpathSync(dir), dir])].map((d) => [...createHash("sha256").update(d).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(""));
+/** Is this target the worker of the extension in `dir`? By its id: Chromium's own extensions can have a background.js too. */
+const isWorker = (t: { type: string; url: string }, dir: string) => t.type === "service_worker" && idsOf(dir).some((id) => t.url === `chrome-extension://${id}/background.js`);
+
+type Target = { targetId: string; type: string; url: string; attached: boolean };
+/** A browser we start ourselves, with a new profile, and talk to over its own pipe (fds 3 and 4). It attaches to nothing: the
+ *  extension's worker lives and sleeps as on a student's Mac, and `worker` follows it in the browser's list of targets. */
+class Bare {
+  worker: { id: string; since: number } | null = null; // running now
+  slept = 0; // other workers that went away meanwhile (Chrome's own extensions have some)
+  gone = "";
+  trail: string[] = []; // what happened, in ms from the launch
+  private dir = "";
+  private id = 0;
+  private rest = "";
+  private born = Date.now();
+  private others = new Set<string>();
+  private asked = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>();
+  private constructor(readonly profile: string, private proc: ChildProcess) {
+    proc.stdio[4]!.on("data", (d: Buffer) => {
+      const all = (this.rest + d.toString("latin1")).split("\0"); // (cut at the zeros first: a letter can come in two halves)
+      this.rest = all.pop()!;
+      for (const m of all) this.heard(JSON.parse(Buffer.from(m, "latin1").toString("utf8")));
+    });
+    const over = (why: string) => {
+      this.gone ||= why;
+      for (const a of this.asked.values()) a.no(new Error(`the browser is gone (${why})`));
+      this.asked.clear();
+    };
+    proc.stdio[3]!.on("error", () => {}); // (written to a browser that just ended: "exit" says so)
+    proc.on("error", (e) => over(e.message));
+    proc.on("exit", (code, signal) => over(`code ${code}, signal ${signal}`));
+  }
+  static async start(args: string[] = []): Promise<Bare> {
+    const profile = fs.mkdtempSync(path.join(tmp, "profile-"));
+    const all = [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--password-store=basic", "--use-mock-keychain", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...shared(profile), ...args, "about:blank"];
+    const b = new Bare(profile, spawn(BROWSER_APP, all, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }));
+    try {
+      b.note(`${((await b.send("Browser.getVersion", {}, START_MS)) as { product: string }).product} is up`);
+      return b;
+    } catch (e) {
+      await b.close();
+      const log = path.join(profile, "chromium.log");
+      throw new Error(`${BROWSER_APP} doesn't come up: ${(e as Error).message}. Its log: ${fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").slice(-5).join(" | ").slice(-1000) : "none"}`);
+    }
+  }
+  /** A browser with the extension in it, and nobody attached to anything. */
+  static async open(dir: string): Promise<Bare> {
+    const b = await Bare.start(CHROME ? [] : [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`]);
+    try {
+      b.dir = dir;
+      await b.send("Target.setDiscoverTargets", { discover: true });
+      if (CHROME) await b.load(dir);
+      await until("the extension's worker in the browser's list", START_MS, () => ({ done: !!b.worker, saw: b.trail.at(-1) }));
+      seen(`browser ${path.basename(b.profile)}, no debugger at the worker: ${b.trail.join(", ")}`);
+      return b;
+    } catch (e) {
+      seen(`browser ${path.basename(b.profile)}: ${b.trail.join(", ")}`);
+      await b.close();
+      throw e;
+    }
+  }
+  /** Load the extension as "Load unpacked" on chrome://extensions does. */
+  async load(dir: string) {
+    const { id } = await this.send<{ id: string }>("Extensions.loadUnpacked", { path: dir }).catch((e) => {
+      throw new Error(`this browser doesn't load an extension for a test: ${(e as Error).message}`);
+    });
+    must(idsOf(dir).includes(id), `loaded as ${id}, expected ${idsOf(dir).join(" or ")}`);
+    const on = await this.send<{ extensions: { id: string; enabled: boolean }[] }>("Extensions.getExtensions").then((r) => r.extensions.find((x) => x.id === id)?.enabled, () => undefined); // (newer than loadUnpacked)
+    this.note(`the extension is loaded${on === undefined ? "" : on ? " and on" : ", but this browser keeps it OFF"}`);
+  }
+  send<T = unknown>(method: string, params: object = {}, ms = ANSWER_MS): Promise<T> {
+    if (this.gone) return Promise.reject(new Error(`the browser is gone (${this.gone})`));
+    const id = ++this.id;
+    return new Promise<T>((ok, no) => {
+      const late = setTimeout(() => (this.asked.delete(id), no(new Error(`${method}: no answer in ${secs(ms)}`))), ms);
+      this.asked.set(id, { ok: (v) => (clearTimeout(late), ok(v)), no: (e) => (clearTimeout(late), no(e)) });
+      (this.proc.stdio[3] as NodeJS.WritableStream).write(`${JSON.stringify({ id, method, params })}\0`);
+    });
+  }
+  private note(text: string) {
+    this.trail.push(`${Date.now() - this.born}ms ${text}`);
+  }
+  private heard(m: { id?: number; method?: string; params?: any; result?: unknown; error?: { message: string } }) {
+    if (m.id) {
+      const a = this.asked.get(m.id);
+      this.asked.delete(m.id);
+      return void (m.error ? a?.no(new Error(m.error.message)) : a?.ok(m.result));
+    }
+    if (/^Target\.target(Created|InfoChanged)$/.test(m.method ?? "")) {
+      const t = m.params.targetInfo as Target;
+      if (!this.dir || t.type !== "service_worker") return;
+      if (!isWorker(t, this.dir)) return void this.others.add(t.targetId);
+      if (this.worker?.id === t.targetId) return;
+      this.worker = { id: t.targetId, since: Date.now() };
+      this.note("its worker runs");
+    }
+    if (m.method === "Target.targetDestroyed") {
+      if (this.others.delete(m.params.targetId)) this.slept++;
+      if (this.worker?.id !== m.params.targetId) return;
+      this.worker = null;
+      this.note("its worker stopped");
+    }
+  }
+  /** Stop the worker, as Chrome stops an idle one: through the browser, and only if nobody is attached to it. Just after its alarm
+   *  went, so what follows is about the longest wait there is. */
+  async sleep(): Promise<number> {
+    await until("a moment just after the worker's alarm", ALARM_MS * 2, () => {
+      const at = this.worker ? (Date.now() - this.worker.since) % ALARM_MS : -1;
+      return { done: at > 2000 && at < 5000, saw: `${at}ms after it` };
+    });
+    const id = this.worker!.id;
+    const t = (await this.send<{ targetInfos: Target[] }>("Target.getTargets")).targetInfos.find((x) => x.targetId === id);
+    must(t && !t.attached, `a debugger holds the extension's worker awake: ${JSON.stringify(t)}`);
+    await this.send("Target.closeTarget", { targetId: id });
+    await until("the extension's worker stops", ANSWER_MS, () => ({ done: this.worker?.id !== id, saw: "still running" }));
+    return Date.now();
+  }
+  async close() {
+    await this.send("Browser.close", {}, 5000).catch(() => {});
+    await until("the browser is gone", 10_000, () => ({ done: !!this.gone, saw: "still there" })).catch(() => this.proc.kill("SIGKILL"));
+  }
+}
 /** A Chromium with one extension, and a debugger line of our own to its worker: what its badge says, and all it sends. */
 class Browser {
   sent: string[] = []; // every address, header and message that left the worker, as Chromium's own network log has it
   frames = 0; // of those, socket messages
+  calls: { t: number; what: string }[] = []; // each step of each try to reach the app, and when
   configReads = 0;
   lost = ""; // why our line to it is gone, if it is
   whole = true; // opened with no app to call, so nothing it sent is missing from the record
@@ -274,35 +432,36 @@ class Browser {
   private trail: string[] = []; // what happened, in ms from the launch
   private id = 0;
   private asked = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
-  private constructor(readonly ctx: BrowserContext, private cdp: WebSocket, private dir: string, private profile: string, private born: number) {}
-  /** The id Chromium gives an extension loaded from this folder: made from its path (the real one: on a Mac /var is /private/var). */
-  private get ids() {
-    return [...new Set([fs.realpathSync(this.dir), this.dir])].map((d) => [...createHash("sha256").update(d).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(""));
-  }
-  /** Is this target our extension's worker? By its id: Chromium's own extensions can have a background.js too. */
-  private ours = (t: { type: string; url: string }) => t.type === "service_worker" && this.ids.some((id) => t.url === `chrome-extension://${id}/background.js`);
+  private constructor(readonly ctx: BrowserContext, private cdp: WebSocket, private dir: string, private profile: string, private born: number, private own: Bare | null) {}
+  private ours = (t: { type: string; url: string }) => isWorker(t, this.dir);
   private note(text: string) {
     this.trail.push(`${Date.now() - this.born}ms ${text}`);
   }
 
   static async open(dir: string): Promise<Browser> {
-    const profile = fs.mkdtempSync(path.join(tmp, "profile-")), born = Date.now();
-    const ctx = await chromium.launchPersistentContext(profile, {
+    const born = Date.now();
+    // (an installed Chrome: ours from the start, and Playwright joins over the port)
+    const own = CHROME ? await Bare.start(["--remote-debugging-port=0"]) : null;
+    const profile = own?.profile ?? fs.mkdtempSync(path.join(tmp, "profile-"));
+    const where = () => until("Chromium's debugging port", START_MS, () => {
+      const f = path.join(profile, "DevToolsActivePort"), text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
+      return { done: text.includes("/devtools/"), saw: text };
+    }).then((t) => t.trim().split("\n")).then(([p, at]) => `ws://127.0.0.1:${p}${at}`);
+    const ctx = own ? await where().then(async (at) => (await chromium.connectOverCDP(at, { timeout: START_MS })).contexts()[0]).catch(async (e) => {
+      await own.close();
+      throw e;
+    }) : await chromium.launchPersistentContext(profile, {
       headless: false,
-      executablePath: process.env.MILO_SMOKE_CHROMIUM || undefined,
+      executablePath: BROWSER_APP,
       timeout: START_MS,
       // (a debugging port beside Playwright's own line: Playwright 1.49 shows no network events of a worker)
-      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`, "--remote-debugging-port=0", "--enable-logging", `--log-file=${path.join(profile, "chromium.log")}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"],
+      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`, "--remote-debugging-port=0", ...shared(profile)],
     });
     let b: Browser | undefined;
     const launched = Date.now() - born;
     try {
-      const [p, at] = (await until("Chromium's debugging port", START_MS, () => {
-        const f = path.join(profile, "DevToolsActivePort"), text = fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "";
-        return { done: text.includes("/devtools/"), saw: text };
-      })).trim().split("\n");
-      const cdp = new WebSocket(`ws://127.0.0.1:${p}${at}`);
-      b = new Browser(ctx, cdp, dir, profile, born);
+      const cdp = new WebSocket(await where());
+      b = new Browser(ctx, cdp, dir, profile, born, own);
       const it = b;
       b.trail.push(`${launched}ms Playwright has the browser`);
       b.whole = !appRunning();
@@ -314,6 +473,7 @@ class Browser {
       // (held at its start until we listen, so a worker that Chromium starts again is heard from its first word)
       b.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
       b.send("Target.setDiscoverTargets", { discover: true });
+      await own?.load(dir);
       await until("the extension's worker", START_MS, async () => {
         it.attachMissed();
         return { done: !!(await it.badge()), saw: "no worker" };
@@ -323,7 +483,7 @@ class Browser {
       return b;
     } catch (e) {
       await b?.explain().catch((x) => seen(`no more to see: ${String(x).split("\n")[0]}`));
-      await ctx.close().catch(() => {});
+      await (own ?? ctx).close().catch(() => {});
       throw e;
     }
   }
@@ -352,7 +512,7 @@ class Browser {
       return Promise.race([p, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error("no answer in 8 s")), 8000)))]).catch((e) => `${what}: ${String((e as Error)?.message ?? e).split("\n")[0]}`).finally(() => clearTimeout(t));
     };
     seen(`browser ${path.basename(this.profile)}: ${this.trail.join(", ")}`);
-    seen(`folder ${this.dir} (real path ${fs.realpathSync(this.dir)}), files ${fs.readdirSync(this.dir).sort()}, id expected ${this.ids.join(" or ")}`);
+    seen(`folder ${this.dir} (real path ${fs.realpathSync(this.dir)}), files ${fs.readdirSync(this.dir).sort()}, id expected ${idsOf(this.dir).join(" or ")}`);
     const targets = await soon("targets", new Promise<unknown>((ok) => this.asked.set(this.send("Target.getTargets", {}), (m) => ok(((m.result as { targetInfos?: { type: string; url: string; attached: boolean }[] })?.targetInfos ?? []).map((t) => `${t.type} ${t.url} attached=${t.attached}`)))));
     seen(`Chromium's targets: ${JSON.stringify(targets)}`);
     seen(`workers Playwright has: ${JSON.stringify(this.ctx.serviceWorkers().map((w) => w.url()))}`);
@@ -405,6 +565,7 @@ class Browser {
       if (this.ours(p.targetInfo)) {
         this.sessions.push((this.worker = p.sessionId));
         this.send("Network.enable", {}, p.sessionId);
+        this.calls.push({ t: Date.now(), what: "its worker is there" });
         this.note(`attached to its worker, ${p.waitingForDebugger ? "held at its start" : "already running"}`);
       } else if (p.targetInfo.type === "service_worker") this.note(`another worker: ${p.targetInfo.url}`);
       this.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId);
@@ -412,9 +573,19 @@ class Browser {
     if (m.method === "Target.detachedFromTarget" && this.sessions.includes(p.sessionId)) {
       this.sessions = this.sessions.filter((x) => x !== p.sessionId);
       this.worker = this.sessions.at(-1) ?? "";
+      this.calls.push({ t: Date.now(), what: "its worker is gone" });
       this.note(`detached from its worker, ${this.sessions.length} left`);
     }
     if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
+    const call = (what: string) => this.calls.push({ t: Date.now(), what });
+    if (m.method === "Network.webSocketCreated") call("calls");
+    if (m.method === "Network.webSocketWillSendHandshakeRequest") call("dials");
+    if (m.method === "Network.webSocketHandshakeResponseReceived") call(`is let in (${p.response.status})`);
+    if (m.method === "Network.webSocketFrameSent") call(`says ${Object.keys(JSON.parse(p.response.payloadData)).join("+")}`);
+    if (m.method === "Network.webSocketFrameReceived") call("hears the app");
+    if (m.method === "Network.webSocketFrameError") call(`error ${p.errorMessage}`);
+    if (m.method === "Network.webSocketClosed") call("call over");
+    if (m.method === "Network.requestWillBeSent" && p.request.url.endsWith("/config.json")) call("reads the file");
     if (m.method === "Network.webSocketCreated") this.sent.push(`address ${p.url}`);
     if (m.method === "Network.webSocketWillSendHandshakeRequest") this.sent.push(`headers ${JSON.stringify(p.request.headers)}`);
     if (m.method === "Network.webSocketFrameSent") (this.frames++, this.sent.push(`message ${p.response.payloadData}`));
@@ -443,14 +614,35 @@ class Browser {
   async close() {
     this.closing = true;
     this.cdp.close();
-    await this.ctx.close();
+    await (this.own ?? this.ctx).close();
   }
 }
-let chrome: Browser | null = null;
+let chrome: Browser | null = null; // steps 1 to 8
+let bare: Bare | null = null; // steps 9 to 12
 async function useBrowser(dir: string) {
   await chrome?.close().catch(() => {});
   chrome = null;
   return (chrome = await Browser.open(dir));
+}
+
+/** Wait until the app says the extension is connected, with no look at the extension itself. */
+const appConnected = (ms: number) =>
+  until("the app says the extension is connected", ms, async () => {
+    const s = await appSays();
+    return { done: s === true, saw: s };
+  });
+/** The app and today's extension, connected, in a browser with no debugger at the extension's worker. */
+async function undisturbed(): Promise<Bare> {
+  await chrome?.close().catch(() => {}); // (one browser at a time: two would take turns at the app)
+  chrome = null;
+  if (bare && !(appRunning() && (await appConnected(5000).catch(() => false)))) {
+    await bare.close(); // (a worker that didn't come back is the step before's to report: this one gets a new browser)
+    bare = null;
+  }
+  bare ??= await Bare.open(extDir);
+  if (!appRunning()) await startApp();
+  await appConnected(LINK_MS);
+  return bare;
 }
 
 /** Any of this run's secrets in a text, as it is or in base64. */
@@ -470,12 +662,18 @@ const shows = (want: { badge: string; title: string }, ms: number) =>
     const b = await chrome!.badge();
     return { done: b.badge === want.badge && b.title === want.title, saw: b };
   });
-const connected = async () => {
-  await until("the app says the extension is connected", LINK_MS, async () => {
-    const s = await appSays();
-    return { done: s === true, saw: s };
+/** Connected, on both sides. Gives how long the app waited for it; a long wait prints every step of it. */
+const connected = async (): Promise<string> => {
+  const from = Date.now();
+  const long = () => chrome && seen(`how they met, in ms after the app was up: ${meeting(from, chrome)}`);
+  await appConnected(LINK_MS).catch((e) => {
+    long();
+    throw e;
   });
-  return shows(ON, ANSWER_MS);
+  const took = Date.now() - from;
+  if (took > 5000) long();
+  await shows(ON, ANSWER_MS);
+  return secs(took);
 };
 /** A browser with today's extension: the one that is open, if it still answers. */
 const haveBrowser = async () => (chrome && !chrome.lost ? chrome : useBrowser(extDir));
@@ -511,6 +709,15 @@ async function standIn(onHello: (c: Caller, n: string, i: number) => void) {
 
 async function main() {
   if (!fs.existsSync(APP)) return say("FAIL", "0 setup", `no built app at ${APP}`);
+  if (!fs.existsSync(BROWSER_APP)) return say("FAIL", "0 setup", `no browser at ${BROWSER_APP}`);
+  if (CHROME) {
+    const name = execFileSync(BROWSER_APP, ["--version"], { encoding: "utf8" }).trim();
+    seen(`the browser: ${name}`);
+    if (/for Testing|Chromium/.test(name)) {
+      if (CI) return say("FAIL", "0 setup", `this should be the installed Google Chrome, it is ${name}`);
+      say("NOTE", "0 setup", "a stand-in for the installed Google Chrome, loaded the same way: says nothing about the real one");
+    }
+  }
   try {
     await safeHere();
   } catch (e) {
@@ -551,11 +758,11 @@ async function main() {
     await useBrowser(extDir); // (before the app, so all it ever sends to the app is on record)
     const alone = await shows(OFF, ANSWER_MS);
     first = await startApp();
-    await connected();
+    const took = await connected();
     met = chrome;
     const other = readConn(BRIDGE_FILE);
     must(first.v === 2 && other?.token === first.token && other.port === first.port, "the two connection files don't say the same");
-    return `extension ${alone.version}, off without the app, connected on both sides with it`;
+    return `extension ${alone.version}, off without the app, connected on both sides ${took} after the app was up`;
   });
   if (chrome && !(chrome as Browser).frames) say(CI ? "FAIL" : "SKIP", "1b the secret stays home", "Chromium's network log shows no socket messages of an extension's worker here (step 4 still reads all it sends at the other end)");
   else
@@ -582,12 +789,12 @@ async function main() {
   await step("3 the app quits", async () => {
     await both();
     must(files().every((f) => fs.existsSync(f)), "the connection files weren't both there before the quit");
-    const q = await quitApp("3 the app quits");
+    const q = await quitApp("3 the app quits", true);
     const left = files().filter((f) => fs.existsSync(f));
     await shows(OFF, ANSWER_MS);
     must(!left.length, `still there after the quit: ${left.map((f) => path.basename(f))}. ${q.times}`);
-    must(q.clean || q.tidied, `an unclean end, and nobody saw the app remove its files before it: ${q.times}`);
-    return `badge off, title says so, both connection files gone${q.clean ? `. Its quit: ${q.times}` : ", removed by the app itself before its unclean end"}`;
+    must(q.clean, `an unclean end with the extension connected: ${q.times}`);
+    return `badge off, title says so, both connection files gone. Its quit: ${q.times}`;
   });
 
   await step("4 a fake app", async () => {
@@ -633,9 +840,9 @@ async function main() {
     must(chrome && chrome === met && !chrome.lost, "the browser that was connected before is gone, so nothing can reconnect by itself");
     must(first, "no first secret to compare with (step 1)");
     const c = await startApp(); // (over the fake's file, like one an earlier run left)
-    await connected();
+    const took = await connected();
     must(c.token !== first.token, "the same secret as the first time");
-    return `reconnected by itself, with a new secret${nothingSaidIt()}`;
+    return `reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
   });
 
   await step("6 killed and started again", async () => {
@@ -645,9 +852,9 @@ async function main() {
     must(readConn(configFile())?.token === old, "the killed app's file is gone, so this was no hard kill");
     await shows(OFF, ANSWER_MS);
     const c = await startApp();
-    await connected();
+    const took = await connected();
     must(c.token !== old, "the same secret as before the kill");
-    return `off when killed, reconnected by itself, with a new secret${nothingSaidIt()}`;
+    return `off when killed, reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
   });
 
   await step("7 the old extension", async () => {
@@ -696,11 +903,71 @@ async function main() {
       await there.close();
     }
   });
+
+  // ---- with nobody attached to the worker ----
+  /** One command and its answer, through the app's own bridge. */
+  const works = async (p: string) => {
+    const r = await ask<{ ok: boolean }>("new_tab", { url: url(p) });
+    must(r?.ok && hits.includes(p), `connected, but a command got ${JSON.stringify(r)}`);
+  };
+
+  await step("9 left alone", async () => {
+    const b = await undisturbed();
+    const id = b.worker?.id, before = b.slept, end = Date.now() + IDLE_MS * 2 + 5000;
+    while (Date.now() < end) {
+      const s = await appSays();
+      must(b.worker && b.worker.id === id && s === true, `after ${secs(IDLE_MS * 2 + 5000 - (end - Date.now()))} alone the worker ${b.worker?.id === id ? "runs" : "was stopped"} and the app says ${s}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await works("/alone");
+    return `no debugger, nobody touching Chrome for ${secs(IDLE_MS * 2 + 5000)} (Chrome stops an idle worker after ${secs(IDLE_MS)}): the same worker, connected all along, and a command works. Of Chrome's own workers ${b.slept - before} went to sleep meanwhile`;
+  });
+
+  await step("10 asleep, then a command", async () => {
+    const b = await undisturbed();
+    const at = await b.sleep();
+    await until("the app says the extension is not connected", 5000, async () => {
+      const s = await appSays();
+      return { done: s === false, saw: s };
+    });
+    const asked = Date.now();
+    const said = await ask("tabs", {}).then(() => "answered", (e) => String((e as Error).message).split("\n")[0]);
+    const took = Date.now() - asked;
+    must(/not connected/.test(said), `a command to a sleeping extension: ${said}`);
+    await appConnected(WAKE_MS);
+    const back = Date.now() - at;
+    await works("/woken");
+    return `the command is refused at once (${took}ms), and with nobody touching Chrome it is connected again ${secs(back)} after it fell asleep, and a command works`;
+  });
+
+  await step("11 asleep, then a tab opens", async () => {
+    const b = await undisturbed();
+    const at = await b.sleep();
+    await b.send("Target.createTarget", { url: url("/tab") });
+    await appConnected(10_000); // (well before its alarm)
+    const back = Date.now() - at;
+    await works("/after-tab");
+    return `connected again ${secs(back)} after it fell asleep, woken by the tab, and a command works`;
+  });
+
+  await step("12 asleep, then the app starts again", async () => {
+    const b = await undisturbed();
+    await quitApp("12 asleep, then the app starts again");
+    const at = await b.sleep();
+    const c = await startApp();
+    const up = Date.now(), slept = !b.worker;
+    must(secrets.has(c.token), "no new connection file");
+    await appConnected(WAKE_MS);
+    const now = Date.now();
+    await works("/restarted");
+    return `connected by itself ${secs(now - up)} after the app was up (${secs(now - at)} after it fell asleep; ${slept ? "still asleep" : "already awake"} when the app came up), and a command works`;
+  });
 }
 
 /** Leave nothing behind: no app, no browser, no connection file. */
 async function tidy() {
   await chrome?.close().catch(() => {});
+  await bare?.close().catch(() => {});
   await killApp().catch(() => {});
   dropOurs();
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });

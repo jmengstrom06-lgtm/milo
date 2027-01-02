@@ -1,5 +1,5 @@
 // Keeping Milo's two windows alive and where they belong: a page that crashed is loaded again, the see-through window
-// follows the screen, and only Milo's own pages get the microphone and the screen.
+// follows the screen, and only Milo's own pages get the microphone and the screen, and may copy.
 import type { BrowserWindow, Session, WebContents } from "electron";
 import { log as bb } from "./blackbox";
 
@@ -44,10 +44,13 @@ export function denyAll(ses: Pick<Session, "setPermissionRequestHandler" | "setP
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
 }
-/** Milo's own pages get the microphone and the live picture of the screen that a lesson's box follows (since Electron 45 that one is
- *  asked for as "display-capture"; before, it was "media" too). Nothing else gets anything. macOS still asks the student for both. */
+/** What Milo's own pages may have: the microphone, the live picture of the screen that a lesson's box follows (since Electron 45 asked
+ *  for as "display-capture"; before, it was "media" too; macOS still asks the student for both), and to put something on the clipboard
+ *  by a click (the Copy buttons). Never to read it: Chromium asks for that, and for a write without a click, as "clipboard-read". */
+const OWN = new Set(["media", "display-capture", "clipboard-sanitized-write"]);
+/** Milo's own pages get those, and nothing else gets anything. */
 export function onlyMilo(ses: Pick<Session, "setPermissionRequestHandler" | "setPermissionCheckHandler">, own: () => (WebContents | null | undefined)[]): void {
-  const may = (wc: WebContents | null, permission: string, d?: { isMainFrame?: boolean }) => (permission === "media" || permission === "display-capture") && !!wc && own().includes(wc) && d?.isMainFrame !== false;
-  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(may(wc, permission, d)));
-  ses.setPermissionCheckHandler((wc, permission, _origin, d) => may(wc, permission, d));
+  const isOwn = (wc: WebContents | null) => !!wc && own().includes(wc);
+  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(OWN.has(permission) && isOwn(wc) && d?.isMainFrame !== false));
+  ses.setPermissionCheckHandler((wc, permission, _origin, d) => OWN.has(permission) && isOwn(wc) && d?.isMainFrame !== false);
 }

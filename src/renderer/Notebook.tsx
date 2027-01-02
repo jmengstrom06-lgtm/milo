@@ -3,6 +3,7 @@ import { forwardRef, useImperativeHandle, useState } from "react";
 import MathText, { stripMath } from "./MathText";
 import { GRADE_BUSY_LINE, gradeFlow } from "../main/lessonParts";
 import { ON_SCREEN } from "./onScreen";
+import { useCopy } from "./useCopy";
 
 type Props = {
   lesson: MiloLesson;
@@ -31,7 +32,8 @@ type Props = {
 
 export type NotebookHandle = {
   showAnswer: () => void;
-  copy: () => void;
+  /** false = it isn't on the clipboard */
+  copy: () => Promise<boolean>;
   practice: () => void;
   /** how.typed: typed in the chat box (not said), so a "that wasn't an answer" gets a line, never silence (W2 round 5) */
   check: (answer: string, how?: { typed?: boolean }) => void;
@@ -89,7 +91,7 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
   const [practice, setPractice] = useState<{ question: string; answer: string }[] | null>(null);
   const [practiceBusy, setPracticeBusy] = useState(false);
   const [openPractice, setOpenPractice] = useState<Record<number, boolean>>({});
-  const [copied, setCopied] = useState(false);
+  const [said, copying] = useCopy();
   // (one check at a time, known at once: a second answer said while one is graded is acknowledged, W2 round 5. A box
   // kept in state, so it is the same object on every render and set before React re-renders.)
   const [grade] = useState(() => ({ running: false, busySaid: false }));
@@ -152,17 +154,13 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
     else p.onFeedback(r.text, false, { graded: false });
   };
 
-  const copy = () => {
-    window.milo.copy(stripMath(lesson.answer));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+  const copy = () => copying(() => window.milo.copy(stripMath(lesson.answer)));
 
   useImperativeHandle(ref, () => ({
     showAnswer: () => setShowAnswer(true),
     copy: () => {
       setShowAnswer(true);
-      copy();
+      return copy();
     },
     practice: () => loadPractice(),
     check: (a: string, how?: { typed?: boolean }) => check(a, how),
@@ -260,8 +258,8 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
             {showAnswer ? (
               <div className="nb-final">
                 <span>Answer:</span> <MathText text={lesson.answer} />
-                <button className="nb-copy" onClick={copy}>
-                  {copied ? "Copied!" : "Copy"}
+                <button className="nb-copy" onClick={() => void copy()} aria-live="polite">
+                  {said || "Copy"}
                 </button>
               </div>
             ) : (
