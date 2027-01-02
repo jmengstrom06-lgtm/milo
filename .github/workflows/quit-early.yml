@@ -1,0 +1,46 @@
+# Why does a quit right after the first start hang on a Mac? Lives on the branch team/quit-early only.
+# No secrets, no AI: smoke mode against the local stand-in server.
+name: quit-early
+on:
+  push:
+    branches: [team/quit-early]
+permissions:
+  contents: read
+concurrency:
+  group: quit-early
+  cancel-in-progress: true
+jobs:
+  quit-early:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build Milo.app
+        run: |
+          npm run build
+          npx electron-builder --mac dir --arm64 --publish never
+          codesign --force --deep --sign - release/mac-arm64/Milo.app
+      - name: Electron's names
+        run: |
+          mkdir -p /tmp/sym && cd /tmp/sym
+          V=$(node -p "require('$GITHUB_WORKSPACE/node_modules/electron/package.json').version")
+          curl -sSfLo s.zip "https://github.com/electron/electron/releases/download/v$V/electron-v$V-darwin-arm64-symbols.zip"
+          unzip -qo s.zip && find . -name "*.sym" | head
+      - name: Quit early
+        run: npx tsx tests-e2e/quitEarly.ts
+      - name: The stacks
+        if: always()
+        run: |
+          cat test-results/quit-early/*-ps.txt || true
+          node tests-e2e/quitEarlyStacks.mjs test-results/quit-early "$(find /tmp/sym -name 'Electron Framework.sym' | head -1)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quit-early
+          path: test-results/quit-early/
+          if-no-files-found: ignore
