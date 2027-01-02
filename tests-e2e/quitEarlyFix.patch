@@ -1,0 +1,41 @@
+diff --git a/src/renderer/voice.ts b/src/renderer/voice.ts
+index b5865f8..81677fe 100644
+--- a/src/renderer/voice.ts
++++ b/src/renderer/voice.ts
+@@ -96,9 +96,17 @@ function pickVoice() {
+     (/(bad news|bells|bubbles|cellos|whisper|zarvox|trinoids|jester|organ|superstar|wobble|boing|albert|bahh|fred|junior|ralph|kathy|good news)/i.test(v.name) ? 100 : 0);
+   bestVoice = en.sort((a, b) => score(b) - score(a))[0] ?? null;
+ }
+-if (window.speechSynthesis) {
+-  pickVoice();
+-  window.speechSynthesis.onvoiceschanged = pickVoice;
++let inUse = false;
++/** Chromium's speech, from the first line that needs it. Never touched before: one look makes Chromium load the Mac's whole
++ *  voice list, and quitting waits for that with no limit (seconds on a Mac that just started; Jan 2 2027). */
++function systemVoice(): SpeechSynthesis | undefined {
++  const synth = window.speechSynthesis;
++  if (synth && !inUse) {
++    inUse = true;
++    pickVoice();
++    synth.onvoiceschanged = pickVoice; // (the list comes later: until then a line is said in the Mac's own default voice)
++  }
++  return synth;
+ }
+ 
+ // Chromium's speech has known glitches: an utterance can be garbage-collected mid-line (it just stops and
+@@ -166,7 +174,7 @@ function speakOne(text: string, token: number, onStart: () => void): Promise<voi
+ 
+ /** "spoke" = said to the end; "stopped" = cut off (stop(), a newer line); "none" = this machine has no system voice. */
+ async function systemSpeak(text: string, onStart: () => void): Promise<"spoke" | "stopped" | "none"> {
+-  const synth = window.speechSynthesis;
++  const synth = systemVoice();
+   if (!synth) return "none";
+   const token = ++speakToken;
+   if (synth.speaking || synth.pending) {
+@@ -362,5 +370,5 @@ export function stop() {
+     }
+     current = null;
+   }
+-  window.speechSynthesis?.cancel();
++  if (inUse) window.speechSynthesis?.cancel();
+ }

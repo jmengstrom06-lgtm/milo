@@ -21,6 +21,6 @@ for (const f of fs.readdirSync(dir).filter((x) => x.includes("sample")).sort()) 
   for (const l of lines.slice(from)) {
     if (!l.trim() || /^Total number/.test(l)) break;
     if (/^\s+\d+ Thread_/.test(l)) threads++, (deep = 0), console.log(l);
-    else if (threads === 1 ? ++deep < 120 : /main|child|Network/.test(f) && ++deep > 6 && deep < 40) console.log(fix(l).slice(0, 210));
+    else if (threads === 1 ? ++deep < 120 : /main|network/.test(f) && ++deep > 6 && deep < 40) console.log(fix(l).slice(0, 210));
   }
 }

@@ -16,7 +16,7 @@ const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(
 const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
 
 type How = "playwright" | "direct" | "open";
-type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new" };
+type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new"; kill?: number };
 let n = 0;
 
 /** A copy no Mac has seen: other path, other signature, no keychain item, nothing of it in the disk cache. */
@@ -38,7 +38,7 @@ const logOf = (data: string) => {
 async function one(c: Case, url: string) {
   const i = ++n, tag = `#${i} ${c.app.toUpperCase()} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
   const appDir = c.fresh ? freshCopy(i, APPS[c.app]) : APPS[c.app], exe = path.join(appDir, "Contents/MacOS/Milo");
-  sh(`rm -rf "$(getconf DARWIN_USER_CACHE_DIR)"app.milo.desktop* "$(getconf DARWIN_USER_CACHE_DIR)"com.apple.metal*`); // (no shaders kept from the run before)
+  sh(`security delete-generic-password -s "Milo Safe Storage"; rm -rf "$(getconf DARWIN_USER_CACHE_DIR)"app.milo.desktop* "$(getconf DARWIN_USER_CACHE_DIR)"com.apple.metal*`); // (no shaders kept from the run before)
   const reports = () => Number(sh(`ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -ci milo`)) || 0;
   const crashesBefore = reports();
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "milo-early-"));
@@ -47,7 +47,9 @@ async function one(c: Case, url: string) {
   const own = { MILO_SMOKE: "1", MILO_SMOKE_DATA: data, MILO_SUPABASE_URL: url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" };
   Object.assign(env, own);
   const t0 = Date.now();
-  let pid = 0, gone = 0, end = "", said = "", quit: () => unknown;
+  let saved = "";
+  const MARK = `v${i}${Date.now()}`;
+  let pid = 0, gone = 0, end = "", said = "", quit: () => unknown, signIn: null | (() => Promise<void>) = null;
   const watch = (p: ChildProcess) => {
     p.stderr?.on("data", (d) => (said += `[${Date.now() - t0}] ${d}`));
     p.on("exit", (code, signal) => ((gone = Date.now()), (end = `code ${code} signal ${signal}`)));
@@ -58,6 +60,14 @@ async function one(c: Case, url: string) {
     const w = await app.firstWindow({ timeout: 60_000 });
     await w.locator("#root > *").first().waitFor({ state: "attached", timeout: 60_000 });
     pid = await app.evaluate(() => process.pid);
+    signIn = async () => {
+      await app.evaluate(async ({ session }, v) => {
+        const c = { url: "https://d2l.school.example", value: v };
+        await session.fromPartition("persist:milo-research").cookies.set({ ...c, name: "kept", expirationDate: Date.now() / 1000 + 86400 });
+        await session.fromPartition("persist:milo-research").cookies.set({ ...c, name: "visit" }); // (a session cookie: keepSignedIn gives it a date)
+      }, MARK);
+      await w.evaluate((v) => localStorage.setItem("quit-mark", v), MARK);
+    };
     quit = () => w.evaluate(() => (window as unknown as { milo: { quit: () => void } }).milo.quit()).catch(() => {});
   } else if (c.how === "direct") {
     const p = spawn(exe, [], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -75,6 +85,7 @@ async function one(c: Case, url: string) {
   while (!logOf(data).length && Date.now() - t0 < 60_000) await sleep(20);
   const code = Date.now() - t0;
   await sleep(c.wait * 1000);
+  if (signIn) await (signIn as () => Promise<void>)();
   const asked = Date.now();
   void quit();
   let hung = 0, stopped = 0, dogGone = false;
@@ -86,6 +97,7 @@ async function one(c: Case, url: string) {
     const will = logOf(data).find((e) => e.ev === "quit_will_quit");
     const since = will ? Date.now() - Date.parse(`${day}${will.t}Z`) : 0;
     if (since > 500) hung ||= Date.now() - asked;
+    if (c.kill !== undefined && will && since >= c.kill) process.kill(pid, "SIGKILL"); // (the watchdog's worst case, on purpose)
     // (stopped while it is looked at: a stack is what it was doing at that moment, however slow the looking is)
     if (since > 400 && !c.dog && c.look !== false && samples.length < 4) {
       const at = Date.now() - asked, k = samples.length;
@@ -113,7 +125,18 @@ async function one(c: Case, url: string) {
   const will = w ? Date.parse(`${day}${w.t}Z`) - asked : NaN;
   await sleep(1500);
   const left = sh(`sleep 0; pgrep -fl '${path.basename(path.dirname(appDir))}/Milo.app/Contents' | cut -c1-200`);
-  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left || "nothing"} | new crash reports: ${reports() - crashesBefore}`);
+  if (signIn) {
+    const app = await _electron.launch({ executablePath: exe, env, timeout: 90_000 });
+    const w2 = await app.firstWindow({ timeout: 60_000 });
+    const jar = await app.evaluate(async ({ session }) => (await session.fromPartition("persist:milo-research").cookies.get({ domain: "d2l.school.example" })).map((k) => `${k.name}=${k.value}`));
+    const local = await w2.evaluate(() => localStorage.getItem("quit-mark"));
+    saved = ` | cookies kept: ${["kept", "visit"].map((k) => `${k} ${jar.includes(`${k}=${MARK}`) ? "yes" : "NO"}`).join(", ")}; localStorage ${local === MARK ? "yes" : "NO"}`;
+    const gone2 = new Promise((r) => app.process().once("exit", r));
+    app.process().kill("SIGKILL");
+    await gone2;
+    await sleep(1000);
+  }
+  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"}${c.kill !== undefined ? ` KILLED ${c.kill} ms after will-quit` : ""} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left.replace(/ .*/s, "") || "nothing"} | new crash reports: ${reports() - crashesBefore}${saved}`);
   const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
   console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
   console.log(`  box: ${line}`);

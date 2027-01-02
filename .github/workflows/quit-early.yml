@@ -12,7 +12,7 @@ concurrency:
 jobs:
   quit-early:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,6 +25,13 @@ jobs:
           npm run build
           npx electron-builder --mac dir --arm64 --publish never
           codesign --force --deep --sign - release/mac-arm64/Milo.app
+      - name: The same app without the fix
+        run: |
+          git apply -R tests-e2e/quitEarlyFix.patch
+          npm run build
+          npx electron-builder --mac dir --arm64 --publish never -c.directories.output=release-old
+          codesign --force --deep --sign - release-old/mac-arm64/Milo.app
+          git checkout -- src
       - name: Electron's names
         run: |
           mkdir -p /tmp/sym && cd /tmp/sym
