@@ -14,9 +14,10 @@
 // 12 have a browser without one: nobody is attached to the worker, its coming and going is read from the browser's list.
 //
 // Prints one line per step (OK, FAIL or SKIP with the reason); the last line counts them, and any FAIL exits non-zero.
-// NOTE: something that isn't the extension's but must be seen, such as an app that was killed while it quit, with the
-// times of that quit. It doesn't turn the run red, and the last line counts it. In step 3, where the extension is connected, an
-// unclean quit is a FAIL.
+// NOTE: something that doesn't turn the run red but must be read; the last line counts it. An app that was killed while it
+// quit or took over 3 s for it, with the times of that quit (in step 3, where the extension is connected, a killed one is a
+// FAIL). A wait for the extension to connect, or for a browser only just opened to show where it stands, of over 10 s, with each
+// step of it in the SEEN line above. A worker we had to attach to by hand. A stand-in for the installed Chrome.
 // SEEN: how each browser came up; when one comes up without the extension's worker, all that Chromium knows about it.
 // A step that fails doesn't stop the next ones: each one brings about what it needs. Secrets are never printed.
 //
@@ -52,9 +53,11 @@ const START_MS = 45_000; // for the app or the browser to come up
 const LINK_MS = 30_000; // for the two to find each other: an awake extension looks every 2 s or so, and gives a try that hangs up after 5 s, then waits 1.5 s
 const ANSWER_MS = 15_000;
 // The same for a browser that was only just opened. The first Chrome on a fresh, busy Mac (GitHub's: load 15 to 35 on 3 cores)
-// lets an extension's worker stand still for seconds at each thing it does for the first time. Measured there, from the app being
-// up to connected: 24 to 34 s, and under 1 s for most browsers after it. Over SLOW_MS is a NOTE with every step of it.
-const COLD_MS = 90_000;
+// lets an extension's worker stand still for seconds at each thing it does for the first time. Measured there in
+// the first Chrome of a run, from the app being up to connected, with an extension that gets its crypto ready before it calls
+// (extension/background.js, cryptoReady): 19 to 34 s, and under 1 s in most browsers after it. So 60 s: the longest, and most of
+// it once more. Every wait with this limit goes through `patient`: over SLOW_MS is a NOTE.
+const COLD_MS = 60_000;
 const SLOW_MS = 10_000;
 const IDLE_MS = 30_000; // Chrome stops an extension's worker that did nothing for this long
 const ALARM_MS = 30_000; // the extension's own alarm, counted from its worker's start
@@ -230,9 +233,10 @@ function quitLog(asked: number): string[] {
   }
   return out.length ? out : ["nothing logged"];
 }
-/** How the two found each other, for a meeting that took long: each step the extension took, and what the app's log says about it, in ms after `from`. */
-function meeting(from: number, b: Browser): string {
-  const all = b.calls.filter((c) => c.t >= from - 5000).map((c) => ({ t: c.t, what: `ext ${c.what}` }));
+/** How the two found each other: each step the extension took (only where we are attached to its worker), and what the app's log
+ *  says about it, in ms after `from`. */
+function meeting(from: number, b: Browser | null): string {
+  const all = (b?.calls ?? []).map((c) => ({ t: c.t, what: `ext ${c.what}` }));
   const dir = path.join(dataDir, "Milo Logs");
   const f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
   for (const line of f ? fs.readFileSync(path.join(dir, f), "utf8").split("\n") : []) {
@@ -243,7 +247,20 @@ function meeting(from: number, b: Browser): string {
       /* partial line */
     }
   }
-  return all.sort((x, y) => x.t - y.t).map((x) => `${x.t - from} ${x.what}`).join(", ");
+  return all.filter((x) => x.t >= from - 10_000).sort((x, y) => x.t - y.t).map((x) => `${x.t - from} ${x.what}`).join(", ") || "nothing";
+}
+/** A wait that can be long. Gives how long it took; over 5 s, or in vain, every step of it is printed, and over SLOW_MS it is a NOTE. */
+async function patient(what: string, wait: () => Promise<unknown>): Promise<number> {
+  const from = Date.now();
+  const steps = () => seen(`${what}, in ms after the wait for it began: ${meeting(from, chrome)}`);
+  await wait().catch((e) => {
+    steps();
+    throw e;
+  });
+  const took = Date.now() - from;
+  if (took > 5000) steps();
+  if (took > SLOW_MS) say("NOTE", "a slow browser", `${what}: took ${secs(took)} (the line above has each step)`);
+  return took;
 }
 type Quit = { clean: boolean; times: string };
 /** Quit the way the student's own Quit button does, and say how it went. An unclean end is a NOTE in the output, unless the step
@@ -583,7 +600,8 @@ class Browser {
       this.note(`detached from its worker, ${this.sessions.length} left`);
     }
     if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
-    // (when it happened, not when we heard of it: a worker that stands still tells us late)
+    // (when it happened by the browser's clock, not when we heard of it: a worker that stands still tells us late. Only "calls"
+    // comes without a time: that one is when we heard of it, so it can stand behind what came after it)
     if (p?.wallTime && p.timestamp) this.zero = p.wallTime - p.timestamp;
     const call = (what: string) => this.calls.push({ t: this.zero && p?.timestamp ? Math.round((this.zero + p.timestamp) * 1000) : Date.now(), what });
     if (m.method === "Network.webSocketCreated") call("calls");
@@ -650,7 +668,7 @@ async function undisturbed(): Promise<Bare> {
   const fresh = !bare;
   bare ??= await Bare.open(extDir);
   if (!appRunning()) await startApp();
-  await appConnected(fresh ? COLD_MS : LINK_MS);
+  await patient("connected, no debugger at the worker", () => appConnected(fresh ? COLD_MS : LINK_MS));
   return bare;
 }
 
@@ -673,15 +691,7 @@ const shows = (want: { badge: string; title: string }, ms: number) =>
   });
 /** Connected, on both sides. Gives how long the app waited for it; a long wait prints every step of it. */
 const connected = async (ms = LINK_MS): Promise<string> => {
-  const from = Date.now();
-  const long = () => chrome && seen(`how they met, in ms after the app was up: ${meeting(from, chrome)}`);
-  await appConnected(ms).catch((e) => {
-    long();
-    throw e;
-  });
-  const took = Date.now() - from;
-  if (took > 5000) long();
-  if (took > SLOW_MS) say("NOTE", "slow to meet", `connected ${secs(took)} after the app was up (the line above has each step)`);
+  const took = await patient("connected", () => appConnected(ms));
   await shows(ON, ms > LINK_MS ? START_MS : ANSWER_MS);
   return secs(took);
 };
@@ -766,7 +776,8 @@ async function main() {
   let first: Conn | null = null;
   await step("1 connects", async () => {
     await useBrowser(extDir); // (before the app, so all it ever sends to the app is on record)
-    const alone = await shows(OFF, COLD_MS);
+    await patient("off without the app", () => shows(OFF, COLD_MS));
+    const alone = await chrome!.badge();
     first = await startApp();
     const took = await connected(COLD_MS);
     met = chrome;
@@ -875,10 +886,10 @@ async function main() {
     fs.copyFileSync(configFile(), path.join(dir, "config.json")); // (the app writes in one folder; this one is loaded from another)
     const v = (await (await useBrowser(dir)).badge()).version;
     must(v === "0.1.0", `that is version ${v}`);
-    await until("the app says the extension is old", COLD_MS, async () => {
+    await patient("known as old", () => until("the app says the extension is old", COLD_MS, async () => {
       const s = await appSays();
       return { done: s === "old", saw: s };
-    });
+    }));
     const bad = await checkup();
     must(bad.ok === false && bad.detail === EXTENSION_OLD, `the checkup says ${JSON.stringify(bad)}`);
     const refused = await ask("tabs", {}).then(() => "answered", (e) => String((e as Error).message));

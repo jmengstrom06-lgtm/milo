@@ -307,7 +307,7 @@ gets the right result. For each area below: run its check, and only call it done
   minute it stays connected, and a worker that was stopped comes back by itself, on a tab, and after the app starts again (the
   lines say how long each took). `MILO_SMOKE_BROWSER=chrome` runs it all in the installed Google Chrome. Runs on pushes that touch `extension/` or `src/main/bridge.ts`, on a Mac
   and on Linux (`.github/workflows/extension.yml`), and by hand.
-- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP (on GitHub a SKIP is a FAIL). In step 3 (the extension connected) an unclean quit is a FAIL; elsewhere it is a NOTE with that quit's times, read, not ignored. So is a browser that took over 10 s to connect.
+- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP (on GitHub a SKIP is a FAIL). A NOTE doesn't turn the run red and is read, not ignored: a quit that was unclean or took over 3 s (with its times; in step 3, with the extension connected, an unclean one is a FAIL), and a wait of over 10 s for a browser to connect or to show where it stands (the SEEN line above it has each step).
 - **Not in it:** the Chrome Web Store way of finding Milo (native messaging), and a Mac that itself was asleep.
 
 ## Reading a real run

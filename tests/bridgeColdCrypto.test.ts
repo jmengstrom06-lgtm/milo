@@ -1,5 +1,6 @@
 // The first use of Chrome's crypto on a busy Mac can take longer than the 5 s the two sides give each other to prove
-// themselves. The extension gets it ready before it calls Milo, so the first call is the one that connects.
+// themselves. The extension gets it ready before it calls Milo, so the first call is the one that connects. It waits 30 s for that
+// at most, then starts over.
 // The real bridge.ts and the real extension/background.js (chrome.* stubbed) over a real socket, as in bridgeHandshake.test.ts.
 
 import crypto from "node:crypto";
@@ -43,7 +44,7 @@ async function startApp() {
 }
 
 /** background.js, in a Chrome whose crypto goes through `slow` first. */
-function loadExtension(file: string, slow: (op: string) => Promise<void>) {
+function loadExtension(file: string, slow: (op: string) => Promise<void>, long?: { ms: number; asked: number[] }) {
   let dead = false;
   const sockets: WebSocket[] = [], timers: NodeJS.Timeout[] = [], wakers: (() => void)[] = [];
   const badge = { title: "" };
@@ -65,7 +66,9 @@ function loadExtension(file: string, slow: (op: string) => Promise<void>) {
   const op = (name: "importKey" | "sign" | "verify") => async (...a: unknown[]) => (await slow(name), (crypto.webcrypto.subtle[name] as (...x: unknown[]) => unknown)(...a));
   const webcrypto = { getRandomValues: (a: Uint8Array) => crypto.webcrypto.getRandomValues(a), subtle: { importKey: op("importKey"), sign: op("sign"), verify: op("verify") } };
   const later = (make: typeof setTimeout) => (fn: () => void, ms?: number) => {
-    const t = make(() => !dead && fn(), ms);
+    const short = long && make === setTimeout && ms! >= 10_000; // (a test needn't sit out a long wait: noted, and cut to `long.ms`)
+    if (short) long.asked.push(ms!);
+    const t = make(() => !dead && fn(), short ? long.ms : ms);
     timers.push(t);
     return t;
   };
@@ -86,6 +89,28 @@ it("a slow first use of crypto costs no call: the first one connects", async () 
   expect(ext.sockets.length).toBe(1);
   expect(ext.badge.title).toBe("Milo: connected");
 }, 20_000);
+
+it("crypto that never answers is given up after 30 s, and the next try connects", async () => {
+  const app = await startApp();
+  const long = { ms: 500, asked: [] as number[] };
+  let first = true, tooLate = (_: Error) => {};
+  const ext = loadExtension(app.file, async () => {
+    if (first) (first = false, await new Promise((_, no) => (tooLate = no)));
+  }, long);
+  const end = Date.now() + 8000;
+  while (!app.b.bridgeConnected() && Date.now() < end) (await sleep(50), ext.wake()); // (an alarm or a tab alone can't free it)
+  expect(app.b.bridgeConnected()).toBe(true);
+  expect(ext.badge.title).toBe("Milo: connected");
+  expect(ext.sockets.length).toBe(1);
+  expect(long.asked[0]).toBe(30_000);
+  // what was given up answers after all, badly: nobody minds
+  tooLate(new Error("much too late"));
+  await sleep(200);
+  ext.wake();
+  await sleep(200);
+  expect(app.b.bridgeConnected()).toBe(true);
+  expect(ext.sockets.length).toBe(1);
+}, 15_000);
 
 it("crypto that fails at first is tried again", async () => {
   const app = await startApp();
