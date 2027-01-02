@@ -139,7 +139,7 @@ export async function findDoc(said: string): Promise<{ doc: DocTab | null; choic
   const all = Promise.all([...each, viaExt]);
   await Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
   if (!tabs.length) await Promise.race([all, new Promise((r) => setTimeout(r, 4000))]);
-  const clipId = docIdFrom(clipboard.readText().trim());
+  const clipId = docIdFrom((await clipboard.readText()).trim());
   if (clipId && !tabs.some((x) => x.id === clipId)) tabs.push({ id: clipId, title: "the doc link you copied", browser: "clipboard", frontWindow: false, active: false });
   const ord = await osa(ORDER_SCRIPT, 3000);
   if (ord.err) errors["order"] = ord.err;

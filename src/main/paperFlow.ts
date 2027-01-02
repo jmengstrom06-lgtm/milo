@@ -190,7 +190,7 @@ export async function exportText(
   const doc = await finished(p, rejected);
   const name = (p.title || "Paper").replace(/\.(docx?|rtf|odt|txt|md|html?)$/i, "").slice(0, 80);
   if (to === "copy") {
-    clipboard.writeText(doc.full().map((x) => x.text).join("\n"));
+    await clipboard.writeText(doc.full().map((x) => x.text).join("\n"));
     return { ok: true, text: "Copied. Paste it wherever you need it." };
   }
   if (to === "word") {

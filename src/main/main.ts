@@ -1569,7 +1569,7 @@ async function paperPropose(ask: string, read: () => Promise<{ title: string; co
   if (writingBusy) return { ok: false, text: "I'm still working on the last one. One sec." };
   writingBusy = true;
   try {
-    const clip = clipboard.readText().trim();
+    const clip = (await clipboard.readText()).trim();
     const rubric = /\brubric\b/i.test(String(ask)) && looksLikeRubric(clip) ? clip : "";
     // the panel opens right away with the paper; the changes arrive when they're ready
     const first = await read();
@@ -1731,7 +1731,7 @@ ipcMain.handle("milo:cite-page", async (_e, ask: string) => {
   const m: M = r.ok ? r.data : { title: tab.title, authors: [], site: "", date: "" };
   const doi = (page?.text ?? "").match(/\b10\.\d{4,9}\/[^\s"<>]+/)?.[0];
   const line = citeLine({ kind: doi ? "article" : "web", title: m.title || tab.title, authors: m.authors ?? [], site: m.site, date: m.date, doi, url: tab.url }, style);
-  clipboard.writeText(line);
+  await clipboard.writeText(line);
   did({ kind: "web", title: `Made a ${style} citation for “${(m.title || tab.title).slice(0, 80)}”`, detail: line, noUndo: "It's just copied to your clipboard." });
   return { ok: true, line, style };
 });
@@ -1823,19 +1823,19 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
   if (!body && !replies.length) return { ok: false, text: "There's nothing written to post yet." };
   const open = openSpots({ body, replies });
   if (open) return { ok: false, text: spotsText(open) };
-  const handOff = (text: string) => {
+  const handOff = async (text: string) => {
     // couldn't post from here: open the topic in Chrome with the text ready to paste
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     void ext("new_tab", { url: topicUrl(d.portal, d.course.id, d.topic.topicId) }, 15000).catch(() => shell.openExternal(topicUrl(d.portal, d.course.id, d.topic.topicId)));
   };
   if (body) {
     const main = await postToTopic(d.portal, d.course.id, d.topic, { subject: String(q.subject), html: toHtml(body) });
     if (main === "unsure") {
-      handOff(body);
+      await handOff(body);
       return { ok: false, pasted: true, text: "D2L didn't answer, so I can't tell if your post went up. I opened the discussion: check if it's there first. If it isn't, your post is copied, so paste it (⌘V) and post." };
     }
     if (!main) {
-      handOff(body);
+      await handOff(body);
       return { ok: false, pasted: true, text: "I opened the discussion and copied your post. Click “Start a new thread”, paste it (⌘V) and post." };
     }
     posted.push(main.postId);
@@ -1848,7 +1848,7 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
     else failed.push(rp.to), (unsure ||= r === "unsure");
   }
   if (!posted.length) {
-    handOff(replies.map((x) => `Reply to ${x.to}:\n${x.body}`).join("\n\n"));
+    await handOff(replies.map((x) => `Reply to ${x.to}:\n${x.body}`).join("\n\n"));
     return { ok: false, pasted: true, text: unsure ? "D2L didn't answer, so I can't tell if your replies went up. I opened the discussion: check if they're there first. If not, they're copied for you to paste." : "I opened the discussion and copied your replies. Click Reply under each classmate's post and paste." };
   }
   // check it really landed: read the topic back and find each post
@@ -2481,7 +2481,7 @@ ipcMain.handle("milo:exam", (_e, q: { course: string; kind?: string; extra?: str
 }));
 /** "Connect my calendar": take the feed link the student just copied. */
 ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
-  const raw = String(given || clipboard.readText() || "").trim();
+  const raw = String(given || (await clipboard.readText()) || "").trim();
   const url = feedUrl(raw);
   if (!url) return { ok: false as const, reason: "no_link" as const };
   const r = await fetchFeed(url);
@@ -3517,7 +3517,7 @@ ipcMain.handle("milo:suggest", async (_e, said: string) => {
 ipcMain.handle("milo:preflight", async () => {
   const theirs = await theirTestNow();
   if (theirs) return theirs;
-  const clip = clipboard.readText().trim();
+  const clip = (await clipboard.readText()).trim();
   const rubric = looksLikeRubric(clip) ? clip : "";
   const cap = await captureScreen();
   if (!cap.ok) return cap;
@@ -4295,7 +4295,7 @@ ipcMain.on("milo:renderer-error", (_e, err: { name?: string; message?: string; s
   captureError(e, "renderer", { process: "renderer" });
   bb("renderer", "error", { name: e.name, message: e.message.slice(0, 300) }); // in the black box too, so tests and the log doctor see it
 });
-ipcMain.on("milo:copy", (_e, text: string) => clipboard.writeText(text));
+ipcMain.on("milo:copy", (_e, text: string) => void clipboard.writeText(text));
 ipcMain.on("milo:set-character", (_e, desc: string) => setCharacter(desc));
 setNewHome(() => withEnv(prefs()).newHome === true); // (he is told what is in Aevos only when they have it)
 ipcMain.on("milo:set-name", (_e, name: string) => setUserName(name));

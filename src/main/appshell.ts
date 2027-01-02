@@ -37,8 +37,8 @@ const KEY_TYPES: [RegExp, string, string][] = [
   [/^sk-(proj-|svcacct-)?[A-Za-z0-9_-]{20,}$/, "OPENAI_API_KEY", "OpenAI (images)"],
 ];
 /** Copy a key, click "Set a key from clipboard": saved, never shown. */
-export function saveKeyFromClipboard(): string {
-  const key = clipboard.readText().trim().replace(/^["']|["']$/g, "");
+export async function saveKeyFromClipboard(): Promise<string> {
+  const key = (await clipboard.readText()).trim().replace(/^["']|["']$/g, "");
   const hit = KEY_TYPES.find(([re]) => re.test(key));
   if (!hit || key.length < 20 || /\s/.test(key)) return "That's not a key I recognize. Copy just the key and try again.";
   const [, name, label] = hit;
@@ -53,7 +53,7 @@ export function saveKeyFromClipboard(): string {
   fs.mkdirSync(path.dirname(KEYS_FILE()), { recursive: true });
   fs.writeFileSync(KEYS_FILE(), env, { mode: 0o600 });
   process.env[name] = key;
-  clipboard.writeText(""); // don't leave a key sitting on the clipboard
+  await clipboard.writeText(""); // don't leave a key sitting on the clipboard
   bb("app", "key_saved", { name });
   return `Saved your ${label} key (ending ${key.slice(-4)}).`;
 }
@@ -119,7 +119,7 @@ export function createTray(h: TrayHooks) {
         { label: "What Milo did…", click: () => h.activity?.() },
         { label: "Send feedback…", click: () => h.feedback?.() },
         { type: "separator" },
-        { label: "Set a key from clipboard", click: () => h.say(saveKeyFromClipboard()) },
+        { label: "Set a key from clipboard", click: () => void saveKeyFromClipboard().then(h.say) },
         { label: "Open Milo's logs", click: () => shell.openPath(LOG_DIR) },
         { label: "Show Chrome extension folder", click: () => shell.openPath(extensionDirs()[0]) },
         { type: "separator" },

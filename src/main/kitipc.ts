@@ -1,6 +1,6 @@
 // IPC for Milo's Kit + its storage (notes, pocket, study memory) in the app's data folder.
 
-import { app, clipboard, ipcMain, nativeImage } from "electron";
+import { app, clipboard, ClipboardItem, ipcMain, nativeImage } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -287,7 +287,7 @@ export function registerKit(d: Deps) {
   const COPIED_T = /\b(copied|clipboard|what i copied|pasted?)\b/i;
   handle("kit:table", async (_e, request: string) => {
     const q = String(request ?? "");
-    if (COPIED_T.test(q)) return makeTable(q, clipboard.readText().slice(0, 8000));
+    if (COPIED_T.test(q)) return makeTable(q, (await clipboard.readText()).slice(0, 8000));
     const src = await screen(q);
     return makeTable(q, src.pageText ?? "");
   });
@@ -295,17 +295,21 @@ export function registerKit(d: Deps) {
   const COPIED = /\b(copied|clipboard|i copied|what i copied|pasted?)\b/i;
   handle("kit:table-ops", async (_e, request: string, t: { columns: string[]; rows: (string | number)[][] }, stats: string) => {
     const q = String(request ?? "");
-    let extra = COPIED.test(q) ? clipboard.readText().slice(0, 8000) : "";
+    let extra = COPIED.test(q) ? (await clipboard.readText()).slice(0, 8000) : "";
     if (!extra && /\b(screen|this page|on here|from (the|my) (page|screen))\b/i.test(q)) extra = (await screen(q, true)).pageText ?? "";
     return tableOps(q, { columns: Array.isArray(t?.columns) ? t.columns.slice(0, 30) : [], rows: Array.isArray(t?.rows) ? t.rows.slice(0, 500) : [] }, String(stats ?? "").slice(0, 3000), extra);
   });
 
   // ---- Charts out of Milo: copy as an image (paste into Docs, Word, Slides) or save a PNG.
-  handle("kit:copy-image", (_e, dataUrl: string) => {
+  handle("kit:copy-image", async (_e, dataUrl: string) => {
     const img = nativeImage.createFromDataURL(String(dataUrl ?? ""));
     if (img.isEmpty()) return false;
-    clipboard.writeImage(img);
-    return true;
+    try {
+      await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(img.toPNG())], { type: "image/png" }) })]);
+      return true;
+    } catch {
+      return false;
+    }
   });
   handle("kit:save-image", (_e, dataUrl: string, name: string) => {
     const img = nativeImage.createFromDataURL(String(dataUrl ?? ""));
@@ -568,14 +572,17 @@ export function registerKit(d: Deps) {
     if (!t) {
       // Copy whatever is selected in the app you're using.
       from = await d.frontApp().catch(() => "");
-      const before = clipboard.readText();
-      clipboard.writeText("");
-      d.setOverlayFocusable(false);
-      await d.pressKeys("cmd+c");
-      await new Promise((r) => setTimeout(r, 250));
-      t = clipboard.readText();
-      d.setOverlayFocusable(true);
-      if (!t) clipboard.writeText(before); // nothing was selected: leave the clipboard as it was
+      const before = await clipboard.readText();
+      try {
+        await clipboard.writeText("");
+        d.setOverlayFocusable(false);
+        await d.pressKeys("cmd+c");
+        await new Promise((r) => setTimeout(r, 250));
+        t = await clipboard.readText();
+      } finally {
+        d.setOverlayFocusable(true);
+        if (!t) await clipboard.writeText(before); // nothing was selected, or the keys didn't work: leave the clipboard as it was
+      }
     }
     if (!t.trim()) return { ok: false, text: "Select something first, then tell me to hold it." };
     const items = load<PocketItem[]>("pocket.json", []);
@@ -583,10 +590,10 @@ export function registerKit(d: Deps) {
     save("pocket.json", [item, ...items].slice(0, 12));
     return { ok: true, item };
   });
-  handle("kit:pocket-copy", (_e, id: string) => {
+  handle("kit:pocket-copy", async (_e, id: string) => {
     const it = load<PocketItem[]>("pocket.json", []).find((x) => x.id === id);
     if (!it) return false;
-    clipboard.writeText(it.text);
+    await clipboard.writeText(it.text);
     return true;
   });
   handle("kit:pocket-remove", (_e, id: string) => {
@@ -633,8 +640,8 @@ export function registerKit(d: Deps) {
   });
 
   // ---- copy any text (tables as TSV paste straight into Excel / Google Sheets)
-  handle("kit:copy", (_e, text: string) => {
-    clipboard.writeText(String(text ?? ""));
+  handle("kit:copy", async (_e, text: string) => {
+    await clipboard.writeText(String(text ?? ""));
     return true;
   });
 }
