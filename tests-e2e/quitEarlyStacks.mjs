@@ -1,8 +1,10 @@
 // The main thread of every sample, with Electron's own names put back (usage: node quitEarlyStacks.mjs <folder> <Electron Framework.sym>)
 import fs from "node:fs";
+import readline from "node:readline";
 const [dir, sym] = process.argv.slice(2);
 const at = [], name = [];
-if (sym) for (const l of fs.readFileSync(sym, "latin1").split("\n")) {
+if (sym) for await (const l of readline.createInterface({ input: fs.createReadStream(sym, "latin1") })) {
+  if (l[0] !== "F" && l[0] !== "P") continue;
   const m = l.match(/^(?:FUNC (?:m )?([0-9a-f]+) [0-9a-f]+ [0-9a-f]+|PUBLIC (?:m )?([0-9a-f]+) [0-9a-f]+) (.*)/);
   if (m) at.push([parseInt(m[1] ?? m[2], 16), m[3]]);
 }
@@ -18,6 +20,6 @@ for (const f of fs.readdirSync(dir).filter((x) => x.includes("sample")).sort()) 
   for (const l of lines.slice(from)) {
     if (!l.trim() || /^Total number/.test(l)) break;
     if (/^\s+\d+ Thread_/.test(l)) threads++, (deep = 0), console.log(l);
-    else if (threads === 1 ? ++deep < 90 : ++deep > 2 && deep < 14) console.log(fix(l).slice(0, 210));
+    else if (threads === 1 ? ++deep < 200 : ++deep > 2 && deep < 14) console.log(fix(l).slice(0, 210));
   }
 }

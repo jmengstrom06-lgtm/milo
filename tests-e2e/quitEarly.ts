@@ -16,7 +16,7 @@ const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(
 const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
 
 type How = "playwright" | "direct" | "open";
-type Case = { how: How; wait: number; fresh: boolean; dog: boolean };
+type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean };
 let n = 0;
 
 /** A copy no Mac has seen: other path, other signature, no keychain item, nothing of it in the disk cache. */
@@ -36,7 +36,7 @@ const logOf = (data: string) => {
 };
 
 async function one(c: Case, url: string) {
-  const i = ++n, tag = `#${i} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}`;
+  const i = ++n, tag = `#${i} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
   const appDir = c.fresh ? freshCopy(i) : BUILT, exe = path.join(appDir, "Contents/MacOS/Milo");
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "milo-early-"));
   const env: Record<string, string> = {};
@@ -63,7 +63,7 @@ async function one(c: Case, url: string) {
     quit = () => process.kill(pid, "SIGTERM"); // (Electron turns it into app.quit(): before-quit and all)
   } else {
     spawnSync("open", ["-n", ...Object.entries(own).flatMap(([k, v]) => ["--env", `${k}=${v}`]), appDir]);
-    for (let k = 0; k < 600 && !pid; k++) (pid = Number(sh(`pgrep -f '^${exe}' | head -1`)) || 0), await sleep(50);
+    for (let k = 0; k < 600 && !pid; k++) (pid = Number(sh(`pgrep -f '${path.basename(path.dirname(appDir))}/Milo.app/Contents/MacOS/Milo$' | head -1`)) || 0), await sleep(50);
     quit = () => process.kill(pid, "SIGTERM");
   }
   if (!(pid > 1)) throw new Error("no pid"); // (kill(0) would end the whole runner)
@@ -82,8 +82,8 @@ async function one(c: Case, url: string) {
     if (!c.dog && !dogGone && has("quit_start")) (dogGone = true), await sleep(150), await bg("pkill", ["-9", "-f", "milo-quit-watchdog"]);
     const will = logOf(data).find((e) => e.ev === "quit_will_quit");
     const since = will ? Date.now() - Date.parse(`${day}${will.t}Z`) : 0;
-    if (since > 500 && samples.length < (c.dog ? 1 : 3)) {
-      hung ||= Date.now() - asked;
+    if (since > 500) hung ||= Date.now() - asked;
+    if (since > 500 && c.look !== false && samples.length < (c.dog ? 1 : 3)) {
       const f = path.join(OUT, `${i}-sample-${samples.length}.txt`);
       console.log(`  ${tag}: still there ${since} ms after will-quit, sampling`);
       if (samples.length === 1) await bg("/bin/sh", ["-c", `sudo spindump ${pid} 1 10 -file ${path.join(OUT, `${i}-spindump.txt`)}`]);
@@ -99,7 +99,7 @@ async function one(c: Case, url: string) {
   const over = (gone || Date.now()) - asked;
   if (alive(pid)) process.kill(pid, "SIGKILL");
   await sleep(300);
-  const line = logOf(data).filter((e) => !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
+  const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
   console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
   console.log(`  box: ${line}`);
   console.log(`  stderr: ${said.replace(/\n/g, " / ").slice(0, 900)}`);
