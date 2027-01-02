@@ -251,3 +251,48 @@ describe("a line that is stopped before its first word never moves the box", () 
     }
   });
 });
+
+// (Jan 2 2027, Electron 45: asking Chromium for its voices makes it load the Mac's whole voice list on a thread that quitting
+// waits for, with no limit. On a Mac that had just started that took seconds, and Milo's quit ended in the watchdog's kill.)
+describe("the Mac's voice list is loaded only when the last-resort voice speaks", () => {
+  /** The page's speech, with every touch of it on record. */
+  const watched = () => {
+    world();
+    const touched: string[] = [];
+    const real = fakeSynth() as unknown as Record<string, unknown>;
+    (window as unknown as { speechSynthesis: unknown }).speechSynthesis = new Proxy(real, {
+      get: (t, k) => (touched.push(String(k)), t[String(k)]),
+      set: (t, k, v) => (touched.push(String(k)), (t[String(k)] = v), true),
+    });
+    return { touched, real };
+  };
+  it("not when his window opens, not for a line in his own voice, not for a stop", async () => {
+    const { touched } = watched();
+    const { play, stop } = await import("../src/renderer/voice");
+    await play(SHORT, () => {}, () => {});
+    stop();
+    expect(sources.length).toBe(1);
+    expect(touched).toEqual([]);
+  });
+  it("the last-resort voice still speaks, in the best voice once the list is there, and a stop still cuts it", async () => {
+    const { real } = watched();
+    decodeOk = false;
+    const voices: unknown[] = [];
+    const used: unknown[] = [];
+    const speak = real.speak as (u: unknown) => void;
+    real.getVoices = () => voices;
+    real.speak = (u: { voice?: { name: string } }) => (used.push(u.voice?.name), speak(u));
+    const cancel = vi.fn(real.cancel as () => void);
+    real.cancel = cancel;
+    const { play, stop } = await import("../src/renderer/voice");
+    await play(SHORT, () => {}, () => {});
+    expect(spoken).toEqual([SHORT]);
+    voices.push({ name: "Zarvox", lang: "en-US" }, { name: "Samantha", lang: "en-US" });
+    (real.onvoiceschanged as () => void)();
+    await play("Part b is the margin of error.", () => {}, () => {});
+    expect(used).toEqual([undefined, "Samantha"]);
+    const before = cancel.mock.calls.length;
+    stop();
+    expect(cancel.mock.calls.length).toBe(before + 1);
+  });
+});
