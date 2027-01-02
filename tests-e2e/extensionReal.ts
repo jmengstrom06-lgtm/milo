@@ -49,7 +49,7 @@ const PORT = 47321; // where the app listens first
 /** The last commit whose extension is version 0.1.0. */
 const OLD_COMMIT = "9ba4980ccc8151e0edbeaa39948a1bcb8a436f80";
 const START_MS = 45_000; // for the app or the browser to come up
-const LINK_MS = 30_000; // for the two to find each other (the extension tries every 2 s or so)
+const LINK_MS = 30_000; // for the two to find each other: an awake extension looks every 2 s or so, and gives a try that hangs up after 5 s, then waits 1.5 s
 const ANSWER_MS = 15_000;
 const IDLE_MS = 30_000; // Chrome stops an extension's worker that did nothing for this long
 const ALARM_MS = 30_000; // the extension's own alarm, counted from its worker's start
@@ -224,6 +224,21 @@ function quitLog(asked: number): string[] {
     }
   }
   return out.length ? out : ["nothing logged"];
+}
+/** How the two found each other, for a meeting that took long: each step the extension took, and what the app's log says about it, in ms after `from`. */
+function meeting(from: number, b: Browser): string {
+  const all = b.calls.filter((c) => c.t >= from - 5000).map((c) => ({ t: c.t, what: `ext ${c.what}` }));
+  const dir = path.join(dataDir, "Milo Logs");
+  const f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
+  for (const line of f ? fs.readFileSync(path.join(dir, f), "utf8").split("\n") : []) {
+    try {
+      const e = JSON.parse(line) as { t: string; src?: string; ev: string; why?: string };
+      if (/^(listening|unproven_closed|rejected_connection|extension_|config_|server_error|native_host)/.test(e.ev)) all.push({ t: Date.parse(`${new Date(from).toISOString().slice(0, 11)}${e.t}Z`), what: `APP ${e.ev}${e.why ? ` (${e.why})` : ""}` });
+    } catch {
+      /* partial line */
+    }
+  }
+  return all.sort((x, y) => x.t - y.t).map((x) => `${x.t - from} ${x.what}`).join(", ");
 }
 type Quit = { clean: boolean; times: string };
 /** Quit the way the student's own Quit button does, and say how it went. An unclean end is a NOTE in the output, unless the step
@@ -406,6 +421,7 @@ class Bare {
 class Browser {
   sent: string[] = []; // every address, header and message that left the worker, as Chromium's own network log has it
   frames = 0; // of those, socket messages
+  calls: { t: number; what: string }[] = []; // each step of each try to reach the app, and when
   configReads = 0;
   lost = ""; // why our line to it is gone, if it is
   whole = true; // opened with no app to call, so nothing it sent is missing from the record
@@ -549,6 +565,7 @@ class Browser {
       if (this.ours(p.targetInfo)) {
         this.sessions.push((this.worker = p.sessionId));
         this.send("Network.enable", {}, p.sessionId);
+        this.calls.push({ t: Date.now(), what: "its worker is there" });
         this.note(`attached to its worker, ${p.waitingForDebugger ? "held at its start" : "already running"}`);
       } else if (p.targetInfo.type === "service_worker") this.note(`another worker: ${p.targetInfo.url}`);
       this.send("Runtime.runIfWaitingForDebugger", {}, p.sessionId);
@@ -556,9 +573,19 @@ class Browser {
     if (m.method === "Target.detachedFromTarget" && this.sessions.includes(p.sessionId)) {
       this.sessions = this.sessions.filter((x) => x !== p.sessionId);
       this.worker = this.sessions.at(-1) ?? "";
+      this.calls.push({ t: Date.now(), what: "its worker is gone" });
       this.note(`detached from its worker, ${this.sessions.length} left`);
     }
     if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
+    const call = (what: string) => this.calls.push({ t: Date.now(), what });
+    if (m.method === "Network.webSocketCreated") call("calls");
+    if (m.method === "Network.webSocketWillSendHandshakeRequest") call("dials");
+    if (m.method === "Network.webSocketHandshakeResponseReceived") call(`is let in (${p.response.status})`);
+    if (m.method === "Network.webSocketFrameSent") call(`says ${Object.keys(JSON.parse(p.response.payloadData)).join("+")}`);
+    if (m.method === "Network.webSocketFrameReceived") call("hears the app");
+    if (m.method === "Network.webSocketFrameError") call(`error ${p.errorMessage}`);
+    if (m.method === "Network.webSocketClosed") call("call over");
+    if (m.method === "Network.requestWillBeSent" && p.request.url.endsWith("/config.json")) call("reads the file");
     if (m.method === "Network.webSocketCreated") this.sent.push(`address ${p.url}`);
     if (m.method === "Network.webSocketWillSendHandshakeRequest") this.sent.push(`headers ${JSON.stringify(p.request.headers)}`);
     if (m.method === "Network.webSocketFrameSent") (this.frames++, this.sent.push(`message ${p.response.payloadData}`));
@@ -635,9 +662,18 @@ const shows = (want: { badge: string; title: string }, ms: number) =>
     const b = await chrome!.badge();
     return { done: b.badge === want.badge && b.title === want.title, saw: b };
   });
-const connected = async () => {
-  await appConnected(LINK_MS);
-  return shows(ON, ANSWER_MS);
+/** Connected, on both sides. Gives how long the app waited for it; a long wait prints every step of it. */
+const connected = async (): Promise<string> => {
+  const from = Date.now();
+  const long = () => chrome && seen(`how they met, in ms after the app was up: ${meeting(from, chrome)}`);
+  await appConnected(LINK_MS).catch((e) => {
+    long();
+    throw e;
+  });
+  const took = Date.now() - from;
+  if (took > 5000) long();
+  await shows(ON, ANSWER_MS);
+  return secs(took);
 };
 /** A browser with today's extension: the one that is open, if it still answers. */
 const haveBrowser = async () => (chrome && !chrome.lost ? chrome : useBrowser(extDir));
@@ -722,11 +758,11 @@ async function main() {
     await useBrowser(extDir); // (before the app, so all it ever sends to the app is on record)
     const alone = await shows(OFF, ANSWER_MS);
     first = await startApp();
-    await connected();
+    const took = await connected();
     met = chrome;
     const other = readConn(BRIDGE_FILE);
     must(first.v === 2 && other?.token === first.token && other.port === first.port, "the two connection files don't say the same");
-    return `extension ${alone.version}, off without the app, connected on both sides with it`;
+    return `extension ${alone.version}, off without the app, connected on both sides ${took} after the app was up`;
   });
   if (chrome && !(chrome as Browser).frames) say(CI ? "FAIL" : "SKIP", "1b the secret stays home", "Chromium's network log shows no socket messages of an extension's worker here (step 4 still reads all it sends at the other end)");
   else
@@ -804,9 +840,9 @@ async function main() {
     must(chrome && chrome === met && !chrome.lost, "the browser that was connected before is gone, so nothing can reconnect by itself");
     must(first, "no first secret to compare with (step 1)");
     const c = await startApp(); // (over the fake's file, like one an earlier run left)
-    await connected();
+    const took = await connected();
     must(c.token !== first.token, "the same secret as the first time");
-    return `reconnected by itself, with a new secret${nothingSaidIt()}`;
+    return `reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
   });
 
   await step("6 killed and started again", async () => {
@@ -816,9 +852,9 @@ async function main() {
     must(readConn(configFile())?.token === old, "the killed app's file is gone, so this was no hard kill");
     await shows(OFF, ANSWER_MS);
     const c = await startApp();
-    await connected();
+    const took = await connected();
     must(c.token !== old, "the same secret as before the kill");
-    return `off when killed, reconnected by itself, with a new secret${nothingSaidIt()}`;
+    return `off when killed, reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
   });
 
   await step("7 the old extension", async () => {
