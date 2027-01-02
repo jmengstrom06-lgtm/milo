@@ -37,6 +37,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # (since Electron 42, npm ci leaves Electron's own program out. The Mac's is fetched by electron-builder)
+      - name: Electron's Linux program
+        if: runner.os == 'Linux'
+        run: npx install-electron --no
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       - name: Package Milo.app

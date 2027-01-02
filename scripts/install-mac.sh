@@ -11,6 +11,12 @@ if [ "$(uname -m)" != "arm64" ]; then
   echo "Sorry: this Milo build is for Apple-chip Macs (M1 or newer) only for now."
   exit 1
 fi
+# (said here, before the Milo they have is closed or replaced: the new one would not open)
+MACOS="$(sw_vers -productVersion 2>/dev/null || echo 0)"
+if [ "${MACOS%%.*}" -lt 13 ]; then
+  echo "Sorry: Milo needs macOS 13 (Ventura) or newer, and this Mac has $MACOS. Update it in System Settings (or System Preferences), Software Update, then run this again."
+  exit 1
+fi
 
 echo "Downloading the latest Milo…"
 TMP="$(mktemp -d)"

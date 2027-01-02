@@ -13,7 +13,7 @@
 // SEEN: how each browser came up; when one comes up without the extension's worker, all that Chromium knows about it.
 // A step that fails doesn't stop the next ones: each one brings about what it needs. Secrets are never printed.
 //
-// Away from a Mac (the electron binary itself, not the node_modules/.bin one):
+// Away from a Mac (the electron binary itself, not the node_modules/.bin one; `npx install-electron --no` fetches it):
 //   MILO_SMOKE_APP=node_modules/electron/dist/electron MILO_SMOKE_APP_ARGS=. xvfb-run -a npm run smoke:extension
 // On your own computer it won't start while Milo or Chrome is open: the test app uses the same connection file they do.
 // MILO_SMOKE_CHROMIUM=<path> uses another Chromium than Playwright's own.

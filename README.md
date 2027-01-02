@@ -4,7 +4,7 @@ An animated AI companion that lives on your screen.
 
 ## Run it (Mac)
 
-1. Install Node 20+ from nodejs.org (one time)
+1. On macOS 13 (Ventura) or newer, install Node 22.12+ from nodejs.org (one time)
 2. In Terminal, inside this folder:
    ```
    npm install
