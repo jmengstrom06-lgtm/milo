@@ -30,7 +30,7 @@ import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords, stamp as logStamp } from "./blackbox";
 import { startRecord } from "./sessionRecord";
-import { Quitter, startQuitWatchdog } from "./quit";
+import { dropGraphics, Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, ctxFromIpc, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars, onQuickFail, onQuickProven } from "./onDevice";
@@ -4529,5 +4529,6 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopFocus();
   stopNative();
+  if (process.platform === "darwin") dropGraphics(() => app.getAppMetrics()); // (last: the windows come down next, and would wait for it)
 });
 app.on("window-all-closed", () => app.quit());

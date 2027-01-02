@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
-import { Quitter, QUIT_DEADLINE_MS, QUIT_STEP_MS, QUIT_WATCHDOG_MS, WATCHDOG_SH } from "../src/main/quit";
+import { dropGraphics, Quitter, QUIT_DEADLINE_MS, QUIT_STEP_MS, QUIT_WATCHDOG_MS, WATCHDOG_SH } from "../src/main/quit";
 
 const src = (f: string) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const never = () => new Promise<void>(() => {});
@@ -83,6 +83,44 @@ describe("the quit itself: always done within 3s", () => {
     expect(step).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(QUIT_DEADLINE_MS);
     expect(d.force).toHaveBeenCalledTimes(1);
+  });
+});
+
+// (Jan 1 2027: a quit seconds after the first start hung on the Mac until kill -9. The main thread was taking a window
+// down and waited for the graphics helper, which was still compiling its first shaders.)
+describe("taking the windows down never waits for the graphics helper", () => {
+  it("ends the GPU process, and no other helper (the network one still saves cookies)", () => {
+    const kill = vi.fn();
+    const all = [{ pid: 10, type: "Browser" }, { pid: 11, type: "GPU" }, { pid: 12, type: "Utility" }, { pid: 13, type: "Tab" }];
+    expect(dropGraphics(() => all, kill)).toBe(1);
+    expect(kill.mock.calls).toEqual([[11]]);
+  });
+  it("never signals a pid that isn't a process (0 would be Milo's whole group)", () => {
+    const kill = vi.fn();
+    expect(dropGraphics(() => [{ pid: 0, type: "GPU" }], kill)).toBe(0);
+    expect(kill).not.toHaveBeenCalled();
+  });
+  it("a helper that is already gone, or no list at all, can't break the quit", () => {
+    const gone = () => {
+      throw new Error("ESRCH");
+    };
+    expect(dropGraphics(() => [{ pid: 11, type: "GPU" }], gone)).toBe(0);
+    expect(dropGraphics(gone)).toBe(0);
+  });
+  it("a helper that is busy, and would not answer, is really gone", async () => {
+    const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); console.log('up'); for (;;);"], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await new Promise((r) => p.stdout!.once("data", r));
+      const over = new Promise((r) => p.once("exit", (_c, s) => r(s)));
+      expect(dropGraphics(() => [{ pid: p.pid!, type: "GPU" }])).toBe(1);
+      expect(await over).toBe("SIGKILL");
+    } finally {
+      p.kill("SIGKILL");
+    }
+  });
+  it("main.ts does it at will-quit on a Mac, after everything else there (by then nothing can stop the quit)", () => {
+    const at = src("src/main/main.ts").split('app.on("will-quit", () => {')[1].split("\n});")[0].trim().split("\n");
+    expect(at.at(-1)!.trim()).toMatch(/^if \(process\.platform === "darwin"\) dropGraphics\(\(\) => app\.getAppMetrics\(\)\);/);
   });
 });
 
