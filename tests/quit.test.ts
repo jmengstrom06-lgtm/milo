@@ -124,6 +124,17 @@ describe("taking the windows down never waits for the graphics helper", () => {
   });
 });
 
+// (Jan 2 2027: his chats, plans and settings live in the windows' own storage, which Chromium writes down only every few
+// seconds and when it shuts down. A quit that ends in the watchdog's kill never gets there.)
+describe("what the windows saved is on its way to disk before anything can stall", () => {
+  it("main.ts writes it down at will-quit, when no window can add to it, before the graphics helper goes", () => {
+    const at = src("src/main/main.ts").split('app.on("will-quit", () => {')[1].split("\n});")[0];
+    const flush = at.indexOf("session.defaultSession.flushStorageData()");
+    expect(flush).toBeGreaterThan(-1);
+    expect(flush).toBeLessThan(at.indexOf("dropGraphics("));
+  });
+});
+
 describe("if the app's own shutdown stalls (audio teardown after will-quit), a watchdog ends Milo", () => {
   it("started with the quit, a second after the deadline", () => {
     vi.useFakeTimers();

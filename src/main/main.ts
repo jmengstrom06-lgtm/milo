@@ -4527,6 +4527,7 @@ app.on("before-quit", (e) => {
 app.on("will-quit", () => {
   bb("main", "quit_will_quit", {});
   quitter.willQuit();
+  session.defaultSession.flushStorageData(); // (chats and plans in the windows' storage: on disk even if the shutdown below is cut off)
   globalShortcut.unregisterAll();
   stopFocus();
   stopNative();
