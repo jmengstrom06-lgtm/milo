@@ -27,9 +27,9 @@ export async function saveClipboard(): Promise<Saved> {
   return got;
 }
 
-/** Put it back as it was. One format that can't be written doesn't cost the others. `time`: "short" = no more trying, finish with what
+/** Put it back as it was; true when it went back. One format that can't be written doesn't cost the others. `time`: "short" = no more trying, finish with what
  *  worked; "over" = somebody else's turn, write nothing. */
-export async function putBack(saved: Saved, time: () => "ok" | "short" | "over" = () => "ok"): Promise<void> {
+export async function putBack(saved: Saved, time: () => "ok" | "short" | "over" = () => "ok"): Promise<boolean> {
   const types = Object.keys(saved);
   const write = async (some: string[]) => {
     if (time() === "over") return false;
@@ -40,17 +40,18 @@ export async function putBack(saved: Saved, time: () => "ok" | "short" | "over" 
       return false;
     }
   };
-  if (types.length && (await write(types))) return;
+  if (types.length && (await write(types))) return true;
   let good: string[] = [], last = false;
   for (const t of types) {
     if (time() !== "ok") break;
     last = await write([...good, t]);
     if (last) good = [...good, t];
   }
-  if (last || (good.length && (await write(good)))) return; // (the last word is one write of everything that worked)
-  // (never Milo's words in place of theirs)
+  return last || (good.length > 0 && (await write(good))); // (the last word is one write of everything that worked)
+}
+/** It didn't go back: their plain words, which are there at once, else nothing. Never Milo's words in place of theirs. */
+async function wordsOrNothing(saved: Saved): Promise<void> {
   const text = saved["text/plain"], words = text instanceof Blob ? await text.text() : "";
-  if (time() === "over") return;
   if (words) await clipboard.writeText(words);
   else clipboard.clear();
 }
@@ -83,11 +84,12 @@ export function borrowClipboard<T>(use: () => Promise<T>, keep: (got: T) => bool
       late = true;
       if (saved && !kept) {
         const from = performance.now();
-        let over = false;
-        const back = putBack(saved, () => (over ? "over" : performance.now() - from > SHORT_MS ? "short" : "ok"));
+        let over = false, went = false;
+        const back = putBack(saved, () => (over ? "over" : performance.now() - from > SHORT_MS ? "short" : "ok")).then((ok) => void (went = ok));
         await within(back, BACK_MS).catch(() => {});
         over = true;
         await within(back, BACK_MS).catch(() => {}); // (a write that was on its way can't be called back: the next turn waits for it, not for ever)
+        if (!went) await within(wordsOrNothing(saved), BACK_MS).catch(() => {}); // (still this turn: the next one must not find Milo's words)
       }
     }
   };
