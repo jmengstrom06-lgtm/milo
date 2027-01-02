@@ -23,7 +23,7 @@ let onChange: () => void = () => {};
 let installNow: () => boolean = () => false;
 let checkNow: () => Promise<string> = async () => (app.isPackaged ? "Updates aren't set up in this copy." : "Updates only run in the installed app.");
 export const updateReady = () => readyVersion;
-/** false: nothing was put in (and Milo isn't quitting). */
+/** true: the new one is going in and Milo quits for it. false: nothing was put in. */
 export const installUpdate = () => installNow();
 export const checkForUpdate = (_manual = false) => checkNow();
 export function startUpdater(fn: () => void) {
@@ -180,11 +180,11 @@ export function startUpdates(win: BrowserWindow) {
       if (relaunch) notice({ title: "Milo", body: no }); // (they pressed Restart)
       return false;
     }
-    swapping = true;
     const script = path.join(work, "swap.sh");
     fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o755 });
     const child = spawn("/bin/bash", [script, String(process.pid), staged, appPath, relaunch ? "1" : "0"], { detached: true, stdio: "ignore" });
     child.unref();
+    swapping = true; // (only once it is really on its way)
     bb("update", "install", { version: readyVersion, relaunch });
     return true;
   }
@@ -193,6 +193,7 @@ export function startUpdates(win: BrowserWindow) {
     if (swap(true)) setImmediate(() => app.quit());
   });
   installNow = () => {
+    if (swapping) return true; // (pressed twice: the first one is quitting Milo)
     const going = swap(true);
     if (going) setImmediate(() => app.quit());
     return going;

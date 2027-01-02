@@ -170,6 +170,14 @@ describe("a new Milo that doesn't run on this Mac", () => {
     vi.advanceTimersByTime(2000);
     expect([h.swaps.length, h.quits]).toEqual([1, 1]);
   });
+  it("a second restart while the swap is on its way: it is going, and nothing else is started", async () => {
+    macOS = "26.1";
+    const U = await start();
+    await U.checkForUpdate(true);
+    expect([U.installUpdate(), U.installUpdate()]).toEqual([true, true]); // (false makes main.ts open the old app again, under the swap)
+    await new Promise((r) => setImmediate(r));
+    expect([h.swaps.length, h.quits]).toEqual([1, 1]);
+  });
   it("asked again right before the swap: the old app stays, he says why, and a restart is still a restart", async () => {
     macOS = "26.1";
     const U = await start();
