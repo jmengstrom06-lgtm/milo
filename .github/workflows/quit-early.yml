@@ -25,29 +25,13 @@ jobs:
           npm run build
           npx electron-builder --mac dir --arm64 --publish never
           codesign --force --deep --sign - release/mac-arm64/Milo.app
-      - name: The same app without the fix
-        run: |
-          git apply -R tests-e2e/quitEarlyFix.patch
-          npm run build
-          npx electron-builder --mac dir --arm64 --publish never -c.directories.output=release-old
-          codesign --force --deep --sign - release-old/mac-arm64/Milo.app
-          git checkout -- src
-      - name: Electron's names
-        run: |
-          mkdir -p /tmp/sym && cd /tmp/sym
-          V=$(node -p "require('$GITHUB_WORKSPACE/node_modules/electron/package.json').version")
-          curl -sSfLo s.zip "https://github.com/electron/electron/releases/download/v$V/electron-v$V-darwin-arm64-symbols.zip"
-          unzip -qo s.zip && find . -name "*.sym" | head
-      - name: Quit early
+      - run: npx playwright install chromium
+      - run: git fetch --depth=1 origin 9ba4980ccc8151e0edbeaa39948a1bcb8a436f80
+      - name: The extension test, the very first start on this Mac
+        run: npm run smoke:extension
+      - name: Early quits
+        if: always()
         run: npx tsx tests-e2e/quitEarly.ts
-      - name: The stacks
+      - name: The Mac smoke test
         if: always()
-        run: |
-          cat test-results/quit-early/*-ps.txt || true
-          node tests-e2e/quitEarlyStacks.mjs test-results/quit-early "$(find /tmp/sym -name 'Electron Framework.sym' | head -1)"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: quit-early
-          path: test-results/quit-early/
-          if-no-files-found: ignore
+        run: npm run smoke:mac
