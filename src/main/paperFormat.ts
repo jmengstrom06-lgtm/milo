@@ -51,20 +51,30 @@ export const MARKER = /\[(?:YOUR EXAMPLE|CHECK|ADD|MILO DIDN'T WRITE)[^\]]*\]/g;
 export const UNCHECKED = "Milo couldn't double-check this", UNPLACED = "Milo may have written something about you";
 /** How the mark around one sentence starts (assignmentWork.ts MADE_UP_CHECK). */
 export const UNKNOWN = "Milo can't know this about you";
-const anyQuote = (t: string) => t.replace(/'/g, "['\u2019]");
-const NOT_CLEARED = anyQuote(`(?:${UNCHECKED}|${UNPLACED})`), NOT_KNOWN = anyQuote(UNKNOWN);
-/** Does it still carry one of those two lines (its brackets may be gone)? Then nothing in it was ever cleared. (pure) */
+// Milo's words as they may look after the student touched them: any capitals, curly quotes, any run of spaces or one line break
+const typed = (t: string) => t.replace(/[a-z]|['"]| |[().]/gi, (c) => (c === " " ? "\\s+" : c === "'" ? "['\u2019]" : c === '"' ? '["\u201c\u201d]' : /[().]/.test(c) ? `\\${c}` : `[${c.toUpperCase()}${c.toLowerCase()}]`));
+const NOT_KNOWN = typed(UNKNOWN), WHOLE_LINE = `(?:${typed(UNCHECKED)}|${typed(UNPLACED)})`;
+// What is left when the beginning is cut off, as far in as no student would write it. (Not "Keep it only if it's true." alone)
+const IF_TRUE = typed("keep it only if it's true"), COUNT = `(?:${typed("one")}|\\d+)\\s+${typed("sentence")}[Ss]?,\\s*${typed("starting")}`;
+const CUT_MARK = `(?:(?:${typed("keep it")}\\s+)?${typed("only")}\\s+)?${typed("if it's true, or replace it with your own")}\\s*:`;
+const CUT_LINE = `(?:${typed("not from you")}\\s*:\\s*${IF_TRUE}|${typed("from you (")}${COUNT}|${typed('").')}\\s*${IF_TRUE})`;
+const NOT_CLEARED = `(?:${WHOLE_LINE}|${CUT_LINE})`;
+/** Does it still carry one of those two lines (its brackets or its beginning may be gone)? Then nothing in it was ever cleared. (pure) */
 export const notCleared = (t: string) => new RegExp(NOT_CLEARED).test(t);
-/** Does it carry any of Milo's CHECK marks, a line or one around a sentence (the brackets may be gone)? (pure) */
-export const hasCheckMark = (t: string) => new RegExp(`${NOT_CLEARED}|${NOT_KNOWN}`).test(t);
+/** Does it carry any of Milo's CHECK marks, a line or one around a sentence (the brackets or the beginning may be gone)? (pure) */
+export const hasCheckMark = (t: string) => new RegExp(`${NOT_CLEARED}|${NOT_KNOWN}|${CUT_MARK}`).test(t);
 // how a spot starts: "YOUR ..." in capitals, or "your ...:", "check:", "add:" in any, or Milo's own words. (Not "[ADD] button" or "[check out this link]")
 const SPOT_START = `\\s*(?:YOUR\\b|[Yy][Oo][Uu][Rr]\\b[^\\]}:\\n]*:|[Cc][Hh][Ee][Cc][Kk]\\s*:|[Aa][Dd][Dd]\\s*:|${NOT_KNOWN})`;
+/** A whole spot in the work, brackets and all, written in any capitals: nothing is ever put around or inside it. */
+export const WHOLE_SPOT = new RegExp(`${MARKER.source}|\\[${SPOT_START}[^\\]]*\\]|\\{${SPOT_START}[^}]*\\}`, "g");
 // the same with the brackets taken off: only what Milo writes himself. It runs to the end of its line, a bracket, or the next one
-const BARE_SPOT = `(?:CHECK:\\s*)?${NOT_KNOWN}|\\bYOUR EXAMPLE\\s*:`;
-const UNTIL_NEXT = (stop: string) => `(?:(?!${NOT_CLEARED}|${BARE_SPOT})[^\\n[{${stop}])*`;
+const BARE_SPOT = `(?:CHECK:\\s*)?${NOT_KNOWN}(?:\\.?\\s*${CUT_MARK})?|${CUT_MARK}|\\bYOUR EXAMPLE\\s*:`;
+const UNTIL_NEXT = (stop: string) => `(?:(?!${WHOLE_LINE}|${BARE_SPOT})[^\\n[{${stop}])*`;
+// a whole line, or a cut one, with its own end, over a line break too: one spot, not two. (At most 240 characters, so long text stays quick)
+const BARE_LINE = `${NOT_CLEARED}(?:(?:(?!${WHOLE_LINE}|${BARE_SPOT})[^[{]){0,240}?${IF_TRUE})?`;
 /** A spot in a discussion draft that is still open, in [] or {}. (Its last bracket may be gone: the student deleted only that.)
- *  Milo's own warning words with the brackets taken off are one too: they must never go up with the post. */
-export const OPEN_SPOT = new RegExp(`\\[${SPOT_START}[^\\]]*\\]?|\\{${SPOT_START}[^}]*\\}?|${NOT_CLEARED}${UNTIL_NEXT("")}|(?:${BARE_SPOT})${UNTIL_NEXT("\\]")}\\]?`, "g");
+ *  Milo's own warning words with the brackets or their beginning taken off are one too: they must never go up with the post. */
+export const OPEN_SPOT = new RegExp(`\\[${SPOT_START}[^\\]]*\\]?|\\{${SPOT_START}[^}]*\\}?|${BARE_LINE}${UNTIL_NEXT("")}|(?:${BARE_SPOT})${UNTIL_NEXT("\\]")}\\]?`, "g");
 /** How many spots only the student can fill are still open, in the post and the replies. (pure) */
 export const openSpots = (d: { body: string; replies: { body: string }[] }): number => [d.body, ...d.replies.map((r) => r.body)].reduce((n, t) => n + (t.match(OPEN_SPOT) ?? []).length, 0);
 /** The words that are written: what stands in an open spot is not. (pure) */
