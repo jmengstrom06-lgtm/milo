@@ -232,6 +232,8 @@ const quoteText = (q: string) => normalized(q.replace(/^\s*(?:\*\*)?\s*(?:Q\s?)?
 // can't find every made-up fact, so they only ever say what may stay unmarked, and anything in doubt is marked.
 const LINKS = /^(?:was|is|were|are|am|be|been|at|with|in|on|of|from|by|about|to|for)$/i;
 const A_LIFE = /\b(?:dad|father|mom|mum|mother|parents?|brothers?|sisters?|siblings?|grand(?:ma|pa|mother|father|parents?)|aunt|uncle|cousins?|sons?|daughters?|kids?|child|children|baby|wife|husband|boyfriend|girlfriend|family|friends?|roommates?|neighbors?|coach|boss|teacher|professor|dog|cat|team|club|job|work(?:ed|ing)?|internship|played|volunteered|joined|hired|fired|quit|moved|died|death|funeral|born|married|wedding|divorced?|pregnant|graduated|won|lost|accident|crash(?:ed)?|injur(?:y|ed)|sick|cancer|surgery|hospital|arrested|bullied)\b/i;
+// "I kept bees", "we once worked nights": something they did. (Not what they felt, noticed or learned: that only leads in)
+const I_DID = /\b(?:I|[Ww]e)\s+(?:(?:once|also|always|never|just|then|often|[a-z]+ly)\s+)?(?!(?:noticed|realized|learned|wanted|needed|liked|loved|believed|agreed|changed|remembered|experienced|observed|witnessed|used|mentioned|described)\b)(?:[a-z]+ed|kept|went|took|made|ran|gave|built|sold|bought|drove|taught|wrote|left|spent|swam|fought|broke|stole|grew|began|met|sang|rode|flew|ate|drank|slept|caught|threw|hit|held|paid|led|stood)\b/;
 const NUMBER = /\p{N}|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|hundreds?|thousands?|dozens?)\b/iu;
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*/gu;
 /** `parts` is what stands before the first spot, between two, and after the last. (pure) */
@@ -239,10 +241,10 @@ function onlyLeadsIn(parts: string[]): boolean {
   return parts.every((p, i) => {
     const words = [...p.matchAll(WORD)], last = words.at(-1);
     if (!last) return true;
-    if (A_LIFE.test(p) || NUMBER.test(p)) return false;
+    if (A_LIFE.test(p) || I_DID.test(p) || NUMBER.test(p)) return false;
     // a capital inside the sentence is a name. (The sentence's own first letter is not)
     if (words.some(([w], k) => !/^I(?:['\u2019](?:m|ve|d|ll))?$/.test(w) && /\p{Lu}/u.test(i || k ? w : w.slice(1)))) return false;
-    if (i && words.length > 4) return false;
+    if (words.length > (i ? 4 : 8)) return false;
     if (i === parts.length - 1) return true;
     const end = p.slice((last.index ?? 0) + last[0].length);
     return !/[,;\u2014]/.test(p) && (words.length <= 4 || end.includes(":") || (LINKS.test(last[0]) && !/[.!?]/.test(end)));
