@@ -190,3 +190,57 @@ describe("M2: stays as today", () => {
     "If it's true, keep it.",
   ])("ordinary student text never counts: %s", (t) => expect([spots(t), spots("Fine.", t)]).toEqual([0, 0]));
 });
+
+// words before a spot that state something about the student's life: marked, and the mark stops where the spot starts
+const STATED: [string, string][] = [
+  ["something they did", "I kept bees in the yard at"],
+  ["a job", "I worked nights at"],
+  ["did it once", "I once sold honey at"],
+  ["did it, inside a longer lead-in", "The summer I kept bees behind the old house was"],
+  ["a lead-in of 9 words", "The thing that showed it to me most was"],
+  ["family", "My dad was fired, like"],
+  ["family, with an apostrophe", "My brother's name is"],
+];
+const ONLY_LEADS: string[] = ["The moment that changed how I speak was", "I felt it at", "The moment I noticed it was", "The place I saw it most was"];
+
+describe("markMadeUp: how far the words before a spot may go", () => {
+  it.each(STATED)("%s: marked up to the spot", (_n, before) => {
+    const s = `${before} ${SPOT}.`;
+    expect(markMadeUp(s, [s])).toEqual({ body: `${mark(before)} ${SPOT}.`, marked: 1, missed: [] });
+  });
+  it.each(ONLY_LEADS)("only a lead-in, not marked: %s", (before) => {
+    const s = `${before} ${SPOT}.`;
+    expect(markMadeUp(s, [s])).toEqual({ body: s, marked: 0, missed: [] });
+  });
+});
+
+// A topic and a new post that say nothing about the student, so only the last draft's mark can call the check.
+const PLAIN = "Conformity is a change in behaviour to match a group, even when nobody asks for it. It shows up in small choices more than in big ones.";
+describe("a change after a cut warning line", () => {
+  const change = async (lastBody: string) => {
+    Object.assign(wrote, { body: PLAIN, reply: "", listed: [] });
+    vi.mocked(callTool).mockClear();
+    const r = await draftDiscussion({
+      course: "Psych",
+      topic: { forumId: 1, topicId: 2, forum: "", name: "Week 6", prompt: "Define conformity.", due: null, end: null, locked: false },
+      posts: [],
+      me: 9,
+      voice: [],
+      ask: "",
+      change: "make it shorter",
+      previous: { subject: "s", body: lastBody, replies: [], checklist: [], spots: 1 },
+    });
+    expect("error" in r, JSON.stringify(r)).toBe(false);
+    return vi.mocked(callTool).mock.calls.filter((c) => c[1] === "made_up_about_student").map((c) => String((c[0] as { messages: { content: unknown }[] }).messages[0].content));
+  };
+  it("with no warning words in the last draft, no check is needed", async () => {
+    expect(await change(PLAIN)).toEqual([]);
+  });
+  it.each(LEFT)("%s: checked again, and the cut line is not the student's words", async (_n, cut) => {
+    const checks = await change(`${PLAIN}\n\n${cut}`);
+    expect(checks.length).toBe(1);
+    const gave = checks[0].split("POST AND REPLIES")[0];
+    expect(gave).toContain("make it shorter");
+    expect(gave).not.toMatch(/keep it only if|replace it with your own|from you|soccer team/i);
+  });
+});
