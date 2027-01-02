@@ -137,6 +137,10 @@ jobs:
         env:
           MILO_REQUIRE_WHISPER: "1" # a release without on-device lecture transcription fails here, loudly
         run: npm run build && npx electron-builder --mac dir --arm64 --publish never
+      # Every Milo asks this of a download and throws it away when there is no answer ("?"): such a release is never made.
+      - name: Milo would install this one
+        run: |
+          node -e 'const p = require("fs").readFileSync("release/mac-arm64/Milo.app/Contents/Info.plist", "utf8"), n = require("./dist/main/macVersion.js").needsMacOS(p, "0"); console.log("needs macOS", n); process.exit(n && n !== "?" ? 0 : 1)'
       - name: Release has the whisper tool
         run: test -x release/mac-arm64/Milo.app/Contents/Resources/milo-whisper
       - name: Sign (stable signature so Mac permissions survive updates)

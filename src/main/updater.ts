@@ -9,7 +9,10 @@ import { spawn, execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { needsMacOS, newer } from "./macVersion";
 import { notice } from "./notice";
+
+export { needsMacOS, newer };
 
 const REPO = "jmengstrom06-lgtm/milo";
 const ASSET = "Milo-mac-arm64.zip";
@@ -25,21 +28,6 @@ export const installUpdate = () => installNow();
 export const checkForUpdate = (_manual = false) => checkNow();
 export function startUpdater(fn: () => void) {
   onChange = fn;
-}
-
-/** "0.2.166" > "0.2.160"? (pure) */
-export function newer(a: string, b: string): boolean {
-  const x = a.replace(/^v/, "").split(".").map(Number);
-  const y = b.replace(/^v/, "").split(".").map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return false;
-}
-
-/** The macOS a downloaded app needs when this Mac has an older one ("13.0"), "?" when that can't be told, null when it runs here. (pure) */
-export function needsMacOS(plist: string, have: string): string | null {
-  const need = plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>\s*(\d+(?:\.\d+)*)\s*<\/string>/)?.[1];
-  if (!need || !/^\d/.test(have)) return "?";
-  return newer(need, have) ? need : null;
 }
 
 /** The shell step that runs after Milo quits: wait for him to exit, swap the app, keep the old one if anything fails. */

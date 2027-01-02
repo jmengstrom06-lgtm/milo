@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needsMacOS, newer, SWAP_SCRIPT } from "../src/main/updater";
+import ts from "typescript";
 import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -62,6 +63,34 @@ function stage(text: string, out = path.join(work(), "out")) {
   fs.mkdirSync(path.join(out, "Milo.app", "Contents"), { recursive: true });
   fs.writeFileSync(path.join(out, "Milo.app", "Contents", "Info.plist"), text);
 }
+
+describe("a release that every Milo would refuse is never made", () => {
+  // the step of the release job itself, run on a made-up Milo.app with the same built file it reads
+  const yml = fs.readFileSync(".github/workflows/checks.yml", "utf8");
+  const step = yml.match(/- name: Milo would install this one\n\s+run: \|\n\s+(node -e .*)\n/)?.[1] ?? "";
+  const ask = (text: string | null) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "rel-"));
+    fs.mkdirSync(path.join(d, "dist/main"), { recursive: true });
+    fs.writeFileSync(path.join(d, "dist/main/macVersion.js"), ts.transpileModule(fs.readFileSync("src/main/macVersion.ts", "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText);
+    fs.mkdirSync(path.join(d, "release/mac-arm64/Milo.app/Contents"), { recursive: true });
+    if (text !== null) fs.writeFileSync(path.join(d, "release/mac-arm64/Milo.app/Contents/Info.plist"), text);
+    try {
+      return execFileSync("/bin/bash", ["-ec", step], { cwd: d, encoding: "utf8", stdio: "pipe" }).trim();
+    } catch {
+      return "FAILS";
+    }
+  };
+  it("the step comes right after the app is built, before it is signed and published", () => {
+    const at = ["- name: Build Milo.app", "- name: Milo would install this one", "- name: Sign (", "- name: Publish release"].map((s) => yml.indexOf(s));
+    expect(at.every((x) => x > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+  it("passes an app that says which macOS it needs, and fails one that doesn't", () => {
+    expect(step).not.toBe("");
+    expect(ask(plist("13.0"))).toContain("13.0");
+    for (const bad of [plist(null), plist("soon"), "bplist00", null]) expect(ask(bad)).toBe("FAILS");
+  });
+});
 
 describe("a new Milo that doesn't run on this Mac", () => {
   const was = { platform: process.platform, execPath: process.execPath };
