@@ -8,10 +8,10 @@ Node 24.24 (33 was Chromium 130 and Node 20). "Not used" means searched for and 
 
 | Since | What changed | Where | What was done |
 |---|---|---|---|
-| 44 | `clipboard` answers with promises. A read that isn't awaited before the next write gives back the new text, not the old (seen on the real 45) | `hands.ts` 152-157 (paste, then the student's clipboard back), `kitipc.ts` 290, 298, 571-578, 589, 637, `main.ts` 1572, 1734, 1828, 2484, 3520, 4298, `findDoc.ts` 142, `appshell.ts` 41, 56, `paperFlow.ts` 193 | Every call is awaited; the one fire-and-forget copy says so with `void`. `tests/clipboardOrder.test.ts` holds the order and looks for a call nobody waits for |
-| 44 | `clipboard.writeImage` is gone | `kitipc.ts` 307 (copy a chart) | `clipboard.write` with a PNG `ClipboardItem` |
+| 44 | `clipboard` answers with promises. A read that isn't awaited before the next write gives back the new text, not the old (seen on the real 45) | `hands.ts` 152-157 (paste, then the student's clipboard back), `kitipc.ts` 290, 298, 571-578, 589, 637, `main.ts` 1572, 1734, 1828, 2484, 3520, 4298, `findDoc.ts` 142, `appshell.ts` 41, 56, `paperFlow.ts` 193 | Every call is awaited; the one fire-and-forget copy says so with `void`. `clip.ts` borrows the clipboard for a paste or a hold: every format comes back, one borrower at a time. `tests/clipboardOrder.test.ts` holds the order and looks for a call nobody waits for |
+| 44 | `clipboard.writeImage` is gone | `kitipc.ts` 307 (copy a chart) | `clipboard.write` with a PNG `ClipboardItem`. The phone's stand-ins for Electron (`mobile/src/mac/electron.ts`, `mobile/test/phone.ts`) name `ClipboardItem` too: the phone app takes in `kitipc.ts` |
 | 45 | Capturing the screen asks for `display-capture`, not `media` | `windowCare.ts` 50-51 (who may), `screenFeed.ts` 14, 34 (the live picture the lesson's box follows) | Milo's own windows get it too, web pages still get nothing |
-| 44 | macOS 12 is gone | `package.json` `minimumSystemVersion`, `scripts/install-mac.sh` | 13.0, and the installer says so before it touches the old app |
+| 44 | macOS 12 is gone | `package.json` `minimumSystemVersion`, `scripts/install-mac.sh` | 13.0, and the installer says so before it touches the old app. `updater.ts` asks the same of every new Milo before it is put in |
 | 43 | The Mac's file dialog starts in Downloads every time; macOS no longer remembers the last folder | `main.ts` 2269 (syllabus), `studyIpc.ts` 120 (class files), `ownVoiceIpc.ts` 158 (own papers) | `openFile.ts` remembers the last folder while Milo is running |
 | 42 | Notices need a signed app, and one that can't be shown says `failed` | `away.ts` 36, `main.ts` 4456, 4460 | `notice.ts`: the log says when a notice didn't come. See "Only on a Mac" |
 | 42 | `npm ci` no longer downloads Electron; the first `electron` command does. `ELECTRON_SKIP_BINARY_DOWNLOAD` does nothing now | `.github/workflows/extension.yml` (Linux starts the binary itself) | One step: `npx install-electron --no`. The other workflows never start that binary |
@@ -75,11 +75,13 @@ Node 24.24 (33 was Chromium 130 and Node 20). "Not used" means searched for and 
    picture he takes, also in the quiet looks while he talks.
 6. Notices: with the app signed the way students get it, allow them, leave a job running for a minute, and see "Milo finished".
    Then refuse them: the log says `notice_failed`. Menu bar, "Check for updates" answers with a notice too.
-7. Paste into Word and into Google Docs: an answer with several lines. What was copied before is there after.
+7. Paste into Word and into Google Docs: an answer with several lines. What was copied before is there after: try it with a screenshot,
+   with bold text from Word, with a cell from Excel and with a file from Finder. Watch for macOS asking about pasting, and for a wait.
 8. "Hold this" with words selected, and with nothing selected: then what was copied before is there.
 9. Copy a chart from a table, paste it into Word, Docs and Slides.
 10. A worksheet from start to end, boxes and a menu.
 11. Pick a class file, then another: the second time the window starts in the same folder.
 12. The see-through window: clicks go through beside Milo, he is over a full-screen app, on a second screen, after sleep.
 13. A Mac on macOS 13: the app opens. A Mac on macOS 12: the installer says no and the old Milo is still there.
-14. An update from the 33 version to this one by Milo himself, and "Restart to update".
+14. Two asks that paste, one right after the other: each its own words.
+15. An update from the 33 version to this one by Milo himself, and "Restart to update".
