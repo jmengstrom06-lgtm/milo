@@ -12,7 +12,7 @@ concurrency:
 jobs:
   quit-early:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,19 +25,25 @@ jobs:
           npm run build
           npx electron-builder --mac dir --arm64 --publish never
           codesign --force --deep --sign - release/mac-arm64/Milo.app
-      - name: Electron's names
+      - name: The same app without the fix
         run: |
-          mkdir -p /tmp/sym && cd /tmp/sym
-          V=$(node -p "require('$GITHUB_WORKSPACE/node_modules/electron/package.json').version")
-          curl -sSfLo s.zip "https://github.com/electron/electron/releases/download/v$V/electron-v$V-darwin-arm64-symbols.zip"
-          unzip -qo s.zip && find . -name "*.sym" | head
-      - name: Quit early
-        run: npx tsx tests-e2e/quitEarly.ts
-      - name: The stacks
+          grep -c "dropGraphics)(() => " dist/main/main.js
+          sed -i.bak 's/.*dropGraphics)(() => .*/;/' dist/main/main.js && rm dist/main/main.js.bak
+          npx electron-builder --mac dir --arm64 --publish never -c.directories.output=release-old
+          codesign --force --deep --sign - release-old/mac-arm64/Milo.app
+          npx --yes @electron/asar extract-file release/mac-arm64/Milo.app/Contents/Resources/app.asar dist/main/main.js && grep -c "dropGraphics)(() => " main.js && rm main.js
+          npx --yes @electron/asar extract-file release-old/mac-arm64/Milo.app/Contents/Resources/app.asar dist/main/main.js && ! grep "dropGraphics)(() => " main.js && rm main.js
+      - run: npx playwright install chromium
+      - run: git fetch --depth=1 origin 9ba4980ccc8151e0edbeaa39948a1bcb8a436f80
+      - name: The extension test, the very first start on this Mac (fixed app)
         if: always()
-        run: |
-          cat test-results/quit-early/*-ps.txt || true
-          node tests-e2e/quitEarlyStacks.mjs test-results/quit-early "$(find /tmp/sym -name 'Electron Framework.sym' | head -1)"
+        run: npm run smoke:extension
+      - name: Old and new app, one after the other
+        if: always()
+        run: npx tsx tests-e2e/quitEarly.ts
+      - name: The Mac smoke test (fixed app)
+        if: always()
+        run: npm run smoke:mac
       - uses: actions/upload-artifact@v4
         if: always()
         with:

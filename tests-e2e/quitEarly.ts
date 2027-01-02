@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { startStub } from "./stubServer";
 
-const BUILT = path.resolve("release/mac-arm64/Milo.app");
+const APPS = { new: path.resolve("release/mac-arm64/Milo.app"), old: path.resolve("release-old/mac-arm64/Milo.app") };
 const OUT = path.resolve("test-results/quit-early");
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -16,14 +16,14 @@ const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(
 const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
 
 type How = "playwright" | "direct" | "open";
-type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean };
+type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new" };
 let n = 0;
 
 /** A copy no Mac has seen: other path, other signature, no keychain item, nothing of it in the disk cache. */
-function freshCopy(i: number) {
+function freshCopy(i: number, from: string) {
   const dir = path.join(os.tmpdir(), `fresh-${i}`), to = path.join(dir, "Milo.app");
   fs.mkdirSync(dir, { recursive: true });
-  execFileSync("ditto", [BUILT, to]);
+  execFileSync("ditto", [from, to]);
   fs.writeFileSync(path.join(to, "Contents/Resources/fresh.txt"), `${i} ${Date.now()}`);
   spawnSync("codesign", ["--force", "--deep", "--sign", "-", to]);
   sh(`security delete-generic-password -s "Milo Safe Storage"; sync; sudo purge`);
@@ -36,8 +36,11 @@ const logOf = (data: string) => {
 };
 
 async function one(c: Case, url: string) {
-  const i = ++n, tag = `#${i} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
-  const appDir = c.fresh ? freshCopy(i) : BUILT, exe = path.join(appDir, "Contents/MacOS/Milo");
+  const i = ++n, tag = `#${i} ${c.app.toUpperCase()} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
+  const appDir = c.fresh ? freshCopy(i, APPS[c.app]) : APPS[c.app], exe = path.join(appDir, "Contents/MacOS/Milo");
+  sh(`rm -rf "$(getconf DARWIN_USER_CACHE_DIR)"app.milo.desktop* "$(getconf DARWIN_USER_CACHE_DIR)"com.apple.metal*`); // (no shaders kept from the run before)
+  const reports = () => Number(sh(`ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -ci milo`)) || 0;
+  const crashesBefore = reports();
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "milo-early-"));
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/(_API_KEY|_TOKEN|SECRET)$/i.test(k)) env[k] = v;
@@ -106,7 +109,11 @@ async function one(c: Case, url: string) {
   const over = (gone || Date.now()) - asked;
   if (stopped) console.log(`  (stopped for ${stopped} ms of that)`);
   if (alive(pid)) process.kill(pid, "SIGKILL");
-  await sleep(300);
+  const w = logOf(data).find((e) => e.ev === "quit_will_quit");
+  const will = w ? Date.parse(`${day}${w.t}Z`) - asked : NaN;
+  await sleep(1500);
+  const left = sh(`sleep 0; pgrep -fl '${path.basename(path.dirname(appDir))}/Milo.app/Contents' | cut -c1-200`);
+  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left || "nothing"} | new crash reports: ${reports() - crashesBefore}`);
   const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
   console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
   console.log(`  box: ${line}`);
