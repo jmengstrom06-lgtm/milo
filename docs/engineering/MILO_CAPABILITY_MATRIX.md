@@ -45,7 +45,7 @@ Mac build: no runner assigned (GitHub capacity), cancelled.
 | Google Docs / Calendar | fake docs benches | real OAuth untestable in CI | Med |
 | App updates | unit (version compare) | update download/swap never tested end to end; released build never smoke-tested before publish | High |
 | Telemetry | unit | privacy review open (private tracker) | Med |
-| Dependencies | npm audit (PR #106) | Electron 33 is end-of-life (~45 advisories) | High |
+| Dependencies | npm audit (PR #106) | Electron 45.8.3 (ELECTRON_45.md); the count is from before the move | High |
 
 ## Cannot be tested on GitHub's hosted Mac (open coverage gaps)
 

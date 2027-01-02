@@ -45,3 +45,41 @@ Node 24.24 (33 was Chromium 130 and Node 20). "Not used" means searched for and 
 37: utility processes (two entries), USB and serial, `ProtocolResponse.session`, `isVisibleOnAllWorkspaces` on Linux.
 36: `getBitmap`, printers, `session.loadExtension` and friends, Aero, GTK 4. 35: dialogs on Linux, `fromVersionID`,
 `setPreloads`, `console-message`. 34: the menu bar on Windows.
+
+## Versions
+
+- `electron` 33.4.11 to 45.8.3, exact: the newest 45, and a bump is a decision, not a side effect of `npm install`.
+- `@types/node` 22 to 24: Electron 45 brings Node 24 and asks for these types; two sets side by side is a trap.
+- `electron-builder` 25.1.8 and `playwright` 1.49.1 stay: one packaged the app with 45 (Linux), the other drove it.
+- `onnxruntime-node` 1.23.2 stays (Node-API, no rebuild). Its Mac files are built for macOS 13.4 (the same before): on 13.0 to
+  13.3 it may not load, and then the mic uses the slower check and the voice comes from the cloud.
+- `hands.swift` and whisper are programs of their own. Still built for macOS 12 and newer, so they run on 13.
+
+## Ran on Linux with the real 45.8.3
+
+- The smoke test on the packaged app: 28 of 28 flows, with `--ignore-gpu-blocklist`. Without it all 25 student flows pass, but
+  Chromium 156 refuses WebGL on a machine with no graphics chip (33 did not), so the 3D looks are drawn flat, and the two error
+  checks at the end fail on those lines. A Mac has a chip; GitHub's Mac is a virtual one, so look for "WebGL2 blocklisted" there.
+- The smoke test needs the packaged app: unpackaged its `math-sandbox` step fails, on 33 as well.
+- The extension test: 10 OK, 0 FAIL, the same as 33.
+- A probe: the screen's live picture is refused with the old permission rule and comes with the new one; a PDF opens in a
+  `<webview>`; a paper and slides print to the same pages as 33; `toBitmap` gives the same bytes at the same speed.
+
+## Only a person with a Mac can check
+
+1. D2L: signed in before the update, still signed in after. Then sign out and in again in the panel (Okta, Duo).
+2. Google and the phone link are still connected after the update (what 33 locked away, 45 must open).
+3. Mic: push to talk, hands-free, "Hey Milo".
+4. Screen permission: still on after the update, or asked again in a way that makes sense. Then Look.
+5. A lesson's box follows a scroll (`"app","box_feed"` says on). On a wide-colour screen too. Milo himself is never in the
+   picture he takes, also in the quiet looks while he talks.
+6. Notices: with the app signed the way students get it, allow them, leave a job running for a minute, and see "Milo finished".
+   Then refuse them: the log says `notice_failed`. Menu bar, "Check for updates" answers with a notice too.
+7. Paste into Word and into Google Docs: an answer with several lines. What was copied before is there after.
+8. "Hold this" with words selected, and with nothing selected: then what was copied before is there.
+9. Copy a chart from a table, paste it into Word, Docs and Slides.
+10. A worksheet from start to end, boxes and a menu.
+11. Pick a class file, then another: the second time the window starts in the same folder.
+12. The see-through window: clicks go through beside Milo, he is over a full-screen app, on a second screen, after sleep.
+13. A Mac on macOS 13: the app opens. A Mac on macOS 12: the installer says no and the old Milo is still there.
+14. An update from the 33 version to this one by Milo himself, and "Restart to update".
