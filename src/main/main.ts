@@ -4196,7 +4196,7 @@ ipcMain.handle("milo:relaunch", async () => {
   restartMilo();
 });
 const restartMilo = () => {
-  if (updateReady()) return installUpdate(); // (it opens the new one itself)
+  if (updateReady() && installUpdate()) return; // (it opens the new one itself)
   app.relaunch();
   app.quit(); // the normal capped quit (quit.ts): mic closed, voice freed, gone within 3s, then the new copy starts
 };

@@ -5,10 +5,11 @@
 // on "Restart to update"). Checks shortly after launch and every 4 hours.
 
 import { app, ipcMain, net, type BrowserWindow } from "electron";
-import { spawn, execFile } from "node:child_process";
+import { spawn, execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { notice } from "./notice";
 
 const REPO = "jmengstrom06-lgtm/milo";
 const ASSET = "Milo-mac-arm64.zip";
@@ -16,9 +17,10 @@ const ASSET = "Milo-mac-arm64.zip";
 // Hooks for the menu-bar frog (appshell.ts): show "Restart to update", check on demand.
 let readyVersion: string | null = null;
 let onChange: () => void = () => {};
-let installNow: () => void = () => {};
+let installNow: () => boolean = () => false;
 let checkNow: () => Promise<string> = async () => (app.isPackaged ? "Updates aren't set up in this copy." : "Updates only run in the installed app.");
 export const updateReady = () => readyVersion;
+/** false: nothing was put in (and Milo isn't quitting). */
 export const installUpdate = () => installNow();
 export const checkForUpdate = (_manual = false) => checkNow();
 export function startUpdater(fn: () => void) {
@@ -31,6 +33,13 @@ export function newer(a: string, b: string): boolean {
   const y = b.replace(/^v/, "").split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
+}
+
+/** The macOS a downloaded app needs when this Mac has an older one ("13.0"), "?" when that can't be told, null when it runs here. (pure) */
+export function needsMacOS(plist: string, have: string): string | null {
+  const need = plist.match(/<key>LSMinimumSystemVersion<\/key>\s*<string>\s*(\d+(?:\.\d+)*)\s*<\/string>/)?.[1];
+  if (!need || !/^\d/.test(have)) return "?";
+  return newer(need, have) ? need : null;
 }
 
 /** The shell step that runs after Milo quits: wait for him to exit, swap the app, keep the old one if anything fails. */
@@ -67,6 +76,43 @@ export function startUpdates(win: BrowserWindow) {
   let busy = false;
   let swapping = false;
 
+  // A new Milo that doesn't run on this Mac is thrown away and the old one stays. What it needed is remembered, so the same one isn't
+  // downloaded again every few hours, until the Mac has another macOS.
+  type Refused = { version: string; needs: string; have: string };
+  const note = path.join(work, "needs.json");
+  const have = () => process.getSystemVersion();
+  let refused: Refused | null = null;
+  try {
+    refused = JSON.parse(fs.readFileSync(note, "utf8")) as Refused;
+  } catch {
+    /* none */
+  }
+  const why = (r: Refused) =>
+    r.needs === "?" ? `There's a new Milo (v${r.version}), but it doesn't say which macOS it needs, so I left it. You still have the one that works.` : `There's a new Milo (v${r.version}), but it needs macOS ${r.needs} or newer, and this Mac has ${r.have}. Update macOS first. Until then you keep the one you have.`;
+  /** Does the downloaded app run here? If not it is gone when this returns, and what to say comes back. */
+  function refuse(version: string): string | null {
+    let plist = "";
+    try {
+      plist = fs.readFileSync(path.join(work, "out", "Milo.app", "Contents", "Info.plist"), "utf8");
+    } catch {
+      /* unreadable: not installable */
+    }
+    const needs = needsMacOS(plist, have());
+    if (!needs) return null;
+    refused = { version, needs, have: have() };
+    staged = readyVersion = null;
+    bb("update", "needs_newer_macos", refused);
+    try {
+      execFileSync("/bin/rm", ["-rf", work]); // (not fs.rmSync: see below)
+      fs.mkdirSync(work, { recursive: true });
+      if (needs !== "?") fs.writeFileSync(note, JSON.stringify(refused)); // ("?" is a mistake of ours: looked at again at the next start)
+    } catch (e) {
+      bb("update", "throw_away_failed", { error: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+    onChange();
+    return why(refused);
+  }
+
   const canSwap = () => {
     try {
       fs.accessSync(path.dirname(appPath), fs.constants.W_OK);
@@ -94,7 +140,10 @@ export function startUpdates(win: BrowserWindow) {
         bb("update", "cant_write", { appPath });
         return "There's a new Milo, but I can't update myself in this folder. Run the installer once.";
       }
+      if (refused && refused.version === latest && refused.have === have()) return why(refused);
       if (stagedVersion() === latest) {
+        const no = refuse(latest);
+        if (no) return no;
         // already downloaded last time: ready right away
         staged = path.join(work, "out", "Milo.app");
         readyVersion = latest;
@@ -119,6 +168,8 @@ export function startUpdates(win: BrowserWindow) {
       const appNew = path.join(out, "Milo.app");
       const plist = fs.readFileSync(path.join(appNew, "Contents", "Info.plist"), "utf8");
       if (!plist.includes(`<string>${latest}</string>`)) throw new Error("downloaded app has the wrong version");
+      const no = refuse(latest);
+      if (no) return no;
       staged = appNew;
       readyVersion = latest;
       bb("update", "ready", { version: latest });
@@ -136,6 +187,11 @@ export function startUpdates(win: BrowserWindow) {
   /** Hand the swap to a small script that runs after Milo exits. */
   function swap(relaunch: boolean) {
     if (!staged || swapping) return false;
+    const no = refuse(readyVersion ?? "");
+    if (no) {
+      if (relaunch) notice({ title: "Milo", body: no }); // (they pressed Restart)
+      return false;
+    }
     swapping = true;
     const script = path.join(work, "swap.sh");
     fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o755 });
@@ -149,13 +205,15 @@ export function startUpdates(win: BrowserWindow) {
     if (swap(true)) setImmediate(() => app.quit());
   });
   installNow = () => {
-    if (swap(true)) setImmediate(() => app.quit());
+    const going = swap(true);
+    if (going) setImmediate(() => app.quit());
+    return going;
   };
   checkNow = () => check(true);
   const sv = stagedVersion();
   const tried = path.join(work, "tried.txt");
   const triedV = (() => { try { return fs.readFileSync(tried, "utf8").trim(); } catch { return ""; } })();
-  if (sv && newer(sv, app.getVersion()) && triedV !== sv && canSwap()) {
+  if (sv && newer(sv, app.getVersion()) && triedV !== sv && canSwap() && !refuse(sv)) {
     try { fs.writeFileSync(tried, sv); } catch { /* ignore */ }
     staged = path.join(work, "out", "Milo.app");
     readyVersion = sv;
