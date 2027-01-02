@@ -3875,7 +3875,11 @@ export default function App() {
   const [updateReady, setUpdateReady] = useState<string | null>(null);
   useEffect(
     () =>
-      window.milo.onUpdateReady((v) => {
+      window.milo.onUpdateReady((v, refused) => {
+        if (refused) {
+          setUpdateReady(null); // it doesn't run on this Mac after all: no pill, and he says why
+          return void say(refused).then(() => setBubble(null));
+        }
         setUpdateReady(v || "new");
         bb("update_ready_shown", { version: v });
         if (!radarBusy.current) say("There's a new version of me. Restart me whenever you're ready, or I'll update next time you quit.").then(() => setBubble(null));

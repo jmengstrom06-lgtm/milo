@@ -36,7 +36,7 @@ describe("updater", () => {
 // Before a downloaded Milo takes the old one's place: does it run on this Mac? (Electron 45 needs macOS 13. A swap without this
 // question leaves the student with a Milo that doesn't open.) The real startUpdates, with the download, ditto and the Mac faked.
 
-const h = vi.hoisted(() => ({ dir: "", plist: "", downloads: 0, swaps: [] as string[][], quits: 0, log: [] as any[], on: {} as Record<string, any>, ipc: {} as Record<string, any>, notices: [] as string[] }));
+const h = vi.hoisted(() => ({ dir: "", plist: "", downloads: 0, swaps: [] as string[][], quits: 0, log: [] as any[], on: {} as Record<string, any>, ipc: {} as Record<string, any>}));
 vi.mock("electron", () => ({
   app: { isPackaged: true, getVersion: () => "0.2.0", getPath: () => h.dir + "/data", on: (e: string, f: any) => (h.on[e] = f), quit: () => h.quits++ },
   ipcMain: { handle: (c: string, f: any) => (h.ipc[c] = f) },
@@ -48,7 +48,6 @@ vi.mock("electron", () => ({
   },
 }));
 vi.mock("../src/main/blackbox", () => ({ log: (...a: any[]) => void h.log.push(a) }));
-vi.mock("../src/main/notice", () => ({ notice: (o: any) => void h.notices.push(o.body) }));
 vi.mock("node:child_process", async () => {
   const real = (await vi.importActual("node:child_process")) as any;
   return {
@@ -94,20 +93,20 @@ describe("a release that every Milo would refuse is never made", () => {
 
 describe("a new Milo that doesn't run on this Mac", () => {
   const was = { platform: process.platform, execPath: process.execPath };
-  let macOS = "", sent: string[] = [], loaded: any;
+  let macOS = "", sent: string[] = [], told: string[][] = [], loaded: any;
   const set = (k: string, v: unknown) => Object.defineProperty(process, k, { value: v, configurable: true, writable: true });
   const start = async () => {
     vi.resetModules();
     const U = await import("../src/main/updater");
-    U.startUpdates({ webContents: { send: (c: string) => void sent.push(c), once: (_e: string, f: any) => (loaded = f) } } as any);
+    U.startUpdates({ webContents: { send: (c: string, ...a: string[]) => (told.push([c, ...a]), void sent.push(c)), once: (_e: string, f: any) => (loaded = f) } } as any);
     return U;
   };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
-    Object.assign(h, { dir: fs.mkdtempSync(path.join(os.tmpdir(), "upd-")), plist: plist("13.0"), downloads: 0, swaps: [], quits: 0, log: [], on: {}, ipc: {}, notices: [] });
+    Object.assign(h, { dir: fs.mkdtempSync(path.join(os.tmpdir(), "upd-")), plist: plist("13.0"), downloads: 0, swaps: [], quits: 0, log: [], on: {}, ipc: {} });
     fs.mkdirSync(path.join(h.dir, "Milo.app", "Contents", "MacOS"), { recursive: true });
     fs.mkdirSync(path.join(h.dir, "data"));
-    sent = [], macOS = "12.7.6", loaded = undefined;
+    sent = [], told = [], macOS = "12.7.6", loaded = undefined;
     set("platform", "darwin"), set("execPath", path.join(h.dir, "Milo.app", "Contents", "MacOS", "Milo")), set("getSystemVersion", () => macOS);
     delete process.env.MILO_NO_UPDATES;
   });
@@ -185,7 +184,13 @@ describe("a new Milo that doesn't run on this Mac", () => {
     stage(plist("99.0"));
     expect(U.installUpdate()).toBe(false); // (main.ts then restarts Milo the plain way)
     expect([h.swaps, h.quits, U.updateReady()]).toEqual([[], 0, null]);
-    expect(h.notices[0]).toContain("needs macOS 99.0");
+    // the window hears it, once: the pill goes and the sentence is shown
+    expect(told.at(-1)!.slice(0, 2)).toEqual(["milo:update-ready", ""]);
+    expect(told.at(-1)![2]).toContain("needs macOS 99.0");
+    expect(told.length).toBe(2);
+    expect(fs.readFileSync("src/main/preload.ts", "utf8")).toContain('cb(String(v ?? ""), String(refused ?? ""))');
+    const app = fs.readFileSync("src/renderer/App.tsx", "utf8").split("window.milo.onUpdateReady(")[1].slice(0, 400);
+    expect(app).toMatch(/if \(refused\) \{\s*setUpdateReady\(null\);[^\n]*\n\s*return void say\(refused\)/);
     expect(fs.readFileSync("src/main/main.ts", "utf8")).toContain("if (updateReady() && installUpdate()) return;");
   });
 });

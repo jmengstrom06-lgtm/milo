@@ -10,7 +10,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { needsMacOS, newer } from "./macVersion";
-import { notice } from "./notice";
 
 export { needsMacOS, newer };
 
@@ -177,7 +176,7 @@ export function startUpdates(win: BrowserWindow) {
     if (!staged || swapping) return false;
     const no = refuse(readyVersion ?? "");
     if (no) {
-      if (relaunch) notice({ title: "Milo", body: no }); // (they pressed Restart)
+      if (relaunch) win.webContents.send("milo:update-ready", "", no); // (they pressed Restart: the pill goes, and he says why)
       return false;
     }
     const script = path.join(work, "swap.sh");

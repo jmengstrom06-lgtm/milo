@@ -459,8 +459,9 @@ contextBridge.exposeInMainWorld("milo", {
     return () => ipcRenderer.removeListener("milo:job", l);
   },
   updateInstall: () => ipcRenderer.invoke("milo:update-install"),
-  onUpdateReady: (cb: (version: string) => void) => {
-    const l = (_e: unknown, v: string) => cb(String(v ?? ""));
+  /** `refused`: it was ready but doesn't run on this Mac after all, and why. */
+  onUpdateReady: (cb: (version: string, refused: string) => void) => {
+    const l = (_e: unknown, v: string, refused?: string) => cb(String(v ?? ""), String(refused ?? ""));
     ipcRenderer.on("milo:update-ready", l);
     return () => ipcRenderer.removeListener("milo:update-ready", l);
   },

@@ -508,7 +508,7 @@ declare global {
         onOpen: (cb: () => void) => () => void;
       };
       updateInstall: () => Promise<void>;
-      onUpdateReady: (cb: (version: string) => void) => () => void;
+      onUpdateReady: (cb: (version: string, refused: string) => void) => () => void;
       syncExchange: {
         (kind: "gameplan", rows: { id: string; updated: number; deleted?: boolean; data?: unknown }[]): Promise<{ id: string; updated: number; deleted?: boolean; data?: unknown }[] | null>;
         /** the student's chats and their account (src/main/chatSync.ts) */
