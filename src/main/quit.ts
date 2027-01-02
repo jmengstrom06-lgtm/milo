@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 export const QUIT_DEADLINE_MS = 3000; // the student pressed Quit: gone by then, no matter what
 export const QUIT_STEP_MS = 2000; // each cleanup step gets this long; one that runs over is skipped
 // After Milo's own code is done, the app's shutdown (windows, audio) can still stall where no timer of ours runs
-// (seen on a slow CI Mac: 3.3s after will-quit). A tiny separate process ends Milo if he's still there by then.
+// (seen on a slow CI Mac: 3.3s after will-quit; the cause found since is dropGraphics, below). A tiny separate process ends Milo if he's still there by then.
 export const QUIT_WATCHDOG_MS = 4000;
 
 export type QuitStep = [name: string, run: () => unknown];
@@ -95,6 +95,23 @@ export class Quitter {
   willQuit() {
     this.state = "done";
   }
+}
+
+/**
+ * will-quit, last: nothing is drawn any more, so the graphics helper (Chromium's own GPU process) goes now. Taking
+ * a window down makes the main thread wait, with no time limit, for everything still queued there. Right after the
+ * first start on a Mac that is every shader being compiled: seconds on GitHub's Macs, where no timer of ours runs,
+ * until the watchdog's kill -9 (Jan 1 2027). With the helper gone the wait ends at once and the app closes normally.
+ * It holds nothing of the student's. Returns how many it ended.
+ */
+export function dropGraphics(helpers: () => { pid: number; type: string }[], kill: (pid: number) => void = (pid) => void process.kill(pid, "SIGKILL")): number {
+  let n = 0;
+  try {
+    for (const h of helpers()) if (h.type === "GPU" && h.pid > 1) (kill(h.pid), n++);
+  } catch {
+    /* already gone: nothing to wait for */
+  }
+  return n;
 }
 
 /** The watchdog. $1 = pid, $2 = seconds, $3 = the process's start time (empty: read it now, while it's surely
