@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   board: {} as Record<string, unknown>,
   get clip(): string { return String(this.board["text/plain"] ?? ""); },
   set clip(t: string) { this.board = t ? { "text/plain": t } : {}; },
-  unreadable: [] as string[], unwritable: [] as string[], readFails: false,
+  hang: 0, /* so many pastes never answer */ unreadable: [] as string[], unwritable: [] as string[], readFails: false,
   dir: "", items: [] as any[], did: [] as string[], pasted: [] as string[], pasteFails: false, refuse: false, handlers: new Map<string, (...a: any[]) => any>(),
 }));
 h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-clip-"));
@@ -60,6 +60,7 @@ vi.mock("node:child_process", async () => ({
   execFile: (_c: string, args: string[], a: unknown, b?: unknown) => {
     const cb = (typeof a === "function" ? a : b) as (e: Error | null, out: string, err: string) => void;
     if (args.join(" ").includes('keystroke "v"')) h.pasted.push(h.clip);
+    if (h.hang && h.hang--) return;
     setTimeout(() => (h.pasteFails ? cb(new Error("no"), "", "the app said no") : cb(null, "", "")), 1);
   },
 }));
@@ -84,7 +85,7 @@ registerKit({
 const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender: { send: () => {} } }, ...a));
 
 beforeEach(() => {
-  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, refuse: false, unreadable: [], unwritable: [], readFails: false });
+  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, hang: 0, refuse: false, unreadable: [], unwritable: [], readFails: false });
   Object.assign(kit, { copies: "", fails: false });
   fs.rmSync(path.join(h.dir, "pocket.json"), { force: true });
 });
@@ -154,6 +155,46 @@ describe("the student's clipboard comes back whole", () => {
     h.board = { "image/png": "p", "web application/x": "w", [os("public.tiff")]: "huge", [os("org.w3.web-custom-format.map")]: "m", "electron application/findtext": "f" };
     await typeText("milo's", true);
     expect(h.board).toEqual({ "image/png": "p", "web application/x": "w" });
+  });
+});
+
+describe("one at a time", () => {
+  it("two pastes at once: each its own words, and the student's clipboard is what comes back", async () => {
+    h.board = { "image/png": "png bytes" };
+    await Promise.all([typeText("one", true), typeText("two", true)]);
+    expect(h.pasted).toEqual(["one", "two"]);
+    expect(h.board).toEqual({ "image/png": "png bytes" });
+  });
+  it("a paste and a hold at once: what is held is the student's, never the paste", async () => {
+    const [, r] = await Promise.all([typeText("milo's", true), call("kit:hold")]);
+    expect([r.ok, h.pasted, h.clip]).toEqual([false, ["milo's"], "the student's own"]);
+    kit.copies = "picked words";
+    const [q] = await Promise.all([call("kit:hold"), typeText("milo's", true)]);
+    expect([q.item.text, h.clip]).toEqual(["picked words", "picked words"]);
+  });
+  it("one that goes wrong doesn't stop the next", async () => {
+    h.pasteFails = true;
+    const bad = typeText("one", true), good = typeText("two", true);
+    await expect(bad).rejects.toThrow();
+    h.pasteFails = false;
+    await good;
+    expect(h.clip).toBe("the student's own");
+  });
+  it("one that hangs gives up its turn: the student's clipboard is back, then the next pastes", async () => {
+    vi.useFakeTimers();
+    try {
+      h.hang = 1;
+      const stuck = typeText("one", true).then(() => "done", (e) => String(e.message)), next = typeText("two", true).then(() => "done");
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(h.pasted).toEqual(["one"]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await stuck).toContain("took too long");
+      expect(await next).toBe("done");
+      expect(h.pasted).toEqual(["one", "two"]);
+      expect(h.clip).toBe("the student's own");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -49,3 +49,37 @@ export async function putBack(saved: Saved): Promise<void> {
   if (text instanceof Blob) await clipboard.writeText(await text.text());
   else clipboard.clear();
 }
+
+const TURN_MS = 20_000; // (a paste gives up by itself after 15 s, in hands.ts)
+const BACK_MS = 5_000;
+let line: Promise<unknown> = Promise.resolve();
+const within = <T>(p: Promise<T>, ms: number): Promise<T> => {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<never>((_, no) => (t = setTimeout(() => no(new Error("That took too long. Try again.")), ms)))]).finally(() => clearTimeout(t));
+};
+/**
+ * Borrow the clipboard: keep what the student has on it, do `use`, and put theirs back, also when `use` fails. (`keep`: what is on it
+ * now is theirs.) One at a time: whoever asks meanwhile waits. One that hangs loses its turn: theirs goes back, and the next one starts.
+ */
+export function borrowClipboard<T>(use: () => Promise<T>, keep: (got: T) => boolean = () => false): Promise<T> {
+  const turn = async () => {
+    let saved: Saved | null = null, late = false, kept = false;
+    const work = async () => {
+      const s = await saveClipboard();
+      if (late) throw new Error("late"); // (somebody else's turn by now: nothing is touched. Nobody hears this)
+      saved = s;
+      const got = await use();
+      kept = keep(got);
+      return got;
+    };
+    try {
+      return await within(work(), TURN_MS);
+    } finally {
+      late = true;
+      if (saved && !kept) await within(putBack(saved), BACK_MS).catch(() => {});
+    }
+  };
+  const mine = line.then(turn);
+  line = mine.catch(() => {});
+  return mine;
+}

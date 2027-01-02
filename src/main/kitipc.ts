@@ -15,7 +15,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, plainNote, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { aboutProblem, buildClassGuide, type GuideFocus, type GuideResult, wantsClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
-import { putBack, saveClipboard } from "./clip";
+import { borrowClipboard } from "./clip";
 import { classRoad, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
@@ -573,17 +573,14 @@ export function registerKit(d: Deps) {
     if (!t) {
       // Copy whatever is selected in the app you're using.
       from = await d.frontApp().catch(() => "");
-      const before = await saveClipboard();
-      try {
+      // (nothing was selected, or the keys didn't work: the clipboard is left as it was)
+      t = await borrowClipboard(async () => {
         await clipboard.writeText("");
         d.setOverlayFocusable(false);
         await d.pressKeys("cmd+c");
         await new Promise((r) => setTimeout(r, 250));
-        t = await clipboard.readText();
-      } finally {
-        d.setOverlayFocusable(true);
-        if (!t) await putBack(before); // nothing was selected, or the keys didn't work: leave the clipboard as it was
-      }
+        return await clipboard.readText();
+      }, (got) => !!got).finally(() => d.setOverlayFocusable(true));
     }
     if (!t.trim()) return { ok: false, text: "Select something first, then tell me to hold it." };
     const items = load<PocketItem[]>("pocket.json", []);
