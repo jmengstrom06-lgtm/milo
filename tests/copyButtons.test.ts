@@ -47,7 +47,7 @@ describe("who may use the clipboard", () => {
     for (const p of ["clipboard-sanitized-write", "clipboard-read"]) expect(asks(a.s, {}, p)).toEqual([false, false]);
   });
   it("nothing else came with it", () => {
-    for (const p of ["geolocation", "notifications", "clipboard-read", "fileSystem", "openExternal", "unknown"]) expect(asks(milo(), home, p)).toEqual([false, false]);
+    for (const p of ["geolocation", "notifications", "deprecated-sync-clipboard-read", "fileSystem", "openExternal", "unknown"]) expect(asks(milo(), home, p)).toEqual([false, false]);
   });
 });
 

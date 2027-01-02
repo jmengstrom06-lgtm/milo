@@ -692,7 +692,7 @@ describe("10, 11, 12, 13. windows", () => {
     s.ask(wc, p, (v: boolean) => (got = v), d);
     return [got, s.check(wc, p, "", d)];
   };
-  it("web pages get nothing, Milo's own pages the microphone and the screen only", async () => {
+  it("web pages get nothing, Milo's own pages the microphone, the screen and a click's copy, nothing else", async () => {
     const W = await import("../src/main/windowCare");
     const own = {}, web = {}, a = session(), b = session();
     W.denyAll(a.ses);
