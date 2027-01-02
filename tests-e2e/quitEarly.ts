@@ -74,33 +74,37 @@ async function one(c: Case, url: string) {
   await sleep(c.wait * 1000);
   const asked = Date.now();
   void quit();
-  let hung = 0, dogGone = false;
+  let hung = 0, stopped = 0, dogGone = false;
   const has = (ev: string) => logOf(data).some((e) => e.ev === ev);
   const samples: string[] = [];
   const day = new Date(asked).toISOString().slice(0, 11);
-  while (alive(pid) && Date.now() - asked < 45_000) {
+  while (alive(pid) && Date.now() - asked < 150_000) {
     if (!c.dog && !dogGone && has("quit_start")) (dogGone = true), await sleep(150), await bg("pkill", ["-9", "-f", "milo-quit-watchdog"]);
     const will = logOf(data).find((e) => e.ev === "quit_will_quit");
     const since = will ? Date.now() - Date.parse(`${day}${will.t}Z`) : 0;
     if (since > 500) hung ||= Date.now() - asked;
-    if (since > 500 && c.look !== false && samples.length < (c.dog ? 1 : 3)) {
-      const f = path.join(OUT, `${i}-sample-${samples.length}.txt`);
-      console.log(`  ${tag}: still there ${since} ms after will-quit, sampling`);
-      if (samples.length === 1) await bg("/bin/sh", ["-c", `sudo spindump ${pid} 1 10 -file ${path.join(OUT, `${i}-spindump.txt`)}`]);
-      const at = Date.now() - asked;
-      if (!samples.length) for (const t of ["gpu-process", "renderer"]) {
-        const k = (await bg("/bin/sh", ["-c", `pgrep -P ${pid} -f -- '--type=${t}' | head -1`])).trim();
-        if (k) void bg("sample", [k, "1", "10", "-mayDie", "-file", path.join(OUT, `${i}-${t}-sample.txt`)]);
+    // (stopped while it is looked at: a stack is what it was doing at that moment, however slow the looking is)
+    if (since > 500 && !c.dog && c.look !== false && samples.length < 3) {
+      const at = Date.now() - asked, k = samples.length;
+      const kids = (await bg("/bin/sh", ["-c", `ps -axo pid,ppid,command | awk '$2==${pid}'`])).split("\n").filter((l) => /--type=|milo-hands|say|osascript/.test(l));
+      const all = [String(pid), ...kids.map((l) => l.trim().split(/\s+/)[0])];
+      for (const q of all) try { process.kill(Number(q), "SIGSTOP"); } catch { /* gone */ }
+      console.log(`  ${tag}: still there ${since} ms after will-quit (${at} ms after the ask). Children: ${kids.map((l) => l.trim().split(/\s+/)[0] + " " + (/utility-sub-type=(\S+)/.exec(l)?.[1] ?? /--type=(\S+)/.exec(l)?.[1] ?? l.slice(0, 120))).join(", ")}`);
+      for (const q of all) {
+        const l = kids.find((x) => x.trim().startsWith(q)) ?? "", kind = /utility-sub-type=(\w+)/.exec(l)?.[1] ?? /--type=([\w-]+)/.exec(l)?.[1] ?? (l ? "child" : "main");
+        const o = await bg("sample", [q, "1", "100", "-file", path.join(OUT, `${i}-${k}-${kind}-sample.txt`)]);
+        if (!/Sample analysis/.test(o)) console.log("  no sample:", kind, o.slice(-200));
       }
-      const s = await bg("sample", [String(pid), c.dog ? "1" : "2", "10", "-mayDie", "-file", f]);
-      console.log(`  sampled from ${at} to ${Date.now() - asked} ms after the ask`);
-      if (fs.existsSync(f)) samples.push(f); else { console.log("  no sample:", s.slice(-300)); samples.push(""); }
-      sh(`ps -axo pid,ppid,stat,etime,command | grep -i milo | grep -v grep | cut -c1-220 > ${path.join(OUT, `${i}-ps.txt`)}`);
+      samples.push("x");
+      for (const q of all) try { process.kill(Number(q), "SIGCONT"); } catch { /* gone */ }
+      stopped += Date.now() - asked - at;
+      await sleep(600);
     }
     await sleep(20);
   }
   await sleep(100);
   const over = (gone || Date.now()) - asked;
+  if (stopped) console.log(`  (stopped for ${stopped} ms of that)`);
   if (alive(pid)) process.kill(pid, "SIGKILL");
   await sleep(300);
   const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");

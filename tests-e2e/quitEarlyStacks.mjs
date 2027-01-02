@@ -16,11 +16,11 @@ for (const f of fs.readdirSync(dir).filter((x) => x.includes("sample")).sort()) 
   const fix = (l) => { const a = l.match(/\(in Electron Framework\).*\[(0x[0-9a-f]+)/); return a && base && at.length ? l.replace(/^([\s+!:|]*\d+ ).*/, `$1${find(parseInt(a[1], 16) - base)}  (EF)`) : l.replace(/\s+\[0x.*/, ""); };
   const from = lines.findIndex((l) => /^\s+\d+ Thread_/.test(l));
   console.log(`===== ${f} (base ${base.toString(16)})`);
-  if (from < 0) { console.log(lines.slice(0, 60).join("\n")); continue; }
+  if (from < 0) { console.log(lines.slice(0, 15).join("\n")); continue; }
   let threads = 0, deep = 0;
   for (const l of lines.slice(from)) {
     if (!l.trim() || /^Total number/.test(l)) break;
     if (/^\s+\d+ Thread_/.test(l)) threads++, (deep = 0), console.log(l);
-    else if (threads === 1 ? ++deep < 260 : ++deep > 6 && deep < 16) console.log(fix(l).slice(0, 210));
+    else if (threads === 1 ? ++deep < 120 : /main|child|Network/.test(f) && ++deep > 6 && deep < 40) console.log(fix(l).slice(0, 210));
   }
 }
