@@ -107,7 +107,7 @@ function Code({ M, room, friend }: { M: Milo; room: string; friend: string }) {
         <>
           <strong aria-label={`Code ${c!.code.split("").join(" ")}`}>{shown}</strong>
           <footer>
-            <button className="bx-go" onClick={() => void navigator.clipboard.writeText(shown!).then(() => (setCopied(true), window.setTimeout(() => setCopied(false), 1800)), () => setWhy("I couldn't copy it."))}>
+            <button className="bx-go" onClick={() => void navigator.clipboard.writeText(shown!).then(() => (setWhy(""), setCopied(true), window.setTimeout(() => setCopied(false), 1800)), () => (setCopied(false), setWhy("I couldn't copy it.")))}>
               {copied ? "Copied" : "Copy it"}
             </button>
             <span>Works once. Good for {time}.</span>

@@ -3,6 +3,7 @@ import { COULD_NOT } from "../main/noAnswer";
 import MathText from "./MathText";
 import { startScreenFeed } from "./screenFeed";
 import { tagSpot } from "./tagPlace";
+import { useCopy } from "./useCopy";
 import { boxNow, watchTags, windowNow, type TagView } from "./tagWatch"; // (the lesson's BoxFollower and FeedFollower, on a region of their own)
 
 export type SweepState = {
@@ -156,7 +157,8 @@ export function AnswerTags({ items, show, win, avoid = [], onUp, onView }: { ite
 export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: { s: SweepState; /** where it is on the screen */ onPlace?: (at: MiloBox | null) => void; style: React.CSSProperties; onClose: () => void; hover: (on: boolean) => void; /** labels whose tag is up beside the question now */ tags?: string[] }) {
   const filled = s.results.filter((r) => r.filled).length, rest = s.results.length - filled, working = busy(s);
   const got = s.results.filter((r) => r.answer !== COULD_NOT).length; // (counted as an answer only when it is one)
-  const copyAll = () => window.milo.copy(s.results.map((r) => `${r.label}. ${r.answer}`).join("\n"));
+  const [said, copying] = useCopy();
+  const copyAll = () => void copying(() => window.milo.copy(s.results.map((r) => `${r.label}. ${r.answer}`).join("\n")));
   const ref = useRef<HTMLDivElement>(null), place = useRef(onPlace);
   place.current = onPlace;
   useLayoutEffect(() => {
@@ -200,7 +202,7 @@ export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: {
           </div>
         </div>
         <div className="sum-foot rp-page__actions">
-          <button onClick={copyAll}>Copy all answers</button>
+          <button onClick={copyAll} aria-live="polite">{said || "Copy all answers"}</button>
         </div>
       </div>
     </div>

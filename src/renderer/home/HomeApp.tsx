@@ -16,6 +16,7 @@ import { aevosLocal, resolveGo, type AevosTo } from "../aevosGo";
 import { changesFile, fileAsk, forMaker } from "../makeAsk";
 import { asksWhatHeDoes, guideFor, offered } from "../../main/aevosGuide";
 import WeekPanel from "./WeekPanel";
+import { useCopy } from "../useCopy";
 import { useMonth } from "../useMonth";
 import AccountCard, { connectGoogle, DeleteAccount, MonthBar, MonthNote, type Acct } from "./AccountCard";
 import TodayCard, { useToday } from "./TodayCard";
@@ -165,6 +166,22 @@ const Ico = ({ d, size = 16, w = 1.8 }: { d: JSX.Element; size?: number; w?: num
     {d}
   </svg>
 );
+
+/** Under each of his messages: copy it, and a word on how that went. */
+function CopyLine({ text }: { text: string }) {
+  const [said, copying] = useCopy();
+  return (
+    <div className="hb-tools" style={said ? { opacity: 1 } : undefined}>
+      <button className="hb-ico" aria-label="Copy" onClick={() => void copying(() => navigator.clipboard.writeText(text))}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15V5h10" />
+        </svg>
+      </button>
+      <small className="hb-muted" role="status" style={{ alignSelf: "center" }}>{said}</small>
+    </div>
+  );
+}
 
 export default function HomeApp() {
   const [portal, setPortal] = useState(() => localStorage.getItem("milo.portal") || (DEMO ? "demo.school.edu" : ""));
@@ -2236,14 +2253,7 @@ export default function HomeApp() {
                       </div>
                     )}
                     {base && !m.made && i === chat.messages.length - 1 && m.text.length > 160 && <Ways list={wordWays(chat.title, m.text, classOfChat(chat, classes))} />}
-                    <div className="hb-tools">
-                      <button className="hb-ico" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(m.text)}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                          <rect x="9" y="9" width="11" height="11" rx="2" />
-                          <path d="M5 15V5h10" />
-                        </svg>
-                      </button>
-                    </div>
+                    <CopyLine text={m.text} />
                   </div>
                 </div>
               )

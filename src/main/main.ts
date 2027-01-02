@@ -4295,7 +4295,7 @@ ipcMain.on("milo:renderer-error", (_e, err: { name?: string; message?: string; s
   captureError(e, "renderer", { process: "renderer" });
   bb("renderer", "error", { name: e.name, message: e.message.slice(0, 300) }); // in the black box too, so tests and the log doctor see it
 });
-ipcMain.on("milo:copy", (_e, text: string) => clipboard.writeText(text));
+ipcMain.handle("milo:copy", (_e, text: string) => (clipboard.writeText(text), true)); // (the button says Copied on this answer)
 ipcMain.on("milo:set-character", (_e, desc: string) => setCharacter(desc));
 setNewHome(() => withEnv(prefs()).newHome === true); // (he is told what is in Aevos only when they have it)
 ipcMain.on("milo:set-name", (_e, name: string) => setUserName(name));

@@ -1,5 +1,5 @@
 // Keeping Milo's two windows alive and where they belong: a page that crashed is loaded again, the see-through window
-// follows the screen, and only Milo's own pages get the microphone.
+// follows the screen, and only Milo's own pages get the microphone and may copy.
 import type { BrowserWindow, Session, WebContents } from "electron";
 import { log as bb } from "./blackbox";
 
@@ -44,9 +44,12 @@ export function denyAll(ses: Pick<Session, "setPermissionRequestHandler" | "setP
   ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
 }
-/** Milo's own pages get the microphone, and nothing else gets anything. */
+/** What Milo's own pages may have: the microphone, and to put something on the clipboard by a click (the Copy buttons).
+ *  Never to read it: Chromium asks for that, and for a write without a click, as "clipboard-read". */
+const OWN = new Set(["media", "clipboard-sanitized-write"]);
+/** Milo's own pages get those, and nothing else gets anything. */
 export function onlyMilo(ses: Pick<Session, "setPermissionRequestHandler" | "setPermissionCheckHandler">, own: () => (WebContents | null | undefined)[]): void {
   const isOwn = (wc: WebContents | null) => !!wc && own().includes(wc);
-  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(permission === "media" && isOwn(wc) && d?.isMainFrame !== false));
-  ses.setPermissionCheckHandler((wc, permission, _origin, d) => permission === "media" && isOwn(wc) && d?.isMainFrame !== false);
+  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(OWN.has(permission) && isOwn(wc) && d?.isMainFrame !== false));
+  ses.setPermissionCheckHandler((wc, permission, _origin, d) => OWN.has(permission) && isOwn(wc) && d?.isMainFrame !== false);
 }

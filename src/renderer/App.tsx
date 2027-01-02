@@ -6489,8 +6489,7 @@ export default function App() {
         // (shows the answer and puts it on the clipboard: only from a sure line, as show and fill. "copy that" said
         // with no name could be anyone near the mic, W2 round 8)
         if (!sureTurn) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
-        nb?.copy();
-        say("Copied. Paste it wherever you need it.").then(() => setBubble(null));
+        void (nb?.copy() ?? Promise.resolve(false)).then((ok) => say(ok ? "Copied. Paste it wherever you need it." : "I couldn't copy it.")).then(() => setBubble(null));
         return;
       case "practice":
         nb?.practice();
