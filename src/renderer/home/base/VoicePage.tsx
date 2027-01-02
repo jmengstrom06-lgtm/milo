@@ -467,8 +467,8 @@ export default function VoicePage({ M, paused, onRecording }: { M: Milo; paused:
                   className="bx-go"
                   onClick={() =>
                     void navigator.clipboard.writeText(applied(draft, out.changes, no)).then(
-                      () => (setCopied(true), window.setTimeout(() => setCopied(false), 1800)),
-                      () => setProblems(["I couldn't copy it."])
+                      () => (setProblems([]), setCopied(true), window.setTimeout(() => setCopied(false), 1800)),
+                      () => (setCopied(false), setProblems(["I couldn't copy it."]))
                     )
                   }
                 >

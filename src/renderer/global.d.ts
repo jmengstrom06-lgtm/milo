@@ -580,7 +580,7 @@ declare global {
         | { ok: true; data: { signed_in: boolean; items: { title: string; course: string; due: string; urgent: boolean; due_iso?: string; kind?: string }[]; spoken: string } }
         | Err
       >;
-      copy: (text: string) => void;
+      copy: (text: string) => Promise<boolean>;
       onSummon: (cb: () => void) => () => void;
       onTeachScreen: (cb: () => void) => () => void;
       onTalk: (cb: () => void) => () => void;

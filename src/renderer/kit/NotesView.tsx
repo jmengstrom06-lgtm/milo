@@ -3,6 +3,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import MathText from "../MathText";
 import { noteWords } from "../home/base/madeList";
+import { COPIED, NOT_COPIED } from "../useCopy";
 import type { Note, Klass } from "./types";
 
 export type NotesHandle = {
@@ -129,7 +130,7 @@ const NotesView = forwardRef<NotesHandle, {
           <button className="kit-btn" onClick={() => onStudy(open, "cards")}>Flashcards</button>
 {open.doc && <button className="kit-btn" onClick={() => window.milo.openUrl(open.doc!)}>Open Google Doc</button>}
           <button className="kit-btn" onClick={() => { setDraft(open); setEditing(true); }}>Edit</button>
-          <button className="kit-btn" onClick={() => { window.milo.kit.copy(`${open.title}\n\n${noteWords(open.body)}`); flash("Copied"); }}>Copy</button>
+          <button className="kit-btn" onClick={() => void window.milo.kit.copy(`${open.title}\n\n${noteWords(open.body)}`).catch(() => false).then((ok) => flash(ok ? COPIED : NOT_COPIED))}>Copy</button>
           <button
             className="kit-btn"
             onClick={async () => {

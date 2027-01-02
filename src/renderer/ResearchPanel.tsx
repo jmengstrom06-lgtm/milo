@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Rich from "./home/base/Rich";
 import { ON_SCREEN } from "./onScreen";
+import { useCopy } from "./useCopy";
 
 export type PanelSize = "compact" | "half" | "full";
 type Source = { url: string; title: string; age?: string };
@@ -61,7 +62,7 @@ export default function ResearchPanel({
   const [top, setTop] = useState<string | null>(null);
   const [phase, setPhase] = useState<"working" | "done" | "error">("working");
   const [live, setLive] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [said, copying] = useCopy();
   const [saved, setSaved] = useState("");
   const started = useRef(Date.now());
   const [elapsed, setElapsed] = useState(0);
@@ -110,11 +111,7 @@ export default function ResearchPanel({
   const domains = useMemo(() => sources.map((s) => host(s.url)), [sources]);
   const working = phase === "working";
 
-  const copy = () => {
-    window.milo.copy(answer.replace(/\*\*/g, ""));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
-  };
+  const copy = () => void copying(() => window.milo.copy(answer.replace(/\*\*/g, "")));
 
   return (
     <div
@@ -207,7 +204,7 @@ export default function ResearchPanel({
                 <img src={favicon(top)} alt="" />
                 <span className="rp-page__host">{host(top)}</span>
                 <div className="rp-page__actions">
-                  <button onClick={copy}>{copied ? "Copied" : "Copy answer"}</button>
+                  <button onClick={copy} aria-live="polite">{said || "Copy answer"}</button>
                   <button onClick={() => window.milo.openUrl(top)}>Open in Chrome ↗</button>
                 </div>
               </div>
