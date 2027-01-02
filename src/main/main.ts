@@ -16,7 +16,6 @@ import {
   systemPreferences,
   shell,
   powerMonitor,
-  Notification,
   dialog,
   Menu,
 } from "electron";
@@ -74,6 +73,8 @@ import { andSay, forTheRest, FREE, paperJobOf } from "./monthWords";
 import { monthNow, noteUsage, onMonthLine } from "./monthLimit";
 import { outOfAI } from "./limitWords";
 import { awayWatch } from "./away";
+import { notice } from "./notice";
+import { pickFiles } from "./openFile";
 import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailSendDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
 import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
@@ -2266,7 +2267,7 @@ ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
 ipcMain.handle("milo:syllabus-pick", async () => {
   const o = opened;
   if (!o) return { ok: false, text: "Pick the assignment again first." };
-  const r = await dialog.showOpenDialog({ title: `Your ${o.a.course.short} syllabus`, properties: ["openFile"], filters: [{ name: "Syllabus", extensions: ["pdf", "docx", "doc", "txt", "rtf", "pages", "html"] }] });
+  const r = await pickFiles({ title: `Your ${o.a.course.short} syllabus`, properties: ["openFile"], filters: [{ name: "Syllabus", extensions: ["pdf", "docx", "doc", "txt", "rtf", "pages", "html"] }] });
   const f = r.canceled ? null : r.filePaths[0];
   if (!f) return { ok: false, text: "" };
   try {
@@ -4453,11 +4454,11 @@ app.whenReady().then(() => {
   globalShortcut.register(NEW_LOOK_KEY, () => {
     const t = newLookToggle(prefs());
     applyPrefs(t.patch);
-    new Notification({ title: "Milo", body: t.line }).show();
+    notice({ title: "Milo", body: t.line });
   });
 
   // The frog in the menu bar: show/hide, keys, logs, start at login, updates, quit.
-  const notify = (body: string) => body && new Notification({ title: "Milo", body }).show();
+  const notify = (body: string) => void (body && notice({ title: "Milo", body }));
   const tray = createTray({
     overlay: () => overlay,
     talk: () => overlay?.webContents.send("milo:talk"),

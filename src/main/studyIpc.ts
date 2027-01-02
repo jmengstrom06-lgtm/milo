@@ -1,12 +1,13 @@
 // The Exam Map's channels (registerKit calls this). Every one checks that the class is the student's own before anything
 // is read, asked or kept.
-import { BrowserWindow, dialog, ipcMain } from "electron";
+import { BrowserWindow, ipcMain } from "electron";
 import { log as bb } from "./blackbox";
 import { classFilesOn, loadIndex, neverUsed } from "./classFiles";
 import { classById, type Klass } from "./classes";
 import { dayAt, mapLine, type ExamMap, type StudentSaid } from "./examMap";
 import { isUses, loadMap, loadSaid, mapSite, refreshMap, remakeMap, saveSaid } from "./examMapStore";
 import { pieceById, whereLabel } from "./materialIndex";
+import { pickFiles } from "./openFile";
 import { addOwnFile, OWN_KINDS, ownFiles, removeOwnFile } from "./ownFiles";
 import { prebuild } from "./studyToday";
 
@@ -117,7 +118,7 @@ export function registerStudyMap(): void {
     if (!classFilesOn(k.id)) return { ok: false as const, text: "Class files are off for this class." };
     const opts: Electron.OpenDialogOptions = { title: `Add a file for ${k.name}`, buttonLabel: "Add", properties: ["openFile", "multiSelections"], filters: [{ name: "Class files", extensions: [...OWN_KINDS, "htm"] }] };
     const win = BrowserWindow.fromWebContents(e.sender);
-    const r = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts));
+    const r = await pickFiles(opts, win);
     for (const f of r.canceled ? [] : r.filePaths) {
       const x = await addOwnFile(k.id, f);
       if (x.ok) added.push(x.title);

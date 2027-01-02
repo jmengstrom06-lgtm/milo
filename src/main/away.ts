@@ -6,6 +6,7 @@ import { inQuiet, prefs } from "./prefs";
 import { Notification, powerMonitor, powerSaveBlocker } from "electron";
 import { log as bb } from "./blackbox";
 import type { Job } from "./jobs";
+import { notice as show } from "./notice";
 
 let blocker: number | null = null;
 const seen = new Map<string, string>(); // job id -> last status we announced
@@ -33,9 +34,7 @@ export function awayWatch(job: Job, onClick: () => void) {
   const idle = powerMonitor.getSystemIdleTime(); // seconds since you last touched the Mac
   if (idle < 45 && !forceNotify) return; // you're here: Milo tells you out loud instead
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: msg.title, body: msg.body, silent: false });
-  n.on("click", onClick);
-  n.show();
+  show({ title: msg.title, body: msg.body, silent: false }, onClick);
   bb("away", "notified", { job: job.id, status: job.status, idle });
 }
 

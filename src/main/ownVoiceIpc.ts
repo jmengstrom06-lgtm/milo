@@ -1,6 +1,6 @@
 // Write Like Me, the working part: the file, the picked papers, the AI calls, and turning a recorded answer into words ON THIS
 // MAC (whisper.cpp). There is no cloud road for that sound here on purpose: when this Mac can't do it, he says so.
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { models } from "./gateway";
 import { fileKind, looksLikeText } from "./officeText";
 import { clockAhead } from "./account";
 import { canHear, localEars } from "./onDevice";
+import { pickFiles } from "./openFile";
 import { changes, countWords, EMPTY, LIMITS, makeVoice, NOT_SAVED, paragraphs, setOwnVoice, voicePrompt, type Change, type VoiceState } from "./ownVoice";
 import { isPaused } from "./pause";
 import { learnCard } from "./voiceCard";
@@ -155,7 +156,7 @@ export function registerOwnVoice(on: () => boolean) {
       case "files": {
         const opts: Electron.OpenDialogOptions = { title: "Papers you wrote yourself", buttonLabel: "Add", properties: ["openFile", "multiSelections"], filters: [{ name: "Papers", extensions: ["docx", "pdf", "txt", "md"] }] };
         const win = BrowserWindow.fromWebContents(e.sender);
-        const r = await (win ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts));
+        const r = await pickFiles(opts, win);
         const problems: { name: string; why: string }[] = [];
         for (const f of r.canceled ? [] : r.filePaths.slice(0, LIMITS.samples)) {
           const name = path.basename(f), got = await readPaper(f), x = got.ok ? voice.add("paper", name.replace(/\.\w+$/, ""), got.text) : got;
