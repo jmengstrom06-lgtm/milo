@@ -303,10 +303,12 @@ gets the right result. For each area below: run its check, and only call it done
 ### The Chrome extension with the real app
 - **Test:** `npm run smoke:extension` (`tests-e2e/extensionReal.ts`) loads `extension/` in a real Chromium and connects it to the
   built app: both sides say connected, a command opens a page and reads it, quit, a fake app, a second start, a hard kill, the
-  0.1.0 extension, and an older app's connection file. Runs on pushes that touch `extension/` or `src/main/bridge.ts`, on a Mac
+  0.1.0 extension, and an older app's connection file. Then with no debugger at the extension's worker: left alone for over a
+  minute it stays connected, and a worker that was stopped comes back by itself, on a tab, and after the app starts again (the
+  lines say how long each took). `MILO_SMOKE_BROWSER=chrome` runs it all in the installed Google Chrome. Runs on pushes that touch `extension/` or `src/main/bridge.ts`, on a Mac
   and on Linux (`.github/workflows/extension.yml`), and by hand.
-- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP (on GitHub a SKIP is a FAIL). A NOTE (an app killed while it quit, with that quit's times) is read, not ignored.
-- **Not in it:** the Chrome Web Store way of finding Milo (native messaging), and a worker Chrome has put to sleep (a debugger keeps it awake).
+- **Done means:** the last line says `EXTENSION GREEN` with 0 SKIP (on GitHub a SKIP is a FAIL). In step 3 (the extension connected) an unclean quit is a FAIL; elsewhere it is a NOTE with that quit's times, read, not ignored.
+- **Not in it:** the Chrome Web Store way of finding Milo (native messaging), and a Mac that itself was asleep.
 
 ## Reading a real run
 
