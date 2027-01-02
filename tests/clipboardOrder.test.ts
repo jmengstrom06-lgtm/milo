@@ -223,10 +223,47 @@ describe("putting it back takes too long", () => {
     expect(h.did.indexOf("write theirs")).toBeLessThan(h.did.indexOf("write two"));
     expect(h.clip).toBe("theirs");
   });
-  it("one write hangs past its time: nothing is written after it", async () => {
+  it("one write hangs past its time: their words go back before the next turn, and nothing lands in the next paste", async () => {
     h.writeMs = [5_020];
-    expect((await two()).slice(0, 2)).toEqual(["write two", "paste two"]);
-    expect(h.did.filter((d) => d === "write theirs")).toEqual([]);
+    await two();
+    expect(h.did).toEqual(["read theirs", "write one", "paste one", "write theirs", "read theirs", "write two", "paste two", "write theirs"]);
+  });
+  /** Pastes, one after the other, while the first putting back hangs and then `fails` or lands. */
+  const late = async (board: Record<string, unknown>, ms: number, fails: string[], ...words: string[]) => {
+    vi.useFakeTimers();
+    try {
+      Object.assign(h, { board: { ...board }, writeMs: [ms], unwritable: fails });
+      const all = Promise.all(words.map((w) => typeText(w, true)));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await all;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.pasted).toEqual(words);
+  };
+  const THEIRS = { "text/plain": "theirs", "text/html": "<b>theirs</b>" };
+  it("no time left and nothing went back: their words are there, never Milo's", async () => {
+    await late(THEIRS, 5_020, ["text/html"], "milo one");
+    expect(h.board).toEqual({ "text/plain": "theirs" });
+  });
+  it("then a second paste: what it keeps as theirs is theirs", async () => {
+    await late(THEIRS, 5_020, ["text/html"], "milo one", "milo two");
+    expect(h.did.filter((d) => d.startsWith("read "))).toEqual(["read theirs", "read theirs"]);
+    expect(h.board).toEqual({ "text/plain": "theirs" });
+  });
+  it("a picture that can't go back: the clipboard is empty, Milo's words are not left as theirs", async () => {
+    await late({ "image/png": "png bytes" }, 5_020, ["image/png"], "milo one", "milo two");
+    expect(new Set(h.did.filter((d) => d.startsWith("read ")))).toEqual(new Set(["read "])); // (no words at any read)
+    expect(h.board).toEqual({});
+  });
+  it("a write that never answers: the same", async () => {
+    await late(THEIRS, 1e9, [], "milo one", "milo two");
+    expect(h.did.filter((d) => d.startsWith("read "))).toEqual(["read theirs", "read theirs"]);
+    expect(h.clip).toBe("theirs");
+  });
+  it("a slow write that does land is left as it is, whole", async () => {
+    await late({ "image/png": "png bytes" }, 6_000, [], "milo one");
+    expect(h.board).toEqual({ "image/png": "png bytes" });
   });
   it("ends with one write of everything that worked", async () => {
     h.board = { "text/plain": "theirs", "web application/a": "1", "text/html": "no" };
