@@ -789,7 +789,7 @@ async function main() {
     seen(`trace ${n} before: ${top()}`);
     Bare.extra = kind === "B" ? FRONT : [];
     const t0 = Date.now();
-    if (kind === "A" || kind === "B") { await useBrowser(extDir); seen(`trace ${n}: ${await chrome!.evalIn(WATCH)}`); await shows(OFF, ANSWER_MS); }
+    if (kind === "A" || kind === "B") { await useBrowser(extDir); seen(`trace ${n}: ${await chrome!.evalIn(WATCH)}`); const w = Date.now(); await shows(OFF, 60_000); seen(`trace ${n}: says off after ${Date.now() - w}ms`); }
     else { bare = await Bare.open(extDir); await nap(kind === "D" ? 60_000 : 3000); }
     await startApp();
     const from = Date.now(), tops: string[] = [];

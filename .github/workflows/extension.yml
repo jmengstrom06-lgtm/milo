@@ -22,11 +22,18 @@ concurrency:
 
 jobs:
   extension:
-    name: extension (${{ matrix.os }})
+    name: trace ${{ matrix.n }} ${{ matrix.ext }} ${{ matrix.trace }}
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest]
+        n: [1, 2, 3, 4, 5]
+        include:
+          - { n: 1, ext: ready, trace: "A,C,A,C" }
+          - { n: 2, ext: before, trace: "A,C,A,C" }
+          - { n: 3, ext: ready, trace: "A,C,A,C" }
+          - { n: 4, ext: before, trace: "C,A,C,A" }
+          - { n: 5, ext: ready, trace: "C,A,C,A" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -37,6 +44,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: The extension as it was
+        if: matrix.ext == 'before'
+        run: git fetch --depth=1 origin cd7e6d5a8d682281f6969191ff86143e0e0487d0 && git show FETCH_HEAD:extension/background.js > extension/background.js
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
@@ -53,6 +63,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.package.outcome == 'success' }}
         env:
           MILO_SMOKE_BROWSER: chrome
+          TRACE: ${{ matrix.trace }}
         run: npm run smoke:extension
       - name: The extension and the app (Linux)
         if: runner.os == 'Linux'
@@ -76,6 +87,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: extension-${{ runner.os }}
+          name: extension-${{ matrix.n }}
           path: test-results/extension/
           if-no-files-found: ignore
