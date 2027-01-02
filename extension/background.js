@@ -32,10 +32,24 @@ function askMilo() {
   });
 }
 
+// The first use of crypto in a worker can take many seconds on a busy Mac (a Chrome that just opened), longer than the
+// app and we give each other to prove ourselves. So it is used once, with a throwaway key, before Milo is called.
+let ready = null;
+function cryptoReady() {
+  return (ready ??= (async () => {
+    const key = await crypto.subtle.importKey("raw", crypto.getRandomValues(new Uint8Array(32)), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+    await crypto.subtle.verify("HMAC", key, await crypto.subtle.sign("HMAC", key, utf8("ready")), utf8("ready"));
+  })().catch((e) => {
+    ready = null; // the next try starts it again
+    throw e;
+  }));
+}
+
 async function connect() {
   if (connecting || trying || (ws && ws.readyState <= 1)) return;
   connecting = true;
   try {
+    await cryptoReady();
     // Where's Milo? Ask the Milo app through Chrome's native messaging (the Chrome Web Store version),
     // or read the file Milo writes into this folder (the copy you load by hand while building).
     const cfg = await askMilo().catch(() => fetch(chrome.runtime.getURL("config.json"), { cache: "no-store" }).then((r) => r.json()));
