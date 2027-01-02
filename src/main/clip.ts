@@ -27,11 +27,12 @@ export async function saveClipboard(): Promise<Saved> {
   return got;
 }
 
-/** Put it back as it was. One format that can't be written doesn't cost the others. */
-export async function putBack(saved: Saved): Promise<void> {
+/** Put it back as it was. One format that can't be written doesn't cost the others. `time`: "short" = no more trying, finish with what
+ *  worked; "over" = somebody else's turn, write nothing. */
+export async function putBack(saved: Saved, time: () => "ok" | "short" | "over" = () => "ok"): Promise<void> {
   const types = Object.keys(saved);
-  if (!types.length) return clipboard.clear();
   const write = async (some: string[]) => {
+    if (time() === "over") return false;
     try {
       await clipboard.write([new ClipboardItem(Object.fromEntries(some.map((t) => [t, saved[t]])))]);
       return true;
@@ -39,19 +40,23 @@ export async function putBack(saved: Saved): Promise<void> {
       return false;
     }
   };
-  if (await write(types)) return;
-  // (a write that fails leaves what was there, so the last one that worked is what stays)
-  let good: string[] = [];
-  for (const t of types) if (await write([...good, t])) good = [...good, t];
-  if (good.length) return;
+  if (types.length && (await write(types))) return;
+  let good: string[] = [], last = false;
+  for (const t of types) {
+    if (time() !== "ok") break;
+    last = await write([...good, t]);
+    if (last) good = [...good, t];
+  }
+  if (last || (good.length && (await write(good)))) return; // (the last word is one write of everything that worked)
   // (never Milo's words in place of theirs)
-  const text = saved["text/plain"];
-  if (text instanceof Blob) await clipboard.writeText(await text.text());
+  const text = saved["text/plain"], words = text instanceof Blob ? await text.text() : "";
+  if (time() === "over") return;
+  if (words) await clipboard.writeText(words);
   else clipboard.clear();
 }
 
 const TURN_MS = 20_000; // (a paste gives up by itself after 15 s, in hands.ts)
-const BACK_MS = 5_000;
+const BACK_MS = 5_000, SHORT_MS = 4_000; // (the last second is for that one write)
 let line: Promise<unknown> = Promise.resolve();
 const within = <T>(p: Promise<T>, ms: number): Promise<T> => {
   let t: ReturnType<typeof setTimeout>;
@@ -76,7 +81,14 @@ export function borrowClipboard<T>(use: () => Promise<T>, keep: (got: T) => bool
       return await within(work(), TURN_MS);
     } finally {
       late = true;
-      if (saved && !kept) await within(putBack(saved), BACK_MS).catch(() => {});
+      if (saved && !kept) {
+        const from = performance.now();
+        let over = false;
+        const back = putBack(saved, () => (over ? "over" : performance.now() - from > SHORT_MS ? "short" : "ok"));
+        await within(back, BACK_MS).catch(() => {});
+        over = true;
+        await within(back, BACK_MS).catch(() => {}); // (a write that was on its way can't be called back: the next turn waits for it, not for ever)
+      }
     }
   };
   const mine = line.then(turn);

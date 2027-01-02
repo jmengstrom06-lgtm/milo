@@ -77,6 +77,8 @@ Node 24.24 (33 was Chromium 130 and Node 20). "Not used" means searched for and 
    Then refuse them: the log says `notice_failed`. Menu bar, "Check for updates" answers with a notice too.
 7. Paste into Word and into Google Docs: an answer with several lines. What was copied before is there after: try it with a screenshot,
    with bold text from Word, with a cell from Excel and with a file from Finder. Watch for macOS asking about pasting, and for a wait.
+   With a password copied from a password manager: it is there after, but its "concealed" mark may be gone, so look whether a
+   clipboard history app then keeps it.
 8. "Hold this" with words selected, and with nothing selected: then what was copied before is there.
 9. Copy a chart from a table, paste it into Word, Docs and Slides.
 10. A worksheet from start to end, boxes and a menu.

@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   board: {} as Record<string, unknown>,
   get clip(): string { return String(this.board["text/plain"] ?? ""); },
   set clip(t: string) { this.board = t ? { "text/plain": t } : {}; },
-  hang: 0, /* so many pastes never answer */ unreadable: [] as string[], unwritable: [] as string[], readFails: false,
+  hang: 0, /* so many pastes never answer */ writeMs: [] as number[], /* how long each write takes, then 5 ms */ unreadable: [] as string[], unwritable: [] as string[], readFails: false,
   dir: "", items: [] as any[], did: [] as string[], pasted: [] as string[], pasteFails: false, refuse: false, handlers: new Map<string, (...a: any[]) => any>(),
 }));
 h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-clip-"));
@@ -43,7 +43,7 @@ vi.mock("electron", async () => {
         return [{ types: Object.keys(h.board), getType }];
       },
       write: async (items: any[]) => {
-        await later();
+        await new Promise((r) => setTimeout(r, h.writeMs.shift() ?? 5));
         if (h.refuse || Object.keys(items[0].data).some((t) => h.unwritable.includes(t))) throw new Error("no clipboard");
         h.items = items;
         const got: Record<string, unknown> = {};
@@ -59,7 +59,7 @@ vi.mock("node:child_process", async () => ({
   ...((await vi.importActual("node:child_process")) as object),
   execFile: (_c: string, args: string[], a: unknown, b?: unknown) => {
     const cb = (typeof a === "function" ? a : b) as (e: Error | null, out: string, err: string) => void;
-    if (args.join(" ").includes('keystroke "v"')) h.pasted.push(h.clip);
+    if (args.join(" ").includes('keystroke "v"')) (h.pasted.push(h.clip), h.did.push(`paste ${h.clip}`));
     if (h.hang && h.hang--) return;
     setTimeout(() => (h.pasteFails ? cb(new Error("no"), "", "the app said no") : cb(null, "", "")), 1);
   },
@@ -85,7 +85,7 @@ registerKit({
 const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender: { send: () => {} } }, ...a));
 
 beforeEach(() => {
-  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, hang: 0, refuse: false, unreadable: [], unwritable: [], readFails: false });
+  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, hang: 0, writeMs: [], refuse: false, unreadable: [], unwritable: [], readFails: false });
   Object.assign(kit, { copies: "", fails: false });
   fs.rmSync(path.join(h.dir, "pocket.json"), { force: true });
 });
@@ -94,7 +94,7 @@ describe("pasting for the student", () => {
   it("his words are pasted and the student's clipboard is back after", async () => {
     await typeText("line one\nline two", true);
     expect(h.pasted).toEqual(["line one\nline two"]);
-    expect(h.did).toEqual(["read the student's own", "write line one\nline two", "write the student's own"]);
+    expect(h.did).toEqual(["read the student's own", "write line one\nline two", "paste line one\nline two", "write the student's own"]);
     expect(h.clip).toBe("the student's own");
   });
   it("is back also when the paste goes wrong", async () => {
@@ -195,6 +195,46 @@ describe("one at a time", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("putting it back takes too long", () => {
+  // many formats, one of which can't be written: they go back one more at a time
+  const MANY = Object.fromEntries([["text/plain", "theirs"], ["text/html", "<b>theirs</b>"], ...Array.from({ length: 14 }, (_, i) => [`web application/f${i}`, `${i}`])]);
+  const two = async () => {
+    vi.useFakeTimers();
+    try {
+      h.board = { ...MANY };
+      h.unwritable = ["text/html"];
+      const both = Promise.all([typeText("one", true), typeText("two", true)]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await both;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.pasted).toEqual(["one", "two"]);
+    return h.did.slice(h.did.indexOf("write two"));
+  };
+  it("every write is slow: it stops in time with what worked so far, and the next paste is left alone", async () => {
+    h.writeMs = Array(16).fill(563); // (the ninth would land right between the next paste's words and its keys)
+    const after = await two();
+    expect(after.slice(0, 2)).toEqual(["write two", "paste two"]);
+    expect(after.filter((d) => d === "write theirs").length).toBe(after.length - 2); // (only its own putting back)
+    expect(h.did.indexOf("write theirs")).toBeLessThan(h.did.indexOf("write two"));
+    expect(h.clip).toBe("theirs");
+  });
+  it("one write hangs past its time: nothing is written after it", async () => {
+    h.writeMs = [5_020];
+    expect((await two()).slice(0, 2)).toEqual(["write two", "paste two"]);
+    expect(h.did.filter((d) => d === "write theirs")).toEqual([]);
+  });
+  it("ends with one write of everything that worked", async () => {
+    h.board = { "text/plain": "theirs", "web application/a": "1", "text/html": "no" };
+    h.unwritable = ["text/html"];
+    await typeText("one", true);
+    expect(h.did.at(-1)).toBe("write theirs");
+    expect(Object.keys(h.items[0].data)).toEqual(["text/plain", "web application/a"]);
+    expect(h.did.filter((d) => d === "write theirs").length).toBe(3); // (each as it was tried, then all that worked)
   });
 });
 
