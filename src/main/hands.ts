@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { app, clipboard } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { putBack, saveClipboard } from "./clip";
 import { native } from "./native";
 
 let at = 0, moving = 0;
@@ -149,14 +150,14 @@ export async function typeText(text: string, /** in one piece, never key by key 
       }
       return;
     }
-    const saved = await clipboard.readText(); // (read to the end before anything is put there, or Milo's own words are what is saved)
+    const saved = await saveClipboard(); // (read to the end before anything is put there, or Milo's own words are what is saved)
     try {
       await clipboard.writeText(text);
       await sleep(60);
       await run("osascript", ["-e", 'tell application "System Events" to keystroke "v" using {command down}']);
       await sleep(400);
     } finally {
-      await clipboard.writeText(saved); // (also when the paste went wrong)
+      await putBack(saved); // (also when the paste went wrong)
     }
   } catch (e) {
     throw friendly(e);

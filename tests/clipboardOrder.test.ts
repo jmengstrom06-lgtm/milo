@@ -7,7 +7,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const h = vi.hoisted(() => ({ dir: "", clip: "" as string, items: [] as any[], did: [] as string[], pasted: [] as string[], pasteFails: false, refuse: false, handlers: new Map<string, (...a: any[]) => any>() }));
+const h = vi.hoisted(() => ({
+  /** What is on the clipboard, by format. `clip` is its plain text; setting it is a copy of plain text. */
+  board: {} as Record<string, unknown>,
+  get clip(): string { return String(this.board["text/plain"] ?? ""); },
+  set clip(t: string) { this.board = t ? { "text/plain": t } : {}; },
+  unreadable: [] as string[], unwritable: [] as string[], readFails: false,
+  dir: "", items: [] as any[], did: [] as string[], pasted: [] as string[], pasteFails: false, refuse: false, handlers: new Map<string, (...a: any[]) => any>(),
+}));
 h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-clip-"));
 vi.mock("electron", async () => {
   const stub = (await vi.importActual("./stubs/electron")) as Record<string, any>;
@@ -21,10 +28,28 @@ vi.mock("electron", async () => {
     clipboard: {
       readText: async () => (await later(), h.did.push(`read ${h.clip}`), h.clip),
       writeText: async (t: string) => ((h.clip = t), h.did.push(`write ${t}`), void (await later())),
+      clear: () => void ((h.board = {}), h.did.push("clear")),
+      // (as the real one: what a read gave is fetched at getType, from what is there by then; an item it can't write writes nothing)
+      read: async () => {
+        await later();
+        if (h.readFails) throw new Error("no clipboard");
+        h.did.push(`read ${h.clip}`);
+        const getType = async (t: string) => {
+          await later();
+          if (h.unreadable.includes(t) || !(t in h.board)) throw new Error(`no ${t}`);
+          const v = h.board[t];
+          return typeof v === "string" || v instanceof Blob ? new Blob([v]) : v;
+        };
+        return [{ types: Object.keys(h.board), getType }];
+      },
       write: async (items: any[]) => {
         await later();
-        if (h.refuse) throw new Error("no clipboard");
+        if (h.refuse || Object.keys(items[0].data).some((t) => h.unwritable.includes(t))) throw new Error("no clipboard");
         h.items = items;
+        const got: Record<string, unknown> = {};
+        for (const [t, v] of Object.entries(items[0].data)) got[t] = v instanceof Blob ? await v.text() : v;
+        h.board = got;
+        h.did.push(`write ${h.clip}`);
       },
     },
   };
@@ -59,7 +84,7 @@ registerKit({
 const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender: { send: () => {} } }, ...a));
 
 beforeEach(() => {
-  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, refuse: false });
+  Object.assign(h, { clip: "the student's own", items: [], did: [], pasted: [], pasteFails: false, refuse: false, unreadable: [], unwritable: [], readFails: false });
   Object.assign(kit, { copies: "", fails: false });
   fs.rmSync(path.join(h.dir, "pocket.json"), { force: true });
 });
@@ -81,6 +106,54 @@ describe("pasting for the student", () => {
     await typeText("two", true);
     expect(h.pasted).toEqual(["one", "two"]);
     expect(h.clip).toBe("the student's own");
+  });
+});
+
+describe("the student's clipboard comes back whole", () => {
+  const RICH = { "text/plain": "bold", "text/html": "<b>bold</b>", "text/rtf": "{\\rtf1 bold}", 'electron application/osclipboard;format="com.apple.notes.x"': "raw", "electron application/bookmark": { title: "TCU", url: "https://tcu.edu/" } };
+  it("formatted text", async () => {
+    h.board = { ...RICH };
+    await typeText("milo's", true);
+    expect(h.pasted).toEqual(["milo's"]);
+    expect(h.board).toEqual(RICH);
+  });
+  it("a screenshot, after a paste and after a hold with nothing selected", async () => {
+    h.board = { "image/png": "png bytes" };
+    await typeText("milo's", true);
+    expect(h.board).toEqual({ "image/png": "png bytes" });
+    expect((await call("kit:hold")).ok).toBe(false);
+    expect(h.board).toEqual({ "image/png": "png bytes" });
+  });
+  it("empty stays empty", async () => {
+    h.board = {};
+    await typeText("milo's", true);
+    await call("kit:hold");
+    expect(h.board).toEqual({});
+  });
+  it("one format can't be read: the rest comes back", async () => {
+    h.board = { ...RICH };
+    h.unreadable = ["text/rtf"];
+    await typeText("milo's", true);
+    const { "text/rtf": _gone, ...rest } = RICH;
+    expect(h.board).toEqual(rest);
+  });
+  it("one format can't be written: the rest comes back", async () => {
+    h.board = { ...RICH };
+    h.unwritable = ["text/html"];
+    await typeText("milo's", true);
+    const { "text/html": _gone, ...rest } = RICH;
+    expect(h.board).toEqual(rest);
+  });
+  it("only the plain text can be had: that comes back", async () => {
+    h.readFails = true;
+    await typeText("milo's", true);
+    expect(h.clip).toBe("the student's own");
+  });
+  it("the same picture in other wrappings, and the browser's own bookkeeping, are not copied twice", async () => {
+    const os = (n: string) => `electron application/osclipboard;format="${n}"`;
+    h.board = { "image/png": "p", "web application/x": "w", [os("public.tiff")]: "huge", [os("org.w3.web-custom-format.map")]: "m", "electron application/findtext": "f" };
+    await typeText("milo's", true);
+    expect(h.board).toEqual({ "image/png": "p", "web application/x": "w" });
   });
 });
 
@@ -136,8 +209,8 @@ describe("no clipboard call that nobody waits for", () => {
     for (const { f, text } of src.filter((x) => x.f.includes(path.join("src", "main"))))
       for (const m of text.matchAll(/(\w+ )?\bclipboard\.(\w+)\(/g)) {
         n++;
-        const ok = m[1] === "await " || (m[1] === "void " && /^write/.test(m[2]));
-        if (!ok || !/^(?:read|write)(?:Text)?$/.test(m[2])) bad.push(`${f}: ${m[0]}`);
+        const ok = m[1] === "await " || (m[1] === "void " && /^write/.test(m[2])) || m[2] === "clear"; // (clear is the one that answers at once)
+        if (!ok || !/^(?:(?:read|write)(?:Text)?|clear)$/.test(m[2])) bad.push(`${f}: ${m[0]}`);
       }
     expect(bad).toEqual([]);
     expect(n).toBeGreaterThan(15);
