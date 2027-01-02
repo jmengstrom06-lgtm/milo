@@ -1,6 +1,6 @@
 // Only for finding out why a quit soon after the very first start hangs on a Mac. See .github/workflows/quit-early.yml.
 import { _electron } from "playwright";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,8 @@ const OUT = path.resolve("test-results/quit-early");
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// (never spawnSync while the app quits: Playwright lives in this process, and the app waits for it to let go)
+const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(cmd, args, (_e, out, err) => r(out + err)));
 const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
 
 type How = "playwright" | "direct" | "open";
@@ -42,10 +44,10 @@ async function one(c: Case, url: string) {
   const own = { MILO_SMOKE: "1", MILO_SMOKE_DATA: data, MILO_SUPABASE_URL: url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" };
   Object.assign(env, own);
   const t0 = Date.now();
-  let pid = 0, end = "", said = "", quit: () => unknown;
+  let pid = 0, gone = 0, end = "", said = "", quit: () => unknown;
   const watch = (p: ChildProcess) => {
     p.stderr?.on("data", (d) => (said += `[${Date.now() - t0}] ${d}`));
-    p.on("exit", (code, signal) => (end = `code ${code} signal ${signal}`));
+    p.on("exit", (code, signal) => ((gone = Date.now()), (end = `code ${code} signal ${signal}`)));
   };
   if (c.how === "playwright") {
     const app = await _electron.launch({ executablePath: exe, env, timeout: 90_000 });
@@ -61,9 +63,10 @@ async function one(c: Case, url: string) {
     quit = () => process.kill(pid, "SIGTERM"); // (Electron turns it into app.quit(): before-quit and all)
   } else {
     spawnSync("open", ["-n", ...Object.entries(own).flatMap(([k, v]) => ["--env", `${k}=${v}`]), appDir]);
-    for (let k = 0; k < 200 && !pid; k++) (pid = Number(sh(`pgrep -f '^${exe}' | head -1`)) || 0), await sleep(50);
+    for (let k = 0; k < 600 && !pid; k++) (pid = Number(sh(`pgrep -f '^${exe}' | head -1`)) || 0), await sleep(50);
     quit = () => process.kill(pid, "SIGTERM");
   }
+  if (!(pid > 1)) throw new Error("no pid"); // (kill(0) would end the whole runner)
   const shown = Date.now() - t0;
   // (counted from when his own code runs, not from the click: a cold start takes seconds by itself)
   while (!logOf(data).length && Date.now() - t0 < 60_000) await sleep(20);
@@ -76,25 +79,28 @@ async function one(c: Case, url: string) {
   const samples: string[] = [];
   const day = new Date(asked).toISOString().slice(0, 11);
   while (alive(pid) && Date.now() - asked < 45_000) {
-    if (!c.dog && !dogGone && has("quit_start")) dogGone = spawnSync("pkill", ["-9", "-f", "milo-quit-watchdog"]).status === 0;
+    if (!c.dog && !dogGone && has("quit_start")) (dogGone = true), await sleep(150), await bg("pkill", ["-9", "-f", "milo-quit-watchdog"]);
     const will = logOf(data).find((e) => e.ev === "quit_will_quit");
     const since = will ? Date.now() - Date.parse(`${day}${will.t}Z`) : 0;
     if (since > 500 && samples.length < (c.dog ? 1 : 3)) {
       hung ||= Date.now() - asked;
       const f = path.join(OUT, `${i}-sample-${samples.length}.txt`);
       console.log(`  ${tag}: still there ${since} ms after will-quit, sampling`);
-      if (samples.length === 1) sh(`sudo spindump ${pid} 1 10 -file ${path.join(OUT, `${i}-spindump.txt`)}`);
-      const s = spawnSync("sample", [String(pid), c.dog ? "1" : "2", "10", "-mayDie", "-file", f], { encoding: "utf8" });
-      if (fs.existsSync(f)) samples.push(f); else { console.log("  no sample:", s.stderr.slice(-300)); samples.push(""); }
+      if (samples.length === 1) await bg("/bin/sh", ["-c", `sudo spindump ${pid} 1 10 -file ${path.join(OUT, `${i}-spindump.txt`)}`]);
+      const at = Date.now() - asked;
+      const s = await bg("sample", [String(pid), c.dog ? "1" : "2", "10", "-mayDie", "-file", f]);
+      console.log(`  sampled from ${at} to ${Date.now() - asked} ms after the ask`);
+      if (fs.existsSync(f)) samples.push(f); else { console.log("  no sample:", s.slice(-300)); samples.push(""); }
       sh(`ps -axo pid,ppid,stat,etime,command | grep -i milo | grep -v grep | cut -c1-220 > ${path.join(OUT, `${i}-ps.txt`)}`);
     }
     await sleep(20);
   }
-  const over = Date.now() - asked;
+  await sleep(100);
+  const over = (gone || Date.now()) - asked;
   if (alive(pid)) process.kill(pid, "SIGKILL");
   await sleep(300);
-  const line = logOf(data).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
-  console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | shown@${shown} code@${code}`);
+  const line = logOf(data).filter((e) => !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
+  console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
   console.log(`  box: ${line}`);
   console.log(`  stderr: ${said.replace(/\n/g, " / ").slice(0, 900)}`);
   fs.rmSync(data, { recursive: true, force: true });
