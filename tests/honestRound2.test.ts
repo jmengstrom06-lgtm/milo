@@ -91,7 +91,7 @@ vi.mock("electron", async () => {
     ...stub,
     app,
     BrowserWindow: FakeWin,
-    clipboard: { readText: () => "", writeText: () => {} },
+    clipboard: { readText: async () => "", writeText: async () => {} },
     ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: () => {}, once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
   };
 });

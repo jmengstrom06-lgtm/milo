@@ -55,7 +55,7 @@ vi.mock("electron", async () => {
     ...stub,
     app,
     BrowserWindow: SignedOutWin,
-    clipboard: { readText: () => "" },
+    clipboard: { readText: async () => "" },
     ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: () => {}, once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
   };
 });

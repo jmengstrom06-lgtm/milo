@@ -60,7 +60,7 @@ vi.mock("electron", async () => {
   return {
     ...stub,
     app,
-    clipboard: { writeText: (t: string) => void h.copied.push(t), readText: () => "" },
+    clipboard: { writeText: async (t: string) => void h.copied.push(t), readText: async () => "" },
     shell: { openExternal: async (u: string) => void h.opened.push(u) },
     ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: () => {}, once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
   };

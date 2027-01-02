@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // `rounds`: the plan the "AI" gives each time it's asked (docWork asks again until the check says it's done)
 const fake = vi.hoisted(() => ({ rounds: [] as unknown[][], aiCalls: 0, clip: "", html: "" }));
 vi.mock("electron", () => ({
-  clipboard: { writeText: (s: string) => { fake.clip = s; } },
+  clipboard: { writeText: async (s: string) => { fake.clip = s; } },
   shell: { openExternal: async () => {}, showItemInFolder: () => {} },
   app: { getPath: () => "/tmp" },
 }));

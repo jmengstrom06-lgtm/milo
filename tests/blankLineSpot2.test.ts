@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({ ops: [] as unknown[] }));
 vi.mock("electron", () => ({
-  clipboard: { writeText: () => {} },
+  clipboard: { writeText: async () => {} },
   shell: { openExternal: async () => {}, showItemInFolder: () => {} },
   app: { getPath: () => "/tmp" },
 }));

@@ -692,7 +692,7 @@ describe("10, 11, 12, 13. windows", () => {
     s.ask(wc, p, (v: boolean) => (got = v), d);
     return [got, s.check(wc, p, "", d)];
   };
-  it("web pages get nothing, Milo's own pages the microphone only", async () => {
+  it("web pages get nothing, Milo's own pages the microphone and the screen only", async () => {
     const W = await import("../src/main/windowCare");
     const own = {}, web = {}, a = session(), b = session();
     W.denyAll(a.ses);
@@ -702,6 +702,11 @@ describe("10, 11, 12, 13. windows", () => {
     expect(asks(b.s, own, "geolocation")).toEqual([false, false]);
     expect(asks(b.s, web, "media")).toEqual([false, false]);
     expect(asks(b.s, own, "media", { isMainFrame: false })).toEqual([false, false]);
+    // (Electron 45: the live picture of the screen that a lesson's box follows is asked for by its own name)
+    expect(asks(b.s, own, "display-capture", { isMainFrame: true, mediaTypes: ["video"] })).toEqual([true, true]);
+    expect(asks(b.s, own, "display-capture", { isMainFrame: false })).toEqual([false, false]);
+    expect(asks(b.s, web, "display-capture")).toEqual([false, false]);
+    expect(asks(a.s, web, "display-capture")).toEqual([false, false]);
     expect(src("src/main/main.ts")).toContain('denyAll(session.fromPartition("persist:milo-research"))');
   });
   it("a crashed page comes back, but not for ever", async () => {
