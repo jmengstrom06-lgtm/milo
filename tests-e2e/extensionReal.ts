@@ -51,6 +51,11 @@ const OLD_COMMIT = "9ba4980ccc8151e0edbeaa39948a1bcb8a436f80";
 const START_MS = 45_000; // for the app or the browser to come up
 const LINK_MS = 30_000; // for the two to find each other: an awake extension looks every 2 s or so, and gives a try that hangs up after 5 s, then waits 1.5 s
 const ANSWER_MS = 15_000;
+// The same for a browser that was only just opened. The first Chrome on a fresh, busy Mac (GitHub's: load 15 to 35 on 3 cores)
+// lets an extension's worker stand still for seconds at each thing it does for the first time. Measured there, from the app being
+// up to connected: 24 to 34 s, and under 1 s for most browsers after it. Over SLOW_MS is a NOTE with every step of it.
+const COLD_MS = 90_000;
+const SLOW_MS = 10_000;
 const IDLE_MS = 30_000; // Chrome stops an extension's worker that did nothing for this long
 const ALARM_MS = 30_000; // the extension's own alarm, counted from its worker's start
 const WAKE_MS = ALARM_MS + 10_000; // for a sleeping worker to be back and connected with nobody touching Chrome
@@ -426,6 +431,7 @@ class Browser {
   lost = ""; // why our line to it is gone, if it is
   whole = true; // opened with no app to call, so nothing it sent is missing from the record
   private closing = false;
+  private zero = 0; // Chromium's own clock for its network events, in s since 1970 at its zero
   private worker = ""; // the session of its worker: the newest that is still attached
   private sessions: string[] = []; // all of them, oldest first
   private listed = new Map<string, number>(); // its workers in Chromium's own list of targets, and since when
@@ -577,7 +583,9 @@ class Browser {
       this.note(`detached from its worker, ${this.sessions.length} left`);
     }
     if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
-    const call = (what: string) => this.calls.push({ t: Date.now(), what });
+    // (when it happened, not when we heard of it: a worker that stands still tells us late)
+    if (p?.wallTime && p.timestamp) this.zero = p.wallTime - p.timestamp;
+    const call = (what: string) => this.calls.push({ t: this.zero && p?.timestamp ? Math.round((this.zero + p.timestamp) * 1000) : Date.now(), what });
     if (m.method === "Network.webSocketCreated") call("calls");
     if (m.method === "Network.webSocketWillSendHandshakeRequest") call("dials");
     if (m.method === "Network.webSocketHandshakeResponseReceived") call(`is let in (${p.response.status})`);
@@ -639,9 +647,10 @@ async function undisturbed(): Promise<Bare> {
     await bare.close(); // (a worker that didn't come back is the step before's to report: this one gets a new browser)
     bare = null;
   }
+  const fresh = !bare;
   bare ??= await Bare.open(extDir);
   if (!appRunning()) await startApp();
-  await appConnected(LINK_MS);
+  await appConnected(fresh ? COLD_MS : LINK_MS);
   return bare;
 }
 
@@ -663,16 +672,17 @@ const shows = (want: { badge: string; title: string }, ms: number) =>
     return { done: b.badge === want.badge && b.title === want.title, saw: b };
   });
 /** Connected, on both sides. Gives how long the app waited for it; a long wait prints every step of it. */
-const connected = async (): Promise<string> => {
+const connected = async (ms = LINK_MS): Promise<string> => {
   const from = Date.now();
   const long = () => chrome && seen(`how they met, in ms after the app was up: ${meeting(from, chrome)}`);
-  await appConnected(LINK_MS).catch((e) => {
+  await appConnected(ms).catch((e) => {
     long();
     throw e;
   });
   const took = Date.now() - from;
   if (took > 5000) long();
-  await shows(ON, ANSWER_MS);
+  if (took > SLOW_MS) say("NOTE", "slow to meet", `connected ${secs(took)} after the app was up (the line above has each step)`);
+  await shows(ON, ms > LINK_MS ? START_MS : ANSWER_MS);
   return secs(took);
 };
 /** A browser with today's extension: the one that is open, if it still answers. */
@@ -756,9 +766,9 @@ async function main() {
   let first: Conn | null = null;
   await step("1 connects", async () => {
     await useBrowser(extDir); // (before the app, so all it ever sends to the app is on record)
-    const alone = await shows(OFF, ANSWER_MS);
+    const alone = await shows(OFF, COLD_MS);
     first = await startApp();
-    const took = await connected();
+    const took = await connected(COLD_MS);
     met = chrome;
     const other = readConn(BRIDGE_FILE);
     must(first.v === 2 && other?.token === first.token && other.port === first.port, "the two connection files don't say the same");
@@ -865,7 +875,7 @@ async function main() {
     fs.copyFileSync(configFile(), path.join(dir, "config.json")); // (the app writes in one folder; this one is loaded from another)
     const v = (await (await useBrowser(dir)).badge()).version;
     must(v === "0.1.0", `that is version ${v}`);
-    await until("the app says the extension is old", LINK_MS, async () => {
+    await until("the app says the extension is old", COLD_MS, async () => {
       const s = await appSays();
       return { done: s === "old", saw: s };
     });
@@ -875,7 +885,7 @@ async function main() {
     must(refused.includes(EXTENSION_OLD), `a command to it: ${refused}`);
     await shows(OFF, ANSWER_MS);
     await useBrowser(extDir);
-    await connected();
+    await connected(COLD_MS);
     const good = await checkup();
     must(good.ok === true && good.detail !== EXTENSION_OLD, `with the new one again the checkup says ${JSON.stringify(good)}`);
     return `0.1.0 refused, the checkup says "${bad.detail}", and with the new one "${good.detail}"${nothingSaidIt()}`;
