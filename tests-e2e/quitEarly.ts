@@ -16,7 +16,7 @@ const bg = (cmd: string, args: string[]) => new Promise<string>((r) => execFile(
 const sh = (c: string) => spawnSync("/bin/sh", ["-c", c], { encoding: "utf8" }).stdout.trim();
 
 type How = "playwright" | "direct" | "open";
-type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new"; kill?: number };
+type Case = { how: How; wait: number; fresh: boolean; dog: boolean; look?: boolean; app: "old" | "new"; kill?: number; slow?: boolean };
 let n = 0;
 
 /** A copy no Mac has seen: other path, other signature, no keychain item, nothing of it in the disk cache. */
@@ -35,6 +35,10 @@ const logOf = (data: string) => {
   return f ? fs.readFileSync(path.join(d, f), "utf8").split("\n").flatMap((l) => { try { return [JSON.parse(l) as { t: string; src: string; ev: string }]; } catch { return []; } }) : [];
 };
 
+// The Mac's voice services, held still: a Mac on which the voice list takes long, every time. (Names printed below.)
+const VOICES = "speechsynthesisd|axassetsd|AXAssets|mobileassetd|TextToSpeech|siriinferenced|SiriTTS|voicebankingd";
+const hold = (on: boolean) => sh(`sudo pkill -${on ? "STOP" : "CONT"} -f '${VOICES}'`);
+
 async function one(c: Case, url: string) {
   const i = ++n, tag = `#${i} ${c.app.toUpperCase()} ${c.how} ${c.wait}s ${c.fresh ? "FRESH" : "warm"} ${c.dog ? "" : "no-watchdog"}${c.look === false ? " unsampled" : ""}`;
   const appDir = c.fresh ? freshCopy(i, APPS[c.app]) : APPS[c.app], exe = path.join(appDir, "Contents/MacOS/Milo");
@@ -46,6 +50,7 @@ async function one(c: Case, url: string) {
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/(_API_KEY|_TOKEN|SECRET)$/i.test(k)) env[k] = v;
   const own = { MILO_SMOKE: "1", MILO_SMOKE_DATA: data, MILO_SUPABASE_URL: url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" };
   Object.assign(env, own);
+  if (c.slow) hold(true);
   const t0 = Date.now();
   let saved = "";
   const MARK = `v${i}${Date.now()}`;
@@ -92,6 +97,20 @@ async function one(c: Case, url: string) {
   const has = (ev: string) => logOf(data).some((e) => e.ev === ev);
   const samples: string[] = [];
   const day = new Date(asked).toISOString().slice(0, 11);
+  const seen = new Map<string, [number, number]>();
+  let polling = true;
+  const poll = (async () => {
+    while (polling && alive(pid)) {
+      const now = Date.now() - asked;
+      for (const l of (await bg("ps", ["-axo", "pid,ppid,command"])).split("\n")) {
+        const [q, pp] = l.trim().split(/\s+/);
+        if (Number(pp) !== pid) continue;
+        const k = `${/utility-sub-type=(\w+)/.exec(l)?.[1] ?? /--type=([\w-]+)/.exec(l)?.[1] ?? (/say/.test(l) ? "say" : "other")}:${q}`;
+        seen.set(k, [seen.get(k)?.[0] ?? now, now]);
+      }
+      await sleep(30);
+    }
+  })();
   while (alive(pid) && Date.now() - asked < 150_000) {
     if (!c.dog && !dogGone && has("quit_start")) (dogGone = true), await sleep(150), await bg("pkill", ["-9", "-f", "milo-quit-watchdog"]);
     const will = logOf(data).find((e) => e.ev === "quit_will_quit");
@@ -118,9 +137,13 @@ async function one(c: Case, url: string) {
     await sleep(20);
   }
   await sleep(100);
+  if (c.slow) hold(false);
   const over = (gone || Date.now()) - asked;
   if (stopped) console.log(`  (stopped for ${stopped} ms of that)`);
   if (alive(pid)) process.kill(pid, "SIGKILL");
+  polling = false;
+  await poll;
+  console.log(`  helpers last seen (ms after the ask): ${[...seen].map(([k, [a, b]]) => `${k} ${a}..${b}`).join(", ")}`);
   const w = logOf(data).find((e) => e.ev === "quit_will_quit");
   const will = w ? Date.parse(`${day}${w.t}Z`) - asked : NaN;
   await sleep(1500);
@@ -136,7 +159,7 @@ async function one(c: Case, url: string) {
     await gone2;
     await sleep(1000);
   }
-  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"}${c.kill !== undefined ? ` KILLED ${c.kill} ms after will-quit` : ""} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left.replace(/ .*/s, "") || "nothing"} | new crash reports: ${reports() - crashesBefore}${saved}`);
+  console.log(`AB ${c.app} | ${c.how} ${c.wait}s ${c.fresh ? "fresh" : "warm"}${c.slow ? " SLOW VOICES" : ""}${c.kill !== undefined ? ` KILLED ${c.kill} ms after will-quit` : ""} | after will-quit ${over - will} ms | ${end || "ended"} | left behind: ${left.replace(/ .*/s, "") || "nothing"} | new crash reports: ${reports() - crashesBefore}${saved}`);
   const line = logOf(data).filter((e) => e.src !== "ipc" && !/^(prefs-get|kit:|lib:)/.test(e.ev)).map((e) => `${e.src}.${e.ev}@${Date.parse(`${day}${e.t}Z`) - asked}`).join(" ");
   console.log(`EARLY ${tag}: ${hung || /SIGKILL/.test(end) ? "HUNG" : "clean"} ended@${over}ms ${end} | asked@${asked - t0} shown@${shown} code@${code}`);
   console.log(`  box: ${line}`);
@@ -147,6 +170,13 @@ async function one(c: Case, url: string) {
 
 void (async () => {
   const stub = await startStub();
+  const say = () => { const t = Date.now(); spawnSync("say", ["-v", "?"], { timeout: 25_000 }); return Date.now() - t; };
+  console.log(`VOICES first ${say()} ms, again ${say()} ms`);
+  console.log(sh(`ps -axo pid,user,command | grep -iE 'speech|voice|tts|asset|siri|accessib' | grep -v grep | cut -c1-160`));
+  hold(true);
+  console.log(`VOICES held ${say()} ms`);
+  hold(false);
+  console.log(`VOICES let go ${say()} ms`);
   const plan: Case[] = JSON.parse(fs.readFileSync("tests-e2e/quitEarly.json", "utf8"));
   for (const c of plan) await one(c, stub.url).catch((e) => console.log(`EARLY error ${JSON.stringify(c)}: ${String(e).slice(0, 500)}`));
   process.exit(0);
