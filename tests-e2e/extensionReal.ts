@@ -51,6 +51,11 @@ const OLD_COMMIT = "9ba4980ccc8151e0edbeaa39948a1bcb8a436f80";
 const START_MS = 45_000; // for the app or the browser to come up
 const LINK_MS = 30_000; // for the two to find each other: an awake extension looks every 2 s or so, and gives a try that hangs up after 5 s, then waits 1.5 s
 const ANSWER_MS = 15_000;
+// The same for a browser that was only just opened. The first Chrome on a fresh, busy Mac (GitHub's: load 15 to 35 on 3 cores)
+// lets an extension's worker stand still for seconds at each thing it does for the first time. Measured there, from the app being
+// up to connected: 24 to 34 s, and under 1 s for most browsers after it. Over SLOW_MS is a NOTE with every step of it.
+const COLD_MS = 90_000;
+const SLOW_MS = 10_000;
 const IDLE_MS = 30_000; // Chrome stops an extension's worker that did nothing for this long
 const ALARM_MS = 30_000; // the extension's own alarm, counted from its worker's start
 const WAKE_MS = ALARM_MS + 10_000; // for a sleeping worker to be back and connected with nobody touching Chrome
@@ -226,14 +231,14 @@ function quitLog(asked: number): string[] {
   return out.length ? out : ["nothing logged"];
 }
 /** How the two found each other, for a meeting that took long: each step the extension took, and what the app's log says about it, in ms after `from`. */
-function meeting(from: number, b: { calls: { t: number; what: string }[] }): string {
+function meeting(from: number, b: Browser): string {
   const all = b.calls.filter((c) => c.t >= from - 5000).map((c) => ({ t: c.t, what: `ext ${c.what}` }));
   const dir = path.join(dataDir, "Milo Logs");
   const f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith("session-")).sort().at(-1) : undefined;
   for (const line of f ? fs.readFileSync(path.join(dir, f), "utf8").split("\n") : []) {
     try {
       const e = JSON.parse(line) as { t: string; src?: string; ev: string; why?: string };
-      if (/^(trace_|listening|unproven_closed|rejected_connection|extension_|config_|server_error|native_host)/.test(e.ev)) all.push({ t: Date.parse(`${new Date(from).toISOString().slice(0, 11)}${e.t}Z`), what: `APP ${e.ev}${e.why ? ` (${e.why})` : ""}${(e as any).ms_ ? ` ${(e as any).ms_}ms` : ""}` });
+      if (/^(listening|unproven_closed|rejected_connection|extension_|config_|server_error|native_host)/.test(e.ev)) all.push({ t: Date.parse(`${new Date(from).toISOString().slice(0, 11)}${e.t}Z`), what: `APP ${e.ev}${e.why ? ` (${e.why})` : ""}` });
     } catch {
       /* partial line */
     }
@@ -327,10 +332,9 @@ class Bare {
     proc.on("error", (e) => over(e.message));
     proc.on("exit", (code, signal) => over(`code ${code}, signal ${signal}`));
   }
-  static extra: string[] = [];
   static async start(args: string[] = []): Promise<Bare> {
     const profile = fs.mkdtempSync(path.join(tmp, "profile-"));
-    const all = [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--password-store=basic", "--use-mock-keychain", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...shared(profile), ...args, ...Bare.extra, "about:blank"];
+    const all = [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-component-update", "--disable-background-networking", "--password-store=basic", "--use-mock-keychain", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...shared(profile), ...args, "about:blank"];
     const b = new Bare(profile, spawn(BROWSER_APP, all, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }));
     try {
       b.note(`${((await b.send("Browser.getVersion", {}, START_MS)) as { product: string }).product} is up`);
@@ -427,7 +431,7 @@ class Browser {
   lost = ""; // why our line to it is gone, if it is
   whole = true; // opened with no app to call, so nothing it sent is missing from the record
   private closing = false;
-  private zero = 0;
+  private zero = 0; // Chromium's own clock for its network events, in s since 1970 at its zero
   private worker = ""; // the session of its worker: the newest that is still attached
   private sessions: string[] = []; // all of them, oldest first
   private listed = new Map<string, number>(); // its workers in Chromium's own list of targets, and since when
@@ -579,8 +583,9 @@ class Browser {
       this.note(`detached from its worker, ${this.sessions.length} left`);
     }
     if (!m.sessionId || !this.sessions.includes(m.sessionId)) return;
-    if (p?.wallTime) this.zero = p.wallTime - p.timestamp;
-    const call = (what: string) => this.calls.push({ t: Math.round(this.zero && p?.timestamp ? (this.zero + p.timestamp) * 1000 : Date.now()), what: `${what}${this.zero && p?.timestamp ? ` (told ${Math.round(Date.now() - (this.zero + p.timestamp) * 1000)}ms later)` : ""}` });
+    // (when it happened, not when we heard of it: a worker that stands still tells us late)
+    if (p?.wallTime && p.timestamp) this.zero = p.wallTime - p.timestamp;
+    const call = (what: string) => this.calls.push({ t: this.zero && p?.timestamp ? Math.round((this.zero + p.timestamp) * 1000) : Date.now(), what });
     if (m.method === "Network.webSocketCreated") call("calls");
     if (m.method === "Network.webSocketWillSendHandshakeRequest") call("dials");
     if (m.method === "Network.webSocketHandshakeResponseReceived") call(`is let in (${p.response.status})`);
@@ -613,12 +618,6 @@ class Browser {
     must(v && !a.exceptionDetails, `the extension's worker answered ${JSON.stringify(a?.exceptionDetails?.exception?.description ?? r.error ?? a).slice(0, 200)}`);
     return v;
   }
-  async evalIn(expression: string): Promise<any> {
-    return new Promise((ok) => {
-      const late = setTimeout(() => ok("no answer in 10 s"), 10_000);
-      this.asked.set(this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, this.worker), (m: any) => (clearTimeout(late), ok(m.result?.exceptionDetails?.exception?.description ?? m.result?.result?.value ?? m.error)));
-    });
-  }
   tabs = () => this.ctx.pages().map((p) => p.url());
   async close() {
     this.closing = true;
@@ -648,9 +647,10 @@ async function undisturbed(): Promise<Bare> {
     await bare.close(); // (a worker that didn't come back is the step before's to report: this one gets a new browser)
     bare = null;
   }
+  const fresh = !bare;
   bare ??= await Bare.open(extDir);
   if (!appRunning()) await startApp();
-  await appConnected(LINK_MS);
+  await appConnected(fresh ? COLD_MS : LINK_MS);
   return bare;
 }
 
@@ -672,16 +672,17 @@ const shows = (want: { badge: string; title: string }, ms: number) =>
     return { done: b.badge === want.badge && b.title === want.title, saw: b };
   });
 /** Connected, on both sides. Gives how long the app waited for it; a long wait prints every step of it. */
-const connected = async (): Promise<string> => {
+const connected = async (ms = LINK_MS): Promise<string> => {
   const from = Date.now();
   const long = () => chrome && seen(`how they met, in ms after the app was up: ${meeting(from, chrome)}`);
-  await appConnected(LINK_MS).catch((e) => {
+  await appConnected(ms).catch((e) => {
     long();
     throw e;
   });
   const took = Date.now() - from;
   if (took > 5000) long();
-  await shows(ON, ANSWER_MS);
+  if (took > SLOW_MS) say("NOTE", "slow to meet", `connected ${secs(took)} after the app was up (the line above has each step)`);
+  await shows(ON, ms > LINK_MS ? START_MS : ANSWER_MS);
   return secs(took);
 };
 /** A browser with today's extension: the one that is open, if it still answers. */
@@ -763,50 +764,213 @@ async function main() {
   if (!ready) return;
 
   let first: Conn | null = null;
-  const WATCH = `(() => {
-    const t = (self.__t = []), T = (w) => t.push([Date.now(), w]);
-    let last = Date.now();
-    setInterval(() => { const n = Date.now(); if (n - last > 400) T("worker stood still " + (n - last) + "ms"); last = n; }, 100);
-    for (const k of ["importKey", "verify", "sign"]) { const o = crypto.subtle[k].bind(crypto.subtle); Object.defineProperty(crypto.subtle, k, { value: async (...a) => { const s = Date.now(); const r = await o(...a); T(k + " took " + (Date.now() - s) + "ms"); return r; } }); }
-    const W = WebSocket;
-    self.WebSocket = class extends W {
-      constructor(u) { super(u); T("new socket"); this.addEventListener("open", () => T("socket open")); this.addEventListener("message", () => T("socket message")); this.addEventListener("close", () => T("socket close")); }
-      send(d) { T("socket send"); super.send(d); }
-    };
-    const f = self.fetch; self.fetch = async (...a) => { const s = Date.now(); try { return await f(...a); } finally { T("fetch took " + (Date.now() - s) + "ms"); } };
-    const n = chrome.runtime.sendNativeMessage; try { chrome.runtime.sendNativeMessage = (h, m, cb) => { const s = Date.now(); return n.call(chrome.runtime, h, m, (x) => { T("native took " + (Date.now() - s) + "ms"); cb(x); }); }; } catch (e) { T("native not watched"); }
-    return "watching";
-  })()`;
-  const FRONT = ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling"];
-  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const mac = process.platform === "darwin";
-  const top = () => { const r = spawnSync("ps", mac ? ["-Arcwwxo", "pcpu,pri,comm"] : ["-eo", "pcpu,pri,comm", "--sort=-pcpu"], { encoding: "utf8" }); return `load ${os.loadavg().map((x) => x.toFixed(1))}; ${r.stdout.trim().split("\n").slice(1, 11).map((l) => l.trim().replace(/\s+/g, " ")).join(" | ")}`; };
-  // A: as step 1. B: the same, with the switches Playwright gives its own Chromium. C: nobody attached to the worker.
-  // D: as C, and the browser has been open a minute.
-  for (const [n, kind] of (process.env.TRACE || "A,C,B,C,A,D,B,A,C,B").split(",").entries()) await step(`trace ${n} ${kind}`, async () => {
-    await chrome?.close().catch(() => {}); await bare?.close(); chrome = null; bare = null;
-    await killApp(); dropOurs();
-    seen(`trace ${n} before: ${top()}`);
-    Bare.extra = kind === "B" ? FRONT : [];
-    const t0 = Date.now();
-    if (kind === "A" || kind === "B") { await useBrowser(extDir); seen(`trace ${n}: ${await chrome!.evalIn(WATCH)}`); const w = Date.now(); await shows(OFF, 60_000); seen(`trace ${n}: says off after ${Date.now() - w}ms`); }
-    else { bare = await Bare.open(extDir); await nap(kind === "D" ? 60_000 : 3000); }
-    await startApp();
-    const from = Date.now(), tops: string[] = [];
-    const look = setInterval(() => tops.length < 3 && tops.push(`${Date.now() - from}ms ${top()}`), 3000);
-    const end = Date.now() + 70_000;
-    let ok = false;
-    while (!ok && Date.now() < end) { ok = (await appSays()) === true; await nap(50); }
-    const took = Date.now() - from;
-    clearInterval(look);
-    await nap(300);
-    const inside = chrome ? await (chrome as Browser).evalIn("JSON.stringify(self.__t)") : "[]";
-    let ins: [number, string][] = [];
-    try { ins = JSON.parse(inside); } catch { seen(`trace ${n} inside: ${inside}`); }
-    seen(`trace ${n} ${kind} steps: ${meeting(from, { calls: [...(chrome ? (chrome as Browser).calls : []), ...ins.filter((x) => x[0] > from - 6000).map(([t, w]) => ({ t, what: `IN ${w}` }))] })}`);
-    for (const x of tops) seen(`trace ${n} at ${x}`);
-    must(ok, `not connected in 70 s`);
-    return `connected ${took}ms after the app was up; the app up ${from - t0}ms after the browser began`;
+  await step("1 connects", async () => {
+    await useBrowser(extDir); // (before the app, so all it ever sends to the app is on record)
+    const alone = await shows(OFF, COLD_MS);
+    first = await startApp();
+    const took = await connected(COLD_MS);
+    met = chrome;
+    const other = readConn(BRIDGE_FILE);
+    must(first.v === 2 && other?.token === first.token && other.port === first.port, "the two connection files don't say the same");
+    return `extension ${alone.version}, off without the app, connected on both sides ${took} after the app was up`;
+  });
+  if (chrome && !(chrome as Browser).frames) say(CI ? "FAIL" : "SKIP", "1b the secret stays home", "Chromium's network log shows no socket messages of an extension's worker here (step 4 still reads all it sends at the other end)");
+  else
+    await step("1b the secret stays home", async () => {
+      await both();
+      const said = chrome!.sent.filter((s) => s.startsWith("message"));
+      must(said.some((s) => s.includes('"hello":2')) && said.some((s) => s.includes('"proof"')), `the log lacks the hello or the proof: ${said.length} messages`);
+      const gap = nothingSaidIt();
+      return `${chrome!.sent.length} addresses, headers and messages on record, the secret in none${gap}`;
+    });
+
+  await step("2 a real command", async () => {
+    await both();
+    const r = await ask<{ ok: boolean; tabId: number }>("new_tab", { url: url("/real") });
+    must(r?.ok && r.tabId, `the extension answered ${JSON.stringify(r)}`);
+    const page = chrome!.ctx.pages().find((p) => p.url() === url("/real"));
+    must(page && hits.includes("/real"), `no such tab. Open: ${chrome!.tabs()}`);
+    must((await page.locator("p").innerText()) === `The word is ${word}.`, "the tab is open but the page isn't in it");
+    const snap = await ask<{ title: string; text: string; elements: { label: string }[] }>("snapshot", { tabId: r.tabId });
+    must(snap.text?.includes(word) && snap.title === "Extension test page" && snap.elements.some((e) => e.label === "Press me"), `read through the extension: ${JSON.stringify(snap).slice(0, 300)}`);
+    return `the app's own call opened the tab and read its text and button${nothingSaidIt()}`;
+  });
+
+  await step("3 the app quits", async () => {
+    await both();
+    must(files().every((f) => fs.existsSync(f)), "the connection files weren't both there before the quit");
+    const q = await quitApp("3 the app quits", true);
+    const left = files().filter((f) => fs.existsSync(f));
+    await shows(OFF, ANSWER_MS);
+    must(!left.length, `still there after the quit: ${left.map((f) => path.basename(f))}. ${q.times}`);
+    must(q.clean, `an unclean end with the extension connected: ${q.times}`);
+    return `badge off, title says so, both connection files gone. Its quit: ${q.times}`;
+  });
+
+  await step("4 a fake app", async () => {
+    await killApp();
+    await haveBrowser();
+    const token = randomBytes(24).toString("hex");
+    secrets.add(token);
+    const order = (i: number) => JSON.stringify({ id: i + 1, cmd: "new_tab", args: { url: url(`/fake${i}`) } });
+    // the first call gets a proof made with another secret, then the command; the second gets the command and no proof at all
+    const fake = await standIn((c, n, i) => {
+      const appN = randomBytes(32).toString("hex");
+      const proof = createHmac("sha256", randomBytes(24).toString("hex")).update(`milo-bridge-2|app|${port}|${n}|${appN}`).digest("hex");
+      if (i === 0) c.sock.send(JSON.stringify({ hello: 2, n: appN, proof }));
+      if (i < 2) (c.sock.send(order(i)), c.sock.send(order(i)));
+    });
+    try {
+      fs.writeFileSync(configFile(), JSON.stringify({ v: 2, port, token }), { mode: 0o600 });
+      const problems: string[] = [];
+      for (const [i, what] of ["a wrong proof", "no proof"].entries()) {
+        await until(`the extension calls the fake (${what})`, LINK_MS, () => ({ done: (fake.callers[i]?.said.length ?? 0) > 0, saw: `${fake.callers.length} calls` }));
+        await until("it hangs up", 10_000, () => ({ done: fake.callers[i].closed, saw: "still on the line" })).catch(() => problems.push(`${what}: it stays on the line`));
+        if (fake.callers[i].said.length !== 1) problems.push(`${what}: it says more than hello (${fake.callers[i].said.slice(1).map((s) => Object.keys(JSON.parse(s)).join("+"))})`);
+        if (!problems.length) continue;
+        break; // (it believed the fake: it won't call again)
+      }
+      // its next call: by then a command it took from the ones before would have shown
+      if (!problems.length) await until("the extension tries again", LINK_MS, () => ({ done: (fake.callers[2]?.said.length ?? 0) > 0, saw: `${fake.callers.length} calls` }));
+      const opened = [...hits, ...chrome!.tabs()].filter((u) => u.includes("/fake"));
+      if (opened.length) problems.push(`it opened the fake's tab (${[...new Set(opened)]})`);
+      const b = await chrome!.badge();
+      if (b.badge !== "off") problems.push(`it shows "${b.title}"`);
+      if (hasSecret([...fake.asked, ...fake.callers.flatMap((c) => c.said)].join("\n"))) problems.push("the secret reached the fake");
+      must(!problems.length, problems.join("; "));
+      return `hung up on a wrong proof and on no proof, opened nothing, said only hello${nothingSaidIt()}`;
+    } finally {
+      await fake.close();
+    }
+  });
+
+  await step("5 the app starts again", async () => {
+    await killApp();
+    // (only the browser that was connected before can connect again; a fresh one would prove nothing here)
+    must(chrome && chrome === met && !chrome.lost, "the browser that was connected before is gone, so nothing can reconnect by itself");
+    must(first, "no first secret to compare with (step 1)");
+    const c = await startApp(); // (over the fake's file, like one an earlier run left)
+    const took = await connected();
+    must(c.token !== first.token, "the same secret as the first time");
+    return `reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
+  });
+
+  await step("6 killed and started again", async () => {
+    await both();
+    const old = readConn(configFile())!.token;
+    await killApp();
+    must(readConn(configFile())?.token === old, "the killed app's file is gone, so this was no hard kill");
+    await shows(OFF, ANSWER_MS);
+    const c = await startApp();
+    const took = await connected();
+    must(c.token !== old, "the same secret as before the kill");
+    return `off when killed, reconnected by itself ${took} after the app was up, with a new secret${nothingSaidIt()}`;
+  });
+
+  await step("7 the old extension", async () => {
+    const dir = path.join(tmp, "old-extension");
+    fs.mkdirSync(dir);
+    for (const f of ["background.js", "icon128.png", "manifest.json"]) fs.writeFileSync(path.join(dir, f), execFileSync("git", ["show", `${OLD_COMMIT}:extension/${f}`], { maxBuffer: 1e8 }));
+    if (!appRunning()) await startApp();
+    fs.copyFileSync(configFile(), path.join(dir, "config.json")); // (the app writes in one folder; this one is loaded from another)
+    const v = (await (await useBrowser(dir)).badge()).version;
+    must(v === "0.1.0", `that is version ${v}`);
+    await until("the app says the extension is old", COLD_MS, async () => {
+      const s = await appSays();
+      return { done: s === "old", saw: s };
+    });
+    const bad = await checkup();
+    must(bad.ok === false && bad.detail === EXTENSION_OLD, `the checkup says ${JSON.stringify(bad)}`);
+    const refused = await ask("tabs", {}).then(() => "answered", (e) => String((e as Error).message));
+    must(refused.includes(EXTENSION_OLD), `a command to it: ${refused}`);
+    await shows(OFF, ANSWER_MS);
+    await useBrowser(extDir);
+    await connected(COLD_MS);
+    const good = await checkup();
+    must(good.ok === true && good.detail !== EXTENSION_OLD, `with the new one again the checkup says ${JSON.stringify(good)}`);
+    return `0.1.0 refused, the checkup says "${bad.detail}", and with the new one "${good.detail}"${nothingSaidIt()}`;
+  });
+
+  await step("8 an older app's file", async () => {
+    if (appRunning()) await quitApp("8 an older app's file");
+    // (opened now, with no app to call, so all it sends is on record)
+    if (!chrome || chrome.lost || !chrome.whole || (await chrome.badge()).version === "0.1.0") await useBrowser(extDir);
+    await shows(OFF, ANSWER_MS);
+    const token = randomBytes(24).toString("hex");
+    secrets.add(token);
+    const there = await standIn(() => {});
+    try {
+      const reads = chrome!.configReads;
+      fs.writeFileSync(configFile(), JSON.stringify({ port, token }), { mode: 0o600 });
+      await shows({ badge: "off", title: "Milo: update the Milo app" }, LINK_MS);
+      // it looks again after a while: still that title, and never a call
+      const seen = chrome!.configReads;
+      await until("it looks at the file again", LINK_MS, () => ({ done: chrome!.configReads > seen, saw: `${chrome!.configReads - reads} looks` }));
+      await shows({ badge: "off", title: "Milo: update the Milo app" }, ANSWER_MS);
+      must(!there.callers.length, `it called the older app ${there.callers.length} times`);
+      return `badge off, title says to update the app, and it isn't called${nothingSaidIt()}`;
+    } finally {
+      await there.close();
+    }
+  });
+
+  // ---- with nobody attached to the worker ----
+  /** One command and its answer, through the app's own bridge. */
+  const works = async (p: string) => {
+    const r = await ask<{ ok: boolean }>("new_tab", { url: url(p) });
+    must(r?.ok && hits.includes(p), `connected, but a command got ${JSON.stringify(r)}`);
+  };
+
+  await step("9 left alone", async () => {
+    const b = await undisturbed();
+    const id = b.worker?.id, before = b.slept, end = Date.now() + IDLE_MS * 2 + 5000;
+    while (Date.now() < end) {
+      const s = await appSays();
+      must(b.worker && b.worker.id === id && s === true, `after ${secs(IDLE_MS * 2 + 5000 - (end - Date.now()))} alone the worker ${b.worker?.id === id ? "runs" : "was stopped"} and the app says ${s}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await works("/alone");
+    return `no debugger, nobody touching Chrome for ${secs(IDLE_MS * 2 + 5000)} (Chrome stops an idle worker after ${secs(IDLE_MS)}): the same worker, connected all along, and a command works. Of Chrome's own workers ${b.slept - before} went to sleep meanwhile`;
+  });
+
+  await step("10 asleep, then a command", async () => {
+    const b = await undisturbed();
+    const at = await b.sleep();
+    await until("the app says the extension is not connected", 5000, async () => {
+      const s = await appSays();
+      return { done: s === false, saw: s };
+    });
+    const asked = Date.now();
+    const said = await ask("tabs", {}).then(() => "answered", (e) => String((e as Error).message).split("\n")[0]);
+    const took = Date.now() - asked;
+    must(/not connected/.test(said), `a command to a sleeping extension: ${said}`);
+    await appConnected(WAKE_MS);
+    const back = Date.now() - at;
+    await works("/woken");
+    return `the command is refused at once (${took}ms), and with nobody touching Chrome it is connected again ${secs(back)} after it fell asleep, and a command works`;
+  });
+
+  await step("11 asleep, then a tab opens", async () => {
+    const b = await undisturbed();
+    const at = await b.sleep();
+    await b.send("Target.createTarget", { url: url("/tab") });
+    await appConnected(10_000); // (well before its alarm)
+    const back = Date.now() - at;
+    await works("/after-tab");
+    return `connected again ${secs(back)} after it fell asleep, woken by the tab, and a command works`;
+  });
+
+  await step("12 asleep, then the app starts again", async () => {
+    const b = await undisturbed();
+    await quitApp("12 asleep, then the app starts again");
+    const at = await b.sleep();
+    const c = await startApp();
+    const up = Date.now(), slept = !b.worker;
+    must(secrets.has(c.token), "no new connection file");
+    await appConnected(WAKE_MS);
+    const now = Date.now();
+    await works("/restarted");
+    return `connected by itself ${secs(now - up)} after the app was up (${secs(now - at)} after it fell asleep; ${slept ? "still asleep" : "already awake"} when the app came up), and a command works`;
   });
 }
 

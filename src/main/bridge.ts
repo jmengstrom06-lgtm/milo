@@ -143,7 +143,6 @@ function listen(port: number, tries = 0) {
     else bb("bridge", "server_error", { error: err.message });
   });
   wss.on("connection", (sock, req) => {
-    trace("connection");
     sock.on("error", () => {}); // (a broken frame: ws closes the socket itself)
     waiting.add(sock);
     if (waiting.size > MAX_WAITING) drop([...waiting][0], "crowded"); // the oldest: a real one needs only a moment
@@ -171,28 +170,15 @@ function listen(port: number, tries = 0) {
       if (!extN) {
         if (m?.hello !== VERSION || typeof m.n !== "string" || !HEX64.test(m.n)) return drop(sock, "no_hello");
         extN = m.n;
-        trace("hello_in");
-        setImmediate(() => trace("answer_out"));
         return sock.send(JSON.stringify({ hello: VERSION, n: appN, proof: proofOf("app", port, extN, appN) }));
       }
       if (typeof m?.proof !== "string" || !same(m.proof, proofOf("ext", port, extN, appN))) return drop(sock, "bad_proof");
-      trace("proof_in");
       settled();
       sock.off("message", prove);
       accept(sock);
     };
     sock.on("message", prove);
   });
-}
-
-const trace = (ev: string, data: Record<string, unknown> = {}) => void (process.env.MILO_SMOKE === "1" && bb("bridge", `trace_${ev}`, data));
-if (process.env.MILO_SMOKE === "1") {
-  let last = Date.now();
-  setInterval(() => {
-    const n = Date.now();
-    if (n - last > 400) trace("app_stood_still", { ms_: n - last });
-    last = n;
-  }, 100).unref();
 }
 
 /** A socket that hasn't proven itself goes, without a word. */
