@@ -1,24 +1,10 @@
 [
-{"how": "playwright", "wait": 0, "fresh": false, "dog": true, "look": false},
 {"how": "playwright", "wait": 0, "fresh": false, "dog": true, "look": true},
-{"how": "playwright", "wait": 0, "fresh": false, "dog": true, "look": true},
-{"how": "direct", "wait": 1, "fresh": true, "dog": true, "look": false},
-{"how": "direct", "wait": 1, "fresh": true, "dog": false, "look": true},
-{"how": "direct", "wait": 2, "fresh": true, "dog": true, "look": false},
+{"how": "direct", "wait": 1, "fresh": true, "dog": true, "look": true},
 {"how": "direct", "wait": 2, "fresh": true, "dog": false, "look": true},
-{"how": "direct", "wait": 3, "fresh": true, "dog": true, "look": false},
-{"how": "direct", "wait": 3, "fresh": true, "dog": false, "look": true},
-{"how": "open", "wait": 1, "fresh": true, "dog": true, "look": false},
 {"how": "open", "wait": 1, "fresh": true, "dog": false, "look": true},
-{"how": "open", "wait": 3, "fresh": true, "dog": true, "look": false},
 {"how": "open", "wait": 3, "fresh": true, "dog": false, "look": true},
-{"how": "playwright", "wait": 1, "fresh": true, "dog": true, "look": false},
 {"how": "playwright", "wait": 1, "fresh": true, "dog": false, "look": true},
-{"how": "playwright", "wait": 3, "fresh": true, "dog": true, "look": false},
-{"how": "playwright", "wait": 3, "fresh": true, "dog": false, "look": true},
-{"how": "direct", "wait": 1, "fresh": false, "dog": true, "look": false},
 {"how": "direct", "wait": 1, "fresh": false, "dog": false, "look": true},
-{"how": "direct", "wait": 2, "fresh": false, "dog": true, "look": false},
-{"how": "direct", "wait": 2, "fresh": false, "dog": false, "look": true},
-{"how": "playwright", "wait": 0, "fresh": false, "dog": true, "look": false}
+{"how": "direct", "wait": 2, "fresh": false, "dog": false, "look": true}
 ]

@@ -88,6 +88,10 @@ async function one(c: Case, url: string) {
       console.log(`  ${tag}: still there ${since} ms after will-quit, sampling`);
       if (samples.length === 1) await bg("/bin/sh", ["-c", `sudo spindump ${pid} 1 10 -file ${path.join(OUT, `${i}-spindump.txt`)}`]);
       const at = Date.now() - asked;
+      if (!samples.length) for (const t of ["gpu-process", "renderer"]) {
+        const k = (await bg("/bin/sh", ["-c", `pgrep -P ${pid} -f -- '--type=${t}' | head -1`])).trim();
+        if (k) void bg("sample", [k, "1", "10", "-mayDie", "-file", path.join(OUT, `${i}-${t}-sample.txt`)]);
+      }
       const s = await bg("sample", [String(pid), c.dog ? "1" : "2", "10", "-mayDie", "-file", f]);
       console.log(`  sampled from ${at} to ${Date.now() - asked} ms after the ask`);
       if (fs.existsSync(f)) samples.push(f); else { console.log("  no sample:", s.slice(-300)); samples.push(""); }
