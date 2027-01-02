@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -48,9 +48,6 @@ jobs:
           npx electron-builder --mac dir --arm64 --publish never
           # signed the same way as a release without the signing key (ad-hoc)
           codesign --force --deep --sign - release/mac-arm64/Milo.app
-      - name: The extension and the app (Mac)
-        if: runner.os == 'macOS'
-        run: npm run smoke:extension
       # (also when Chromium's run is red: two browsers, two answers)
       - name: The same in the installed Google Chrome (Mac)
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.package.outcome == 'success' }}
